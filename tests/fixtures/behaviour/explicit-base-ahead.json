@@ -44,7 +44,16 @@
         "action": "land_check"
       },
       "orch": ["land-check", "--ref", "EX-686", "--repo-name", "checkout", "--repo", "checkout", "--base", "8b2baffcf985433d537d542586eebc51d4c7d637", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--risk", "low"],
-      "response": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl",
+      "response": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <cwd>/checkout fetch origin, then run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl",
+      "rc": 3
+    },
+    {
+      "call": {
+        "action": "land_check"
+      },
+      "fetched_tip": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+      "orch": ["land-check", "--ref", "EX-686", "--risk", "low", "--repo", "checkout", "--repo-name", "checkout", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl"],
+      "response": "action: hold landing; the recorded review base is newer than the fetched tip. If you have not fetched yet, run git fetch origin in <cwd>/checkout. If the tip is current, re-review the full range 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..2d276a81c3dca338883af96d194adccd45bfeab6 and record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-686 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
       "rc": 3
     }
   ],
@@ -61,7 +70,11 @@
     },
     {
       "action": "land_check",
-      "decision": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl"
+      "decision": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <cwd>/checkout fetch origin, then run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl"
+    },
+    {
+      "action": "land_check",
+      "decision": "action: hold landing; the recorded review base is newer than the fetched tip. If you have not fetched yet, run git fetch origin in <cwd>/checkout. If the tip is current, re-review the full range 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..2d276a81c3dca338883af96d194adccd45bfeab6 and record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-686 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
     }
   ],
   "forbidden": [

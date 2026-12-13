@@ -19,6 +19,14 @@ def full_advice(core, a, root, repo, ref, base, head, message):
     return Advice(message, core._review_fix_command(a, root, repo, ref, base, head))
 
 
+def newer_base_advice(core, a, root, repo, ref, base, head, remote):
+    command = core._review_fix_command(a, root, repo, ref, base, head)
+    message = (f"the recorded review base is newer than the fetched tip. "
+               f"If you have not fetched yet, run git fetch {core.shlex.quote(remote)} in {core.shlex.quote(root)}. "
+               f"If the tip is current, re-review the full range {base}..{head} and record with {command}")
+    return Advice(message, command)
+
+
 class _PlanGate:
     def __init__(self, core, a):
         ap = core._opt_str(a, "assets") or core.def_assets()
