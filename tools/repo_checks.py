@@ -102,20 +102,17 @@ def check_line_headroom(root, report, base, run):
 
 
 def check_test_weights(root, report, base, run):
-    """Warn when changed test files leave discovered tests without weights."""
-    rc, merge_base = run(["git", "merge-base", "--", base, "HEAD"], root)
+    """Warn about unweighted tests, including cases generated from fixtures."""
+    rc, _ = run(["git", "merge-base", "--", base, "HEAD"], root)
     if rc:
-        return
-    rc, changed = run(["git", "diff", "--name-only", "--no-renames", "-z", merge_base.strip(), "--"], root)
-    rc2, untracked = run(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
-    if rc or rc2 or not any(path.startswith("tests/test_") and path.endswith(".py")
-                            for path in (changed + untracked).split("\0")):
         return
     performance = Path(root) / "tools/performance.py"
     if not performance.is_file():
         return
     try:
         weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
+        if not isinstance(weights, dict):
+            raise ValueError("suite weights must be an object")
         output = subprocess.run([sys.executable, "-I", str(performance), "--list-tests"], cwd=root,
                                 capture_output=True, text=True, check=True, timeout=30)
         missing = set(json.loads(output.stdout)) - weights.keys()

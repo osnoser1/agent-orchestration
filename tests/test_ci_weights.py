@@ -11,22 +11,39 @@ from tools import ci_weights
 
 class CITimings(unittest.TestCase):
     def test_log_parses_each_shard_and_rejects_duplicates(self):
+        from tools import performance
+
         self.assertEqual(ci_weights.parse_log('unit 1 suite-weights-json: {"a":1}\nunit 2 suite-weights-json: {"b":2}\n'),
                          {'a': 1, 'b': 2})
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             ci_weights.parse_log('suite-weights-json: {"a":1}\nsuite-weights-json: {"a":2}')
+        with tempfile.TemporaryDirectory() as tmp:
+            weights = Path(tmp) / 'tools/suite-weights.json'
+            weights.parent.mkdir()
+            weights.write_text('{"slow": 2, "threshold": 2, "large": 10}', encoding='utf-8')
+            result = {'cpu': 50, 'metric': 'suite CPU', 'count': 3, 'test_cpu': 50, 'fixtures': [],
+                      'slow_wall': [], 'slow_cpu': [], 'timings': {'slow': 12.01, 'threshold': 12, 'large': 30.01}}
+            lines = []
+            self.assertEqual(performance.report_suite(tmp, 90, lines.append, lambda _: result), 0)
+            warnings = [line for line in lines if line.startswith('warning:')]
+            self.assertEqual(len(warnings), 2)
+            self.assertTrue(any('slow' in line for line in warnings))
+            self.assertTrue(any('large' in line for line in warnings))
+            self.assertTrue(all('python3 -I tools/performance.py --record-weights' in line for line in warnings))
 
     def test_refresh_is_atomic_when_run_has_missing_or_extra_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'suite-weights.json'
             path.write_text('{"old": 1}\n', encoding='utf-8')
-            log = subprocess.CompletedProcess([], 0, 'suite-weights-json: {"a": 1}', '')
-            with patch.object(ci_weights.subprocess, 'run', return_value=log):
+            metadata = subprocess.CompletedProcess([], 0, '{"attempt": 2}', '')
+            first = subprocess.CompletedProcess([], 0, 'suite-weights-json: {"a": 1}', '')
+            second = subprocess.CompletedProcess([], 0, 'suite-weights-json: {"a": 2}', '')
+            with patch.object(ci_weights.subprocess, 'run', side_effect=[metadata, first, second] * 2):
                 with self.assertRaisesRegex(ValueError, 'do not match discovery'):
                     ci_weights.refresh('123', path, lambda: ['a', 'b'])
                 self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'old': 1})
                 self.assertEqual(ci_weights.refresh('123', path, lambda: ['a']), 1)
-                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'a': 1})
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'a': 2})
 
 class WeightAdvisory(unittest.TestCase):
     def test_changed_tests_warn_without_blocking_and_name_refresh(self):
@@ -41,9 +58,7 @@ class WeightAdvisory(unittest.TestCase):
             def git(args, _cwd):
                 if args[1] == 'merge-base':
                     return 0, 'base'
-                if args[1] == 'diff':
-                    return 0, 'tests/test_new.py\0'
-                return 0, ''
+                raise AssertionError(args)
             report = Report()
             with patch.object(repo_checks.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '["old", "new"]')):
                 repo_checks.check_test_weights(root, report, 'main', git)

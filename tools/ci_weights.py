@@ -30,8 +30,21 @@ def parse_log(log):
 def refresh(run_id, weights_path, discover_ids):
     if not run_id.isascii() or not run_id.isdecimal():
         raise ValueError('run ID must be numeric')
-    proc = subprocess.run(['gh', 'run', 'view', run_id, '--log'], capture_output=True, text=True, check=True)
-    rows = parse_log(proc.stdout)
+    proc = subprocess.run(['gh', 'run', 'view', run_id, '--json', 'attempt'],
+                          capture_output=True, text=True, check=True)
+    metadata = json.loads(proc.stdout)
+    attempt = metadata.get('attempt') if isinstance(metadata, dict) else None
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError('invalid CI attempt count')
+    rows = {}
+    for number in range(1, attempt + 1):
+        proc = subprocess.run(['gh', 'run', 'view', run_id, '--log', '--attempt', str(number)],
+                              capture_output=True, text=True, check=True)
+        try:
+            rows.update(parse_log(proc.stdout))
+        except ValueError as exc:
+            if str(exc) != 'CI logs contain no shard timings':
+                raise
     expected = set(discover_ids())
     missing, extra = expected - rows.keys(), rows.keys() - expected
     if missing or extra:
