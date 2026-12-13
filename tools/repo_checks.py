@@ -1,6 +1,9 @@
 """Repository-wide validation and check output."""
 
 import ast
+import json
+import subprocess
+import sys
 import os
 import re
 import shlex
@@ -98,6 +101,32 @@ def check_line_headroom(root, report, base, run):
                        f"fix the reported entry in {LIMITS}, then rerun python3 tools/repo.py check --base {shlex.quote(base)}")
 
 
+def check_test_weights(root, report, base, run):
+    """Warn when changed test files leave discovered tests without weights."""
+    rc, merge_base = run(["git", "merge-base", "--", base, "HEAD"], root)
+    if rc:
+        return
+    rc, changed = run(["git", "diff", "--name-only", "--no-renames", "-z", merge_base.strip(), "--"], root)
+    rc2, untracked = run(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
+    if rc or rc2 or not any(path.startswith("tests/test_") and path.endswith(".py")
+                            for path in (changed + untracked).split("\0")):
+        return
+    performance = Path(root) / "tools/performance.py"
+    if not performance.is_file():
+        return
+    try:
+        weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
+        output = subprocess.run([sys.executable, "-I", str(performance), "--list-tests"], cwd=root,
+                                capture_output=True, text=True, check=True, timeout=30)
+        missing = set(json.loads(output.stdout)) - weights.keys()
+        if missing:
+            report.warning("test-weights", f"{len(missing)} discovered tests have no weight; action: "
+                           "run python3 -I tools/performance.py --record-weights")
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+        report.warning("test-weights", f"cannot inspect test weights: {exc}; action: "
+                       "run python3 -I tools/performance.py --record-weights")
+
+
 # ---------- check ----------
 def run_checks(root, base=None, run=sh, terms_file=None):
     report = Report()
@@ -139,6 +168,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
         check_base(root, report, base, run)
         check_added_comments(root, report, base, run)
         check_line_headroom(root, report, base, run)
+        check_test_weights(root, report, base, run)
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)
     check_pointers(root, report, md_files, texts)
