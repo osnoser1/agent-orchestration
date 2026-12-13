@@ -216,7 +216,7 @@ def _persist_tick_quality(core, *, state_path, options, plan, snapshot, crossing
 
 
 def _tick_review_state(core, a, snapshot, threads, options, entries):
-    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+    protocol = core._sibling_module("orch_protocol_advisories")
     path, assets = options["ledger"], options["tier_assets"]
     aliases = core._repo_aliases(assets)
     repo = core._alias_repo(snapshot["repo"], aliases)
@@ -224,11 +224,22 @@ def _tick_review_state(core, a, snapshot, threads, options, entries):
     options["rounds"] = {}
     cap = core._sibling_module("orch_review_cap")
     ref_key = lambda ref: cap.cap_ref_key(core, ref)
-    for row in core._review_rows(path, repo, entries=entries, aliases=aliases, ref_key=ref_key):
+    # Advisories also cover inactive refs. Keep one copy per round for
+    # thread conditions, validating every update before replacing evidence.
+    evidence = {}
+
+    def observe():
+        for pos, row in protocol.review_entries(entries):
+            if row.get("event") == "review-round" and core._repo_identity.matches_row(core, row, {repo}, aliases):
+                core._review_rounds.remember_round(core, evidence, ref_key(row.get("ref")), pos, row)
+            yield pos, row
+
+    actions = protocol.review_actions(core, a, observe(), targets, assets, options["review"], path, cap_repos={repo})
+    for row in evidence.values():
         ref = ref_key(row.get("ref"))
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
-    return review_actions(core, a, entries, targets, assets, options["review"], path, cap_repos={repo})
+    return actions
 
 
 def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state_path, *, managed=None, snapshot_path=None):
@@ -237,7 +248,7 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     unchanged = state.get("members") == members
     quiet = state.get("quiet", 0) if unchanged else 0
     last_at = core._ts(state) if unchanged else None
-    skipped = _tick_review_state(core, a, snapshot, threads, options, list(core._ledger_entries(options["ledger"])))
+    skipped = _tick_review_state(core, a, snapshot, threads, options, core._ledger.backend(options["ledger"]).iter_entries())
     active = _tick_conditions(core, snapshot, threads, options, now)
     cap = core._sibling_module("orch_review_cap")
     for key, _, kind, message in skipped:

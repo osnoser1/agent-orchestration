@@ -38,7 +38,7 @@ def _item_key(core, a, assets):
 def _active_selections(core, path, assets, now):
     aliases = core._repo_aliases(assets)
     active = {}
-    for _, row in core._ledger_entries(path, strict=True):
+    for _, row in core._ledger.backend(path).iter_entries(strict=True):
         event = row.get("event")
         if event not in ("select", "complete", HOLD_EVENT):
             continue

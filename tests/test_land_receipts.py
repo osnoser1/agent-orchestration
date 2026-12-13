@@ -702,6 +702,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         # Recreate the original patch on an orphan base so Git can pair it but the histories do not meet.
         tree = self.git("rev-parse", f"{self.base}^{{tree}}")
         base = self.git("commit-tree", tree, "-m", "orphan base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
         self.git("reset", "--hard", base)
         self.git("cherry-pick", self.head)
         (self.checkout / "index.txt").write_text("orphan follow-up\n")

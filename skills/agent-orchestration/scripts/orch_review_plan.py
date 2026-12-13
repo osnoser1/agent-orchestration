@@ -19,6 +19,14 @@ def full_advice(core, a, root, repo, ref, base, head, message):
     return Advice(message, core._review_fix_command(a, root, repo, ref, base, head))
 
 
+def newer_base_advice(core, a, root, repo, ref, base, head, remote):
+    command = core._review_fix_command(a, root, repo, ref, base, head)
+    message = (f"the recorded review base is newer than the fetched tip. "
+               f"If you have not fetched yet, run git fetch {core.shlex.quote(remote)} in {core.shlex.quote(root)}. "
+               f"If the tip is current, re-review the full range {base}..{head} and record with {command}")
+    return Advice(message, command)
+
+
 class _PlanGate:
     def __init__(self, core, a):
         ap = core._opt_str(a, "assets") or core.def_assets()
@@ -140,6 +148,14 @@ def _plan_range(core, a, preflight, policy, review_evidence, review_approval):
     rc, status = core._git(root, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=no",
                            "--ignore-submodules=none")
     if rc or status.strip():
+        rows = core._review_rows(policy.ledger_path, policy.repo, policy.ref, aliases=policy.aliases,
+                                 names=policy.trusted_names, legacy=preflight.item is None,
+                                 defer_range_diff_validation=True)
+        if rows and rows[-1].get("candidate_sha256"):
+            candidate = core._sibling_module("orch_review_candidate")
+            if action := candidate.pending_action(core, a, root, rows, *target):
+                core._action(action)
+                return 0
         resume = core._land_check_command(preflight.replay, "--plan", "--repo", root, omit=("repo",))
         core._action(f"review {target[0]}..{target[1]} from a clean checkout, then run {resume}")
         return 0

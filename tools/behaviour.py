@@ -159,6 +159,7 @@ def fixture_rebase(cwd, env, base, head, *, suffix="", separate_fix=True):
         fixture_git(cwd, env, "commit", "--quiet", "-am", "adapt to updated base")
     else:
         fixture_git(cwd, env, "commit", "--quiet", "--amend", "-a", "--no-edit")
+    fixture_target(cwd, env, new_base)
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
@@ -176,6 +177,7 @@ def fixture_merge(cwd, env, base, head):
     (cwd / "index.txt").write_text("resolved\n", encoding="utf-8")
     fixture_git(cwd, env, "add", "index.txt")
     fixture_git(cwd, env, "commit", "--quiet", "-m", "merge upstream")
+    fixture_target(cwd, env, new_base)
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 def fixture_automatic_merges(cwd, env, base, head, count):
@@ -274,10 +276,20 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             if not remote or case.get("checkout_default_branch"):
                 fixture_target(checkout_dir, env, base)
             fixture_branch_updates(case, checkout_dir, env, base, head)
+            if case.get("candidate_tree"):
+                fixture_git(checkout_dir, env, "reset", "--soft", base)
+                if fixture_git(checkout_dir, env, "write-tree") != case["candidate_tree"]:
+                    raise ValueError("candidate fixture tree ID does not match")
         for row in case["replay"]:
+            if row.get("commit_candidate"):
+                fixture_git(checkout_dir, env, "commit", "--quiet", "-m", "head")
+                if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != head:
+                    raise ValueError("candidate fixture commit ID does not match")
             if "orch" not in row:
                 yield row, row
                 continue
+            if tip := row.get("fetched_tip"):
+                fixture_target(checkout_dir, env, tip)
             result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
             response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))

@@ -59,7 +59,7 @@ def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTH
 
 
 def _scope_receipts(core, path, repo, ref, aliases, legacy):
-    for _, row in core._ledger_entries(path, strict=True):
+    for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if (row.get("event") == "implementation" and core._alias_repo(row.get("repo"), aliases) == repo
                 and (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref):
             yield {**row, "ref": ref} if legacy else row
