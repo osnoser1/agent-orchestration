@@ -44,6 +44,13 @@ def review_evidence(core, evidence, report):
     return pointers
 
 
+def verify_rebase(core, repo_dir, old, current, rebased_head, review_row, command_args):
+    if review_row is None:
+        rebased_head = rebased_prefix(core, repo_dir, old, current)
+    range_diff_pair(core, repo_dir, old, (current[0], rebased_head or current[1]),
+                    review_row=review_row, command_args=command_args)
+
+
 def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_args=None):
     for base, head in (old, current):
         rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
@@ -77,7 +84,8 @@ def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_ar
             raise ValueError(reason)
         command = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"],
                                            review_row["base"], review_row["head"])
-        raise ValueError(f"{reason}; review the full range and record with {command}")
+        message = f"{reason}; review the full range and record with {command}"
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(message, command))
 
 
 def validate_rebase_source(core, command_args, repo_dir, row):

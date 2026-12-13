@@ -173,7 +173,7 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
         self.scope()
         self.record("original", self.head)
         old = f"{self.base}..{self.head}"
-        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head, separate_fix=False)
         self.range = ["--base", base, "--head", head]
         plan = self.land("--plan")
         self.assertIn("1. orch.py scope", plan)

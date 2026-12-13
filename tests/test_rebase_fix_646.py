@@ -95,6 +95,12 @@ class RebaseFix(receipts.ReceiptFixture, unittest.TestCase):
         row = json.loads(rows[-1])
         row["delta_from"] = added
         self.ledger.write_text("".join(rows[:-1]) + json.dumps(row) + "\n")
+        plan = self.land("--plan")
+        self.assertIn("1. orch.py review-round", plan)
+        self.assertIn(f"--base {self.base} --head {head}", plan)
+        self.assertNotIn("--rebase-from", plan)
+        self.assertNotIn("--delta-from", plan)
+        self.assertNotIn("action: land now", plan)
         action = self.land(rc=3).splitlines()[-1]
         command = shlex.split(action.split("review the full range and record with ", 1)[1])
         self.assertEqual(command[:2], ["orch.py", "review-round"])
