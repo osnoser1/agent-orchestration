@@ -463,7 +463,7 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
 
 def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, delta=None, rebase=None,
                         resolves=(), amend=None):
-    args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref]
+    args = ["--repo-dir", repo_dir, *(("--repo", repo) if repo else ()), "--ref", ref]
     if amend:
         args.extend(("--run-id", amend))
     else:
@@ -529,7 +529,10 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
     if allow_empty and not rows:
         return [], head, []
     if any("candidate_sha256" in row for row in rows):
-        rows = core._sibling_module("orch_review_candidate").bind_candidate(core, repo_dir, rows, base, head)
+        candidate = core._sibling_module("orch_review_candidate")
+        if action := candidate.pending_action(core, a, repo_dir, rows, base, head):
+            raise ValueError(action)
+        rows = candidate.bind_candidate(core, repo_dir, rows, base, head)
     return _review_target(
         core, a, repo_dir, list(enumerate(rows, 1)), options, base, head, rebase_errors=rebase_errors,
         repo=repo, ref=ref, fixed_repo=fixed_repo, local_tip=local_tip, local_remote=local_remote,
@@ -726,6 +729,8 @@ def _landing_matched_review(
 def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, repo, ref, rebase_author,
                           bound, base, head, last_range):
     merge_review = core._sibling_module("orch_merge_review")
+    candidate = any(row.get("candidate_sha256") for _, row in bound)
+    review_repo = None if candidate and not core._typed_process_field("Repo-name", repo) else repo
     same_base = [row for n, row in reversed(bound) if n not in rebase_errors and row["base"] == base
                  and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))]
     # Prefer the current branch's evidence. An amended head can still be reviewed against the previous tree.
@@ -737,7 +742,7 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
         resolves = core._review_deltas._pending_delta_findings(
             core, repo_dir, bound, (base, prior["head"]), options, rebase_errors, end=head,
         )
-        command = _review_fix_command(core, a, repo_dir, repo, ref, base, head, delta=prior["head"], resolves=resolves)
+        command = _review_fix_command(core, a, repo_dir, review_repo, ref, base, head, delta=prior["head"], resolves=resolves)
         paths = options.get("text_only_paths")
         bad = core._review_deltas._non_text_delta(core, repo_dir, prior["head"], head, paths) if paths else []
         details = f"{', '.join(map(repr, bad))} outside the text-only allowance; " if bad else ""
@@ -787,8 +792,8 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
         raise ValueError(core._sibling_module("orch_review_inputs").rebase_review_action(
             core, a, repo_dir, repo, ref, last_range, (base, head), author, command,
         ))
-    if any(row.get("candidate_sha256") for _, row in bound):
-        command = _review_fix_command(core, a, repo_dir, repo, ref, base, head)
+    if candidate:
+        command = _review_fix_command(core, a, repo_dir, review_repo, ref, base, head)
         raise ValueError(core._sibling_module("orch_review_plan").Advice(
             f"re-review the full range {base}..{head} and record with {command}", command))
     print("review evidence: stale for the current range")

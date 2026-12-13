@@ -10,7 +10,7 @@
   "replay": [
     {
       "call": {"action": "review_round"},
-      "response": "action: commit the reviewed tree and run orch.py land-check --ref EX-654 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --assets pools.yaml --ledger candidate.jsonl --risk \"$REVIEW_RISK\"",
+      "response": "action: (cd checkout && test \"$(git write-tree)\" = a1eed27f7b257b9b83665e8d674ebf9f743cc8a4 && git commit) && orch.py land-check --ref EX-654 --repo checkout --assets pools.yaml --ledger candidate.jsonl --risk \"$REVIEW_RISK\"",
       "rc": 0,
       "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-654", "--run-id", "full", "--result", "clean", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "a1eed27f7b257b9b83665e8d674ebf9f743cc8a4", "--evidence", "checks:passed", "--assets", "pools.yaml", "--ledger", "candidate.jsonl"]
     },
