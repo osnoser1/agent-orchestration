@@ -1,5 +1,6 @@
 """Merged-result evidence when another green change lands first."""
 
+import json
 import subprocess
 import unittest
 
@@ -87,3 +88,35 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                           "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
         self.assertIn("remote set-head origin --auto", result)
         self.assertIn("pass the receipt", self.prepare())
+
+    def test_tip_as_review_base_does_not_hide_stale_head(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.git("commit", "-am", "Use the default review policy")
+        self.head = self.git("rev-parse", "HEAD")
+        tip = self.set_base_policy(self.policy.read_text())
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.assertEqual(self.git("merge-base", tip, self.head), self.base)
+        self.ref = "PR-2"
+        self.record("review-on-tip", self.head, base=tip, reviewer=None)
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                          "--risk", "low", "--base", tip, "--head", self.head, rc=3)
+        self.assertIn("merge --no-edit --no-ff", result)
+        self.assertIn("git fetch", result)
+
+    def test_merged_result_check_drops_unlisted_environment(self):
+        self.env["MERGED_RESULT_TEST_SECRET"] = "synthetic"
+        self.env["MERGED_RESULT_TEST_OPTION"] = "opt-in"
+        policy = self.base_policy()
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed):
+                command = [
+                    "python3", "-c",
+                    "import os; from pathlib import Path; "
+                    "assert 'MERGED_RESULT_TEST_SECRET' not in os.environ; "
+                    f"assert os.getenv('MERGED_RESULT_TEST_OPTION') == {'opt-in' if allowed else None!r}; "
+                    "assert Path(os.environ['HOME']).parent == Path.cwd().parent; "
+                    "assert Path(os.environ['TMPDIR']).parent == Path.cwd().parent",
+                ]
+                opt_in = '- Merged-result env: ["MERGED_RESULT_TEST_OPTION"]\n' if allowed else ""
+                self.set_base_policy(policy + f"- Merged-result check: {json.dumps(command)}\n" + opt_in)
+                self.assertIn("pass the receipt", self.prepare())

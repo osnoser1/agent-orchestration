@@ -334,13 +334,18 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
-def _merged_result_check(root, tip, head, command):
+def _merged_result_check(root, tip, head, command, extra_env=()):
     """Run the configured command against a clean materialization of the merged tree."""
     if not command:
         return False
     try:
         with tempfile.TemporaryDirectory(prefix="orch-merged-result-") as directory:
-            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(directory, "index")}
+            env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
+            env.update(HOME=os.path.join(directory, "home"), TMPDIR=os.path.join(directory, "tmp"),
+                       GIT_INDEX_FILE=os.path.join(directory, "index"))
+            os.mkdir(env["HOME"])
+            os.mkdir(env["TMPDIR"])
+
             def git(*args):
                 return subprocess.run(["git", "-C", root, "--no-replace-objects", *args], env=env,
                                       capture_output=True, text=True, check=True, timeout=60)
@@ -351,7 +356,9 @@ def _merged_result_check(root, tip, head, command):
             os.mkdir(checkout)
             git("read-tree", tree)
             git("checkout-index", "--all", "--prefix=" + checkout + "/")
-            result = subprocess.run(command, cwd=checkout, env=env, timeout=300, check=False)
+            check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
+            check_env.update(env)
+            result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False)
             return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

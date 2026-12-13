@@ -13,6 +13,7 @@ POLICY_KEYS = (
     "Land",
     "Merge-queue",
     "Merged-result check",
+    "Merged-result env",
     "High risk",
     "Models",
     "Conversations",

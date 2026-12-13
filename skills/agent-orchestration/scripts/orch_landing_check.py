@@ -130,6 +130,7 @@ def land_check_cmd(core, a):
             "attest": core._process_choice(policy.parsed, "Review-attest", core._preference(assets, "review.attest"), "reviewer"),
             "high_risk": policy.parsed.get("High risk", []), "land": policy.parsed.get("Land"),
             "merge_queue": policy.parsed.get("Merge-queue"), "merged_result_check": policy.parsed.get("Merged-result check"),
+            "merged_result_env": policy.parsed.get("Merged-result env", []),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
                         if a.adapter and a.adapter != "github" else a.adapter),
             "merge_method": (a.merge_method or core.DEFAULT_GITHUB_MERGE_METHOD) if a.adapter == "github" else None,
@@ -175,8 +176,11 @@ def _check_landing_target(core, a, preflight, policy, head):
         retry = core._land_check_command(preflight.replay, "--repo", preflight.repo_dir, omit=("repo",))
         print(f"hold landing; determine the target tip with {command}")
         return gate.hold("target-tip-unknown", retry)
-    stale = tip and tip != a.base and core._git(
-        preflight.repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", tip, a.base,
+    if preflight.local_remote and core._git(preflight.repo_dir, "remote", "get-url", "--", preflight.local_remote)[0] == 0:
+        remote = core.shlex.quote(preflight.local_remote)
+        print(f"advisory: run git fetch {remote} immediately before land-check to verify the current target")
+    stale = tip != head and core._git(
+        preflight.repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", tip, head,
     )[0] != 0
     landing_policy = policy.parsed
     if stale and core._opt_str(preflight.replay, "base") is not None:
@@ -186,7 +190,8 @@ def _check_landing_target(core, a, preflight, policy, head):
                            and a.adapter != "github" and a.operation != "merge")
     if (stale and not queue_checks_result
             and not core._landing_preflight._merged_result_check(
-                preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"))):
+                preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
+                landing_policy.get("Merged-result env", ()))):
         command = core._sibling_module("orch_merge_review")._update_stale_base_command(
             core, a, preflight.repo_dir, policy.ref, tip, head,
         )
@@ -221,7 +226,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
         elif core._opt_str(a, "base") is None:
             local_tip, local_remote = core._local_landing_range(a, repo_dir)
         else:
-            explicit_tip, _ = core._landing_preflight._local_landing_range(core, a, repo_dir, optional=True)
+            explicit_tip, local_remote = core._landing_preflight._local_landing_range(core, a, repo_dir, optional=True)
         base_tip = prepared.state["base"] if prepared is not None else local_tip
         loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=base_tip)
     except ValueError as exc:

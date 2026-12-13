@@ -14,6 +14,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 |---|---|---|
 | `Merge-queue` | `on` or `off` | Default `off`. Set `on` only when every landing uses a queue that checks the merged result. |
 | `Merged-result check` | JSON array of command arguments | Default unset. Run the command in a temporary directory containing the merged tree when the target has moved. |
+| `Merged-result env` | JSON array of environment variable names | Defaults to `[]`. Pass additional caller variables to the merged-result command; list only values safe to expose to candidate code. |
 | `Models` | `;`-separated `<task-type> → family:<catalog family>`, optional trailing `(<note>)` | Supply a rated catalog family or record the model for research. |
 | `High risk` | `;`-separated items: `<glob>` (`db/migrations/**`), `source:<repo-relative path>` (file defining risky paths), or `class:<short phrase>` (judgment class) | Use path triggers for files and classes for risk that requires judgment. |
 | `Known failures` | `;`-separated `/regex/ => <action>` where `<action>` is `rerun` or a command in backticks | Use case-insensitive patterns without regex flags. Apply [failure classification](supervision.md#failure-mode-retries) before investigating code. |
@@ -97,8 +98,14 @@ Fetch the exact live base tip and head from the trusted remote. Receipt checks u
 `.agents/orchestration.md`, or its `AGENTS.md` Orchestration section, for repository policy and
 ledger identity. With no `Repo-name`, use the forge repository basename. An unreadable base or
 invalid selected policy holds landing. Decision-only `land-check` uses the fetched remote default
-as the target. Pass `--base` to identify the reviewed range. If the target is unknown, follow the
-printed fetch and remote setup command, or use a forge adapter for the PR's exact target.
+as the target. Run `git fetch` immediately before `land-check` in this mode. Pass `--base` to
+identify the reviewed range. If the target is unknown, follow the printed remote setup command
+or use a forge adapter for the PR's exact target.
+
+The merged-result check has a 60-second timeout per Git command and a 300-second timeout for
+the configured command. It inherits `PATH` and `LANG` and uses temporary `HOME`, `TMPDIR`, and
+`GIT_INDEX_FILE` paths. `Merged-result env` adds explicitly named variables to the configured
+command only.
 
 - **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
   `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
