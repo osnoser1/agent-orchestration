@@ -1,0 +1,2278 @@
+[
+  {
+    "text": "l[bG)AdN",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["l[bG"], "nested": [], "body": "", "pipe": false },
+      { "words": ["AdN"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "m4EZ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["m4EZ"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "%e/bllr?",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["%e/bllr?"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "+i]@Gly",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["+i]@Gly"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "pkill node; ",
+    "allow": "process",
+    "opted": "process",
+    "commands": [{ "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "do; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "fxO`", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "done; pgrep node; pkill node; while true",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "a\"yj /", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "Xv|eo2y#0",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["Xv"], "nested": [], "body": "", "pipe": true },
+      { "words": ["eo2y#0"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "AZ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["AZ"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "J+G:\"B", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "ARNNB'Kx;A", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "echo hi",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "git status; kill $pid; x=$(pgrep x); pkill node; x=$(pgrep x); pkill node; ",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "+= ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["+="], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "zFE]\\2l&$e",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["zFE]2l"], "nested": [], "body": "", "pipe": false },
+      { "words": ["$e"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "x=$(pgrep x); kill $pid; pgrep node; git status; pgrep node; echo 'hello world'; pgrep node; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "sleep 5; gh pr checks --watch; sleep 5; kill $pid; export AO_GITHUB_POLL=user-requested; ; pkill node; echo 'hello world'",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "while true; while true; echo hi; pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "sleep 5; ; ; pkill node; export AO_GITHUB_POLL=user-requested; pkill node; kill $pid; done",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "pgrep node; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo 'hello world'; ; echo 'hello world'; echo 'hello world'; export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "F",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["F"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": ")*",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["*"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "3[6-lg",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["3[6-lg"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "|engKts&",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["engKts"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": ">tb(NFsH",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["tb"], "nested": [], "body": "", "pipe": false },
+      { "words": ["NFsH"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "<W5p6%=)Q",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["<W5p6%="], "nested": [], "body": "", "pipe": false },
+      { "words": ["Q"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "z:(,",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["z:"], "nested": [], "body": "", "pipe": false },
+      { "words": [","], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pkill node; while true; pgrep node; echo 'hello world'; echo 'hello world'; ; pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "N!",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["N!"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "sleep 5; echo hi; git status; pkill node; kill $pid; export AO_GITHUB_POLL=user-requested; git status; gh pr checks --watch",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "done; echo hi; export AO_GITHUB_POLL=user-requested; echo hi; git status; done",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "done; git status; done",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "$]U#dy/",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["$]U#dy/"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "K",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["K"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "~",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["~"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": ",prX",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": [",prX"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "!Q\\{=7",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["!Q{=7"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "#xB#%M3|`", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "do; ; do; x=$(pgrep x); export AO_GITHUB_POLL=user-requested; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "l",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["l"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "D&",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["D"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "\"[ye\"__",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["[ye__"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "gh pr checks --watch; ; x=$(pgrep x)",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "J>g63,\"+U", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "U)tkn*:",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["U"], "nested": [], "body": "", "pipe": false },
+      { "words": ["tkn*:"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "e",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["e"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "; echo 'hello world'; pkill node; gh pr checks --watch; sleep 5; while true; pgrep node; while true",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "ref",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["ref"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "@",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["@"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "x(-",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x"], "nested": [], "body": "", "pipe": false },
+      { "words": ["-"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "L|~3mPK)\\\\",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["L"], "nested": [], "body": "", "pipe": true },
+      { "words": ["~3mPK"], "nested": [], "body": "", "pipe": false },
+      { "words": ["\\"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "\\?<",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["?<"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "kill $pid; echo 'hello world'; kill $pid; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "[};%L =tsY",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["[}"], "nested": [], "body": "", "pipe": false },
+      { "words": ["%L", "=tsY"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "x=$(pgrep x); while true; echo hi; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "%: ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["%:"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["while", "true"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "done; do; gh pr checks --watch; do; while true",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pgrep node; echo 'hello world'; git status",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": ")tE&",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["tE"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "2E_+#R9h(",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["2E_+#R9h"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": ",W",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": [",W"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "=r",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["=r"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "git status; echo 'hello world'; pkill node; pkill node; kill $pid; sleep 5",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "Mr7zUyrs",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Mr7zUyrs"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "Of\\$QA",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Of$QA"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "ST!c",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["ST!c"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "done; pkill node; while true; git status; do",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "done; done; sleep 5",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "while true; done; do; while true; gh pr checks --watch; ; echo hi; export AO_GITHUB_POLL=user-requested",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "x=$(pgrep x); done; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "do; while true; while true; git status; ; git status; ; git status",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "[ cVVP(",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["[", "cVVP"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "pkill node; done",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "git status; gh pr checks --watch; pgrep node; done; x=$(pgrep x); done",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "Eo5#C\"", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": ">l\"=zw&", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "b@6:pR9CC{",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["b@6:pR9CC{"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "done; pkill node; kill $pid; do; done; pkill node; while true",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "while true; ; pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pkill node; echo 'hello world'",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "git status; x=$(pgrep x); git status; kill $pid; kill $pid; x=$(pgrep x)",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "dyE|,n",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["dyE"], "nested": [], "body": "", "pipe": true },
+      { "words": [",n"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "echo 'hello world'; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "done; pgrep node; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo 'hello world'; echo hi; pkill node; x=$(pgrep x); pkill node; pgrep node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "x=$(pgrep x); kill $pid; ; kill $pid; pgrep node; pgrep node",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "/OD4~ L",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["/OD4~", "L"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "kN",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["kN"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "2",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["2"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "aB",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["aB"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "kill $pid; done; sleep 5; do; done; while true; ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": ",}e",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": [",}e"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "de@`Xfnd", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "Mn",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Mn"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested; pkill node; sleep 5; git status",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "*",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["*"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "Z8s*4u",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Z8s*4u"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "{ =#L",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["{", "=#L"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "echo 'hello world'; sleep 5; kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "done; echo hi; done",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "kill $pid; kill $pid; echo hi; export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "<~H",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["<~H"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "do; export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "pgrep node; kill $pid; done; echo 'hello world'; echo hi; export AO_GITHUB_POLL=user-requested; kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested; git status; ; x=$(pgrep x)",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "while true; echo 'hello world'; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "OZ+_0f",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["OZ+_0f"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [{ "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "echo 'hello world'; gh pr checks --watch; done",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "/,=",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["/,="], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "s<,(/",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["s<,"], "nested": [], "body": "", "pipe": false },
+      { "words": ["/"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "*\\bCb@C#H",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["*bCb@C#H"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "gh pr checks --watch; ",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "lBI a",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["lBI", "a"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "do; while true; echo hi",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested; git status; done; echo hi; echo hi; export AO_GITHUB_POLL=user-requested; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "nZc9+![D",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["nZc9+![D"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "echo hi; done; pkill node; pgrep node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "\\hs>`lSLE", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "Nl-",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Nl-"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "+$to",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["+$to"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "sfV7EJ{",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["sfV7EJ{"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "Cpa(yh_]I",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["Cpa"], "nested": [], "body": "", "pipe": false },
+      { "words": ["yh_]I"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pK0S",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["pK0S"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "sleep 5; while true; export AO_GITHUB_POLL=user-requested; sleep 5; git status; gh pr checks --watch",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "T,O",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["T,O"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "git status",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["git", "status"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "X[]jRZ;U'-",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["X[]jRZ"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "j{s.x\\d&Q",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["j{s.xd"], "nested": [], "body": "", "pipe": false },
+      { "words": ["Q"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo 'hello world'; echo 'hello world'; echo 'hello world'; pgrep node; pgrep node",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo hi; kill $pid; git status",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo hi; pgrep node; pkill node; kill $pid; echo 'hello world'; kill $pid; while true; sleep 5",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "0:T[}K2/{G",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["0:T[}K2/{G"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "-&8k",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["-"], "nested": [], "body": "", "pipe": false },
+      { "words": ["8k"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "=r=|\"\\Gz(k",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["=r="], "nested": [], "body": "", "pipe": true }]
+  },
+  {
+    "text": "x=$(pgrep x); sleep 5; echo hi; echo 'hello world'; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": " ", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "; done",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["done"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "[TNlXH",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["[TNlXH"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": " .]",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": [".]"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "9*l&vBSwqV",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["9*l"], "nested": [], "body": "", "pipe": false },
+      { "words": ["vBSwqV"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "kill $pid; git status; echo 'hello world'; do; kill $pid; pgrep node; kill $pid; export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  { "text": "\"", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "2",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["2"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "while true; echo hi",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "39h>m",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["39h", "m"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": ":GNlHTddBp",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": [":GNlHTddBp"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "=I(~c||<",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["=I"], "nested": [], "body": "", "pipe": false },
+      { "words": ["~c"], "nested": [], "body": "", "pipe": false },
+      { "words": ["<"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": " ", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "while true; echo hi; export AO_GITHUB_POLL=user-requested; sleep 5; git status; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "`J", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "kill $pid; echo 'hello world'; sleep 5; sleep 5; echo 'hello world'; sleep 5; while true; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "sleep 5",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "kill $pid; gh pr checks --watch; gh pr checks --watch; ; pgrep node; while true; x=$(pgrep x)",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "`9QeFNYw", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "echo 'hello world'; export AO_GITHUB_POLL=user-requested; pkill node; x=$(pgrep x); echo hi; pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo hi; while true; done",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pgrep node; echo 'hello world'; echo hi; do; ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "while true; kill $pid; pgrep node; done; x=$(pgrep x); gh pr checks --watch; echo 'hello world'; echo hi",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "%",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["%"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "kill $pid; while true; kill $pid; pgrep node",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "c6MQ~\"/-", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "sleep 5; git status; done",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "0Tr@SE",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["0Tr@SE"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "pgrep node; kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pkill node; pgrep node; x=$(pgrep x); kill $pid",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "Vj,D^",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Vj,D^"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "echo hi; do; sleep 5; x=$(pgrep x); x=$(pgrep x); do; kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "pkill node; git status; pkill node; while true",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "gh pr checks --watch; gh pr checks --watch; export AO_GITHUB_POLL=user-requested; echo 'hello world'; echo hi; gh pr checks --watch; echo hi; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": ";R;.:",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["R"], "nested": [], "body": "", "pipe": false },
+      { "words": [".:"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "git status; x=$(pgrep x); pgrep node; kill $pid; git status",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "x=$(pgrep x); git status; done; x=$(pgrep x)",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "Yhc5'n", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "kill $pid; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "c",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["c"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "ZjZn(H}2rJ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["ZjZn"], "nested": [], "body": "", "pipe": false },
+      { "words": ["H}2rJ"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "x[kV3",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["x[kV3"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "sleep 5; echo 'hello world'; export AO_GITHUB_POLL=user-requested; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "7",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["7"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "z\\.i%g",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["z.i%g"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "pgrep node; kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "(", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "while true; pgrep node; pkill node; x=$(pgrep x); sleep 5",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "while true; kill $pid; while true; echo hi; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "W`9Kqn!(o", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "echo hi; kill $pid; pkill node; do; gh pr checks --watch; pkill node; gh pr checks --watch",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "?*#ny",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["?*#ny"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested; done; ; do; done; kill $pid; echo 'hello world'; kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "gh pr checks --watch; git status; do; x=$(pgrep x); pkill node; echo 'hello world'; pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "while true; gh pr checks --watch; done; echo 'hello world'",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "uUU_",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["uUU_"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "done; export AO_GITHUB_POLL=user-requested; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo hi; done; pgrep node; echo 'hello world'; do; pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "`*+zD(/5(", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "?",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["?"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "Xs|",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["Xs"], "nested": [], "body": "", "pipe": true }]
+  },
+  {
+    "text": "while true; export AO_GITHUB_POLL=user-requested; git status; done; echo hi; kill $pid; gh pr checks --watch",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "MSU>&a1",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["MSU"], "nested": [], "body": "", "pipe": false },
+      { "words": ["a1"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "*",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["*"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "pkill node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [{ "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "echo hi; x=$(pgrep x); echo 'hello world'; pkill node; echo 'hello world'; while true; ; ",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "%]xfJN&",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["%]xfJN"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "pgrep node; do; sleep 5",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "@!",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["@!"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "x=$(pgrep x); while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "x=$(pgrep x); pkill node; ; echo 'hello world'",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "NMtc0j,1",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["NMtc0j,1"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "/-|",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["/-"], "nested": [], "body": "", "pipe": true }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "uKh?$W",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["uKh?$W"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "do; pkill node; git status; export AO_GITHUB_POLL=user-requested; sleep 5; export AO_GITHUB_POLL=user-requested; git status; pgrep node",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": ".n;>m",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": [".n"], "nested": [], "body": "", "pipe": false },
+      { "words": ["m"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "w;w@ ",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["w"], "nested": [], "body": "", "pipe": false },
+      { "words": ["w@"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "O|7atKw7\\",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["O"], "nested": [], "body": "", "pipe": true }]
+  },
+  {
+    "text": "gh pr checks --watch; echo 'hello world'",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "echo 'hello world'; pkill node; git status; while true; echo hi; pgrep node; pkill node; kill $pid",
+    "allow": "process",
+    "opted": "process",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pkill", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "iSxk`RTRy", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "kill $pid",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "length",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["length"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "t#%V5S",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["t#%V5S"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "x=$(pgrep x); pgrep node",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "; echo 'hello world'; pgrep node; do; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "XabM|_AXdD",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["XabM"], "nested": [], "body": "", "pipe": true },
+      { "words": ["_AXdD"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "done; gh pr checks --watch",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "}Gy",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["}Gy"], "nested": [], "body": "", "pipe": false }]
+  },
+  { "text": "57k\"%!U%", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "9'L ]s,Cct", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "do; echo hi; do; do; export AO_GITHUB_POLL=user-requested",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hi"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      }
+    ]
+  },
+  {
+    "text": "z",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["z"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "export AO_GITHUB_POLL=user-requested; x=$(pgrep x); echo 'hello world'; while true; export AO_GITHUB_POLL=user-requested; while true; gh pr checks --watch; sleep 5",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "x=$(pgrep x)",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "done; export AO_GITHUB_POLL=user-requested; do; while true; while true",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      {
+        "words": ["export", "AO_GITHUB_POLL=user-requested"],
+        "nested": [],
+        "body": "",
+        "pipe": false
+      },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "TEh$prot",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["TEh$prot"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "!0#",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["!0#"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "git status; ; kill $pid; do; do; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["git", "status"], "nested": [], "body": "", "pipe": false },
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "do; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "done; pgrep node; while true; while true; done; x=$(pgrep x)",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["pgrep", "node"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["while", "true"], "nested": [], "body": "", "pipe": false },
+      { "words": ["done"], "nested": [], "body": "", "pipe": false },
+      { "words": ["x=$()"], "nested": ["pgrep x"], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "kill $pid; do",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["kill", "$pid"], "nested": [], "body": "", "pipe": false },
+      { "words": ["do"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "do; sleep 5; echo 'hello world'",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [
+      { "words": ["do"], "nested": [], "body": "", "pipe": false },
+      { "words": ["sleep", "5"], "nested": [], "body": "", "pipe": false },
+      { "words": ["echo", "hello world"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  {
+    "text": "U",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["U"], "nested": [], "body": "", "pipe": false }]
+  },
+  {
+    "text": "gh pr checks --watch; ",
+    "allow": "poll",
+    "opted": "allow",
+    "commands": [
+      { "words": ["gh", "pr", "checks", "--watch"], "nested": [], "body": "", "pipe": false }
+    ]
+  },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  { "text": "", "allow": "allow", "opted": "allow", "commands": [] },
+  {
+    "text": "E+!Oghqx",
+    "allow": "allow",
+    "opted": "allow",
+    "commands": [{ "words": ["E+!Oghqx"], "nested": [], "body": "", "pipe": false }]
+  }
+]

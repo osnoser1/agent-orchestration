@@ -30,7 +30,7 @@ function executable(words: string[]) {
     }
     if (!wrappers.has(name)) break;
     index++;
-    while (words[index]?.startsWith("-")) {
+    while (words[index]?.startsWith("-") === true) {
       const option = words[index++] ?? "";
       if (option === "--") break;
       if (name === "command" && /^-p*[vV]/u.test(option)) return { name: "", args: [] };
@@ -52,7 +52,8 @@ function executable(words: string[]) {
 function githubApi(args: string[]) {
   if (args.some((a) => /^\/?rate_limit\/?$/u.test(a))) return "other";
   const method = args.join(" ").match(/(?:^| )(?:-X ?|--method[= ])(\w+)/u)?.[1];
-  if (method) return /^(GET|HEAD)$/iu.test(method) ? "read" : "other";
+  if (method !== undefined && method !== "")
+    return /^(GET|HEAD)$/iu.test(method) ? "read" : "other";
   if (args.includes("graphql")) return args.some((a) => /\bmutation\b/u.test(a)) ? "other" : "read";
   return args.some((a) => /^(?:-[fF]|--(?:raw-field|field|input)(?:=|$))/u.test(a))
     ? "other"
@@ -61,7 +62,7 @@ function githubApi(args: string[]) {
 
 function github(args: string[]) {
   let i = 0;
-  while (args[i]?.startsWith("-"))
+  while (args[i]?.startsWith("-") === true)
     i += ["-R", "--repo", "--hostname"].includes(args[i] ?? "") ? 2 : 1;
   const [group, action, ...flags] = args.slice(i);
   if (
@@ -78,7 +79,7 @@ function github(args: string[]) {
 
 function watchCommand(args: string[]) {
   let i = 0;
-  while (args[i]?.startsWith("-")) {
+  while (args[i]?.startsWith("-") === true) {
     const option = args[i++];
     if (option === "-n" || option === "--interval") i++;
   }
@@ -118,7 +119,11 @@ export function guard(text: string, pollAllowed = false): Verdict {
         loops.push({ kind: name === "read" ? "input" : kind, read: false, delay: false });
         if (kind === "for") words.length = 0;
       }
-      if (words[0] === "export" && words[1]?.startsWith("AO_GITHUB_POLL=") && words.length === 2)
+      if (
+        words[0] === "export" &&
+        words[1]?.startsWith("AO_GITHUB_POLL=") === true &&
+        words.length === 2
+      )
         allowed = words[1] === optIn;
       if (words[0] === "unset" && words.includes("AO_GITHUB_POLL")) allowed = false;
     }
@@ -181,7 +186,7 @@ export function guard(text: string, pollAllowed = false): Verdict {
         expanded = scan(inner, { allowed, inherited: loops, depth: depth + 1 }) || expanded;
       const { name, args } = executable(words);
       const assigned = /^([a-zA-Z_]\w*)=/u.exec(words[0] ?? "")?.[1];
-      if (assigned && !name) {
+      if (assigned !== undefined && assigned !== "" && !name) {
         if (expanded) discovered.add(assigned);
         else discovered.delete(assigned);
       }

@@ -6,6 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import claude from "../../../.claude/settings.json" with { type: "json" };
+import scenario from "../../../tests/fixtures/behaviour/command-guard.json" with { type: "json" };
+
 const hook = fileURLToPath(new URL("./run.sh", import.meta.url));
 function invoke(command: string, tool_name = "Bash", env: NodeJS.ProcessEnv = {}) {
   return spawnSync("sh", [hook], {
@@ -15,29 +18,22 @@ function invoke(command: string, tool_name = "Bash", env: NodeJS.ProcessEnv = {}
   });
 }
 await test("replay the behaviour scenario through stdin, including its regression", () => {
-  const scenario = JSON.parse(
-    readFileSync(
-      new URL("../../../tests/fixtures/behaviour/command-guard.json", import.meta.url),
-      "utf8",
-    ),
-  );
   for (const { call } of scenario.replay) assert.equal(invoke(call.command, call.action).status, 0);
   const result = invoke(scenario.regression.insert.command);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /pgrep -af <pattern>.*kill <literal PID you recorded>/u);
   assert.match(result.stderr, /AO_CMD_GUARD=0/u);
 });
-const claude = JSON.parse(
-  readFileSync(new URL("../../../.claude/settings.json", import.meta.url), "utf8"),
-);
 const codex = readFileSync(new URL("../../../.codex/config.toml", import.meta.url), "utf8");
+const claudeHook = claude.hooks.PreToolUse[0]?.hooks[0];
+assert.ok(claudeHook);
 const entries = {
-  Claude: claude.hooks.PreToolUse[0].hooks[0].command as string,
+  Claude: claudeHook.command,
   Codex: /^command = '([^']+)'$/mu.exec(codex)?.[1],
 };
 for (const [name, entry] of Object.entries(entries)) {
   await test(name + " runs the configured command and allows missing prerequisites", (t) => {
-    assert.ok(entry);
+    assert.ok(entry !== undefined && entry !== "");
     const commandEntry = entry;
     const outside = mkdtempSync(join(tmpdir(), "guard-"));
     t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -88,7 +84,7 @@ for (const [name, entry] of Object.entries(entries)) {
   });
 }
 await test("both PreToolUse commands have a short timeout", () => {
-  assert.equal(claude.hooks.PreToolUse[0].hooks[0].timeout, 15);
+  assert.equal(claudeHook.timeout, 15);
   assert.match(codex, /^timeout = 15$/mu);
 });
 await test("Monitor, opt-in, unrelated events and kill switch", () => {

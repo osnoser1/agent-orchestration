@@ -24,7 +24,7 @@ const report = (context: Context, node: ESTree.Node, text: string) =>
 const isTest = (filename: string) => /\.test\.[cm]?[jt]s$/u.test(filename);
 const isProcess = (filename: string) => /\.process\.test\.[cm]?[jt]s$/u.test(filename);
 const contains = (node: unknown, predicate: (node: ESTree.Node) => boolean): boolean => {
-  if (!node || typeof node !== "object") return false;
+  if (node === null || typeof node !== "object") return false;
   if ("type" in node && typeof node.type === "string" && predicate(node as ESTree.Node))
     return true;
   return Object.entries(node).some(

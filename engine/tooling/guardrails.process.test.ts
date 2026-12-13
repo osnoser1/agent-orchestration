@@ -39,7 +39,9 @@ void test("oxlint diagnostics enforce function limits and modified switch comple
     { encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Parameters<typeof checkLimits>[0];
+  const diagnostics = (
+    JSON.parse(result.stdout) as { diagnostics: Parameters<typeof checkLimits>[0] }
+  ).diagnostics;
   assert.equal(diagnostics.length, 2);
   assert.equal(diagnostics.filter((item) => /f22/u.test(item.message)).length, 1);
   assert.equal(checkLimits(diagnostics).length, 2);
@@ -79,7 +81,8 @@ void test("regex plugin detects literals and constructors", (t) => {
     { encoding: "utf8" },
   );
   assert.equal(result.status, 1, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Array<{ code: string }>;
+  const diagnostics = (JSON.parse(result.stdout) as { diagnostics: Array<{ code: string }> })
+    .diagnostics;
   assert.equal(diagnostics.filter((item) => item.code === "parity(no-raw-regex)").length, 2);
   writeFileSync(file, "export const a = 'x'; export const b = 'x';\n");
   const clean = spawnSync(
