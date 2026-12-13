@@ -134,7 +134,7 @@ def _manual_reset_selection(res, provider, scoped=False):
 
 
 def _eval_select(core, a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False, gate=None,
-                 instance_limits=True):
+                 instance_limits=True, history=None):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -147,7 +147,7 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     limits = core._sibling_module("orch_instance_limits") if instance_limits else None
     caps = limits.capped_instances(core, a, assets, ap, now) if limits else {}
 
-    history = core._ranking_history(a, ap)
+    history = history or core._ranking_history(a, ap)
     assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, history[0], now, rows=history[1]())
 
     def evaluate(snapshot, record):
@@ -521,15 +521,24 @@ def select(core, a):
     if core._selection_owner_answer(a, plan[0] if plan else None):
         return 0
     receipts = core._sibling_module("orch_selection_receipts")
-    gate = core._Gate(a=a, gate="select")
+    gate = core._Gate(a=a, gate="select", root=core._opt_str(a, "repo_dir"))
+    ref = core._opt_str(a, "ref")
+    history = core._ranking_history(a, gate.ap, strict=bool(ref))
     try:
+        if ref:
+            cap = core._sibling_module("orch_review_cap")
+            role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
+            if role in cap.WORKERS or core._opt_bool(a, "final_review"):
+                hold = cap.dispatch_hold(core, a, gate.path, core._assets_at(gate.ap), ref, role, entries=history[1]())
+                if hold:
+                    core._action(hold)
+                    return 3
         run_id, rubric = receipts.selection_inputs(core, a, gate.path)
     except (OSError, ValueError) as exc:
         core._action(str(exc) if type(exc) is ValueError else "restore ledger access and rerun select")
         return 1
-    ref = core._opt_str(a, "ref")
     tracked = bool(run_id or ref or plan)
-    res = _eval_select(core=core, a=a, record_followups=tracked, manual_reset=True, note_pending=True, gate=gate)
+    res = _eval_select(core=core, a=a, record_followups=tracked, manual_reset=True, note_pending=True, gate=gate, history=history)
     if run_id and res["rc"] == 0 and res.get("candidate") and not res.get("in_place"):
         try:
             res["action"] = receipts.record(core, a, gate, res, run_id, rubric)

@@ -3,29 +3,30 @@
 import shlex
 
 
-def review_actions(core, a, entries, targets, assets, options, ledger):
+def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_repos=()):
     blocking_classes = core._review_rounds.REVIEW_BLOCKING_CLASSES
 
     aliases = core._repo_aliases(assets)
     threshold = core._escalation_prefs(assets)["findings"]
-    rounds, selections, escalations, redesigns = {}, {}, {}, set()
+    rounds, selections, escalations, redesigns, decisions = {}, {}, {}, set(), {}
     for pos, row in entries:
         repo = core._alias_repo(row.get("repo"), aliases)
         key = repo, core._ledger_ref_key(row.get("ref"))
-        if key not in targets:
-            continue
         event, run = row.get("event"), row.get("run_id")
+        if key not in targets and not _cap_row(cap_repos, key, event):
+            continue
         if event == "review-round" and isinstance(run, str) and core.RUN_ID.fullmatch(run):
             recorded = rounds.setdefault(key, {})
             recorded[run] = (recorded.get(run, (pos,))[0], row)
+        elif event == "review-cap":
+            decisions[key] = row
         elif event in ("select", "escalate") and core._entry_role(row) == "implementer":
             if event == "escalate":
                 escalations[key] = pos
             else:
                 rung = row.get("effective") or row.get("requested")
-                if not rung and all(isinstance(row.get(k), str) for k in ("provider", "model", "effort")):
-                    rung = f"{row['provider']}:{row['model']}@{row['effort']}"
-                if parts := core._parse_pme(rung, allow_slash=True):
+                parts, rung = _selection_rung(core, row, rung)
+                if parts:
                     selections[key, parts[1]] = (row, rung)
                     if isinstance(model := row.get("model"), str):
                         selections[key, model] = (row, rung)
@@ -36,8 +37,13 @@ def review_actions(core, a, entries, targets, assets, options, ledger):
 
     available = core._review_discovery(a)
     actions = []
-    for key, recorded in rounds.items():
-        repo, _ = key
+    for key in dict.fromkeys((*rounds, *decisions)):
+        repo, ref = key
+        recorded = rounds.get(key, {})
+        cap_steps, governed = _review_cap_actions(core, a, key, recorded, decisions.get(key, {}), options, ledger)
+        actions.extend(cap_steps)
+        if governed or key not in targets:
+            continue
         totals = {}
         for number, (run, (pos, row)) in enumerate(recorded.items(), 1):
             ref = row["ref"]
@@ -74,3 +80,33 @@ def review_actions(core, a, entries, targets, assets, options, ledger):
                 command = command.replace(shlex.quote("$" + name), '"${' + name + ':?set ' + hint + '}"')
             actions.append((key, run, "escalate", f"{run} for {ref}; run: {command}"))
     return actions
+
+
+def _review_cap_actions(core, a, key, recorded, decision, options, ledger):
+    cap = core._sibling_module("orch_review_cap")
+    actions = []
+    repo, ref = key
+    maximum = options["max_rounds"]
+    final = recorded.get(decision.get("worker_run"), (None, {}))[1]
+    outcome = final.get("cap_decision") or decision.get("decision")
+    if len(recorded) > maximum:
+        message = f"{ref}: {len(recorded)} review rounds exceed cap {maximum}"
+        actions.append((key, str(len(recorded)), "review-overrun", message))
+    latest = next(reversed(recorded.values()), (None, {}))[1]
+    if outcome or (len(recorded) >= maximum and core._review_outcome(latest, len(recorded), options)
+                   not in ("clean", "nonblocking")):
+        status = outcome or "decision needed"
+        command = cap.cap_command(core, a, latest.get("ref", ref), repo, core._opt_str(a, "repo"), "--ledger", ledger)
+        actions.append((key, status, "review-cap", f"{ref}: review cap {status}; run {command}"))
+    return actions, bool(outcome) or len(recorded) >= maximum
+
+
+def _selection_rung(core, row, rung):
+    if not rung and all(isinstance(row.get(k), str) for k in ("provider", "model", "effort")):
+        rung = f"{row['provider']}:{row['model']}@{row['effort']}"
+    return core._parse_pme(rung, allow_slash=True), rung
+
+
+def _cap_row(repos, key, event):
+    repo, ref = key
+    return ref and repo in repos and event in ("review-round", "review-cap")

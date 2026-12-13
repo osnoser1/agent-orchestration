@@ -497,6 +497,8 @@ def _build_command(ap, sub, n, core):
         if n == "plan-check"
         else "orch.py review-round [options] [--assets FILE]"
         if n == "review-round"
+        else f"orch.py {n} [options] [--repo-dir DIR]"
+        if n in ("select", "dispatch-check")
         else f"orch.py {n} [options]"
     )
     if n in ("log", "failure", "retro-check"):

@@ -42,7 +42,10 @@ def _tick_conditions(core, snapshot, threads, options, now):
             head = recorded[-1][1].get("head")
             reviews = core._unresolved_reviews([(n, row) for n, row in recorded
                                            if row.get("base") == base and row.get("head") == head])
-        if any(core._review_outcome(row, n, options["review"]) == "redesign" for n, row in reviews):
+        if rounds > options["review"]["max_rounds"] and rounds > len(recorded):
+            conditions[f"review-overrun:{t['id']}"] = (
+                f"{label}: {rounds} review rounds exceed cap {options['review']['max_rounds']}")
+        elif any(core._review_outcome(row, n, options["review"]) == "redesign" for n, row in reviews):
             conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review']['max_rounds']})"
         held = core._ts({"ts": t.get("held_at")})
         if held and now - held >= timedelta(hours=options["hold"]):
@@ -209,24 +212,29 @@ def _persist_tick_quality(core, *, state_path, options, plan, snapshot, crossing
             print("note: " + note)
 
 
+def _tick_review_state(core, a, snapshot, threads, options, entries):
+    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+    path, assets = options["ledger"], options["tier_assets"]
+    aliases = core._repo_aliases(assets)
+    repo = core._alias_repo(snapshot["repo"], aliases)
+    targets = {(repo, core._ledger_ref_key(t["ref"])) for t in threads}
+    options["rounds"] = {}
+    for row in core._review_rows(path, repo, entries=entries, aliases=aliases, legacy=True):
+        ref = core._ledger_ref_key(row.get("ref"))
+        recorded = options["rounds"].setdefault(ref, [])
+        recorded.append((len(recorded) + 1, row))
+    return review_actions(core, a, entries, targets, assets, options["review"], path, cap_repos={repo})
+
+
 def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state_path, *, managed=None, snapshot_path=None):
     members = sorted([t["id"], t["ref"]] for t in threads)
     state = core._map(core._read_json(state_path)) if os.path.isfile(state_path) else {}
     unchanged = state.get("members") == members
     quiet = state.get("quiet", 0) if unchanged else 0
     last_at = core._ts(state) if unchanged else None
-    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
-
-    entries = list(core._ledger_entries(options["ledger"]))
-    repo = core._alias_repo(snapshot["repo"], core._repo_aliases(options["tier_assets"]))
-    targets = {(repo, core._ledger_ref_key(t["ref"])) for t in threads}
-    skipped = review_actions(core, a, entries, targets, options["tier_assets"], options["review"], options["ledger"])
-    options["rounds"] = {}
-    for row in core._review_rows(options["ledger"], snapshot["repo"], entries=entries):
-        ref = core._ledger_ref_key(row.get("ref"))
-        recorded = options["rounds"].setdefault(ref, [])
-        recorded.append((len(recorded) + 1, row))
+    skipped = _tick_review_state(core, a, snapshot, threads, options, list(core._ledger_entries(options["ledger"])))
     active = _tick_conditions(core, snapshot, threads, options, now)
+    active.update({f"review-overrun:{key[1]}": message for key, _, kind, message in skipped if kind == "review-overrun"})
     stalls, clocks, stall_labels = _tick_stalls(core, threads, options, now, core._map(state.get("stall_clocks")))
     active.update(stalls)
     day = core._nudge_day(now, options["board"])

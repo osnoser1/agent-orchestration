@@ -290,7 +290,7 @@ class ReviewConvergenceTests(RetroWorkspace):
             rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-7", "--run-id", f"review-{n}",
                                 "--result", "findings", "--finding-class", "regression-vs-base")
             self.assertEqual(rc, 0, out)
-            self.assertEqual("stop-and-redesign" in out, n == 3)
+            self.assertEqual("review-round --cap" in out, n == 3)
         self.assertEqual(len(self.rows()), 3)
 
     def test_only_reproduced_blocking_classes_hold_at_the_cap(self):
@@ -301,7 +301,7 @@ class ReviewConvergenceTests(RetroWorkspace):
                 rc, out = self.orch(*args, "--finding-class", f"{kind}=2", "--finding-class", kind)
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(self.rows()[-1]["finding_classes"], {kind: 3})
-                action = "file 3 follow-up issue(s) and add 0 line(s) to Accepted risk" if kind == "other" else "stop-and-redesign"
+                action = "file 3 follow-up issue(s) and add 0 line(s) to Accepted risk" if kind == "other" else "run orch.py review-round --cap"
                 self.assertIn("action: " + action, out)
                 self.assertIn("action: " + action, self.orch(*args)[1])
         self.assertEqual(len(self.rows()), 4)
@@ -312,7 +312,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(len(self.rows()), 4)
         rc, out = self.orch("review-round", "--ref", "unclassified", "--run-id", "review-1", "--result", "findings")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: classify remaining findings", out)
+        self.assertIn("action: run orch.py review-round --cap", out)
 
     def test_review_cap_counts_issues_and_accepted_risks(self):
         self.assets.write_text("preferences: {review: {max_rounds: 1}}\n")
@@ -332,7 +332,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch("review-round", "--ref", "PR-9", "--run-id", "review-3",
                             "--finding-class", "accepted-risk", "--finding-class", "security")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: stop-and-redesign", out)
+        self.assertIn("action: run orch.py review-round --cap", out)
 
     def test_review_cap_can_require_issues_for_accepted_risks(self):
         self.assets.write_text("preferences: {review: {max_rounds: 1, after_cap_nonblocking: [follow-up]}}\n")
@@ -376,7 +376,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assets.write_text("preferences: {review: {max_rounds: 1, max_self_passes: 1, after_cap_blocking: [security]}}\n")
         self.assertEqual(self.orch("check")[0], 0)
         args = ("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "security")
-        self.assertIn("action: stop-and-redesign", self.orch(*args, "--repo", "app")[1])
+        self.assertIn("action: run orch.py review-round --cap", self.orch(*args, "--repo", "app")[1])
         target = self.root / "target"
         (target / ".agents").mkdir(parents=True)
         policy = target / ".agents/orchestration.md"
@@ -415,7 +415,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         args = ("review-round", "--ref", "PR-7", "--run-id", "review-1")
         rc, out = self.orch(*args, "--result", "regression")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: classify remaining findings", out)
+        self.assertIn("action: run orch.py review-round --cap", out)
         rc, out = self.orch(*args, "--finding-class", "follow-up")
         self.assertEqual(rc, 0, out)
         self.assertIn("round: 1/1", out)
@@ -552,7 +552,7 @@ class ReviewConvergenceTests(RetroWorkspace):
             dict(id="worker", ref="PR-7", role="implementer", state="running")])))
         rc, out = self.orch(*args, "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: classify remaining findings", out)
+        self.assertIn("action: run orch.py review-round --cap", out)
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
         rc, out = self.orch(*args, "--run-id", "review-1", "--finding-class", "accepted-risk")
         self.assertEqual(rc, 0, out)
@@ -562,7 +562,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertNotIn("require redesign", self.orch("tick", snapshot)[1])
         rc, out = self.orch(*args, "--run-id", "review-2", "--finding-class", "data-loss")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: stop-and-redesign", out)
+        self.assertIn("action: run orch.py review-round --cap", out)
         signal.write_text(json.dumps({**evidence, "run_id": "review-2", "author_run_id": "review-2"}))
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
         self.assertIn("require redesign", self.orch("tick", snapshot)[1])
@@ -586,7 +586,7 @@ class ReviewConvergenceTests(RetroWorkspace):
             review = ("review-round", "--ref", ref, "--run-id", "review-1", "--result", result, "--head", head,
                       "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5", *(("--finding-class", kind) if kind else ()))
             land = ("land-check", "--ref", ref, "--risk", "low", "--head", head, "--attestation", signal)
-            checks = ((review, 0, "action: stop-and-redesign"),
+            checks = ((review, 0, "action: run orch.py review-round --cap"),
                       (("tick", snapshot), 0, "1 review rounds require redesign"),
                       (land, 3, "action: hold landing"))
             for argv, expected_rc, expected_out in checks:
@@ -664,7 +664,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         (target / ".agents/orchestration.md").write_text('- Repo-name: app\n- Review-options: {"max_rounds":1}\n')
         args = ("review-round", "--repo-dir", target, "--ref", "PR-2")
         self.assertEqual(self.orch(*args, "--text-only", "--run-id", "first", "--result", "findings")[0], 1)
-        self.assertIn("stop-and-redesign", self.orch(*args, "--run-id", "first", "--result", "findings",
+        self.assertIn("review-round --cap", self.orch(*args, "--run-id", "first", "--result", "findings",
                                                     "--finding-class", "regression-vs-base")[1])
         self.assertEqual(self.rows()[0]["repo"], "app")
         out = self.orch(*args, "--run-id", "first", "--result", "findings", "--head", "b" * 40,
@@ -674,7 +674,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         snapshot.write_text(json.dumps(dict(repo="app", threads=[dict(id="lead", ref="PR-2", role="orchestrator", state="idle")])))
         self.assertIn("review rounds", self.orch("tick", snapshot, "--repo", target)[1])
         self.orch(*args, "--run-id", "second", "--result", "clean")
-        self.assertIn("action: none", self.orch("tick", snapshot, "--repo", target)[1])
+        self.assertIn("2 review rounds exceed cap 1", self.orch("tick", snapshot, "--repo", target)[1])
 
     def test_review_round_treats_repo_as_name_even_when_a_subdirectory_exists(self):
         self.git("init", "-q")

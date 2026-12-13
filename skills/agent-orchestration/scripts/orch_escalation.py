@@ -240,7 +240,7 @@ def _capacity_wait(end, now):
 
 
 def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, cause, findings,
-                       approved, ref, ledger_path, done, cap, to_offer, target_provider, target_mid, grant_notes):
+                       approved, ref, ledger_path, done, cap, to_offer, target_provider, target_mid, grant_notes, cap_action):
     def action(decision):
         for note in core._capped(grant_notes):
             print(note)
@@ -298,7 +298,7 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             elif ask:
                 action(f"ask the user once (only emergency models or efforts are higher: {ask}){rerun}{ask}")
             else:
-                action("no higher rung: report it to the user with the evidence")
+                action(f"no higher rung; {cap_action}")
                 return 2
             return 3
     destination = target_provider if to_offer else target["provider"]
@@ -358,14 +358,63 @@ def _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
     return None
 
 
-def _report_cap(core, a, path, now, role, ref, cap, explicit_repo, aliases):
+def _report_cap(core, a, path, now, role, ref, cap, repo, action):
     if core._ledger_writes().may_write(a):
         friction = core._sibling_module("orch_friction_signal")
-        repo = explicit_repo or _escalation_repo(core, a, aliases)
         friction.append_signal(core, path, friction.signal(
             core, "escalate", ("cap", "escalate", role), now.isoformat(timespec="seconds"), repo=repo, ref=ref))
-    core._action(f"escalation cap reached ({cap} of {cap}) for {ref}: report it to the user with the evidence")
+    print(f"escalation cap reached ({cap} of {cap}) for {ref}")
+    core._action(action)
     return 3
+
+
+def _escalation_write_error(core, path):
+    print(f"error: cannot record escalation in {path}")
+    core._action(f"restore write access to the ledger and its lock at {path} and rerun escalate")
+    return 1
+
+
+def _review_cap_action(core, a, assets, ref, path, entries):
+    cap = core._sibling_module("orch_review_cap")
+    root = core._default_repo_dir(core._opt_str(a, "repo"))
+    repo = _escalation_repo(core, a, core._repo_aliases(assets))
+    options = core._review_options(assets, core._project_options(root))
+    rounds, decision, final = cap.history(core, path, repo, ref, assets, entries)
+    action = cap.cap_action(core, a, core._clean_ref(ref), repo, options,
+                       root if core._opt_str(a, "repo") and os.path.isdir(root) else None,
+                       final.get("cap_decision") or decision.get("decision"))
+    return repo, bool(decision) or len(rounds) >= options["max_rounds"], action
+
+
+def _approved_target(core, a, inputs, assets, catalog, now, fix):
+    cur, to, m_cur, m_to, impl, cur_sc, avail, resolve = (
+        inputs.cur, inputs.to, inputs.m_cur, inputs.m_to, inputs.impl, inputs.cur_sc, inputs.avail, inputs.resolve,
+    )
+    if not m_to:
+        return None, None, None
+    capacity = core._sibling_module("orch_capacity")
+    to_offer, ambiguous = core._match_catalog_offer(avail, resolve, to[0], to[1])
+    if not to_offer:
+        reason = "is ambiguous" if ambiguous else "does not match current discovery"
+        return fix(f"--to pair {reason}", "--to (an exact provider:model@effort from --available)")
+    to_sc = _rung_score(m_to, to[2])
+    if cur_sc is not None and to_sc is not None and to_sc <= cur_sc:
+        return fix(f"--to scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
+    if m_to["id"] == m_cur["id"] and core.EFFORT_ORDER[to[2]] <= core.EFFORT_ORDER[cur[2]]:
+        return fix("--to is the current model at the same or a lower effort", "--to (a higher effort or another model)")
+    if end := capacity.remaining(core, assets, catalog, to_offer, now):
+        core._action(_capacity_wait(end, now))
+        return 3
+    target_provider, _, target_mid = to_offer.partition(":")
+    pool, _, _ = core.provider_state(assets, target_provider, now)
+    if core.unreadable_groups(pool) or not isinstance(pool.get("policy", "normal"), str):
+        core._action(f"repair unreadable groups or policy for {core._show_entry(target_provider)}; run check --assets <path> and rerun escalate")
+        return 1
+    if core._resolve_offer_model(resolve, target_mid, pool)[0] is None:
+        return fix(f"--to pair {to_offer} needs a provider entry in assets.yaml", "assets.yaml and --to")
+    if impl and m_to["id"] == impl["id"]:
+        return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
+    return to_offer, target_provider, target_mid
 
 
 def escalate_cmd(core, a):
@@ -377,7 +426,12 @@ def escalate_cmd(core, a):
     ap = core._opt_str(a, "assets") or core.def_assets()
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap)
     assets = core._assets_at(ap, validate=True) if os.path.exists(ap) else None
-    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, core._opt_str(a, "ledger") or core.def_ledger(ap), now)
+    ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+    try:
+        entries = core._sibling_module("orch_selection_history").ranking_rows(core, ledger_path, strict=True)
+    except (OSError, UnicodeError):
+        return _escalation_write_error(core, ledger_path)
+    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, ledger_path, now, rows=entries)
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     role, cause, findings = core._opt_str(a, "role") or "implementer", core._opt_str(a, "cause"), core._opt_int(a, "findings")
     approved, to_raw = core._opt_bool(a, "approved"), core._opt_str(a, "to")
@@ -396,39 +450,17 @@ def escalate_cmd(core, a):
         if end := capacity.remaining(core, assets, catalog, pair, now):
             minutes = (int((end - now).total_seconds()) + 59) // 60
             print(f"note: {pair}: capacity backoff ({minutes}m remaining)")
-    cur = inputs.cur
     m_cur = inputs.m_cur
     ref = inputs.ref
-    to = inputs.to
-    m_to = inputs.m_to
-    impl = inputs.impl
     here = inputs.here
-    cur_sc = inputs.cur_sc
-    resolve = inputs.resolve
-    avail = inputs.avail
-    to_offer = target_provider = target_mid = None
-    if m_to:
-        to_offer, ambiguous = core._match_catalog_offer(avail, resolve, to[0], to[1])
-        if not to_offer:
-            reason = "is ambiguous" if ambiguous else "does not match current discovery"
-            return fix(f"--to pair {reason}", "--to (an exact provider:model@effort from --available)")
-        to_sc = _rung_score(m_to, to[2])
-        if cur_sc is not None and to_sc is not None and to_sc <= cur_sc:
-            return fix(f"--to scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
-        if m_to["id"] == m_cur["id"] and core.EFFORT_ORDER[to[2]] <= core.EFFORT_ORDER[cur[2]]:
-            return fix("--to is the current model at the same or a lower effort", "--to (a higher effort or another model)")
-        if end := capacity.remaining(core, assets, catalog, to_offer, now):
-            core._action(_capacity_wait(end, now))
-            return 3
-        target_provider, _, target_mid = to_offer.partition(":")
-        pool, _, _ = core.provider_state(assets, target_provider, now)
-        if core.unreadable_groups(pool) or not isinstance(pool.get("policy", "normal"), str):
-            core._action(f"repair unreadable groups or policy for {core._show_entry(target_provider)}; run check --assets <path> and rerun escalate")
-            return 1
-        if core._resolve_offer_model(resolve, target_mid, pool)[0] is None:
-            return fix(f"--to pair {to_offer} needs a provider entry in assets.yaml", "assets.yaml and --to")
-        if impl and m_to["id"] == impl["id"]:
-            return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
+    target = _approved_target(core, a, inputs, assets, catalog, now, fix)
+    if isinstance(target, int):
+        return target
+    to_offer, target_provider, target_mid = target
+    review_repo, capped, cap_action = _review_cap_action(core, a, assets, ref, ledger_path, entries)
+    if capped and role in ("implementer", "reviewer"):
+        core._action(cap_action)
+        return 3
     grant_notes = {}
     assets = core._ranking_context(
         catalog, assets, now, role=role, complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"), notes=grant_notes,
@@ -442,7 +474,6 @@ def escalate_cmd(core, a):
     oprefs, eprefs = core._orchestrator_prefs(assets)[0], core._escalation_prefs(assets)
     threshold = oprefs["unflagged_findings"] if role == "orchestrator" else eprefs["findings"]
     if cause == "findings" and findings is None:
-        ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
         try:
             aliases = core._repo_aliases(assets)
             repo = _escalation_repo(core, a, aliases)
@@ -455,7 +486,6 @@ def escalate_cmd(core, a):
         return 0
     cap = oprefs["max_escalations"] if role == "orchestrator" else eprefs["max"]
     ref = core._clean_ref(ref)
-    ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     if role == "implementer" and cause == "status" and not approved:
         if action := _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
             core._action(action)
@@ -466,10 +496,11 @@ def escalate_cmd(core, a):
                if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and core._clean_ref(e["ref"]) == ref and core._entry_role(e) == role
                and (not explicit_repo or core._alias_repo(e.get("repo"), aliases) == explicit_repo))
     if done >= cap:
-        return _report_cap(core, a, ledger_path, now, role, ref, cap, explicit_repo, aliases)
+        return _report_cap(core, a, ledger_path, now, role, ref, cap, review_repo, cap_action)
 
     return _finish_escalation(
         core=core, a=a, inputs=inputs, catalog=catalog, assets=assets, floors=floors, now=now,
         role=role, cause=cause, findings=findings, approved=approved, ref=ref, ledger_path=ledger_path,
         done=done, cap=cap, to_offer=to_offer, target_provider=target_provider, target_mid=target_mid, grant_notes=grant_notes,
+        cap_action=cap_action,
     )

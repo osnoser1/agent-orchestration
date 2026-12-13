@@ -14,7 +14,7 @@ DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
-REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "other")
+REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "false-pass", "hang", "other")
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
@@ -238,6 +238,17 @@ def _review_history_context(core, path, aliases, record, now, catalog, assets, c
         return {}
 
 
+def _check_cap_result(core, path, row, assets, command_args, repo_dir, retry, names, aliases):
+    cap = core._sibling_module("orch_review_cap")
+    _, decision, final = cap.history(core, path, row["repo"], row["ref"], assets)
+    if not decision:
+        return
+    cap.check_result(core, command_args, row, decision, final, repo_dir, retry)
+    if row["run_id"] in _review_author_runs(core, path, row["ref"], names, aliases, strict=True):
+        command = cap.cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
+        raise ValueError(f"run {command} and record the independent reviewer run")
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -311,6 +322,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
+            if not previous:
+                _check_cap_result(core, path, effective, assets, command_args, repo_dir, retry, names, aliases)
             core._sibling_module("orch_review_receipts").validate_review_evidence(
                 core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
                 aliases, implementer_runs, command_args, retry, requested,
@@ -521,7 +534,7 @@ def review_round_cmd(core, a):
     if a.self_review and any(review_fields):
         core._action("record --self with a pass ID or record the independent review with its result and evidence")
         return 1
-    inspection = a.text_only or a.brief
+    inspection = a.text_only or a.brief or a.cap
     if not inspection and not core.RUN_ID.fullmatch(a.run_id or ""):
         source = "the self-review pass" if a.self_review else "the independent reviewer run"
         core._action(f"pass --run-id from {source}")
@@ -549,6 +562,9 @@ def review_round_cmd(core, a):
         options = _review_options(core, assets, policy)
         self_limit = options["max_self_passes"]
         ref = core._review_checkout_ref(repo_dir, a.ref)
+        if a.cap:
+            cap = core._sibling_module("orch_review_cap")
+            return cap.decide(core, a, repo_dir, repo, ref, path, assets, options, now, receipt_fields)
         if inspection:
             return _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases)
 
@@ -586,14 +602,25 @@ def review_round_cmd(core, a):
         return 1
     except ValueError as exc:
         return _report_review_record_error(core, exc)
+    return _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate, self_limit,
+                             n, recorded, row, retry, ci)
+
+
+def _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate, self_limit, n, recorded, row, retry, ci):
     try:
+        if recorded.get("cap_decision"):
+            cap = core._sibling_module("orch_review_cap")
+            _, decision, final = cap.history(core, path, repo, ref, gate.assets)
+            print(f"round: {n}/{options['max_rounds']} for {ref} (final review)")
+            cap.report_cap_decision(core, a, repo_dir, repo, ref, path, gate.assets, decision, final)
+            return 0
         total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases)
         rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)
     except (OSError, UnicodeError, ValueError):
         core._action("restore ledger access before reading review findings")
         return 1
     return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row,
-                                total, rung, core._escalation_prefs(assets)["findings"], retry, ci)
+                                total, rung, core._escalation_prefs(gate.assets)["findings"], retry, ci)
 
 
 def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
@@ -654,6 +681,11 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return "; ".join(steps)
 
     gate.inputs = {"review": row, "options": options, "round": n}
+    if n >= options["max_rounds"] and (recorded.get("dirty") or outcome not in ("clean", "nonblocking")):
+        cap = core._sibling_module("orch_review_cap")
+        gate.hold("dirty-range" if recorded.get("dirty") else outcome)
+        core._action(cap.cap_action(core, a, ref, recorded["repo"], options, a.repo_dir))
+        return 0
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
         action = "review the committed range from a clean tree before landing"
         action = f"{action}; {ci_action}" if ci_action else escalation(action)
@@ -673,7 +705,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         command = core._orch_command(a, "land-check", *args, preserve=("assets", "catalog", "ledger"))
         action = (f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk "
                   f'in the PR body for {ref}, then run {command} --risk "$REVIEW_RISK"')
-        core._action(with_ci_fixes(escalation(action) if n >= options["max_rounds"] else action))
+        core._action(with_ci_fixes(action))
         return 0
     actions = {
         "clean": "review complete",
@@ -722,6 +754,8 @@ def _review_options(core, assets, policy):
     return {
         "chain_automatic_merges": project.get("chain_automatic_merges", True),
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
+        "on_cap": core._process_option(project, "on_cap", core._preference(assets, "review.on_cap"), "final-review",
+                                       core._sibling_module("orch_review_cap").valid_policy),
         "stop_on_regression": core._process_option(project, "stop_on_regression", core._preference(assets, "review.stop_on_regression"), True, core._BOOL),
         "block_followups_before_cap": core._process_option(
             project, "block_followups_before_cap", core._preference(assets, "review.block_followups_before_cap"),
@@ -740,6 +774,10 @@ def _review_options(core, assets, policy):
 
 
 def _review_outcome(core, record, rounds, options):
+    if record.get("cap_decision") == "close-and-redesign":
+        return "redesign"
+    if record.get("cap_decision") == "land":
+        return "clean"
     result = record.get("result")
     if result == "clean":
         return "clean"

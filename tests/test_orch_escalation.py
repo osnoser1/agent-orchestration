@@ -157,7 +157,7 @@ class TestQualityEscalation(unittest.TestCase):
     def test_never_steps_down_and_reports_when_no_higher_rung_exists(self):
         rc, lines = self.esc("antigravity:gemini-4-neon@xhigh", "antigravity:gemini-4-neon,claude:claude-opus-5-5,codex:gpt-6-2-sol")
         self.assertEqual(rc, 2, lines)
-        self.assertEqual(lines[-1], "action: no higher rung: report it to the user with the evidence")
+        self.assertTrue(lines[-1].startswith("action: no higher rung; run orch.py review-round --cap"), lines)
         self.assertEqual(self.rows(), [])
         for current, avail in (("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,claude:claude-haiku-5-5,codex:gpt-6-luna"),
                                ("claude:claude-sonnet-5-5@high", "claude:claude-sonnet-5-5,codex:gpt-6-1-terra,antigravity:gemini-4-neon")):
@@ -224,7 +224,9 @@ class TestQualityEscalation(unittest.TestCase):
                   {**row, "ref": "PR-7", "role": "reviewer"}, {**row, "ref": "PR-8", "role": "implementer"},
                   {"event": "select", "ref": "PR-7", "role": "implementer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "low"})
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", ref="PR 7")
-        self.assertEqual((rc, lines), (3, ["action: escalation cap reached (2 of 2) for PR-7: report it to the user with the evidence"]))
+        self.assertEqual(rc, 3, lines)
+        self.assertIn("escalation cap reached (2 of 2) for PR-7", lines)
+        self.assertTrue(lines[-1].startswith("action: run orch.py review-round --cap --ref PR-7"), lines)
         self.assertEqual(len(self.rows()), 6)
         self.assertEqual(self.rows()[-1]["signature"], "cap:escalate:implementer")
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,antigravity:gemini-4-neon", role="reviewer",
@@ -233,7 +235,8 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertIn("escalation 2 of 2", lines[0])
         ap = self.prefs("  escalation: {findings: 3, max: 1}\n")
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", ref="PR-8", assets=ap)
-        self.assertEqual(lines[-1], "action: escalation cap reached (1 of 1) for PR-8: report it to the user with the evidence")
+        self.assertIn("escalation cap reached (1 of 1) for PR-8", lines)
+        self.assertTrue(lines[-1].startswith("action: run orch.py review-round --cap --ref PR-8"), lines)
 
     def test_dry_run_logs_nothing(self):
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", dry_run=True)
@@ -348,7 +351,8 @@ class TestQualityEscalation(unittest.TestCase):
         ap = self.prefs("  escalation: {findings: 3, max: 1}\n")  # the cap still applies
         rc, lines = self.esc("claude:claude-fable-5-2@high", "claude:claude-fable-5-2,claude:claude-opus-5-5", approved=True,
                              to="claude:claude-opus-5-5@xhigh", ref="PR-8", assets=ap)
-        self.assertEqual(lines[-1], "action: escalation cap reached (1 of 1) for PR-8: report it to the user with the evidence")
+        self.assertIn("escalation cap reached (1 of 1) for PR-8", lines)
+        self.assertTrue(lines[-1].startswith("action: run orch.py review-round --cap --ref PR-8"), lines)
 
     def test_current_pair_added_by_catalog_id(self):
         rc, lines = self.esc("antigravity:Orchestrator (Argon)@high", "antigravity:gemini-4-hydrogen", role="orchestrator", coordination=0)

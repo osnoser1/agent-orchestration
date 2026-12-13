@@ -53,7 +53,11 @@ def _selection_options(core, n, p):
     if n in ("select", "log"):
         p.add_argument("--surface-rule", choices=core.SURFACE_RULES, metavar="RULE",
                        help=argparse.SUPPRESS if n == "log" else "from surface")
+    if n in ("select", "dispatch-check"):
+        p.add_argument("--final-review", action="store_true", help=argparse.SUPPRESS)
+        p.add_argument("--repo-dir", metavar="DIR", help=argparse.SUPPRESS)
     if n == "dispatch-check":
+        p.add_argument("--repo-name", dest="repo", metavar="NAME", help=argparse.SUPPRESS)
         p.add_argument("--ref", required=True, help="item label")
         p.add_argument("--harness", dest="current_harness", default=argparse.SUPPRESS, help="harness that reported the observation")
         p.add_argument("--resumed", action="store_true", help="resolve a mismatch in the existing thread")
@@ -452,6 +456,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--text-only", action="store_true",
                        help="check PR text, or check a committed delta with --base, --head and --delta-from")
         p.add_argument("--brief", action="store_true", help=argparse.SUPPRESS)
+        p.add_argument("--cap", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
         p.add_argument("--head", metavar="SHA", help="exact reviewed commit; use with --brief to print verification inputs")
         p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")

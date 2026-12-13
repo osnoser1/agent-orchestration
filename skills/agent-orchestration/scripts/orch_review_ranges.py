@@ -699,6 +699,11 @@ def _landing_matched_review(
     if exact and exact[-1].get("dirty") is not False:
         raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
+        # A completed final review replaces earlier dispositions on the pinned range.
+        final_round = max((n for n, row in matching if row.get("cap_decision") == "land"
+                           and (row["base"], row["head"]) == (base, head) and not row.get("_implementer_run")
+                           and _identified_review_run(core, row)), default=0)
+        matching = [(n, row) for n, row in matching if n >= final_round]
         if any(not row.get("base") and (n not in rebase_errors or row.get("result") != "clean")
                for n, row in numbered if n > matching[-1][0]):
             raise ValueError("record range evidence for the latest unbound review before landing")

@@ -162,6 +162,7 @@ preferences:
     authorized_exceptions: []  # see references/review.md under Review receipts
     legacy_item_refs: {}  # see references/repo-policy.md under Legacy review state
     max_rounds: 3
+    on_cap: final-review
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head
     block_followups_before_cap: false
