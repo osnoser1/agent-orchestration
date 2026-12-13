@@ -5,8 +5,9 @@ import glob
 import json
 import os
 import re
-from collections import Counter
+from collections import Counter, namedtuple
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from decimal import Decimal
 from functools import lru_cache
@@ -135,28 +136,79 @@ def skill_version_group(row):
     return version if isinstance(version, str) and _SKILL_VERSION.fullmatch(version) else "unknown"
 
 
-def _encode_event(row):
-    return json.dumps({**row, "skill_version": installed_skill_version()}, separators=(",", ":")) + "\n"
+def _encode_event(row, order=None):
+    event = dict(row)
+    if order is not None:
+        event.pop("_ledger_order", None)
+        event = {"_ledger_order": order, **event}
+    event["skill_version"] = installed_skill_version()
+    return json.dumps(event, separators=(",", ":")) + "\n"
+
+
+DECISION_BYTES = 2 * 1024 * 1024
+USAGE_BYTES = 32 * 1024 * 1024
+OPTIMISTIC_ATTEMPTS = 2
+_Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts",
+                       defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS))
+_store_factory = None
+_options = ContextVar("ledger_options", default=_Settings)
+
+
+@contextmanager
+def ledger_settings(*, load=None, **overrides):
+    token = _options.set(load or (lambda: _Settings(**overrides)))
+    try:
+        yield
+    finally:
+        _options.reset(token)
+
+
+def ledger_preference_fields(core, assets):
+    return (
+        ("ledger.repo_aliases", core._preference(assets, "ledger.repo_aliases"), core._repo_alias_map, "map of old names to canonical repo names"),
+        ("ledger.daily_min_ratio", core._preference(assets, "ledger.daily_min_ratio"), core._RATIO, "number in [0, 1]"),
+        ("ledger.daily_min_baseline_rows", core._preference(assets, "ledger.daily_min_baseline_rows"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.daily_timezone", core._preference(assets, "ledger.daily_timezone"), core._timezone_valid, "local or an IANA time zone"),
+        ("ledger.friction_default_category", core._preference(assets, "ledger.friction_default_category"), core._FRICTION_CATEGORY, "friction category"),
+        ("ledger.friction_default_severity", core._preference(assets, "ledger.friction_default_severity"), core._FRICTION_SEVERITY, "P0 through P3"),
+        ("ledger.usage_enabled", core._preference(assets, "ledger.usage_enabled"), core._BOOL, "boolean"),
+        ("ledger.usage_source_bytes", core._preference(assets, "ledger.usage_source_bytes"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.layout", core._preference(assets, "ledger.layout"), lambda value: value in ("single", "split"), "single or split"),
+        ("ledger.rotate_bytes", core._preference(assets, "ledger.rotate_bytes"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.usage_rotate_bytes", core._preference(assets, "ledger.usage_rotate_bytes"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.optimistic_attempts", core._preference(assets, "ledger.optimistic_attempts"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.quota_sample_min_minutes", core._preference(assets, "ledger.quota_sample_min_minutes"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.usage_max_rows", core._preference(assets, "ledger.usage_max_rows"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.usage_live_seconds", core._preference(assets, "ledger.usage_live_seconds"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.session_export_skip_ratio", core._preference(assets, "ledger.session_export_skip_ratio"), core._RATIO, "number in [0, 1]"),
+        ("ledger.context_unknown_window_ratio", core._preference(assets, "ledger.context_unknown_window_ratio"), core._RATIO, "number in [0, 1]"),
+    )
+
+
+def command_settings(core, args):
+    @lru_cache(maxsize=1)
+    def load():
+        # All harnesses writing the same files must agree on the storage settings.
+        assets = core._read_assets(core._opt_str(args, "assets") or core.def_assets())
+        layout = core._preference(assets, "ledger.layout", "single")
+
+        def limit(value, default, minimum=0):
+            return value if type(value) is int and value >= minimum else default
+
+        return _Settings(layout, limit(core._preference(assets, "ledger.rotate_bytes"), DECISION_BYTES),
+                         limit(core._preference(assets, "ledger.usage_rotate_bytes"), USAGE_BYTES),
+                         limit(core._preference(assets, "ledger.optimistic_attempts"), OPTIMISTIC_ATTEMPTS, 1))
+
+    return ledger_settings(load=load)
+
+
+def backend(path):
+    return _store_factory(path, _options.get())
 
 
 def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedup_events=None, companion=None):
-    os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
-    with _file_lock(os.path.realpath(ledger_path) + ".lock"):
-        if dedup_keys:
-            latest = None
-            for _, row in _ledger_entries(ledger_path, strict=True):
-                if dedup_events is not None and row.get("event") not in dedup_events:
-                    continue
-                if all(row.get(key) == entry[key] for key in dedup_keys):
-                    if latest_field is None:
-                        return False
-                    latest = row
-            if latest is not None and latest.get(latest_field) == entry[latest_field]:
-                return False
-        with _ledger_writer(ledger_path) as fh:
-            rows = (entry, companion) if companion else (entry,)
-            fh.write("".join(_encode_event(row) for row in rows))
-    return True
+    return backend(ledger_path).append_decision(entry, dedup_keys=dedup_keys, latest_field=latest_field,
+                                                dedup_events=dedup_events, companion=companion)
 
 
 _QUOTA_SAMPLE_TAIL_BYTES = 256 * 1024
@@ -166,25 +218,31 @@ def _quota_scope(row):
     return row.get("provider"), row.get("group"), row.get("window"), row.get("informational") is True
 
 
-def _latest_quota_samples(core, path, scopes):
+def _tail_rows(path, limit=_QUOTA_SAMPLE_TAIL_BYTES):
     try:
         with open(path, "rb") as fh:
             size = fh.seek(0, os.SEEK_END)
-            offset = max(0, size - _QUOTA_SAMPLE_TAIL_BYTES - 1)
+            offset = max(0, size - limit - 1)
             fh.seek(offset)
             tail = fh.read(size - offset)
     except FileNotFoundError:
-        return {}
+        return
     if offset:
         # Include the byte before the limit to recognise a row that begins at the boundary.
         tail = tail.partition(b"\n")[2]
-    latest = {}
     for line in reversed(tail.split(b"\n")):
         try:
             row = json.loads(line)
         except (ValueError, RecursionError):
             continue
-        if not isinstance(row, dict) or row.get("event") != "quota-sample":
+        if isinstance(row, dict):
+            yield row
+
+
+def _latest_quota_samples(core, path, scopes):
+    latest = {}
+    for row in _tail_rows(path):
+        if row.get("event") != "quota-sample":
             continue
         key = _quota_scope(row)
         if not all(isinstance(part, str) or part is None for part in key[:3]):
@@ -207,10 +265,16 @@ def _similar_quota_reading(core, previous, sample, now):
 
 
 def append_quota_samples(core, path, samples, now, min_minutes):
-    path = os.path.realpath(path)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with _file_lock(path + ".lock"):
-        latest = _latest_quota_samples(core, path, {_quota_scope(sample) for sample in samples}) if min_minutes else {}
+    store = backend(path)
+
+    def prepare():
+        scopes = {_quota_scope(sample) for sample in samples}
+        latest = {}
+        if min_minutes:
+            for source in (store.path, store.usage):
+                for key, value in _latest_quota_samples(core, source, scopes.copy()).items():
+                    if key not in latest or value[1].get("_ledger_order", 0) > latest[key][1].get("_ledger_order", 0):
+                        latest[key] = value
         new = []
         for sample in samples:
             key = _quota_scope(sample)
@@ -222,41 +286,13 @@ def append_quota_samples(core, path, samples, now, min_minutes):
             row = {"event": "quota-sample", "ts": now.isoformat(timespec="seconds"), **sample}
             new.append(row)
             latest[key] = now, row
-        if new:
-            with _ledger_writer(path) as fh:
-                fh.writelines(_encode_event(row) for row in new)
+        return new, None
+
+    store.commit(True, prepare, scan=bool(min_minutes))
 
 
 def _append_usage(ledger, entries, limit, timestamp):
-    os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
-    with _file_lock(os.path.realpath(ledger) + ".lock"):
-        count, recorded = 0, set()
-        for _, row in _ledger_entries(ledger, strict=True):
-            if row.get("event") == "usage":
-                count += 1
-                if isinstance(key := row.get("run_key"), str):
-                    recorded.add(key)
-        pending, new_keys = [], set()
-        already_recorded, input_duplicates, matched, unknown, over_limit = 0, 0, 0, 0, False
-        for entry, used_mapping in entries:
-            key = entry["run_key"]
-            if key in recorded:
-                already_recorded += 1
-                continue
-            if key in new_keys:
-                input_duplicates += 1
-                continue
-            if count + len(pending) >= limit:
-                over_limit = True
-                break
-            new_keys.add(key)
-            pending.append(_encode_event({**entry, "ts": timestamp}))
-            matched += used_mapping
-            unknown += entry["role"] == "unknown" and "ref" not in entry
-        if pending:
-            with _ledger_writer(ledger) as fh:
-                fh.writelines(pending)
-    return len(pending), already_recorded, input_duplicates, matched, unknown, over_limit
+    return backend(ledger).append_usage(entries, limit, timestamp)
 
 
 def _ledger_archives(path):
@@ -270,15 +306,19 @@ def _rotate_ledger(path, limit):
     if not os.path.isfile(path):
         return False
     with _file_lock(path + ".lock"):
-        try:
-            if os.path.getsize(path) < limit:
-                return False
-        except FileNotFoundError:
+        return _rotate_locked(path, limit)
+
+
+def _rotate_locked(path, limit):
+    try:
+        if os.path.getsize(path) < limit:
             return False
-        archives = _ledger_archives(path)
-        number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
-        os.replace(path, f"{path}.archive-{number:016d}")
-        return True
+    except FileNotFoundError:
+        return False
+    archives = _ledger_archives(path)
+    number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
+    os.replace(path, f"{path}.archive-{number:016d}")
+    return True
 
 
 @contextmanager
@@ -322,8 +362,12 @@ def _ledger_lines(path):
 
 def _ledger_entries(ledger_path, strict=False, validate=False):
     """Yield object rows and their physical positions across archived and active segments."""
+    yield from backend(ledger_path).iter_entries(strict=strict, validate=validate)
+
+
+def _decode_lines(lines, strict, validate):
     try:
-        for pos, (segment, number, line) in enumerate(_ledger_lines(ledger_path)):
+        for pos, (segment, number, line) in enumerate(lines):
             try:
                 e = json.loads(line)
             except ValueError:
@@ -467,29 +511,23 @@ def _append_quality_claims(path, rows):
     if not rows:
         return None
     try:
-        path = os.path.realpath(path)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with _file_lock(path + ".lock"):
-            with _ledger_writer(path) as handle:
-                handle.writelines(_encode_event(row) for row in rows)
+        backend(path).commit(False, lambda: (rows, None), scan=False)
     except (OSError, UnicodeError):
         return _QUALITY_CLAIM_WARNING
     return None
 
 
 def _append_tier_friction(ledger, pending):
-    ledger = os.path.realpath(ledger)
-    os.makedirs(os.path.dirname(ledger), exist_ok=True)
-    with _file_lock(ledger + ".lock"):
-        seen = {row.get("thread_key") for _, row in _ledger_entries(ledger, strict=True)
+    store = backend(ledger)
+
+    def prepare():
+        seen = {row.get("thread_key") for _, row in store.iter_decisions()
                 if row.get("event") == "friction" and row.get("failure_class") == "unapproved-fast-tier"
                 and isinstance(row.get("thread_key"), str)}
         new = pending.keys() - seen
-        if new:
-            with _ledger_writer(ledger) as fh:
-                fh.writelines(_encode_event(row)
-                              for key, row in pending.items() if key in new)
-        return new
+        return [row for key, row in pending.items() if key in new], new
+
+    return store.commit(False, prepare, decisions_only=True, invalidates=lambda row: row.get("event") == "friction")
 
 
 def _usage_rows(ledger, role=None, ref=None):

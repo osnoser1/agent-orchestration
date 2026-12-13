@@ -130,6 +130,10 @@ def self_test_cases():
          lambda r: _write(r, SKILL_PATH + "scripts/orch_new_writer.py",
                           "def write(core, path):\n    with core._file_lock(path):\n"
                           "        return list(core._ledger_lines(path))\n"), None),
+        ("new backend scan while holding a write lock", "locked-scan",
+         lambda r: _write(r, SKILL_PATH + "scripts/orch_new_writer.py",
+                          "def write(store):\n    with store.both_locks():\n"
+                          "        return list(store.iter_decisions())\n"), None),
         ("version files disagree", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"), None),
         ("--base without git history", "version-git", lambda r: None, "origin/main"),
         ("version not X.Y.Z", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "v1"), None),
