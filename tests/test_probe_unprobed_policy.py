@@ -1,13 +1,14 @@
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from tests._orch_test_support import CATALOG_PATH, FIXTURE_PATH, ORCH, orch
+from tests._isolation import isolate_module, run_cli
 import orch_approvals
 
+setUpModule = isolate_module
 NOW = "2026-11-20T21:00:00Z"
 
 
@@ -42,7 +43,7 @@ class UnprobedPolicyTest(unittest.TestCase):
 ''')
 
     def run_orch(self, *args):
-        return subprocess.run(["python3", ORCH, *args, "--assets", str(self.assets), "--now", NOW], env=self.env, text=True, capture_output=True)
+        return run_cli(ORCH, *args, "--assets", str(self.assets), "--now", NOW, env=self.env, text=True, capture_output=True)
 
     def probe(self, expected=0):
         result = self.run_orch("probe", "--provider", "antigravity", "--full")
