@@ -379,6 +379,11 @@ def parse_exceptions(output):
 
 def load_config(source):
     config = json.loads(source)
+    if not isinstance(config, dict):
+        raise ValueError("lint configuration must be an object")
+    percent = config.get("headroom_percent", 90)
+    if type(percent) not in (int, float) or not 0 <= percent <= 100:
+        raise ValueError("headroom_percent must be a number from 0 to 100")
     if any(not isinstance(config[key], dict) for key in ("limits", "baseline", "aggregates")):
         raise ValueError("limits, baseline and aggregates must be objects")
     if any(type(value) is not int or value < 1 for value in config["limits"].values()):
