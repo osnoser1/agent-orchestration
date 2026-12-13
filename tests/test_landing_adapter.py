@@ -15,6 +15,23 @@ setUpModule = isolate_module
 
 
 class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
+    def test_printed_review_route_accepts_adapter(self):
+        out = self.record("followup", self.head, "--finding-class", "follow-up", result="findings")
+        command = shlex.split(out.split("then run ")[-1])
+        args = ["high" if arg == "$REVIEW_RISK" else arg for arg in command[1:]]
+        self.assertIn("action: pass the receipt", self.cli(*args, "--adapter", str(self.adapter),
+                      "--target", self.ref, "--write-receipt", str(self.receipt)))
+
+    def test_explicit_live_range_and_corrected_stale_range(self):
+        self.assertIn("action: pass the receipt", self.prepare("--base", self.base, "--head", self.head))
+        for option, stale in (("--base", self.head), ("--head", self.base)):
+            args = ["--base", self.base, "--head", self.head]
+            args[args.index(option) + 1] = stale
+            out = self.prepare(*args, rc=3)
+            self.assertIn(f"{self.base}..{self.head}", out)
+            command = shlex.split(out.split("rerun with ", 1)[1].splitlines()[0])
+            self.assertIn("action: pass the receipt", self.cli(command[1], *command[2:]))
+
     def test_same_head_queues_and_merges_with_preconditions(self):
         self.prepare()
         decision = json.loads(self.receipt.read_text())

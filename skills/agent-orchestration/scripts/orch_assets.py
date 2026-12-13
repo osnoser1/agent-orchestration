@@ -60,7 +60,7 @@ PREFERENCE_KEYS = (
     "select.measured_cost.enabled", "select.measured_cost.min_items", "select.measured_cost.window_days",
     "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "landing.github_check_evidence",
-    "review.on_cap", "review.reviewer_runs_ci_suites", "review.warn_red_ci_on_clean",
+    "review.chain_plan", "review.on_cap", "review.reviewer_runs_ci_suites", "review.warn_red_ci_on_clean",
     "review.block_followups_before_cap", "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_remote", "prod_window_override", "report_acks",

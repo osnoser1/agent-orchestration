@@ -14,6 +14,7 @@ from .repo_pr import cmd_check_pr
 FIX_SKILL = """---
 name: agent-orchestration
 description: Demo skill.
+compatibility: Optional helper requires Python 3.10+.
 metadata:
   version: "1.0.0"
 ---
@@ -47,9 +48,9 @@ FIX_TERMS_PATH = "private-terms-fixture.txt"
 FIX_FRAGMENT_PATH = "changes/fixture.md"
 FIX_FRAGMENT = "---\nbump: patch\n---\n\n- No orchestrator-facing changes.\n"
 FIX_FILES = {
-    "ruff.toml": "[lint]\nselect = []\n",
+    "ruff.toml": 'target-version = "py310"\n[lint]\nselect = []\n',
     "tools/lint-limits.json": '{"limits": {"*.py": 800}, "baseline": {}, "aggregates": {}}\n',
-    "README.md": "# Readme\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
+    "README.md": "# Readme\n\nThe helper requires Python 3.10+. Run `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
     "AGENTS.md": "# AGENTS.md\n\n- Be brief.\n",
     ".gitignore": "__pycache__/\n",
     ".claude-plugin/plugin.json": '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n',
@@ -60,6 +61,7 @@ FIX_FILES = {
     "skills/agent-orchestration/assets/assets.example.yaml": "preferences:\n  demo:\n    limit: 3\nproviders: []\n",
     "skills/agent-orchestration/catalog.yaml": "version: 1\nmodels:\n  - id: claude-sonnet-9\n    name: Sonnet\n    family: anthropic\n",
     "skills/agent-orchestration/scripts/orch.py": FIX_ORCH,
+    "skills/agent-orchestration/scripts/orch_cli.py": 'CLI_DESCRIPTION = "Helper requires Python 3.10+."\n',
     "tools/repo.py": FIX_REPO,
     "tools/harnesses.json": '["Alpha", "Beta"]\n',
     "tools/model-id-allowlist.json": "[]\n",

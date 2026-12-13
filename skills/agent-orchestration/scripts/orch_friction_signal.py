@@ -1,6 +1,7 @@
 """Add structured friction evidence at a command's decision point."""
 
 import re
+from datetime import timezone
 
 _TOKEN = r"[a-z0-9][a-z0-9._/-]{0,159}"
 _SIGNATURE = re.compile(rf"{_TOKEN}:{_TOKEN}:{_TOKEN}")
@@ -8,6 +9,42 @@ _SIGNATURE = re.compile(rf"{_TOKEN}:{_TOKEN}:{_TOKEN}")
 
 def valid_signature(value):
     return isinstance(value, str) and _SIGNATURE.fullmatch(value) is not None
+
+
+def oldest_in_window(core, assets, now, entries, default_window):
+    window = core._preference(assets, "backlog.blocking_window_days")
+    if not isinstance(window, (int, float)) or isinstance(window, bool) or not 0 < window < float("inf"):
+        window = default_window
+    stamps = [stamp for _, row in entries if row.get("event") == "friction" and valid_signature(row.get("signature"))
+              and not row.get("unlinked") and not row.get("issue") and (stamp := core._ts(row))
+              and 0 <= (now - stamp).total_seconds() <= window * 86400]
+    return min(stamps).astimezone(timezone.utc).date().isoformat() if stamps else None
+
+
+def index_cached_signatures(backlog, entry, identity):
+    if entry.get("state") == "closed" and entry.get("signature_unverified"):
+        return
+    signatures = entry.get("signatures")
+    if not isinstance(signatures, list):
+        return
+    for signature in signatures:
+        if not valid_signature(signature):
+            continue
+        if entry.get("state") == "open":
+            backlog.signatures.setdefault(signature, identity)
+        elif (closed := backlog.core._ts({"ts": entry.get("closed_at")}, require_offset=True)) and closed <= backlog.now:
+            previous = backlog.closed_signatures.get(signature)
+            if not previous or (closed, identity) > previous:
+                backlog.closed_signatures[signature] = closed, identity
+
+
+def closed_reference(closed, stamp):
+    if not closed:
+        return ""
+    if stamp <= closed[0]:
+        return None
+    repo, number = closed[1]
+    return f"https://github.com/{repo}/issues/{number}"
 
 
 def _token(value):
@@ -79,8 +116,17 @@ def distinct_occurrences(core, dated, repository, dedup_hours):
             if line not in occurrences or latest.get(occurrences[line]) == (stamp, line)]
 
 
-def filing_proposal(core, signature, available):
+def filing_proposal(core, proposal, available):
+    signature, closed_ref = proposal
     marker = f" with <!-- orch:friction-signature {signature} -->"
+    if closed_ref:
+        prefix = f"reopen {closed_ref} or file a follow-up for "
+        if core._FULL:
+            return prefix + signature + marker
+        if (label_space := available - len(prefix + marker)) > 1:
+            return prefix + core._shown(signature, label_space) + marker
+        hint = "rerun board --full for the follow-up proposal"
+        return hint if len(hint) <= available else ""
     prefix = "file an issue for "
     if core._FULL:
         return prefix + signature + marker

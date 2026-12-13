@@ -8,7 +8,7 @@ import shlex
 import stat
 
 
-CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.9+).
+CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.10+).
   orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
@@ -506,7 +506,7 @@ def _build_command(ap, sub, n, core):
     p = sub.add_parser(
         n,
         usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-        formatter_class=_CompactHelp if n in ("exhaust", "followups", "history", "review-round", "select", "dispatch-check") else _ArgumentHelp,
+        formatter_class=_CompactHelp if n in ("exhaust", "followups", "history", "review-round", "select", "dispatch-check", "land-check") else _ArgumentHelp,
         epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
     )
     p._parent_parser = ap

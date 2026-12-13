@@ -12,7 +12,7 @@ Works in multi-provider harnesses and inside single-provider harnesses. Models a
 | `skills/agent-orchestration/catalog.yaml` | Shared model facts: Artificial Analysis scores per effort, cost class, strengths, quirks | PRs |
 | `~/.config/agent-orchestration/assets.yaml` | **Your** providers, probe config, policy, preferences, and live quota state (outside the repo; template: `skills/agent-orchestration/assets/assets.example.yaml`) | automatic probe / you |
 | `skills/agent-orchestration/references/` | Selection, fallback, and review rules, orchestrator ladder & launch, quality escalation, batching & supervision loop, verification & design checkpoints, repo policy contract, delegation surface & harness matrix, brief template, quota probe/error rules, unrated-model research, improvement loop | rarely |
-| `skills/agent-orchestration/scripts/orch.py` | **Optional**, stdlib-only Python 3.9+ helper (`probe`, `classify`, `select`, `launch`, `defer`, `followups`, `log`, `history`, `escalate`, `exhaust`, `status`, `failure`, `scope`, `land-check`, `policy`, `check`) | rarely |
+| `skills/agent-orchestration/scripts/orch.py` | **Optional**, stdlib-only Python 3.10+ helper (`probe`, `classify`, `select`, `launch`, `defer`, `followups`, `log`, `history`, `escalate`, `exhaust`, `status`, `failure`, `scope`, `land-check`, `policy`, `check`) | rarely |
 
 ## Install
 

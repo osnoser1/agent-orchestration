@@ -1,0 +1,19 @@
+{
+  "name": "agent-orchestration-cross-runtime-packs",
+  "private": true,
+  "devDependencies": {
+    "@scriptc/runtime-darwin-arm64": "0.5.2",
+    "@scriptc/runtime-darwin-x64": "0.5.2",
+    "@scriptc/runtime-linux-arm64-gnu": "0.5.2",
+    "@scriptc/runtime-linux-arm64-musl": "0.5.2",
+    "@scriptc/runtime-linux-x64-gnu": "0.5.2",
+    "@scriptc/runtime-linux-x64-musl": "0.5.2"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.29.0",
+      "onFail": "download"
+    }
+  }
+}
