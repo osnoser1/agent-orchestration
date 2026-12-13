@@ -11,7 +11,7 @@ function offsetMinutes(
   fallback: number,
   [sign, offsetH, offsetM]: [string | undefined, string | undefined, string | undefined],
 ): number | null {
-  if (!sign) return trimmed.endsWith("Z") ? 0 : fallback;
+  if (sign === undefined || sign === "") return trimmed.endsWith("Z") ? 0 : fallback;
   const hours = Number(offsetH);
   const minutes = Number(offsetM);
   if (hours > 23 || minutes > 59) return null;
@@ -43,7 +43,7 @@ export function parseTimestamp(text: string, defaultOffsetMinutes: number): bigi
   const day = Number(dayText);
   const hour = Number(hourText ?? 23);
   const minute = Number(minuteText ?? 59);
-  const second = Number(secondText ?? (hourText ? 0 : 59));
+  const second = Number(secondText ?? (hourText !== undefined && hourText !== "" ? 0 : 59));
   if (!year || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59)
     return null;
   const date = new Date(0);
