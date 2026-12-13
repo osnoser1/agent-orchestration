@@ -97,6 +97,10 @@ def _migrate_ledger(core, path, aliases):
                 if locked:
                     raise _MigrationConflict
                 continue
+            # A concurrent publication may still need the published inode
+            # to verify its copy. Do not partly migrate ahead of recovery.
+            if any((core._ledger._rollup(stream) or {}).get("sources") for stream in paths):
+                raise _MigrationConflict
             for changed, tmp, name in staged:
                 if changed:
                     os.replace(tmp, name)
@@ -259,13 +263,25 @@ def ledger_check_cmd(core, a):
     assets = core._assets_at(ap)
     aliases = core._repo_aliases(assets)
     repo = core._alias_repo(core._repo_key(a.repo), aliases) if a.repo else None
+    store = core._ledger.backend(path)
+    settings = store.settings()
+    if settings.layout == "split" and settings.retention_enabled and store.ordered():
+        cutoff = int(core.get_now(a.now).timestamp() * 1_000_000_000) - settings.retention_days * 86_400_000_000_000
+        try:
+            if store._mode() not in (b"S", b"M"):
+                raise ValueError("restore the ledger .order file from the same backup")
+            for stream in (store.path, store.usage):
+                core._ledger._retain(stream, cutoff)
+        except (OSError, ValueError) as exc:
+            command = core._orch_command(a, "ledger-check", "--ledger", path, preserve=("assets",))
+            reason = str(exc) if isinstance(exc, ValueError) else "restore ledger access"
+            core._action(f"{reason}, then rerun {command}")
+            return 1
     if a.migrate:
         try:
             print(f"migrated: {_migrate_ledger(core, path, aliases)} row(s)")
         except (_MigrationConflict, OSError, UnicodeError) as exc:
             return _migration_error(core, a, exc)
-    store = core._ledger.backend(path)
-    settings = store.settings()
     for stream, limit in ((store.path, settings.rotate_bytes), (store.usage, settings.usage_rotate_bytes)):
         try:
             if limit and core._ledger._rotate_ledger(stream, limit):

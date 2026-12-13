@@ -71,6 +71,14 @@ Configure [repository policy](skills/agent-orchestration/references/repo-policy.
 
 For installation updates and retrospective findings, follow the [improvement workflow](skills/agent-orchestration/references/improvement.md).
 
+## Ledger retention
+
+Retention defaults to off. Upgrade all readers and writers sharing a ledger before enabling it. In the shared assets file, set `preferences.ledger.layout` to `split` and `preferences.ledger.retention_enabled` to `true`. Run `orch.py ledger-check` as usual. Each stream consolidates its oldest consecutive closed segments whose last modification was at least 90 days ago. Set `preferences.ledger.retention_days` to a positive whole number to override that window.
+
+The rollup keeps every JSONL row, including its order and identifiers. This reduces the file count. Allow temporary disk space for a new copy of the previous rollup and eligible archives. Back up the entire ledger family together, including the `.order`, `.rollup` indexes and numbered rollups. Use a filesystem that supports atomic rename, file locks and directory fsync. After interruption, rerun the same check to finish cleanup. Set `retention_enabled` to `false` to stop future consolidation. Both layouts continue reading published rollups.
+
+Keep older ledgers separate. Inspect one with `orch.py history --ledger old.jsonl`. Copying older segments into a consolidated stream can conflict with archive numbers. Usage imports take original session data.
+
 ## Contributing
 
 To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores per effort, `source`, retrieval date, `confidence`; `rating: unrated` when data is unavailable), run `python3 skills/agent-orchestration/scripts/orch.py check`, and open a PR. Keep personal quota data, emails, and private project names out of commits.
