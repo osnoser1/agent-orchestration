@@ -72,6 +72,51 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                 self.write_legacy_policy({item: {"repo": "example", "ref": ref}}, followup_ref=ref)
                 self.assertIn("run the cross-family review", self.prepare("--available", "pool-b:engine-b", rc=3))
 
+    def test_auto_activating_risk_uses_live_base_opt_in_and_one_read(self):
+        original_base = self.base
+        for name, gated in (
+            (".github/workflows/verify.yml", True),
+            (".hooks/pre-commit", True),
+            ("scripts/release/publish.py", True),
+            ("tools/pr-tools/src/land-check.ts", True),
+            ("bin/manifest.json", True),
+            (".github/workflows/README.md", False),
+            (".hooks/tests/pre-commit", False),
+            ("scripts/release/release.test.ts", False),
+            ("docs/release.py", False),
+        ):
+            with self.subTest(path=name):
+                self.base = original_base
+                self.git("checkout", "--quiet", "--detach", self.base)
+                path = self.checkout / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("changed\n")
+                self.git("add", "--", name)
+                self.git("commit", "--quiet", "-m", f"Change {name}")
+                self.head = self.git("rev-parse", "HEAD")
+                self.range = ["--base", self.base, "--head", self.head]
+                self.set_forge(base=self.base, head=self.head)
+                self.ledger.write_text("")
+                self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                         "--run-id", "unrated", "--result", "clean", "--evidence", "tests:green", *self.range)
+                self.prepare("--risk", "low")
+                self.set_base_policy('- Repo-name: example\n'
+                                     '- Review-options: {"cross_family_high_risk": true}\n'
+                                     '- High risk: class:auto-activating\n')
+                self.ledger.write_text("")
+                self.adopt_policy_tip(review=False)
+                self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                         "--run-id", "unrated", "--result", "clean", "--evidence", "tests:green", *self.range)
+                self.calls.write_text("")
+                output = self.prepare("--risk", "low", rc=3 if gated else 0)
+                self.assertEqual(self.operations(), ["read"])
+                if gated:
+                    self.assertIn("select --role reviewer", output)
+                    self.review("cross", "pool-b", "engine-b")
+                    self.calls.write_text("")
+                    self.prepare("--risk", "low")
+                    self.assertEqual(self.operations(), ["read"])
+
     def test_gitlink_bumps_match_directory_and_descendant_risk_globs(self):
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/tool")
         self.git("commit", "-m", "Add gitlink")

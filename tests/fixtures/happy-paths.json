@@ -2,6 +2,19 @@
   "workflows": [
     {
       "git": true,
+      "checkout_dir": "auto-activating",
+      "changed_path": ".github/workflows/verify.yml",
+      "context": {"base": "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "head": "d069c6b4adbfcdcb2d4faac4609b1074731bcdad"},
+      "steps": {
+        "land-auto-activating": [
+          {"orch": ["scope", "--repo", "auto-activating", "--base", "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "--ref", "EX-653", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "auto-activating", "--base", "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "--head", "d069c6b4adbfcdcb2d4faac4609b1074731bcdad", "--ref", "EX-653", "--run-id", "cross", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--evidence", "tests:passed", "--result", "clean", "--catalog", "catalog.yaml"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo", "auto-activating", "--base", "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "--head", "d069c6b4adbfcdcb2d4faac4609b1074731bcdad", "--ref", "EX-653", "--risk", "low", "--catalog", "catalog.yaml"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
+      "git": true,
       "rebase": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "new_base": "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "new_head": "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "rebase_fix_head": "2fc18bc035d7bd7b396fd3bce39a4f3f90d3b843"},
       "steps": {

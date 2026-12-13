@@ -18,10 +18,11 @@ def _pick_reviewer(core, meet, anyc, impl_model, floor, impl_effort=None):
     Try all reviewers meeting the floor first. Below the floor, take the best score
     from a different family if available, then from the implementer's family.
     """
-    fam, mid = impl_model["family"], impl_model["id"]
-    diff = lambda c: c["model"]["family"] != fam
-    same_fam = lambda c: c["model"]["family"] == fam and c["model"]["id"] != mid
-    same_model = lambda c: c["model"]["id"] == mid
+    fam = impl_model["family"]
+    same = core._sibling_module("orch_review_models").same_model
+    diff = lambda c: c["model"]["family"] != fam and not same(core, c["model"], impl_model)
+    same_fam = lambda c: c["model"]["family"] == fam and not same(core, c["model"], impl_model)
+    same_model = lambda c: c["model"]["family"] == fam and same(core, c["model"], impl_model)
     order = (
         (1, meet, diff),
         (2, meet, same_fam),
@@ -56,12 +57,13 @@ def _reviewer_why(rt, pick, impl_model, floor, native_review=False):
 def _reviewer_lines(core, rt, pick, impl_model, floor, always=False, native_review=False):
     """Reviewer lines; the degradation note shows in compact mode only when the reviewer is the output (`always`)."""
     stage, c, _ = pick
+    same_model = stage == 5 and core._sibling_module("orch_review_models").same_model(core, c["model"], impl_model)
     labels = {
         1: "different family",
         2: "same family, different model, fresh context",
         3: "same model, fresh conversation",
         4: "different family, below tier",
-        5: ("same model, fresh conversation, below tier" if c["model"]["id"] == impl_model["id"]
+        5: ("same model, fresh conversation, below tier" if same_model
             else "same family, different model, fresh context, below tier"),
     }
     lines = []

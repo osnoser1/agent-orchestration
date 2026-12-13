@@ -76,7 +76,7 @@ def _selected_rung(core, path, repo, ref, implementer, aliases):
 
 def _review_model(core, catalog, flag, value, selection=None):
     model_name = selection[1] if selection else value
-    if model_name and (model := core.resolve_implementer(catalog, model_name)):
+    if model := core._sibling_module("orch_review_models").resolve_review_model(core, catalog, model_name):
         return model
     rejected = repr(value) if value is not None else "missing"
     suggestion = core._sibling_module("orch_assets").suggest_review_model(catalog, model_name or "")
@@ -101,6 +101,10 @@ def _review_identity(core, a, assets_path):
     catalog = load_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, assets_path)
     reviewed = _review_model(core, catalog, "reviewer", a.reviewer, selection)
     implemented = _review_model(core, catalog, "implementer", a.implementer)
+    if (reviewed["family"] != implemented["family"]
+            and core._sibling_module("orch_review_models").same_model(core, implemented, reviewed)):
+        raise ValueError(f"--reviewer {a.reviewer!r} aliases the implementer model; rerun review-round with "
+                         "--reviewer P:M@E from a distinct reviewer model's dispatch receipt")
     if a.report and not _review_report(a.report):
         raise ValueError("pass the reviewer's report link with --report URL")
     if a.report:
@@ -161,13 +165,8 @@ def _review_row_shape(core, row):
 
 
 def _receipt_family(core, catalog, row):
-    name = row.get("model")
-    model = core.resolve_implementer(catalog, name) if isinstance(name, str) else None
-    if (model and model["family"] == row.get("family") and isinstance(row.get("provider"), str)
-            and core.POOL_ID.fullmatch(row["provider"]) and isinstance(row.get("effort"), str)
-            and core._parse_pme(f"{row['provider']}:{name}@{row['effort']}")):
-        return model["family"]
-    return None
+    model = core._sibling_module("orch_review_models").receipt_model(core, catalog, row)
+    return model["family"] if model else None
 
 
 def _unresolved_reviews(reviews):
@@ -709,7 +708,7 @@ def _review_effective(core, attempt, catalog):
     if not select:
         return None
     value = core._parse_pme(complete.get("effective") or select.get("effective"), allow_slash=True)
-    if value and (model := core.resolve_implementer(catalog, value[1])):
+    if value and (model := core._sibling_module("orch_review_models").resolve_review_model(core, catalog, value[1])):
         return value[0], model
     return None
 
