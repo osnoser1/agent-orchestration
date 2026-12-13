@@ -268,6 +268,12 @@ def _print_notes(notes):
 _CURRENT_HARNESS = None
 
 
+def _harness_thread_id(max_chars):
+    marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(_CURRENT_HARNESS)
+    value = os.environ.get(marker, "").strip() if marker else None
+    return value if _core_globals._thread_id(value, max_chars) else None
+
+
 @lru_cache(maxsize=1)
 def _usage_module():
     spec = spec_from_file_location("orch_usage", os.path.join(HERE, "orch_usage.py"))

@@ -10,8 +10,7 @@ def _item_owner_action(core, a, plan, options, decision="none", *, owner=None):
     if not plan.get("items_written") or core._owning_thread(plan, {}, options["thread_id_max_chars"]):
         return decision
     if a is not None:
-        marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(core._CURRENT_HARNESS)
-        owner = core._opt_str(a, "owner_thread") or (os.environ.get(marker) if marker else None)
+        owner = core._opt_str(a, "owner_thread") or core._harness_thread_id(options["thread_id_max_chars"])
     value = owner if core._thread_id(owner, options["thread_id_max_chars"]) else "<owning-thread-id>"
     action = f"add Owner thread: {value} as the first field under Current state in {core._shown(os.path.basename(plan['path']))}"
     return action if decision == "none" or decision.startswith("none;") else f"{action}; then {decision}"
