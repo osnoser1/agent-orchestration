@@ -11,6 +11,7 @@ import difflib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -22,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
+from tools.behaviour import fixture_checkout, fixture_env, fixture_target
+
 from tests._isolation import isolate_module, run_orch  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tools.behaviour import normalize_skill_update  # noqa: E402
@@ -273,6 +276,7 @@ def review_revisions(tmp, env):
     prior = git("commit-tree", tree, "-p", base, "-m", "prior")
     head = git("commit-tree", tree, "-p", base, "-m", "head")
     git("checkout", "-q", "--detach", head)
+    fixture_target(checkout, git_env, base)
     row = dict(event="review-round", repo="review-tree", ref="PR-2", run_id="review-initial", result="clean",
                base=base, head=prior, dirty=False, evidence=["unit:passed"])
     with open(os.path.join(tmp, "evidence.jsonl"), "w", encoding="utf-8") as fh:
@@ -319,6 +323,10 @@ def run_case(argv):
                 pairs.append(("invalid-example", {"nativeThreadRef": {"nativeId": "bad/session"}}))
             t3_projection(database, pairs)
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
+        if argv[0] == "land-check" and not revisions:
+            git_env = fixture_env(Path(tmp) / "home")
+            base, _ = fixture_checkout(Path(tmp), git_env)
+            fixture_target(Path(tmp), git_env, base)
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)
         # On Python 3.14 argparse can use the unittest module as the in-process program name.

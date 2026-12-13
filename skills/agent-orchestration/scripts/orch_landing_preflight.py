@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -184,7 +185,7 @@ def _local_default_branch_hint(core, root, remote="origin"):
     return None
 
 
-def _local_landing_range(core, a, root):
+def _local_landing_range(core, a, root, *, optional=False):
     """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
     item = core.ForgeItem.parse(a.ref)
     remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
@@ -198,14 +199,18 @@ def _local_landing_range(core, a, root):
         if rc == 0 and core.COMMIT_SHA.fullmatch(tip.strip()):
             tips.setdefault(tip.strip(), remote)
     if len(tips) != 1:
+        if not tips and optional:
+            return None, None
         if not tips and remotes and item:
             hint = _local_default_branch_hint(core, root, remotes[0])
             if hint:
-                raise ValueError(hint)
+                raise ValueError(hint.removesuffix(", or pass --base"))
         if item or tips:
-            raise ValueError("use a matching remote with a unique fetched default branch or pass --base")
+            raise ValueError("use a matching remote with a unique fetched default branch or supply --forge-state")
         return None, None
     tip, remote = next(iter(tips.items()))
+    if optional:
+        return tip, remote
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = _landing_merge_base(core, root, tip, head) if head else None
     if not base:
@@ -327,3 +332,33 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     gate.passed()
     core._action(final_action)
     return 0
+
+
+def _merged_result_check(root, tip, head, command, extra_env=()):
+    """Run the configured command against a clean materialization of the merged tree."""
+    if not command:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="orch-merged-result-") as directory:
+            env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
+            env.update(HOME=os.path.join(directory, "home"), TMPDIR=os.path.join(directory, "tmp"),
+                       GIT_INDEX_FILE=os.path.join(directory, "index"))
+            os.mkdir(env["HOME"])
+            os.mkdir(env["TMPDIR"])
+
+            def git(*args):
+                return subprocess.run(["git", "-C", root, "--no-replace-objects", *args], env=env,
+                                      capture_output=True, text=True, check=True, timeout=60)
+            tree = git("merge-tree", "--write-tree", tip, head).stdout.strip()
+            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+                return False
+            checkout = os.path.join(directory, "checkout")
+            os.mkdir(checkout)
+            git("read-tree", tree)
+            git("checkout-index", "--all", "--prefix=" + checkout + "/")
+            check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
+            check_env.update(env)
+            result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False)
+            return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False

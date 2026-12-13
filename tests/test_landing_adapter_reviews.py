@@ -290,6 +290,8 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"cross_family_high_risk": true, "max_rounds": 1}\n')
         self.set_base_policy(self.policy.read_text())
+        self.git("restore", "--", ".agents/orchestration.md")
+        self.adopt_policy_tip(review=False)
         self.ledger.unlink()
         evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
                     "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")

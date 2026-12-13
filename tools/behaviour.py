@@ -140,6 +140,11 @@ def fixture_checkout(cwd, env):
     return base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
+def fixture_target(cwd, env, base):
+    fixture_git(cwd, env, "update-ref", "refs/remotes/origin/main", base)
+    fixture_git(cwd, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+
 def fixture_rebase(cwd, env, base, head, *, suffix=""):
     fixture_git(cwd, env, "reset", "--hard", base)
     update = f"base-update{suffix}.txt"
@@ -258,11 +263,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             if remote := case.get("checkout_remote"):
                 subprocess.run(["git", "-C", str(checkout_dir), "remote", "add", "origin", remote],
                                env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
-            if case.get("checkout_default_branch"):
-                checkout = ["git", "-C", str(checkout_dir)]
-                remote_main = "refs/remotes/origin/main"
-                for args in (["update-ref", remote_main, base], ["symbolic-ref", "refs/remotes/origin/HEAD", remote_main]):
-                    subprocess.run([*checkout, *args], env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
+            if not remote or case.get("checkout_default_branch"):
+                fixture_target(checkout_dir, env, base)
             fixture_branch_updates(case, checkout_dir, env, base, head)
         for row in case["replay"]:
             if "orch" not in row:

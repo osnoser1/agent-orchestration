@@ -466,7 +466,7 @@ class OrchContract(unittest.TestCase):
         lc_assets = w.write("\n".join(lines) + "\n", "land-check-assets.yaml")
         avail = "claude:claude-opus-5-5,antigravity:gemini-4-neon"
         return [
-            Case(["land-check", "--ref", "PR-37", "--risk", "low", *w.common(lc_assets)], 2, ORCH_FINAL, env=w.env, cwd=w.dir, shows=("action: land now",)),
+            Case(["land-check", "--ref", "PR-37", "--risk", "low", *w.common(lc_assets)], 2, ORCH_FINAL, rc=3, env=w.env, cwd=w.dir, shows=("determine the target tip",)),
             Case(["land-check", "--ref", "PR-37", "--risk", "high", "--available", avail, *w.common(lc_assets)], 13, ORCH_FINAL, rc=3,
                  env=w.env, cwd=w.dir, shows=("followup: preferred-review PR-37", "hold landing until")),
         ]

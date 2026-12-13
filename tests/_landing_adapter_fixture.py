@@ -10,6 +10,16 @@ from tests.test_land_receipts import ReceiptFixture
 class LandingAdapterFixture(ReceiptFixture):
     def setUp(self):
         super().setUp()
+        old_head = self.head
+        policy = self.policy.read_text().split("- Surface:", 1)[0]
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.policy.write_text(policy)
+        self.git("add", ".agents/orchestration.md")
+        self.git("commit", "--quiet", "-m", "base policy")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", old_head)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
         self.ref = "forge.example/team/example#7"
         self.git("remote", "add", "origin", "git@forge.example:team/example.git")
         self.target = dict(repo="forge.example/team/example", target=self.ref, base=self.base, base_ref="main", head=self.head)
@@ -47,15 +57,15 @@ else:
 """)
         self.adapter.chmod(0o700)
         self.set_forge()
-        policy = self.policy.read_text().split("- Surface:", 1)[0]
-        self.set_base_policy(policy)
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.scope()
         self.review("cross", "pool-b", "engine-b")
 
     def set_forge(self, **fields):
         self.forge.write_text(json.dumps({**self.target, **fields}))
 
-    def set_base_policy(self, text, path=".agents/orchestration.md", *, mode="100644", tree=None):
+    def set_base_policy(self, text, path=".agents/orchestration.md", *, mode="100644", tree=None, fallback=False):
         """Build a commit on the base side without changing the candidate or its index."""
         content = self.root / "base-policy.txt"
         content.write_text(text)
@@ -63,6 +73,8 @@ else:
         self.env = {**base_env, "GIT_INDEX_FILE": str(self.root / "base-index")}
         try:
             self.git("read-tree", tree or self.base)
+            if fallback:
+                self.git("update-index", "--force-remove", ".agents/orchestration.md")
             blob = self.git("hash-object", "-w", str(content))
             self.git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
             tree = self.git("write-tree")
@@ -91,7 +103,6 @@ else:
         return self.gate("--receipt", str(self.receipt), "--operation", operation, *options, rc=rc)
 
     def rebase(self):
-        policy = self.base_policy()
         old_head = self.head
         self.git("checkout", "--quiet", "--detach", self.base)
         (self.checkout / "unrelated").write_text("new base\n")
@@ -101,9 +112,23 @@ else:
         self.git("cherry-pick", old_head)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
+        self.target["base"] = self.base
         self.set_forge(head=self.head)
-        self.set_base_policy(policy)
         self.scope()
+
+    def adopt_policy_tip(self, *, review=True):
+        old_head = self.head
+        self.base = self.target["base"]
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.git("cherry-pick", old_head)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        state = json.loads(self.forge.read_text())
+        self.forge.write_text(json.dumps(dict(state, head=self.head)))
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.scope()
+        if review:
+            self.review("policy-update", "pool-b", "engine-b")
 
     def write_legacy_policy(self, association=None, *, followup_ref=None, approval=None):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
@@ -123,6 +148,7 @@ else:
     def review_attestation(self):
         signal = "status:independent"
         self.set_base_policy(self.base_policy() + f"- Review-signal: {signal}\n")
+        self.adopt_policy_tip()
         for role, pool, model in (("implementer", "pool-a", "engine-a"), ("reviewer", "pool-b", "engine-b")):
             effective = f"{pool}:{model}@high"
             self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--repo", "example",

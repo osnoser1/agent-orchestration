@@ -35,6 +35,11 @@ class RetroWorkspace(unittest.TestCase):
                     cwd=cwd or self.root, capture_output=True, text=True, check=False)
         return p.returncode, p.stdout + p.stderr
 
+    def assert_unknown_target(self, *args):
+        rc, out = self.orch(*args)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("determine the target tip", out)
+
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.root, capture_output=True, text=True, check=True,
                               env={**os.environ, "GIT_AUTHOR_DATE": NOW, "GIT_COMMITTER_DATE": NOW}).stdout.strip()

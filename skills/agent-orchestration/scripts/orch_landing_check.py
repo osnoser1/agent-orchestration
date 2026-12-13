@@ -23,6 +23,7 @@ class _LandingInputs(NamedTuple):
     prepared: Optional[LandingPreflight]
     receipt_mode: bool
     local_tip: Optional[str]
+    target_tip: Optional[str]
     local_remote: Optional[str]
     item: Optional[ForgeItem]
     loaded: dict[str, Any]
@@ -102,6 +103,8 @@ def land_check_cmd(core, a):
         if preflight.clearing:
             return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
                              "rerun without --clear-followup")
+        if (result := _check_landing_target(core, a, preflight, policy, evidence.head)) is not None:
+            return result
         if evidence.chain:
             entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
                      "head": evidence.head, **evidence.chain}
@@ -126,6 +129,8 @@ def land_check_cmd(core, a):
             "legacy_item": policy.legacy_item, "policy_source": preflight.loaded.get("source_rel"),
             "attest": core._process_choice(policy.parsed, "Review-attest", core._preference(assets, "review.attest"), "reviewer"),
             "high_risk": policy.parsed.get("High risk", []), "land": policy.parsed.get("Land"),
+            "merge_queue": policy.parsed.get("Merge-queue"), "merged_result_check": policy.parsed.get("Merged-result check"),
+            "merged_result_env": policy.parsed.get("Merged-result env", []),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
                         if a.adapter and a.adapter != "github" else a.adapter),
             "merge_method": (a.merge_method or core.DEFAULT_GITHUB_MERGE_METHOD) if a.adapter == "github" else None,
@@ -159,6 +164,41 @@ def land_check_cmd(core, a):
     )
 
 
+def _check_landing_target(core, a, preflight, policy, head):
+    gate = preflight.gate
+    tip = preflight.target_tip
+    if tip is None:
+        item = core.ForgeItem.parse(a.ref)
+        remotes = core._checkout_forge_remotes(preflight.repo_dir, item.repo) if item else ()
+        remote = next(iter(remotes), "origin")
+        git = core.shlex.join(("git", "-C", preflight.repo_dir))
+        command = f"{git} fetch {core.shlex.quote(remote)} && {git} remote set-head {core.shlex.quote(remote)} --auto"
+        retry = core._land_check_command(preflight.replay, "--repo", preflight.repo_dir, omit=("repo",))
+        print(f"hold landing; determine the target tip with {command}")
+        return gate.hold("target-tip-unknown", retry)
+    if preflight.local_remote and core._git(preflight.repo_dir, "remote", "get-url", "--", preflight.local_remote)[0] == 0:
+        remote = core.shlex.quote(preflight.local_remote)
+        print(f"advisory: run git fetch {remote} immediately before land-check to verify the current target")
+    stale = tip != head and core._git(
+        preflight.repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", tip, head,
+    )[0] != 0
+    landing_policy = policy.parsed
+    if stale and core._opt_str(preflight.replay, "base") is not None:
+        loaded = core._load_repo_policy(preflight.repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)
+        landing_policy = loaded["parsed"] if not loaded["errors"] else {}
+    queue_checks_result = (landing_policy.get("Merge-queue") == "on"
+                           and a.adapter != "github" and a.operation != "merge")
+    if (stale and not queue_checks_result
+            and not core._landing_preflight._merged_result_check(
+                preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
+                landing_policy.get("Merged-result env", ()))):
+        command = core._sibling_module("orch_merge_review")._update_stale_base_command(
+            core, a, preflight.repo_dir, policy.ref, tip, head,
+        )
+        return gate.hold("stale-base", "hold landing; target moved since the branch base; " + command)
+    return None
+
+
 def _landing_inputs(core, a) -> _LandingInputs | int:
     core._begin(a)
     replay = argparse.Namespace(**vars(a))
@@ -178,13 +218,15 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
     repo_dir = core._default_repo_dir(repo_dir)
     prepared = None
     receipt_mode = core._uses_landing_forge(a)
-    local_tip = local_remote = None
+    local_tip = local_remote = explicit_tip = None
     try:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
         elif core._opt_str(a, "base") is None:
             local_tip, local_remote = core._local_landing_range(a, repo_dir)
+        else:
+            explicit_tip, local_remote = core._landing_preflight._local_landing_range(core, a, repo_dir, optional=True)
         base_tip = prepared.state["base"] if prepared is not None else local_tip
         loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=base_tip)
     except ValueError as exc:
@@ -202,7 +244,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
     return _LandingInputs(
         replay=replay, clearing=clearing, assets_path=ap, catalog_path=cpath, repo_dir=repo_dir, gate=gate,
         blocking_followups=blocking_followups, prepared=prepared, receipt_mode=receipt_mode,
-        local_tip=local_tip, local_remote=local_remote, item=item, loaded=loaded,
+        local_tip=local_tip, target_tip=base_tip or explicit_tip, local_remote=local_remote, item=item, loaded=loaded,
     )
 
 

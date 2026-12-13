@@ -346,6 +346,7 @@ class RepoSelectorTests(unittest.TestCase):
             root = Path(directory)
             env = behaviour.fixture_env(root)
             base, head = behaviour.fixture_checkout(root, env)
+            behaviour.fixture_target(root, env, base)
             other = root / "elsewhere" / "nested"
             other.mkdir(parents=True)
             (root / "link").symlink_to(other, target_is_directory=True)

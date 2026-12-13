@@ -29,7 +29,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
     def test_stale_base_rerun_refreshes_forge_receipt(self):
         self.prepare()
         old_receipt = self.receipt.read_text()
-        base_tip = self.target["base"]
+        base_tip = self.set_base_policy(self.base_policy())
         common = [
             "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
             "--target", self.ref, "--catalog", str(self.catalog), "--ledger", str(self.ledger),
@@ -40,7 +40,6 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
             ["--adapter", str(self.adapter), "--receipt", str(self.receipt), "--operation", "queue"],
             ["--forge-state", str(self.forge), "--write-receipt", str(self.receipt)],
         )
-        self.policy.unlink()
         self.git("merge", "--no-edit", "--no-ff", base_tip)
         new_head = self.git("rev-parse", "HEAD")
         self.set_forge(head=new_head)
@@ -131,10 +130,11 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertTrue(set(self.operations()) <= {"read"})
 
     def test_exception_is_bound_to_its_approval(self):
-        rows = self.ledger.read_text().splitlines()
-        self.ledger.write_text("".join(line + "\n" for line in rows if json.loads(line)["event"] != "review-round"))
         self.set_base_policy(self.base_policy().replace(
             '"cross_family_high_risk": true', '"cross_family_high_risk": true, "allow_authorized_exception": true'))
+        self.adopt_policy_tip()
+        rows = self.ledger.read_text().splitlines()
+        self.ledger.write_text("".join(line + "\n" for line in rows if json.loads(line)["event"] != "review-round"))
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         entry = dict(repo="example", ref=self.ref, base=self.base, head=self.head,
                      approval="https://example.invalid/approvals/7")
@@ -218,7 +218,11 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                      "--model", "engine-b", "--effort", "high")
             rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
             self.assertEqual([row["ref"] for row in rows[-3:]], [ref.replace("/", "-")] * 3)
-            self.assertIn(f"run legacy-{index}", self.land())
+            rc = 3 if orch.ForgeItem.parse(ref) else 0
+            out = self.land(rc=rc)
+            self.assertIn(f"run legacy-{index}", out)
+            if rc:
+                self.assertIn("determine the target tip", out)
 
     def test_dirty_review_cannot_reuse_a_receipt(self):
         self.prepare()

@@ -211,7 +211,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
             if parsed[key] is None:
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
                 invalid_fields.add(key)
-        elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Prod-remote", "Owner-language", "Report-acks") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
+        elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Prod-remote", "Owner-language", "Report-acks", "Merged-result check", "Merged-result env") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
             parsed[key] = _parse_typed_policy(core, key, val, errors, invalid_fields, retro_unknown_options)
         else:
             parsed[key] = val

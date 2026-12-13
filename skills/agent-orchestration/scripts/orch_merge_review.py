@@ -258,6 +258,11 @@ def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_mer
     if rc != 1:
         return f"{reason}; restore Git history and verify ancestry with {core.shlex.join((*git, *ancestry))}"
 
+    return f"{reason}; " + _update_stale_base_command(core, a, repo_dir, ref, base, head)
+
+
+def _update_stale_base_command(core, a, repo_dir, ref, base, head):
+    git = ("git", "-C", repo_dir)
     verify_head = core.shlex.join((*git, "rev-parse", "HEAD"))
     update = core.shlex.join((*git, "merge", "--no-edit", "--no-ff", base))
     push = core.shlex.join((*git, "push"))
@@ -269,7 +274,7 @@ def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_mer
         retry_args += ("--write-receipt", receipt)
         omit += ("receipt", "operation")
     retry = core._land_check_command(a, *retry_args, omit=omit)
-    return (f'{reason}; on the branch at {head}, run test "$({verify_head})" = {head} '
+    return (f'on the branch at {head}, run test "$({verify_head})" = {head} '
             f"&& {update} && {push} && {retry}")
 
 

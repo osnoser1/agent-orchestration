@@ -34,6 +34,21 @@ class IdentityLandingTests(RetroWorkspace):
                  "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
         return self.git("rev-parse", "HEAD", cwd=checkout)
 
+    def test_landing_requires_a_readable_ledger_for_ranges_and_signals(self):
+        self.ledger.write_bytes(b"\xff")
+        args = ("land-check", "--ref", "PR-7", "--risk", "low")
+        rc, out = self.orch(*args)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("determine the target tip", out)
+        for signal in (False, True):
+            with self.subTest(signal=signal):
+                if signal:
+                    self.assets.write_text("preferences: {review: {signal: 'status:cross-review'}}\n")
+                flags = () if signal else ("--base", "a" * 40)
+                rc, out = self.orch(*args, *flags)
+                self.assertEqual(rc, 3, out)
+                self.assertIn("restore access to the review ledger", out)
+
     def test_short_repo_findings_are_anchored_to_checkout(self):
         checkout = self.review_checkout()
         (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
@@ -60,7 +75,9 @@ class IdentityLandingTests(RetroWorkspace):
 
     def test_unrelated_checkout_with_same_ref_stays_isolated(self):
         first = self.review_checkout()
-        self.review_commit(first, "first")
+        base = self.review_commit(first, "first")
+        self.git("update-ref", "refs/remotes/origin/main", base, cwd=first)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=first)
         second = self.root / "second"
         second.mkdir()
         self.git("init", "-q", cwd=second)
@@ -86,6 +103,8 @@ class IdentityLandingTests(RetroWorkspace):
                 self.git("remote", "add", "origin", f"https://example.invalid/org1/{remote_name}.git", cwd=first)
                 self.git("remote", "add", "origin", "https://example.invalid/org2/web.git", cwd=second)
                 base = self.review_commit(first, variant + " base")
+                self.git("update-ref", "refs/remotes/origin/main", base, cwd=first)
+                self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=first)
                 head = self.review_commit(first, variant + " head")
                 self.review_commit(second, variant + " unrelated")
                 ref = "PR-" + variant
@@ -250,6 +269,8 @@ class IdentityLandingTests(RetroWorkspace):
                     other = self.review_commit(second, "unrelated")
                     remote = "web" if variant == "remote" else "different"
                     self.git("remote", "add", "origin", f"https://example.invalid/org1/{remote}.git", cwd=first)
+                    self.git("update-ref", "refs/remotes/origin/main", base, cwd=first)
+                    self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=first)
                     ref = "PR-collision"
                     row = {"event": "review-round", "repo": "web", "ref": ref, "run_id": "other",
                            "result": "findings", "role": "reviewer", "finding_classes": ["security"]}
@@ -316,13 +337,18 @@ class IdentityLandingTests(RetroWorkspace):
         rc, out = self.orch(*common, "--head", fixed, "--run-id", "fix-review", "--result", "clean",
                             "--delta-from", first, "--resolves", "finding")
         self.assertEqual(rc, 0, out)
+        self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
         rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-81", "--risk", "low", "--base", base)
         self.assertEqual(rc, 0, out)
 
     def test_transitive_aliases_hold_findings_for_each_requested_name(self):
         checkout = self.review_checkout()
         (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n")
-        self.review_commit(checkout, "base")
+        base = self.review_commit(checkout, "base")
+        self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
+        head = self.review_commit(checkout, "change")
         self.assets.write_text("preferences: {ledger: {repo_aliases: {legacy: old-app, old-app: new-app}}}\n")
         rc, out = self.orch("review-round", "--repo-dir", checkout, "--repo", "legacy", "--ref", "PR-82",
                             "--run-id", "finding", "--result", "findings", "--finding-class", "security")
@@ -333,7 +359,7 @@ class IdentityLandingTests(RetroWorkspace):
                 rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-82", "--risk", "low", *args)
                 self.assertEqual(rc, 3, out)
         rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-82", "--run-id", "clean",
-                            "--result", "clean")
+                            "--result", "clean", "--base", base, "--head", head, "--evidence", "unit:passed")
         self.assertEqual(rc, 0, out)
         for name in (None, "legacy", "old-app", "new-app"):
             args = ("--repo-name", name) if name else ()

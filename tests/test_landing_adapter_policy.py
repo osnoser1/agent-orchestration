@@ -92,7 +92,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                 self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                          "--run-id", "unrated", "--result", "clean", "--evidence", "tests:green", *self.range)
                 if glob in ("other/**", "vendor/else/config.py"):
-                    self.prepare("--risk", "low")
+                    self.assertIn("merge --no-edit --no-ff", self.prepare("--risk", "low", rc=3))
                 else:
                     self.assertIn("record scope", self.prepare("--risk", "low", rc=3))
 
@@ -153,7 +153,8 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("configured signal", why)
         self.assertFalse(self.receipt.exists())
 
-        self.set_base_policy("- Repo-name: example\n")
+        self.git("restore", "--", ".agents/orchestration.md")
+        self.set_forge(base=self.base)
         result = self.prepare("--repo-name", "candidate", rc=3)
         self.assertIn("map candidate to example", result)
         self.prepare()
@@ -162,9 +163,17 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
 
     def test_base_policy_precedence_and_cross_family_requirement_ignore_candidate(self):
         fallback = self.set_base_policy("## Orchestration\n- Repo-name: example\n"
-                                        '- Review-options: {"cross_family_high_risk": true}\n', "AGENTS.md")
+                                        '- Review-options: {"cross_family_high_risk": true}\n', "AGENTS.md", fallback=True)
+        self.adopt_policy_tip(review=False)
+        self.policy.parent.mkdir(exist_ok=True)
         self.policy.write_text("- Repo-name: example\n"
                                '- Review-options: {"cross_family_high_risk": false}\n')
+        self.git("add", ".agents/orchestration.md")
+        self.git("commit", "-m", "Candidate policy")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.set_forge(head=self.head)
+        self.scope()
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         stripped = [row for row in rows if row["event"] != "review-round"]
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in stripped))
@@ -174,9 +183,9 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
         preferred = self.set_base_policy("- Repo-name: example\n", tree=fallback)
-        self.prepare()
+        self.assertIn("merge --no-edit --no-ff", self.prepare(rc=3))
         self.git("replace", fallback, preferred)
-        self.set_forge(base=fallback)
+        self.set_forge(base=fallback, head=self.head)
         self.assertIn("select --role reviewer", self.prepare(rc=3))
 
     def test_unreadable_or_invalid_base_policy_holds(self):
@@ -227,6 +236,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.write_legacy_policy(followup_ref="PR-7")
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
         self.set_base_policy("- Repo-name: example\n")
+        self.adopt_policy_tip(review=False)
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
@@ -239,7 +249,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
 
         self.git("remote", "add", "other", "https://forge.example/other/example.git")
         self.ref = "forge.example/other/example#7"
-        self.set_forge(repo="forge.example/other/example", target=self.ref)
+        self.set_forge(repo="forge.example/other/example", target=self.ref, head=self.head)
         self.review("other", "pool-b", "engine-b")
         self.prepare(*offers)
 
@@ -257,6 +267,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
     def test_owner_exception_uses_only_the_associated_item_and_exact_range(self):
         self.set_base_policy('- Repo-name: example\n'
                              '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
+        self.adopt_policy_tip(review=False)
         self.ledger.write_text("")
         self.scope()
         association = {self.ref: {"repo": "example", "ref": "PR-7"}}
@@ -283,6 +294,6 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
 
         self.git("remote", "add", "other", "https://forge.example/other/example.git")
         self.ref = "forge.example/other/example#7"
-        self.set_forge(repo="forge.example/other/example", target=self.ref)
+        self.set_forge(repo="forge.example/other/example", target=self.ref, head=self.head)
         self.scope()
         self.prepare(rc=3)

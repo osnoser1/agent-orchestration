@@ -669,7 +669,8 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 (self.root / "AGENTS.md").write_text(
                     f"## Orchestration\n- Repo-name: demo-app\n\n{declaration}\n", encoding="utf-8",
                 )
-                self.assertIn("action: land now", self.cli("land-check", "--ref", "PR-21", "--risk", "low"))
+                result = self.cli("land-check", "--ref", "PR-21", "--risk", "low", want=3)
+                self.assertIn("determine the target tip", result)
 
     def test_landing_keeps_default_for_unmatched_paths_in_a_mixed_diff(self):
         self.policy({"default": "owner-decision", "docs/**": "direct"})

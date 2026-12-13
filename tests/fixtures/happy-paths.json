@@ -63,6 +63,9 @@
       }
     },
     {
+      "git": true,
+      "checkout_dir": "gate-repo-identity",
+      "context": {"base": "99e00fa86ea84680563d412589f80af6e164feba", "head": "58ce123efc4a8f50babf18ddf8ca74ccfb9ba0b2"},
       "steps": {
         "land-check-with-repo-alias": [
           {"orch": ["land-check", "--repo-dir", "gate-repo-identity", "--repo-name", "old-app", "--ref", "EX-1", "--risk", "low", "--assets", "gate-repo-identity/pools.yaml"], "response": "action: land now"}
@@ -79,6 +82,9 @@
           {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: review complete"}
         ],
         "land-check": [
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: land now"}
+        ],
+        "land-check-current-base": [
           {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: land now"}
         ],
         "landing-receipt": [

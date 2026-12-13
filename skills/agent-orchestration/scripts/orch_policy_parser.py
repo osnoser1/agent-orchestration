@@ -593,6 +593,16 @@ def _unique_retro_options(pairs):
 
 
 def _typed_process_field(core, key, raw, *, invalid_options=None):
+    if key in ("Merged-result check", "Merged-result env"):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            return None
+        if key == "Merged-result env":
+            return value if all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in value) else None
+        return value if value and all(x and "\x00" not in x for x in value) else None
     if key == "Prod-remote":
         return raw if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", raw) and ".." not in raw and not raw.endswith(".") else None
     if key == "Repo-name":
