@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -373,9 +374,13 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
                 previous = {}
                 process = None
                 try:
-                    # SIGKILL cannot be caught, even when sent to the operator's group.
-                    for sig in (signal.SIGTERM, signal.SIGHUP):
-                        previous[sig] = signal.signal(sig, interrupted)
+                    # SIGKILL cannot be caught, even when sent to the operator's group. Keep an
+                    # inherited SIG_IGN (for example under nohup), and only the main thread may
+                    # install handlers.
+                    if threading.current_thread() is threading.main_thread():
+                        for sig in (signal.SIGTERM, signal.SIGHUP):
+                            if signal.getsignal(sig) is not signal.SIG_IGN:
+                                previous[sig] = signal.signal(sig, interrupted)
                     process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
                                                stdout=capture, stderr=subprocess.STDOUT, start_new_session=True)
                     try:

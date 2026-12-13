@@ -262,7 +262,16 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         child = ("import os,time; from pathlib import Path; "
                  f"Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(30)")
         self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps([sys.executable, '-c', child])}\n")
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        def default_sigint():
+            # A runner that ignores SIGINT would otherwise pass SIG_IGN on to the operator.
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+        def ignore_sighup():
+            default_sigint()
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+        cases = ((signal.SIGINT, default_sigint), (signal.SIGTERM, default_sigint), (signal.SIGHUP, ignore_sighup))
+        for sig, preexec in cases:
             with self.subTest(signal=sig):
                 pidfile.unlink(missing_ok=True)
                 env = dict(self.env)
@@ -274,13 +283,23 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                         "land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
                         "--adapter", str(self.adapter), "--target", self.ref, "--write-receipt", str(self.receipt),
                         "--catalog", str(self.catalog)]
-                operator = subprocess.Popen(argv, cwd=self.root, env=env, stdout=subprocess.DEVNULL,
-                                            stderr=subprocess.DEVNULL, start_new_session=True)
+                ignored = sig == signal.SIGHUP
+                operator = subprocess.Popen(argv, cwd=self.root, env=env,
+                                            stdout=subprocess.PIPE if ignored else subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, start_new_session=True,
+                                            preexec_fn=preexec, text=True)
                 pid = None
                 try:
                     pid = self.wait_for_pid(pidfile)
                     os.killpg(operator.pid, sig)
-                    operator.wait(timeout=3)
+                    if ignored:
+                        # An inherited SIG_IGN (nohup) survives: the check runs on and the
+                        # operator still reports its normal action line.
+                        os.kill(pid, signal.SIGKILL)
+                        out, _ = operator.communicate(timeout=30)
+                        self.assertRegex(out, r"(?m)^action: ")
+                    else:
+                        operator.wait(timeout=3)
                     self.assert_stopped(pid)
                 finally:
                     if operator.poll() is None:
