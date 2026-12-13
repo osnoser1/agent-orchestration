@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.85.0
+
+- Require review of commits shown only as new headers in a Git range-diff before landing.
+- Avoid duplicate friction filing proposals for occurrences addressed by a closed issue.
+- Plan review-chain commands from the existing review proofs with `land-check --plan`. Enable inline advice with `preferences.review.chain_plan: advisory`.
+- Add an opt-in TypeScript workspace with pinned Node and pnpm, source-mode tests, and path-filtered CI.
+
 ## 0.84.0
 
 - Accept reviewed linear rebases without trying to chain merges inside the target history.
