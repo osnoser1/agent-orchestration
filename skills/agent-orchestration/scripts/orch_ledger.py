@@ -32,7 +32,7 @@ QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 REPO_OPTIONAL_EVENTS = ("gate", "usage", "quota-sample", "capacity", *QUALITY_CLAIM_EVENTS)
 
 
-NON_ATTEMPT_EVENTS = (*REPO_OPTIONAL_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "select-receipt", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "revert")
+NON_ATTEMPT_EVENTS = (*REPO_OPTIONAL_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "select-receipt", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "review-cap", "merge-review-chain", "self-review", "report", "implementation", "revert")
 
 
 NOTE_MAX = 160

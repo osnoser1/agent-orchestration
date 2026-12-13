@@ -11,6 +11,10 @@ setUpModule = isolate_module
 
 
 class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(12)
+
     def test_implementer_runs_cannot_supersede_predecessor_findings(self):
         self.policy.write_text("- Repo-name: example\n")
         self.git("remote", "add", "origin", "https://github.com/acme/example.git")
@@ -75,7 +79,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
     def test_implementer_run_attribution_is_scoped_to_repo_ref_and_role(self):
         self.policy.write_text("- Repo-name: example\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
-            "version: 1\npreferences:\n  ledger: {repo_aliases: {former-name: example}}\n"
+            "version: 1\npreferences:\n  ledger: {repo_aliases: {former-name: example}}\n  review: {max_rounds: 12}\n"
         )
         original = self.head
         self.record("original", original)

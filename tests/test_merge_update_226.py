@@ -16,6 +16,10 @@ setUpModule = isolate_module
 
 
 class MergeUpdate(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(12)
+
     def merge_update(self, conflict, *, old_head=None, old_base=None, evil=False, scope=True):
         old_head = old_head or self.head
         self.git("checkout", "-q", "--detach", old_base or self.base)

@@ -52,6 +52,24 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertIs(self.review_row("ci")["red_ci"], True)
 
+    def test_red_ci_on_last_round_routes_to_cap_disposition(self):
+        self.review("ordinary-one", "pool-b", "engine-b")
+        (self.root / "pools.yaml").write_text("preferences: {review: {on_cap: ask}}\n")
+        self.ci()
+        action = self.final_action(self.record_ci("capped-ci"))
+        self.assertTrue(action.startswith(f"action: rerun Build, Unit on {self.head}"), action)
+        self.assertIn("review-round --cap", action)
+        self.assertIn("report it to the user", action)
+        self.assertNotIn("--close-and-redesign", action)
+        self.assertNotIn("--delta-from", action)
+
+    def test_cap_close_respects_ask_before_a_decision(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {on_cap: ask, max_rounds: 1}}\n")
+        out = self.cli("review-round", "--cap", "--close-and-redesign", "--ref", self.ref,
+                       "--repo-dir", str(self.checkout))
+        self.assertIn("action: report it to the user", out)
+        self.assertNotIn("close or park the PR", out)
+
     def test_printed_command_records_the_fixed_head_with_the_new_reviewer_run(self):
         self.ci()
         out = self.record_ci("red-review")
@@ -75,6 +93,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIs(self.review_row("fixed-review")["red_ci"], False)
 
     def test_incomplete_checks_leave_red_ci_unknown(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 8}}\n")
         pending = {"name": "Build", "status": "pending"}
         passed = {"name": "Lint", "status": "passed"}
         unknown = {"name": "Build", "status": "new-conclusion"}
@@ -113,6 +132,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("preferences.review.warn_red_ci_on_clean", self.cli("check", rc=1))
 
     def test_explicit_invalid_snapshot_warns_and_names_the_fix(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 8}}\n")
         states = [
             (None, f"unreadable file {str(self.forge)!r}"),
             ("{", f"invalid JSON in {str(self.forge)!r}"),

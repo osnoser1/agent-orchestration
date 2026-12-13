@@ -30,6 +30,7 @@ class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
         self.carry()
 
     def test_wide_delta_reuses_contained_fix_after_rebase(self):
+        self.review_limit(6)
         original = self.head
         self.record("original", original)
         middle = self.advance("Intermediate update")

@@ -241,7 +241,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
 def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo=None, success=None):
     result, mismatches, missing, recovery, gate_inputs = check
     aliases = core._repo_aliases(assets)
-    repo = core._alias_repo(core._repo_key(repo), aliases) if repo else core._log_repo(a, aliases)
+    repo = core._alias_repo(core._repo_key(repo), aliases) if repo else core._log_repo(a, aliases, core._opt_str(a, "repo_dir"))
     gate = core._Gate(a=a, gate="dispatch-check", ref=ref, assets=assets, repo=repo, now=now)
     gate.inputs = gate_inputs
     fields = mismatches or missing
@@ -287,9 +287,9 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
     return 0, success or "none; dispatch verified"
 
 
-def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, worker=None):
+def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, worker=None, loaded=None):
     receipts = core._sibling_module("orch_selection_receipts")
-    receipt, bound = receipts.lookup(core, a.selection, assets, path, now)
+    receipt, bound = loaded if loaded is not None else receipts.lookup(core, a.selection, assets, path, now)
     bound = bound or {}
     ref_key = core._ledger_ref_key(ref)
     if bound and bound.get("ref") != ref_key:
@@ -322,14 +322,28 @@ def dispatch_check_cmd(core, a):
     try:
         if not a.ref.strip() or not a.ref.isprintable():
             raise ValueError("pass a single-line item label with --ref")
-        if a.selection is not None:
+        loaded = receipts.lookup(core, a.selection, assets, path, now) if a.selection is not None else None
+        role = loaded[0]["role"] if loaded else a.role or "implementer"
+        repo = loaded[0]["repo"] if loaded else None
+        cap = core._sibling_module("orch_review_cap")
+        if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, verifying=a.final_review):
+            core._action(hold)
+            return 3
+        if loaded:
             check, receipt = _check_receipt_dispatch(
-                core=core, a=a, ap=ap, assets=assets, now=now, path=path, ref=a.ref, harness=core._CURRENT_HARNESS,
+                core=core, a=a, ap=ap, assets=assets, now=now, path=path, ref=a.ref,
+                harness=core._CURRENT_HARNESS, loaded=loaded,
             )
-            receipts.bind(core, path, receipt, a.ref, now, check)
         else:
             check = _check_dispatch(core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS,
                                     run=a.worker_run)
+        if a.final_review and check[0] != "mismatch":
+            run = (check[-1] or {}).get("binding", {}).get("run") if receipt else a.worker_run
+            if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, run=run, now=now):
+                core._action(hold)
+                return 3
+        if receipt:
+            receipts.bind(core, path, receipt, a.ref, now, check)
     except core._harness_config().ProviderConfigurationError:
         raise
     except (OSError, ValueError) as exc:

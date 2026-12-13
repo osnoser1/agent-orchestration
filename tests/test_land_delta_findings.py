@@ -9,6 +9,10 @@ setUpModule = isolate_module
 
 
 class DeltaFindings(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(12)
+
     def test_linear_delta_cannot_skip_an_intermediate_finding(self):
         original = self.head
         self.record("original", original)

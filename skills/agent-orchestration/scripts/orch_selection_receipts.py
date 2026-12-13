@@ -59,7 +59,7 @@ def _candidate_details(core, result, role):
 def record(core, a, gate, result, run_id, rubric):
     candidate = result["candidate"]
     rung = _receipt_rung(core, candidate)
-    repo = core._log_repo(a, core._repo_aliases(gate.assets))
+    repo = core._log_repo(a, core._repo_aliases(gate.assets), gate.root)
     role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else core.DEFAULT_SELECT_ROLE)
     candidates, scores = _candidate_details(core, result, role)
     row = {
@@ -77,6 +77,10 @@ def record(core, a, gate, result, run_id, rubric):
     action = result["action"].replace("; mark it provisional (log --provisional)", "")
     separator = "=" if run_id.startswith("-") else " "
     command = f"orch.py dispatch-check --selection{separator}{shlex.quote(run_id)}"
+    if core._opt_bool(a, "final_review"):
+        command = core._orch_command(a, "dispatch-check", "--final-review", "--ref", a.ref,
+                                     "--selection=" + run_id, preserve=("repo_dir", "assets", "catalog", "ledger"))
+        return f'{action}; bind its run with {command} --observed "$DISPATCH_OBSERVATION"'
     return f"{action}; bind its run with {command} ..."
 
 

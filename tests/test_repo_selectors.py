@@ -77,9 +77,9 @@ class RepoSelectorTests(unittest.TestCase):
     def test_all_checkout_commands_accept_repo_dir(self):
         parsers = orch.build_parser()._command_parsers
         expected = {
-            "board", "decide", "failure", "handback", "item", "land-check", "ledger-check", "log",
+            "board", "decide", "dispatch-check", "failure", "handback", "item", "land-check", "ledger-check", "log",
             "plan", "policy", "prod-check", "rebalance", "report", "retro-check",
-            "review-round", "schedule-codex", "scope", "snapshot", "tick", "usage",
+            "review-round", "schedule-codex", "scope", "select", "snapshot", "tick", "usage",
         }
         self.assertEqual({name for name, parser in parsers.items()
                           if "--repo-dir" in parser._option_string_actions}, expected)
