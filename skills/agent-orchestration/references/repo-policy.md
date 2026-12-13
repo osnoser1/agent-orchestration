@@ -152,25 +152,28 @@ or times out. A process that detaches between snapshots can escape detection.
   repository's `Land` process verifies live signal provenance when configured, reruns
   preflight with current evidence, and compares the receipts immediately before each write.
   The consumer owns live provenance and applying the forge's available atomic preconditions.
-- **Queues**: `preferences.landing.merge_queue` in assets defaults to `auto`. It honors the
-  target policy's `Merge-queue` setting first, then reads GitHub's effective branch queue
-  once per run or the optional boolean `merge_queue` in the adapter's range. Override with
-  `required` to force queue admission or `off` to use the direct path.
+- **Queues**: follow [precedence](#precedence). When the target omits `Merge-queue`,
+  `preferences.landing.merge_queue` defaults to `auto`. It reads GitHub's branch queue
+  once per run or the adapter's optional `merge_queue` boolean. An unavailable GitHub
+  read warns and keeps direct landing checks. Use `required` to hold without confirmation
+  or `off` to disable detection and explicit admission.
   With a queue, `--operation merge` submits the reviewed head through `queue`. The target
-  tip may advance between calls while the review range, evidence and policy stay current.
-  The queue owns merged-result CI. Keep any required merge-time gates on the forge.
-  After admission the receipt says `queued`. Run the printed `--status` command to check
-  for a merge SHA, removal reason or pending entry. If admission is uncertain, check
-  status before retrying. Executable adapters receive `status`
-  with the write preconditions and return JSON with `status` set to `merged` (include `sha`),
-  `removed` (include `reason`) or `pending`. Without a live adapter, follow the printed
-  manual route through the repository's `Land` process.
+  tip may advance while the review range, evidence and policy stay current. A configured
+  `Merged-result check` still runs on a moved target. Keep merge-time gates on the forge.
+  After admission the receipt says `queued`. With an executable adapter, a subsequent
+  `--operation merge` rechecks the receipt and reports the recorded admission without
+  writing again. Run the printed `--status` command for the live outcome before retrying.
+  If GitHub reports `not admitted`, verify the PR and repeat preflight. Removal reasons
+  must postdate the recorded admission.
+  Executable adapters receive `status` with the write preconditions and return JSON with
+  `status` set to `merged` (include `sha`), `removed` (include `reason`) or `pending`.
+  Without a live adapter, use the target's `Land` process to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
   Decision-only `land-check` still accepts older files without `target`.
 
-*Done when*: `land-check` reports a hold or issues a receipt. For queue admission, follow `--status` until the reviewed head merges or leaves the queue.
+*Done when*: `land-check` reports a hold or issues a receipt. After admission, track the reviewed head through `--status` or the manual process until merged or removed.
 
 ### Legacy review state
 
@@ -218,7 +221,7 @@ and the active harness overlay. Use `orch.py check` to inspect every overlay. Re
 
 1. **User's explicit instruction** — overrides everything for the current request.
 2. **User's `assets.yaml` and harness rules** — keep authority over quota limits (`low_threshold`, `exhausted_threshold`, `exhausted_until`), `preferences.ui_fallback` when a preferred family is exhausted, `preferences.below_tier` when every tier-meeting model is out of quota (`references/fallbacks.md`), `preferences.evidence` (user-wide evidence priorities and deprioritized checks), `preferences.owner_language`, `pay_per_use`, `policy: avoid`, the ask-once gates in `SKILL.md` Step 7 (`preferences.new_conversations`, `preferences.design_checkpoints`, `preferences.approved_emergency`), and service tier (`providers[].service_tier`, `preferences.approved_fast`). Assets and harness rules win on these, except new top-level conversations, where the stricter of `preferences.new_conversations` and the repo's `Conversations:` line applies.
-3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides process preferences and skill defaults for the fields above. Omitted keys in typed maps use `assets.yaml`, then skill defaults.
+3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides process preferences and skill defaults for the fields above. The target tip’s `Merge-queue: on|off` overrides every `preferences.landing.merge_queue` value. Omitted keys in typed maps use `assets.yaml`, then skill defaults.
 
 ## Applying policy in briefs
 

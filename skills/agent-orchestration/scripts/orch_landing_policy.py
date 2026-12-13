@@ -48,6 +48,7 @@ class _LandingPolicy(NamedTuple):
     options: dict
     required: bool
     queue: bool
+    target_policy: dict
 
 def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
@@ -112,6 +113,14 @@ def _landing_repo_identity(core, preflight: _LandingInputs):
         except core._policy_module.PolicyReadError:
             name = None  # Identity falls back like a policy without Repo-name; the landing gates still decide.
     return name, "checkout Repo-name"
+
+def _landing_target_policy(core, preflight):
+    if not preflight.prepared and preflight.target_tip and core._opt_str(preflight.replay, "base"):
+        loaded = core._load_repo_policy(preflight.repo_dir, check_fs=False, decode_errors="strict",
+                                        base_tip=preflight.target_tip)
+        return loaded["parsed"] if not loaded["errors"] else {}
+    return preflight.loaded["parsed"]
+
 
 def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     gate, item, loaded = preflight.gate, preflight.item, preflight.loaded
@@ -197,13 +206,16 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         return gate.hold("family-policy", "hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
     if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
         return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
+    target_policy = _landing_target_policy(core, preflight)
+    reason = "risk-evidence"
     try:
         required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
-        queue = core._landing_preflight.queue_enabled(core, a, preflight, assets)
+        reason = "merge-queue"
+        queue = core._landing_preflight.queue_enabled(core, a, preflight, assets, target_policy)
     except ValueError as exc:
-        return gate.hold("risk-evidence", f"hold landing; {exc}")
+        return gate.hold(reason, f"hold landing; {exc}")
     return _LandingPolicy(
-        queue=queue,
+        queue=queue, target_policy=target_policy,
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
         fixed_repo=expected_repo is not None, names=names, trusted_names=trusted_names, legacy_item=legacy_item,

@@ -56,7 +56,7 @@ elif args[0] == "graphql":
         assert "id=PR_7" in args and "head=" + state["head"] in args
         if state.get("rejected"):
             sys.exit(1)
-        print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E"))))))
+        print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E", enqueuedAt="2026-01-02T00:00:00Z"))))))
     elif "timelineItems" in args[2]:
         print(json.dumps(dict(data=dict(repository=dict(pullRequest=state["status"])))))
     else:
@@ -202,7 +202,7 @@ else:
                       mergeQueueEntry={"id": "E"}, timelineItems={"nodes": []})
         for expected, changes in [
             ("pending", {}),
-            ("CI failed", dict(mergeQueueEntry=None, timelineItems={"nodes": [{"reason": "CI failed"}]})),
+            ("CI failed", dict(mergeQueueEntry=None, timelineItems={"nodes": [{"reason": "CI failed", "createdAt": "2026-01-03T00:00:00Z"}]})),
             (self.base, dict(merged=True, mergeCommit={"oid": self.base})),
         ]:
             self.set_forge(status={**status, **changes})
@@ -230,7 +230,7 @@ else:
         self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
         self.assertNotIn('"PUT"', self.github_calls.read_text())
 
-    def test_queue_overrides_skip_detection_and_never_fall_back_to_merge(self):
+    def test_required_verifies_queue_and_never_falls_back_to_merge(self):
         self.install_github_double()
         self.set_base_policy(self.base_policy())
         self.set_forge(pr_base=self.base, queue={"id": "Q"})
@@ -246,7 +246,7 @@ else:
         replay = self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
         self.assertIn("--status", replay)
         calls = self.github_calls.read_text()
-        self.assertNotIn("mergeQueue(", calls)
+        self.assertEqual(calls.count("mergeQueue("), 3)
         self.assertEqual(calls.count("enqueuePullRequest("), 1)
         self.assertNotIn('"PUT"', calls)
 
@@ -264,12 +264,31 @@ else:
         self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
         self.assertNotIn('"PUT"', self.github_calls.read_text())
 
-    def test_unreadable_queue_holds_without_a_direct_merge(self):
+    def test_unreadable_queue_warns_and_preserves_direct_checks(self):
         self.install_github_double()
         self.set_forge(pr_base=self.base, queue={})
-        out = self.github_gate("--write-receipt", str(self.receipt), rc=3)
-        self.assertIn("preferences.landing.merge_queue", out)
-        self.assertFalse(self.receipt.exists())
+        out = self.github_gate("--write-receipt", str(self.receipt))
+        self.assertIn("warning:", out)
+        self.assertIn("merged", self.github_gate("--receipt", str(self.receipt), "--operation", "merge"))
+        self.set_base_policy(self.base_policy())
+        self.assertIn("target moved", self.github_gate("--write-receipt", str(self.receipt), rc=3))
+
+    def test_status_ignores_old_or_unconfirmed_removal(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"})
+        self.github_gate("--write-receipt", str(self.receipt))
+        status = dict(headRefOid=self.head, baseRefName="main", merged=False, mergeQueueEntry=None)
+        args = ("--receipt", str(self.receipt))
+        old = {"createdAt": "2026-01-01T00:00:00Z", "reason": "previous failure"}
+        for nodes in ([], [old]):
+            self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=dict(status, timelineItems={"nodes": nodes}))
+            out = self.github_gate(*args, "--status")
+            self.assertIn("not admitted", out)
+            self.assertNotIn("removed:", out)
+        self.github_gate(*args, "--operation", "merge")
+        out = self.github_gate(*args, "--status")
+        self.assertNotIn("previous failure", out)
+        self.assertIn("removed:", out)
 
     def test_no_queue_refuses_explicit_admission(self):
         self.install_github_double()

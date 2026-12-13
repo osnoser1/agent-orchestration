@@ -113,7 +113,7 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
         if prepared is None:
             gate.passed()
             if policy.queue:
-                core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.parsed)
+                core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.target_policy)
                 action = "use the queue commands above" + action.removeprefix("land now")
             core._action(action)
             return 0
@@ -196,11 +196,8 @@ def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None, c
     stale = tip != head and core._git(
         preflight.repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", tip, head,
     )[0] != 0
-    landing_policy = policy.parsed
-    if stale and core._opt_str(preflight.replay, "base") is not None:
-        loaded = core._load_repo_policy(preflight.repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)
-        landing_policy = loaded["parsed"] if not loaded["errors"] else {}
-    if (stale and not policy.queue
+    landing_policy = policy.target_policy
+    if (stale and (not policy.queue or landing_policy.get("Merged-result check"))
             and not core._landing_preflight._merged_result_check(
                 preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
                 landing_policy.get("Merged-result env", ()))):

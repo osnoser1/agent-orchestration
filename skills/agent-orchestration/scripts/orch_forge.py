@@ -148,6 +148,7 @@ class ForgeRange(TypedDict):
 
 class _QueueDecision(TypedDict, total=False):
     queue: bool
+    enqueued_at: str
 
 
 class LandingDecision(_QueueDecision):

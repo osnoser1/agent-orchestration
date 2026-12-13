@@ -11,7 +11,7 @@ _TARGET = re.compile(r"([a-zA-Z0-9][a-zA-Z0-9.-]*)/([\w.-]+/[\w.-]+)#([1-9][0-9]
 
 
 ENQUEUE = ("mutation($id:ID!, $head:GitObjectID!) { "
-           "enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { mergeQueueEntry { id } } }")
+           "enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { mergeQueueEntry { id enqueuedAt } } }")
 
 
 _CHECK_STATUS = {
@@ -128,7 +128,7 @@ def github_landing(request, merge_method):
             data = _graphql(host, ENQUEUE, id=pull["node_id"], head=request["expected_head"])
             if not data["enqueuePullRequest"]["mergeQueueEntry"]["id"]:
                 raise ValueError("verify queue admission with land-check --status")
-            return None
+            return data["enqueuePullRequest"]["mergeQueueEntry"]["enqueuedAt"]
         result = _gh(host, "-X", "PUT", resource + "/merge", "-f", f"sha={request['expected_head']}",
                      "-f", f"merge_method={merge_method}")
         complete = result.get("merged") is True
@@ -166,7 +166,7 @@ def github_queue(item, branch):
             return True
     except (OSError, ValueError, subprocess.CalledProcessError, KeyError, TypeError):
         pass
-    raise ValueError("verify the branch queue and set preferences.landing.merge_queue to required or off in assets.yaml")
+    return None
 
 
 def _github_status(host, slug, number, request):
@@ -177,18 +177,25 @@ def _github_status(host, slug, number, request):
             pullRequest(number:$number) {
               headRefOid baseRefName merged mergeCommit { oid } mergeQueueEntry { id }
               timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-                nodes { ... on RemovedFromMergeQueueEvent { reason } }
+                nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
               }
             }
           }
         }""", owner=owner, name=name, number=int(number))
     pull = data["repository"]["pullRequest"]
     if pull["headRefOid"] != request["expected_head"] or pull["baseRefName"] != request["expected_base_ref"]:
+        if not request["admitted"]:
+            return {"status": "not admitted"}
         return {"status": "removed", "reason": "PR head or target changed"}
     if pull["merged"]:
         return {"status": "merged", "sha": pull["mergeCommit"]["oid"]}
     if pull["mergeQueueEntry"]:
         return {"status": "pending"}
+    if not request["admitted"]:
+        return {"status": "not admitted"}
     events = pull["timelineItems"]["nodes"]
-    reason = events[-1]["reason"] if events else None
+    admitted = request.get("enqueued_at")
+    reason = None
+    if events and isinstance(admitted, str) and events[-1]["createdAt"] > admitted:
+        reason = events[-1]["reason"]
     return {"status": "removed", "reason": reason or "no queue entry and GitHub supplied no reason"}
