@@ -232,6 +232,12 @@ def _provider_choice_errors(path, assets, *, tolerate_unreadable_policy=False):
                 continue
             if value not in choices:
                 yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
+        if "efforts" in provider:
+            efforts = provider["efforts"]
+            if (not isinstance(efforts, list) or not efforts
+                    or any(not isinstance(e, str) or e not in EFFORT_ORDER for e in efforts)
+                    or len(set(efforts)) != len(efforts)):
+                yield f"{path}: providers[{key}].efforts: set efforts to a non-empty list of distinct values from {'|'.join(EFFORT_ORDER)}"
         probe = provider.get("probe")
         if isinstance(probe, dict) and "home" in probe:
             home = probe["home"]

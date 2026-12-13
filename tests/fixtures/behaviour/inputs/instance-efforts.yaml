@@ -1,0 +1,3 @@
+providers:
+  - id: pool-b
+    efforts: [low, medium, high]

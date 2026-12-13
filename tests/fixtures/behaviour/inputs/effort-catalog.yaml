@@ -1,0 +1,9 @@
+version: 1
+models:
+  - id: engine-b
+    name: Engine B
+    family: family-b
+    rating: rated
+    cost: normal
+    scores: {low: 35, medium: 45, high: 65, xhigh: 85}
+    strengths: [code-review]

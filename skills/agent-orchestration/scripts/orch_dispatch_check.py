@@ -220,6 +220,13 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
     gate_inputs.update(_binding_inputs(receipt, raw, worker, run, executed))
+    pool = core._provider_config(assets, expected["provider"])
+    offered = pool.get("efforts")
+    if (mismatches == ["effort"] and isinstance(offered, list) and offered
+            and all(isinstance(e, str) and e in core.EFFORT_ORDER for e in offered)
+            and reported["effort"] == max(offered, key=core.EFFORT_ORDER.get)):
+        gate_inputs["effort_edit"] = (f"set providers[{expected['provider']}].efforts in {ap} to the efforts "
+                                      f"offered by the instance (including {reported['effort']}); then rerun select")
     if core._opt_bool(a, "resumed") and mismatches:
         recovery = _dispatch_reconfigure(
             core=core, harness=harness, catalog=catalog, assets=assets, raw=raw, target=target, denied=denied,
@@ -274,6 +281,15 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         recorded = False
     if result == "mismatch":
         decision = recovery
+        if gate_inputs.get("effort_edit"):
+            if core._opt_bool(a, "resumed"):
+                decision = gate_inputs["effort_edit"]
+            else:
+                stop = recovery or "stop the worker using the harness cancellation control"
+                remove = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement); "
+                          if request else "")
+                decision = f"{stop}; confirm it stopped; {remove}{gate_inputs['effort_edit']}"
+            return 3, decision if recorded else f"{decision}; {retry}"
         if not core._opt_bool(a, "resumed"):
             stop = recovery or "stop the worker using the harness cancellation control"
             replace = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement), "

@@ -11,6 +11,16 @@ TIER = {
 }
 
 
+def _instance_blocked(core, pool, emerg):
+    offered = pool.get("efforts")
+    if offered is None:
+        return emerg
+    if (not isinstance(offered, list) or not offered
+            or any(not isinstance(e, str) or e not in core.EFFORT_ORDER for e in offered)):
+        return set(core.EFFORT_ORDER) | emerg
+    return (set(core.EFFORT_ORDER) - set(offered)) | emerg
+
+
 def _rated_efforts(core, m, emerg, max_effort=None):
     scores = m.get("scores") or {}
     cap = core.EFFORT_ORDER.get(max_effort, 99) if max_effort is not None else 99
@@ -117,7 +127,7 @@ def classify_unmet_preference(core, catalog, assets, available, need, floor, now
             continue
         if not _model_matches_need(core=core, m=m, need=need):
             continue
-        if best_effort(core, m, floor, emerg) is None:
+        if best_effort(core, m, floor, _instance_blocked(core, p, emerg)) is None:
             continue
         if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
             continue
@@ -168,7 +178,7 @@ def exhausted_tier_candidates(
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
         if not allowed or (exclude_coordinator and m.get("coordinator") is True) or m.get("rating") == "unrated":
             continue
-        be = best_effort(core, m, floor, emerg, max_effort=max_effort)
+        be = best_effort(core, m, floor, _instance_blocked(core, p, emerg), max_effort=max_effort)
         if be is None:
             continue
         if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
@@ -322,7 +332,7 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
         return None
     if exclude_family and m["family"] == exclude_family:
         return None
-    return _EligibleOffer(pool=p, group=g, model=m, status=st, suffix_match=suffix_match, blocked_efforts=emerg)
+    return _EligibleOffer(pool=p, group=g, model=m, status=st, suffix_match=suffix_match, blocked_efforts=_instance_blocked(core, p, emerg))
 
 
 def _candidate_offers(
@@ -359,6 +369,11 @@ def _candidate_offers(
         if offer is None:
             continue
         m = offer.model
+        if ("efforts" in offer.pool and task_floor is not None and floor < task_floor
+                and best_effort(core, m, task_floor, offer.blocked_efforts, max_effort=max_effort) is None):
+            notes.append(f"{pair}: no offered effort reaches {task_floor}")
+            reasons["tier"] += 1
+            continue
 
         if fixed_effort is None:
             be = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) if pick_top else best_effort(
