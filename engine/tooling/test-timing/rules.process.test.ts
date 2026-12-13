@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -18,14 +18,53 @@ const cases: Record<string, string> = {
   "no-skipped-node-tests": "test.skip('x', () => {});",
 };
 
-void test("timing rules warn on violating fixtures and leave the command successful", (t) => {
+void test("timing rules, aliases and the behaviour scenario", (t) => {
   const dir = mkdtempSync(join(engine, "timing-fixtures-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const files = Object.entries(cases).map(([rule, source]) => {
-    const file = join(dir, `${rule}.test.ts`);
-    writeFileSync(file, `import test from 'node:test';\n${source}\n`);
-    return file;
-  });
+  const files: string[] = [];
+  const add = (name: string, source: string) => {
+    const path = join(dir, name);
+    writeFileSync(path, source);
+    files.push(path);
+  };
+  for (const [rule, source] of Object.entries(cases))
+    add(`${rule}.test.ts`, `import test from 'node:test';\n${source}\n`);
+  add(
+    "node-alias.test.ts",
+    `import { test as check } from 'node:test';\ncheck('a', { timeout: 10 }, ctx => { ctx.skip(); });\n`,
+  );
+  add(
+    "safe.test.ts",
+    `import test from 'node:test';\ntest('ok', {timeout: 5000, skip: false}, () => { server.listen(0); });\n`,
+  );
+  add(
+    "safe.process.test.ts",
+    `import { spawn } from 'node:child_process';\nsetTimeout(() => {}, 10); server.listen(3000);\n`,
+  );
+  add(
+    "imports.test.ts",
+    `import { setTimeout as delay } from 'node:timers/promises';\nimport { existsSync as exists } from 'node:fs';\nimport { strictEqual as eq } from 'node:assert';\ndelay(1000); while (exists('x')) {} eq(Date.now(), 0);\n`,
+  );
+  add(
+    "variants.test.ts",
+    `import { test, it, describe } from 'node:test';
+test.skip('a', () => {}); test.todo('b'); it.only('c', () => {}); describe.only('d', () => {});
+test('e', {skip: true}, () => {}); test('f', {todo: true}, () => {}); test('g', {only: true}, () => {});
+test('h', ctx => ctx.skip()); test('i', ctx => ctx.todo());
+test('j', {skip: false, todo: false, only: false}, () => {});
+`,
+  );
+  const scenario = JSON.parse(
+    readFileSync(
+      new URL("../../../tests/fixtures/behaviour/test-timing.json", import.meta.url),
+      "utf8",
+    ),
+  ) as {
+    replay: Array<{ call: { source: string } }>;
+    regression: { insert: { source: string } };
+  };
+  add("behaviour-safe.test.ts", scenario.replay[0]!.call.source);
+  add("behaviour-regression.test.ts", scenario.regression.insert.source);
   const result = spawnSync(
     process.execPath,
     [oxlint, "-c", "tooling/test-timing/oxlint.json", "-f", "json", ...files],
@@ -36,91 +75,28 @@ void test("timing rules warn on violating fixtures and leave the command success
     code: string;
     filename: string;
   }>;
-  for (const rule of Object.keys(cases)) {
-    assert.ok(
-      diagnostics.some(
-        (item) => item.code === `test-timing(${rule})` && item.filename.endsWith(`${rule}.test.ts`),
-      ),
-      rule,
-    );
-  }
-});
-
-void test("aliased node:test calls and test context methods are detected", (t) => {
-  const dir = mkdtempSync(join(engine, "timing-aliases-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "aliases.test.ts");
-  writeFileSync(
-    file,
-    `import { test as check } from 'node:test';\ncheck('a', { timeout: 10 }, (ctx) => { ctx.skip(); });\n`,
-  );
-  const result = spawnSync(
-    process.execPath,
-    [oxlint, "-c", "tooling/test-timing/oxlint.json", "-f", "json", file],
-    {
-      cwd: engine,
-      encoding: "utf8",
-    },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Array<{ code: string }>;
-  for (const rule of ["no-short-runtime-timeouts", "no-skipped-node-tests"]) {
-    assert.ok(
-      diagnostics.some((item) => item.code === `test-timing(${rule})`),
-      rule,
-    );
-  }
-});
-
-void test("safe and process-lane fixtures do not trigger timing rules", (t) => {
-  const dir = mkdtempSync(join(engine, "timing-safe-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const unit = join(dir, "safe.test.ts");
-  const processFile = join(dir, "safe.process.test.ts");
-  writeFileSync(
-    unit,
-    `import test from 'node:test';\ntest('ok', { timeout: 5000, skip: false }, () => { server.listen(0); });\n`,
-  );
-  writeFileSync(
-    processFile,
-    `import { spawn } from 'node:child_process';\nsetTimeout(() => {}, 10);\nserver.listen(3000);\n`,
-  );
-  const result = spawnSync(
-    process.execPath,
-    [oxlint, "-c", "tooling/test-timing/oxlint.json", "-f", "json", unit, processFile],
-    { cwd: engine, encoding: "utf8" },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout).diagnostics, []);
-});
-
-void test("timer and filesystem import aliases are checked", (t) => {
-  const dir = mkdtempSync(join(engine, "timing-imports-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "aliases.test.ts");
-  writeFileSync(
-    file,
-    `import { setTimeout as delay } from 'node:timers/promises';\nimport { existsSync as exists } from 'node:fs';\nimport { strictEqual as eq } from 'node:assert';\ndelay(1000); while (exists('x')) {} eq(Date.now(), 0);\n`,
-  );
-  const result = spawnSync(
-    process.execPath,
-    [oxlint, "-c", "tooling/test-timing/oxlint.json", "-f", "json", file],
-    {
-      cwd: engine,
-      encoding: "utf8",
-    },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  const codes = (JSON.parse(result.stdout).diagnostics as Array<{ code: string }>).map(
-    (item) => item.code,
-  );
+  const codes = (file: string) =>
+    diagnostics.filter((item) => basename(item.filename) === file).map((item) => item.code);
+  const contains = (file: string, rule: string) =>
+    assert.ok(codes(file).includes(`test-timing(${rule})`), `${file}: ${rule}`);
+  for (const rule of Object.keys(cases)) contains(`${rule}.test.ts`, rule);
+  for (const rule of ["no-short-runtime-timeouts", "no-skipped-node-tests"])
+    contains("node-alias.test.ts", rule);
   for (const rule of [
     "no-real-time-sleeps",
     "no-long-fixed-sleeps",
     "no-file-handoff-by-existence",
     "no-wall-clock-assertions",
   ])
-    assert.ok(codes.includes(`test-timing(${rule})`), rule);
+    contains("imports.test.ts", rule);
+  for (const file of ["safe.test.ts", "safe.process.test.ts", "behaviour-safe.test.ts"])
+    assert.deepEqual(codes(file), [], file);
+  assert.equal(
+    codes("variants.test.ts").filter((code) => code === "test-timing(no-skipped-node-tests)")
+      .length,
+    9,
+  );
+  contains("behaviour-regression.test.ts", "no-fixed-listen-ports");
 });
 
 void test("exemptions suppress only matching findings and warn when invalid or stale", (t) => {
@@ -132,105 +108,26 @@ void test("exemptions suppress only matching findings and warn when invalid or s
     rmSync(dir, { recursive: true, force: true });
     rmSync(fragments, { recursive: true, force: true });
   });
-  const file = join(dir, "probe.test.ts");
-  writeFileSync(file, "setTimeout(() => {}, 10);\n");
-  const fragment = join(fragments, "probe.json");
-  const run = () =>
-    spawnSync(process.execPath, ["tooling/test-timing/lint.mjs"], {
-      cwd: engine,
-      encoding: "utf8",
-    });
-  const finding = run();
-  assert.equal(finding.status, 0, finding.stderr);
-  assert.match(finding.stderr, /no-real-time-sleeps/u);
-  writeFileSync(
-    fragment,
-    JSON.stringify({
-      path: relative(engine, file),
-      rule: "no-real-time-sleeps",
-      line: 1,
-      request: "EX-1",
-    }),
-  );
-  const exempt = run();
-  assert.equal(exempt.status, 0, exempt.stderr);
-  assert.doesNotMatch(exempt.stderr, /no-real-time-sleeps/u);
-  writeFileSync(
-    fragment,
-    JSON.stringify({
-      path: relative(engine, file),
-      rule: "no-real-time-sleeps",
-      line: 2,
-      request: "EX-1",
-    }),
-  );
-  assert.match(run().stderr, /Remove stale exemption/u);
-  writeFileSync(fragment, "{}");
-  assert.match(run().stderr, /Fix or remove invalid exemption/u);
-});
-
-void test("node:test skip, todo and focus variants warn while explicit false is safe", (t) => {
-  const dir = mkdtempSync(join(engine, "timing-node-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "variants.test.ts");
-  writeFileSync(
-    file,
-    `import { test, it, describe } from 'node:test';
-test.skip('a', () => {});
-test.todo('b');
-it.only('c', () => {});
-describe.only('d', () => {});
-test('e', { skip: true }, () => {});
-test('f', { todo: true }, () => {});
-test('g', { only: true }, () => {});
-test('h', ctx => ctx.skip());
-test('i', ctx => ctx.todo());
-test('j', { skip: false, todo: false, only: false }, () => {});
-`,
-  );
-  const result = spawnSync(
-    process.execPath,
-    [oxlint, "-c", "tooling/test-timing/oxlint.json", "-f", "json", file],
-    {
-      cwd: engine,
-      encoding: "utf8",
-    },
-  );
+  const exempt = join(dir, "exempt.test.ts");
+  const unmatched = join(dir, "unmatched.test.ts");
+  writeFileSync(exempt, "setTimeout(() => {}, 10);\n");
+  writeFileSync(unmatched, "setTimeout(() => {}, 10);\n");
+  const item = {
+    path: relative(engine, exempt),
+    rule: "no-real-time-sleeps",
+    line: 1,
+    request: "EX-1",
+  };
+  writeFileSync(join(fragments, "valid.json"), JSON.stringify(item));
+  writeFileSync(join(fragments, "stale.json"), JSON.stringify({ ...item, line: 2 }));
+  writeFileSync(join(fragments, "invalid.json"), "{}");
+  const result = spawnSync(process.execPath, ["tooling/test-timing/lint.mjs"], {
+    cwd: engine,
+    encoding: "utf8",
+  });
   assert.equal(result.status, 0, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Array<{ code: string }>;
-  assert.equal(
-    diagnostics.filter((item) => item.code === "test-timing(no-skipped-node-tests)").length,
-    9,
-  );
-});
-
-void test("behaviour scenario accepts an ephemeral port and warns on its regression", (t) => {
-  const scenario = JSON.parse(
-    readFileSync(
-      new URL("../../../tests/fixtures/behaviour/test-timing.json", import.meta.url),
-      "utf8",
-    ),
-  ) as {
-    replay: Array<{ call: { source: string } }>;
-    regression: { insert: { source: string } };
-  };
-  const dir = mkdtempSync(join(engine, "timing-behaviour-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "port.test.ts");
-  const diagnostics = (source: string) => {
-    writeFileSync(file, source);
-    const result = spawnSync(
-      oxlint,
-      ["-c", "tooling/test-timing/oxlint.json", "-f", "json", file],
-      { cwd: engine, encoding: "utf8" },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    return (JSON.parse(result.stdout).diagnostics as Array<{ code: string }>).map(
-      (item) => item.code,
-    );
-  };
-  assert.deepEqual(diagnostics(scenario.replay[0]!.call.source), []);
-  assert.ok(
-    diagnostics(scenario.regression.insert.source).includes("test-timing(no-fixed-listen-ports)"),
-  );
+  assert.match(result.stderr, /unmatched\.test\.ts:1: test-timing\(no-real-time-sleeps\)/u);
+  assert.doesNotMatch(result.stderr, /exempt\.test\.ts:1/u);
+  assert.match(result.stderr, /Remove stale exemption/u);
+  assert.match(result.stderr, /Fix or remove invalid exemption/u);
 });
