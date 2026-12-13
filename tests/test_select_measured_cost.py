@@ -221,7 +221,7 @@ class MeasuredCostTest(unittest.TestCase):
             stream.write(br'{"event":"review-\u0072ound","repo":"example","ref":"first-0","run_id":"escaped"}' + b"\r\n")
         history = orch._sibling_module("orch_selection_history")
         def original_rows(core, path, *, strict=False):
-            return list(core._ledger_entries(path, strict=strict))
+            return list(core._ledger.backend(path).iter_entries(strict=strict))
 
         with mock.patch.object(history, "ranking_rows", side_effect=original_rows):
             original = self.select()
@@ -247,7 +247,7 @@ class MeasuredCostTest(unittest.TestCase):
         reports = orch._sibling_module("orch_ledger_reports")
         catalog = orch.load_catalog_with_local(CATALOG_PATH, self.assets)
         args = (catalog, "standard", orch.get_now("2026-11-20T21:00:00Z"), 30)
-        unfiltered = reports.measured_costs(orch, orch._ledger_entries(self.ledger), *args)
+        unfiltered = reports.measured_costs(orch, orch._ledger.backend(self.ledger).iter_entries(), *args)
         self.assertEqual(unfiltered[("first", "gpt-6-2-sol", "high")]["items"], 1)
         self.assertEqual(reports.measured_costs(orch, history.ranking_rows(orch, self.ledger), *args), unfiltered)
 

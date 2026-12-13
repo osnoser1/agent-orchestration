@@ -3,6 +3,13 @@
 import shlex
 
 
+def review_entries(entries):
+    """Preserve physical positions for cap history, recovery actions and board selections."""
+    for pos, row in entries:
+        if row.get("event") in ("review-round", "review-cap", "select", "escalate", "friction"):
+            yield pos, row
+
+
 def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_repos=()):
     blocking_classes = core._review_rounds.REVIEW_BLOCKING_CLASSES
 

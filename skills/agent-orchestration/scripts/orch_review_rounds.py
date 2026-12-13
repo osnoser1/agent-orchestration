@@ -21,22 +21,26 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
                  validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None):
     rounds = {}
     if entries is None:
-        entries = core._ledger_entries(path, strict=strict, validate=validate)
+        entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
     for pos, row in entries:
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
         if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
-            validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
-            if validate_row and not _review_row_shape(core, row):
-                raise ValueError("repair the malformed review round in the review ledger")
-            key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
-            rounds[key] = row  # an evidence update preserves the round's original position
+            remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
     return list(rounds.values())
+
+
+def remember_round(core, rounds, row_ref, pos, row, validate=False, defer_range_diff_validation=False):
+    validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
+    if validate_row and not _review_row_shape(core, row):
+        raise ValueError("repair the malformed review round in the review ledger")
+    key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
+    rounds[key] = row  # an evidence update preserves the round's original position
 
 
 def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("implementer",)):
     ref_key = core._ledger_ref_key(ref)
     return {
-        run for _, row in core._ledger_entries(path, strict=strict)
+        run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
         if isinstance(run := row.get("run_id"), str)
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
@@ -50,7 +54,7 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
     if not implementer or not repo:
         return 0
     rounds = {}
-    for pos, row in core._ledger_entries(path, strict=True):
+    for pos, row in core._ledger.backend(path).iter_entries(strict=True):
         if core._alias_repo(row.get("repo"), aliases) != repo or core._ledger_ref_key(row.get("ref")) != core._ledger_ref_key(ref):
             continue
         if row.get("event") == "escalate" and core._entry_role(row) == "implementer":
@@ -64,7 +68,7 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
 
 def _selected_rung(core, path, repo, ref, implementer, aliases):
     rung = None
-    for _, row in core._ledger_entries(path, strict=True):
+    for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if (row.get("event") == "select" and core._entry_role(row) == "implementer"
                 and core._alias_repo(row.get("repo"), aliases) == repo and row.get("ref") == ref):
             candidate = row.get("effective") or row.get("requested")

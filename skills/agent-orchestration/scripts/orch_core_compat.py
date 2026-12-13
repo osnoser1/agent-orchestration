@@ -21,7 +21,6 @@ _EXPORTS = (
         '_ledger_ref_key',
         '_append_ledger',
         '_append_usage',
-        '_ledger_entries',
         '_entry_role',
         '_clean_note',
         '_repo_key',

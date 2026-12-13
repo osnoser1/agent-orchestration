@@ -219,7 +219,7 @@ def _gate_stats(core, path, *, since=None, repo=None, ref=None, retro_routes=Non
     stats, pending = {}, {}
     prefix = _gate_repo_label(core, repo) + "/" if repo else None
     item_filter = _gate_label(core, ref) if ref else None
-    for _, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
+    for _, row in (core._ledger.backend(path).iter_entries(strict=True) if entries is None else entries):
         if row.get("event") != "gate":
             continue
         gate, item, reason = (row.get(key) for key in ("gate", "ref", "reason"))

@@ -142,7 +142,7 @@ class TestConcurrencyRecovery(unittest.TestCase):
         return orch._append_ledger(str(self.fixture.ledger), row(ref), ("event", "repo", "ref"))
 
     def refs(self):
-        return [entry["ref"] for _, entry in orch._ledger_entries(str(self.fixture.ledger), strict=True)]
+        return [entry["ref"] for _, entry in orch._ledger.backend(str(self.fixture.ledger)).iter_entries(strict=True)]
 
     def test_reader_skips_partial_and_nul_filled_tails(self):
         for tail in ('{"event":"select"', '\0' * 64):
@@ -237,7 +237,7 @@ class TestConcurrencyRecovery(unittest.TestCase):
                     self.assertEqual((first, second, self.refs()), (True, False, ["shared"]))
                 elif resource == "usage":
                     self.assertEqual((first, second), ((1, 0), (0, 1)))
-                    self.assertEqual([e.get("run_key") for _, e in orch._ledger_entries(self.fixture.ledger)
+                    self.assertEqual([e.get("run_key") for _, e in orch._ledger.backend(self.fixture.ledger).iter_entries()
                                       if e["event"] == "usage"], ["once"])
                 elif resource == "plan":
                     items = self.fixture.board_plans()[0]["items"]
