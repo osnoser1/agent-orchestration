@@ -10,6 +10,15 @@ setUpModule = isolate_module
 
 
 class UsageTests(UsageTestsFixture, unittest.TestCase):
+    def test_old_ledger_input_has_a_read_only_recovery_command(self):
+        self.configure(layout="split", retention_enabled=True)
+        (self.root / "old ledger").write_bytes(b'{"event":"usage","run_key":"old"}\n')
+        rc, out = self.capture("codex", "turn-a", "--input", "old ledger")
+        self.assertEqual(rc, 1)
+        self.assertIn("old-layout ledger imports", out)
+        self.assertIn("orch.py history --ledger 'old ledger'", out)
+        self.assertFalse(self.ledger.exists())
+
     def test_empty_ledger_is_rejected_before_access(self):
         for command in ("usage", "history", "log"):
             for value in ("", "  "):

@@ -242,6 +242,9 @@ def usage_cmd(core, a):
     bulk = (a.source == "claude" or a.sessions is not None or a.since is not None or a.map_from is not None
             or a.source == "t3" and a.run_id is None and a.input is not None)
 
+    if a.input:
+        settings = core._ledger.backend(a.ledger or core.def_ledger(ap)).settings()
+        a.reject_ledger_import = settings.layout == "split" and settings.retention_enabled
     resolve_model = _usage_model_resolver(core, a, ap)
     live_seconds = core._process_option({}, "usage_live_seconds", core._preference(assets, "ledger.usage_live_seconds"),
                                    USAGE_LIVE_SECONDS, core._NONNEGATIVE_INT)
