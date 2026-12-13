@@ -5,6 +5,8 @@ from heapq import merge
 from itertools import tee
 import os
 import re
+import tempfile
+import uuid
 from typing import Protocol
 
 
@@ -45,21 +47,24 @@ def _ordered(lines):
         yield order, (path, number, line)
 
 
-def _usage_batch(entries, recorded, available, timestamp):
-    rows, new_keys = [], set()
+def _usage_batch(entries, recorded, available, timestamp, has_identity=lambda key: False):
+    rows, new_keys, new_identities = [], set(), set()
     already_recorded, input_duplicates, matched, unknown, over_limit = 0, 0, 0, 0, False
     for entry, used_mapping in entries:
         key = entry["run_key"]
-        if key in recorded:
+        identity = entry.get("idempotency_key")
+        if key in recorded or (identity and has_identity(identity)):
             already_recorded += 1
             continue
-        if key in new_keys:
+        if key in new_keys or (identity and identity in new_identities):
             input_duplicates += 1
             continue
         if len(rows) >= available:
             over_limit = True
             break
         new_keys.add(key)
+        if identity:
+            new_identities.add(identity)
         rows.append({**entry, "ts": timestamp})
         matched += used_mapping
         unknown += entry["role"] == "unknown" and "ref" not in entry
@@ -191,28 +196,36 @@ class JsonlStore(StorageBackend):
                     return False
         return True
 
-    def commit(self, telemetry, prepare, *, scan=True, decisions_only=False, paired=False, invalidates=None):
+    def commit(self, telemetry, prepare, *, scan=True, decisions_only=False, paired=False, invalidates=None,
+               explicit_identity=False):
         """Try optimistic scans first. Serialize one final attempt even if the layout keeps changing."""
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self._host_id()
         settings = self.settings()
         desired = b"S" if settings.layout == "split" else b"M"
         split_usage = telemetry and desired == b"S"
         target = self.usage if split_usage else self.path
         limit = settings.usage_rotate_bytes if split_usage else settings.rotate_bytes
         paths = (self.path,) if decisions_only else (self.path, self.usage)
+        keyed = False
         for _ in range(settings.optimistic_attempts):
             self._prepare(desired)
-            revision = self.revision(paths, usage_only=split_usage) if scan else None
+            revision = self.revision(paths, usage_only=split_usage and not explicit_identity) if scan else None
             rows, result = prepare()
-            with self.ledger._file_lock(target + ".lock"):
+            keyed = explicit_identity and any(row.get("idempotency_key") for row in rows)
+            locks = self.both_locks() if keyed else self.ledger._file_lock(target + ".lock")
+            with locks:
                 mode = self._mode()
                 if (mode or b"M") != desired:
                     continue
-                if scan and not self._unaffected(revision, self.revision(paths, usage_only=split_usage), target, invalidates):
+                current = self.revision(paths, usage_only=split_usage and not explicit_identity) if scan else None
+                if scan and (revision != current if keyed else not self._unaffected(revision, current, target, invalidates)):
                     continue
                 if rows:
                     self._write(target, rows, mode, limit, paired)
                 return result
+        if keyed:
+            raise OSError("ledger changed during idempotency lookup; retry the write with the same key")
         with self.both_locks():
             mode = self._switch_locked(desired)
             rows, result = prepare()
@@ -222,7 +235,9 @@ class JsonlStore(StorageBackend):
 
     def _write(self, target, rows, mode, limit, paired):
         order = self._reserve(mode) if mode else None
-        lines = (self.ledger._encode_event(row, order) for row in rows)
+        host = self._host_id()
+        lines = (self.ledger._encode_event({**row, "host_id": host,
+                 "idempotency_key": row.get("idempotency_key") or uuid.uuid4().hex}, order) for row in rows)
         if paired:
             if limit:
                 self.ledger._rotate_locked(target, limit)
@@ -244,6 +259,41 @@ class JsonlStore(StorageBackend):
                         return
                     stream.write(line)
                     size += len(line)
+
+    def _host_id(self):
+        override = os.environ.get("AO_HOST_ID")
+        if override:
+            return override
+        root = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        path = os.path.join(root, "agent-orchestration", "host-id")
+        try:
+            with open(path, encoding="utf-8") as stream:
+                value = stream.read().strip()
+            if not value:
+                raise ValueError(f"restore the host identity in {path}")
+            return value
+        except FileNotFoundError:
+            pass
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with self.ledger._file_lock(path + ".lock"):
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    value = stream.read().strip()
+            except FileNotFoundError:
+                value = uuid.uuid4().hex
+                fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".host-id-")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        stream.write(value + "\n")
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temporary, path)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+            if not value:
+                raise ValueError(f"restore the host identity in {path}")
+            return value
 
     def _recent(self, decisions_only=False):
         for path in ((self.path,) if decisions_only else (self.path, self.usage)):
@@ -282,6 +332,26 @@ class JsonlStore(StorageBackend):
                     return [], False
             return [row, companion] if companion else [row], True
 
+        if key := row.get("idempotency_key"):
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            self._host_id()
+            settings = self.settings()
+            paths = (self.path, self.usage)
+            for _ in range(settings.optimistic_attempts + 1):
+                revision = self.revision(paths)
+                if self.has_idempotency_key(key):
+                    return False
+                rows, result = prepare()
+                with self.both_locks():
+                    if revision != self.revision(paths):
+                        continue
+                    mode = self._switch_locked(b"S" if settings.layout == "split" else b"M")
+                    target = self.usage if telemetry and settings.layout == "split" else self.path
+                    limit = settings.usage_rotate_bytes if target == self.usage else settings.rotate_bytes
+                    if rows:
+                        self._write(target, rows, mode, limit, bool(companion))
+                    return result
+            raise OSError("ledger changed during idempotency lookup; retry the write with the same key")
         return self.commit(telemetry, prepare, scan=bool(dedup_keys), decisions_only=decisions_only,
                            paired=bool(companion), invalidates=matches)
 
@@ -309,6 +379,14 @@ class JsonlStore(StorageBackend):
         def prepare():
             nonlocal replay
             replay, attempt = tee(replay)
+            identities = None
+
+            def has_identity(key):
+                nonlocal identities
+                if identities is None:
+                    identities = {row.get("idempotency_key") for _, row in self.iter_entries(strict=True)}
+                return key in identities
+
             recent = {row["run_key"] for row in self._recent()
                       if row.get("event") == "usage" and isinstance(row.get("run_key"), str)}
             if wanted is not None and wanted <= recent:
@@ -316,7 +394,7 @@ class JsonlStore(StorageBackend):
             if wanted is not None and len(wanted) == 1:
                 matching = self._single_key(next(iter(wanted)), limit)
                 if matching is not None:
-                    return _usage_batch(attempt, matching, 1, timestamp)
+                    return _usage_batch(attempt, matching, 1, timestamp, has_identity)
             count, recorded = 0, set()
             for _, row in self.iter_entries(strict=True):
                 if row.get("event") == "usage":
@@ -324,6 +402,6 @@ class JsonlStore(StorageBackend):
                     key = row.get("run_key")
                     if isinstance(key, str) and (wanted is None or key in wanted):
                         recorded.add(key)
-            return _usage_batch(attempt, recorded, limit - count, timestamp)
+            return _usage_batch(attempt, recorded, limit - count, timestamp, has_identity)
 
-        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage")
+        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage", explicit_identity=True)

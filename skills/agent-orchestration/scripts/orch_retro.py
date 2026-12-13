@@ -575,7 +575,7 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
             core._action("release a reservation only after confirming it has no filed issue")
             return 1
         if not prior.get("released"):
-            core._append_ledger(path, {**prior, "ts": ts, "released": True})
+            core._append_ledger(path, {**{k: v for k, v in prior.items() if k != "idempotency_key"}, "ts": ts, "released": True})
         print(f"ok: released reservation for {ref}")
         return 0
     rows = _friction_line_ids(a.rows)
@@ -589,7 +589,7 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
             core._action("reserve this group first and link its actual issue")
             return 1
         if not prior.get("issue"):
-            core._append_ledger(path, {**prior, "issue": issue})
+            core._append_ledger(path, {**{k: v for k, v in prior.items() if k != "idempotency_key"}, "issue": issue})
         print(f"ok: linked {ref} to {issue}")
         return 0
     if prior:

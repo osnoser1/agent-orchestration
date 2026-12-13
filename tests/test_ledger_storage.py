@@ -25,7 +25,7 @@ def usage(key):
 
 
 def read(path):
-    return b"".join(json.dumps([pos, record], separators=(",", ":")).encode() + b"\n"
+    return b"".join(json.dumps([pos, {k: v for k, v in record.items() if k != "idempotency_key"}], separators=(",", ":")).encode() + b"\n"
                     for pos, record in orch._ledger_entries(path, strict=True))
 
 
@@ -125,8 +125,10 @@ class TestStorage(unittest.TestCase):
         for backlog in (True, False):
             def ranked(path, backlog=backlog):
                 observed = {} if not backlog else None
-                return (list(history.ranking_rows(orch, path, backlog=backlog, usage=observed,
-                                                  usage_until=orch.get_now(NOW))), observed)
+                rows = history.ranking_rows(orch, path, backlog=backlog, usage=observed,
+                                            usage_until=orch.get_now(NOW))
+                return ([(pos, {k: v for k, v in record.items() if k != "idempotency_key"})
+                         for pos, record in rows], observed)
             self.assertEqual(ranked(single), ranked(self.path))
 
     def test_backend_shard_and_query_contract(self):

@@ -312,7 +312,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if previous and added:
                 effective["resolves_added"] = added
                 effective["resolves_amended_at"] = now.isoformat(timespec="seconds")
-            core._append_ledger(path, effective)
+            core._append_ledger(path, {k: v for k, v in effective.items() if k != "idempotency_key"})
         return n, effective, (ci_lines, failed_checks, ci_fixes)
 
 

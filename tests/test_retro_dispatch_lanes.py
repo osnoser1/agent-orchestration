@@ -453,7 +453,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         out = self.cli(*approved)
         self.assertIn("action: dispatch #21 (1/3 for demo-app in 24 h); lane owner-decision", out)
         self.assertIn("run `make verify-retro`", out)
-        self.assertEqual(self.rows()[-1], {
+        self.assertEqual({k: v for k, v in self.rows()[-1].items() if k not in ("host_id", "idempotency_key")}, {
             "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch", "repo": "demo-app",
             "ref": "#21", "owner_approved": "https://example.invalid/decisions/7",
             "skill_version": orch._ledger.installed_skill_version(),
@@ -507,7 +507,8 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 approved = (*args, "--owner-approved", "decision-7")
                 out = self.cli(*approved)
                 self.assertIn(f"action: dispatch #21 ({severity}, exempt from the daily cap); lane owner-decision", out)
-                self.assertEqual(self.rows()[2:], [{
+                self.assertEqual([{k: v for k, v in row.items() if k not in ("host_id", "idempotency_key")}
+                                  for row in self.rows()[2:]], [{
                     "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch-exempt", "repo": "demo-app",
                     "ref": "#21", "owner_approved": "decision-7", "severity": severity,
                     "skill_version": orch._ledger.installed_skill_version(),
