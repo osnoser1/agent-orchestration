@@ -336,7 +336,7 @@ def cmd_self_test(out=print, full=False):
             failures += 1
             failed.append("error: self-test: %s: got %s" % (name, lines))
         elif full:
-            out("self-test ok: %s" % name)
+            out("self-test ok: %s -> pass" % name)
     for line in capped(failed, full):
         out(line)
     if failures:
