@@ -68,6 +68,18 @@ class TestHistoryCommand(unittest.TestCase):
             "ok: 2 event(s) across 2 skill version(s)",
         ])
 
+    def test_history_sorts_skill_versions_numerically_with_unknown_last(self):
+        self.write_ledger([{"event": "gate", "skill_version": version} for version in ("0.100.0", "invalid", "0.82.3")])
+        result = run_cli(ORCH, "history", "--by-skill-version", "--ledger", self.ledger,
+                         text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "0.82.3: 1 event(s)",
+            "0.100.0: 1 event(s)",
+            "unknown: 1 event(s)",
+            "ok: 3 event(s) across 3 skill version(s)",
+        ])
+
     def test_other_role_select_keeps_the_implementer_attempt(self):
         self.write_ledger([
             {"event": "select", "ref": "PR-42", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"},

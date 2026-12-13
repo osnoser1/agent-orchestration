@@ -6,6 +6,7 @@ import shlex
 import tempfile
 from contextlib import suppress
 from datetime import timedelta
+from decimal import Decimal
 from statistics import median
 
 
@@ -493,7 +494,8 @@ def _skill_version_history(core, a, path, ref, role):
     except (OSError, UnicodeError):
         core._action("restore access to the ledger and rerun history --by-skill-version")
         return 1
-    for line in core._capped([f"{version}: {count} event(s)" for version, count in sorted(counts.items())]):
+    versions = sorted(counts, key=lambda v: (v == "unknown", tuple(map(Decimal, v.split("."))) if v != "unknown" else ()))
+    for line in core._capped([f"{version}: {counts[version]} event(s)" for version in versions]):
         print(line)
     print(f"ok: {sum(counts.values())} event(s) across {len(counts)} skill version(s)")
     return 0

@@ -15,6 +15,7 @@ from .repo_versions import check_versions, git_files, git_output, mechanical_rel
 
 
 # ---------- release ----------
+DEFAULT_RELEASE_PERF_RUNS = 7
 GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 
@@ -248,7 +249,7 @@ def release_notice_lines(root, full):
     return capped([f"release notice: {thread}" for thread in threads], full)
 
 
-def release_performance_lines(root, state, run):
+def release_performance_lines(root, state, run, perf_runs):
     perf = load_repo_tool("performance")
     title = "Performance delta vs previous release"
     try:
@@ -265,13 +266,14 @@ def release_performance_lines(root, state, run):
         title = f"Performance delta vs {tag}"
         if not Path(root, perf.ENTRY).is_file():
             raise ValueError("the checkout has no Python CLI")
-        measured, baseline = perf.measure_against(Path(root), 7, commit, candidate_commit=candidate)
+        measured, baseline = perf.measure_against(Path(root), perf_runs, commit, candidate_commit=candidate)
         return [title, *perf.release_delta_rows(measured, baseline)]
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return [f"{title} (unavailable): {str(exc).splitlines()[0]}"]
 
 
-def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=False):
+def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=False, *,
+                perf_runs=DEFAULT_RELEASE_PERF_RUNS):
     state = release_state(root, run, check_fn)
     for line in capped(["error: release: " + p for p in state["problems"]], full):
         out(line)
@@ -291,8 +293,9 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for argv in steps:
         out("  " + " ".join(argv))
     if not publish:
-        for line in release_performance_lines(root, state, run):
-            out(line)
+        if perf_runs:
+            for line in release_performance_lines(root, state, run, perf_runs):
+                out(line)
         for line in release_notice_lines(root, full) if steps else ():
             out(line)
         out(f"ok: dry run v{version}; action: show the steps above to the user, then rerun with --publish only under "

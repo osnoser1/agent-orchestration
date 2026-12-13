@@ -380,7 +380,6 @@ class TestRelease(unittest.TestCase):
         rc, lines, calls = self.run_release(root, publish=False)
         self.assertEqual(rc, 0, lines)
         self.assertIn("open a release PR into trunk", "\n".join(lines))
-        self.assertIn("Performance delta vs v1.0.0", "\n".join(lines))
         self.assertIn("standing authorization", lines[-1])
         self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push")) for call in calls))
         rc, lines, _ = self.run_release(root, publish=True, fail_pr=True)
