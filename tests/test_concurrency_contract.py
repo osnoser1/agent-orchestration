@@ -19,10 +19,15 @@ from tests._orch_test_support import orch
 setUpModule = isolate_concurrency
 
 
-def mixed_worker(fixture, barrier, timeout, index, delay):
+def arrive(barrier, timeout, delay):
     barrier.wait(timeout)
     if delay:
-        sleep(delay)  # The workload deliberately schedules arrivals; assertions use process rendezvous.
+        sleep(delay)  # Model Poisson arrivals at each shared resource.
+
+
+def mixed_worker(fixture, barriers, timeout, index, delay):
+    ledger_start, plan_start, assets_start = barriers
+    arrive(ledger_start, timeout, delay)
     ledger = str(fixture.ledger)
     if index < 0:
         snapshots = []
@@ -40,21 +45,24 @@ def mixed_worker(fixture, barrier, timeout, index, delay):
         orch._append_ledger(ledger, row("shared"), ("event", "repo", "ref"))
         orch._append_usage(ledger, [({"event": "usage", "run_key": "shared-usage", "role": "implementer"}, False)],
                            BASE_ROWS * 100 + 1, NOW)
+        arrive(plan_start, timeout, delay)
         fixture.cli("item", fixture.plan, f"Writer {index}", "--new")
+        arrive(assets_start, timeout, delay)
         fixture.cli("status", f"fixture-{index}", "low")
     return metrics.samples, metrics.scanned, metrics.syncs
 
 
-def report_metrics(tier, arrival, writers, scale, probe, samples):
-    floor = probe["startup_p95"] + probe["fsync_p95"]
+def report_metrics(tier, arrival, writers, scale, probe, timeout, samples):
+    floor = probe["startup_p95"]
+    deadline_budget = .75 * timeout / floor
     for lock, timings in sorted(samples.items()):
         wait, hold = map(percentile, zip(*timings))
         commit = percentile([wait_time + hold_time for wait_time, hold_time in timings])
         # The existing ledger scan is linear in the fixture size. Other locks keep the same envelope at every scale.
         ledger_lock = lock == "ledger.jsonl.lock"
-        factor = scale if ledger_lock else 1
-        hold_budget = 12 * scale if ledger_lock else max(12, writers)
-        budgets = (12 * writers * factor, hold_budget, 14 * writers * factor)
+        limits = (4 * writers * scale, 12 * scale, 5 * writers * scale) if ledger_lock else (
+            12 * writers, max(12, writers), 14 * writers)
+        budgets = tuple(min(limit, deadline_budget) for limit in limits)
         ratios = tuple(elapsed / floor for elapsed in (wait, hold, commit))
         print(f"concurrency {tier} {arrival} {lock}: "
               f"wait/hold/commit p95 ms={wait * 1000:.2f}/{hold * 1000:.2f}/{commit * 1000:.2f}, "
@@ -86,12 +94,14 @@ class TestConcurrencyContract(unittest.TestCase):
                 write_rows(fixture.ledger, scale * BASE_ROWS)
                 for compare in (False, True):
                     fixture.ranking(compare=compare)
-                barrier = multiprocessing.get_context("fork").Barrier(writers + 3)
-                arguments = [(fixture, barrier, timeout, i, delay) for i, delay in enumerate(offsets)]
-                arguments.extend((fixture, barrier, timeout, i, 0.) for i in (-1, -2))
+                context = multiprocessing.get_context("fork")
+                ledger_start = context.Barrier(writers + 3)
+                barriers = (ledger_start, context.Barrier(writers), context.Barrier(writers))
+                arguments = [(fixture, barriers, timeout, i, delay) for i, delay in enumerate(offsets)]
+                arguments.extend((fixture, barriers, timeout, i, 0.) for i in (-1, -2))
                 with processes(mixed_worker, arguments) as children:
                     deadline = monotonic() + timeout
-                    barrier.wait(timeout)
+                    ledger_start.wait(timeout)
                     results = [receive(channel, deadline) for _, channel in children]
                 self.assert_writes(fixture, writers, scale, results)
                 samples = defaultdict(list)
@@ -103,7 +113,7 @@ class TestConcurrencyContract(unittest.TestCase):
                     for lock, wait, hold in locks:
                         samples[lock].append((wait, hold))
                 self.assertTrue({"ledger.jsonl.lock", "assets.yaml.lock", "fixture-0.md.items.lock"} <= samples.keys())
-                report_metrics(tier, arrival, writers, scale, probe, samples)
+                report_metrics(tier, arrival, writers, scale, probe, timeout, samples)
                 wall = perf_counter() - start
                 print(f"concurrency {tier} {arrival}: {wall:.2f}s wall", flush=True)
                 if wall > .35 * timeout:

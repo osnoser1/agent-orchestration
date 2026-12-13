@@ -2,9 +2,20 @@ name: Python concurrency contract
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Concurrency tier
+        type: choice
+        options: [pr, nightly, weekly]
+        default: pr
   schedule:
     - cron: "37 4 * * 1-6"
     - cron: "37 4 * * 0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.tier || github.event.schedule }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
-      AO_CONCURRENCY_TIER: ${{ github.event_name == 'pull_request' && 'pr' || github.event.schedule == '37 4 * * 0' && 'weekly' || 'nightly' }}
+      AO_CONCURRENCY_TIER: ${{ inputs.tier || github.event_name == 'pull_request' && 'pr' || github.event.schedule == '37 4 * * 0' && 'weekly' || 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
