@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.82.0
+
+- Capture recurring orchestration friction automatically and rank signals and linked issues in the board.
+- Hold stale-base landings until the branch is updated or repository policy supplies merged-result evidence.
+- Count recurring exhaustion reports by conversation and configurable deduplication window.
+
 ## 0.81.1
 
 - Reuse independently reviewed fixes within a wider review delta and preserve findings across explicitly reviewed target merges.
