@@ -689,7 +689,7 @@ def _landing_matched_review(
         if newer_base and newer_base != local_tip and core._review_commit(repo_dir, newer_base):
             rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", local_tip, newer_base)
             if rc == 0:
-                raise ValueError(f"run git fetch {core.shlex.quote(local_remote)}; the recorded review base is newer than the fetched tip")
+                raise ValueError(core._sibling_module("orch_review_plan").newer_base_advice(core, a, repo_dir, repo, ref, base, head, local_remote))
     if exact and exact[-1].get("dirty") is not False:
         raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"review the committed range {base}..{head}; current evidence is from a dirty tree"))
     if matching:
