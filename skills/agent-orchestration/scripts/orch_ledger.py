@@ -4,9 +4,12 @@ import glob
 import json
 import os
 import re
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -97,6 +100,35 @@ def _ledger_writer(path):
         yield stream
 
 
+_SKILL_VERSION = re.compile(r"\d+\.\d+\.\d+")
+
+
+@lru_cache(maxsize=1)
+def installed_skill_version():
+    try:
+        skill = Path(__file__).resolve().parents[1] / "SKILL.md"
+        with skill.open(encoding="utf-8") as stream:
+            if stream.readline().strip() == "---":
+                for line in stream:
+                    if line.strip() == "---":
+                        break
+                    match = re.fullmatch(r'  version: *"(\d+\.\d+\.\d+)"\s*', line)
+                    if match:
+                        return match[1]
+    except (OSError, UnicodeError):
+        pass
+    return "unknown"
+
+
+def skill_version_group(row):
+    version = row.get("skill_version")
+    return version if isinstance(version, str) and _SKILL_VERSION.fullmatch(version) else "unknown"
+
+
+def _encode_event(row):
+    return json.dumps({**row, "skill_version": installed_skill_version()}, separators=(",", ":")) + "\n"
+
+
 def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedup_events=None, companion=None):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
@@ -113,7 +145,7 @@ def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedu
                 return False
         with _ledger_writer(ledger_path) as fh:
             rows = (entry, companion) if companion else (entry,)
-            fh.write("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows))
+            fh.write("".join(_encode_event(row) for row in rows))
     return True
 
 
@@ -182,7 +214,7 @@ def append_quota_samples(core, path, samples, now, min_minutes):
             latest[key] = now, row
         if new:
             with _ledger_writer(path) as fh:
-                fh.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in new)
+                fh.writelines(_encode_event(row) for row in new)
 
 
 def _append_usage(ledger, entries, limit, timestamp):
@@ -208,7 +240,7 @@ def _append_usage(ledger, entries, limit, timestamp):
                 over_limit = True
                 break
             new_keys.add(key)
-            pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
+            pending.append(_encode_event({**entry, "ts": timestamp}))
             matched += used_mapping
             unknown += entry["role"] == "unknown" and "ref" not in entry
         if pending:
@@ -361,6 +393,17 @@ def _alias_repo(raw, aliases):
     return aliases.get(_repo_key(raw), raw) if isinstance(raw, str) else None
 
 
+def skill_version_counts(path, ref=None, role=None):
+    counts = Counter()
+    for _, row in _ledger_entries(path, strict=True):
+        if ref is not None and _ledger_ref_key(row.get("ref")) != ref:
+            continue
+        if role is not None and _entry_role(row) != role:
+            continue
+        counts[skill_version_group(row)] += 1
+    return counts
+
+
 def read_ledger_refs(ledger_path, *, want=None):
     """`(runs, unreferenced)` from the ledger: per `(ref, role)` the latest attempt and its file position.
 
@@ -418,7 +461,7 @@ def _append_quality_claims(path, rows):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with _file_lock(path + ".lock"):
             with _ledger_writer(path) as handle:
-                handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+                handle.writelines(_encode_event(row) for row in rows)
     except (OSError, UnicodeError):
         return _QUALITY_CLAIM_WARNING
     return None
@@ -434,7 +477,7 @@ def _append_tier_friction(ledger, pending):
         new = pending.keys() - seen
         if new:
             with _ledger_writer(ledger) as fh:
-                fh.writelines(json.dumps(row, separators=(",", ":")) + "\n"
+                fh.writelines(_encode_event(row)
                               for key, row in pending.items() if key in new)
         return new
 

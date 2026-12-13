@@ -161,10 +161,11 @@ def append_ledger_usage(root):
         stream.write(_usage_fixture_rows(197_000, 2000))
 
 
-def measure(root, runs, base=None, *, sample=measure_sample):
+def measure(root, runs, base=None, *, sample=measure_sample, candidate=None):
     matrix = commands()
     inputs = root / "tests/fixtures/golden/input"
-    trees = [base, root] if base is not None else [root]
+    candidate = candidate or root
+    trees = [base, candidate] if base is not None else [candidate]
     samples = {tree: {name: [] for name in matrix} for tree in trees}
     with tempfile.TemporaryDirectory(prefix="ao-perf-ledger-") as tmp:
         ledger_work = {}
@@ -188,7 +189,7 @@ def measure(root, runs, base=None, *, sample=measure_sample):
                         samples[tree][name].append(elapsed)
     medians = {tree: {name: round(statistics.median(values), 1) for name, values in rows.items()}
                for tree, rows in samples.items()}
-    return medians[root], medians.get(base)
+    return medians[candidate], medians.get(base)
 
 
 def resolve_base(root, explicit):
@@ -214,6 +215,30 @@ def export_base(root, commit, destination):
         source.extractall(destination)
 
 
+def measure_against(root, runs, commit, *, benchmark=measure, candidate_commit=None):
+    with tempfile.TemporaryDirectory(prefix="ao-perf-base-") as tmp:
+        base = Path(tmp, "base")
+        export_base(root, commit, base)
+        if candidate_commit:
+            candidate = Path(tmp, "candidate")
+            export_base(root, candidate_commit, candidate)
+            return benchmark(root, runs, base, candidate=candidate)
+        return benchmark(root, runs, base)
+
+
+def latency_delta(value, reference):
+    delta = value - reference
+    return f"{delta:+.1f} ms ({100 * delta / reference:+.1f}%)" if reference else f"{delta:+.1f} ms"
+
+
+def release_delta_rows(measured, baseline):
+    yield "| CLI command | Previous median | Release median | Delta |"
+    yield "| --- | ---: | ---: | ---: |"
+    for name, value in measured.items():
+        reference = baseline[name]
+        yield f"| `{name}` | {reference:.1f} ms | {value:.1f} ms | {latency_delta(value, reference)} |"
+
+
 def load_baseline(path):
     baseline = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(baseline, dict) or baseline.keys() != commands().keys() or any(
@@ -234,7 +259,7 @@ def compare(measured, baseline, tolerance, absolute, out, *, noise=0):
         limit = min(reference + max(reference * tolerance / 100, noise), command_budget(name, absolute))
         slower = value > limit
         failed |= slower
-        out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
+        out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, delta {latency_delta(value, reference)}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
     return failed
 
 
@@ -309,9 +334,7 @@ def run(args, out, *, benchmark=measure, suite=None):
             return 0
         commit = resolve_base(root, args.base) if args.baseline is None else None
         if commit:
-            with tempfile.TemporaryDirectory(prefix="ao-perf-base-") as tmp:
-                export_base(root, commit, tmp)
-                measured, baseline = benchmark(root, args.runs, Path(tmp))
+            measured, baseline = measure_against(root, args.runs, commit, benchmark=benchmark)
             source = f"base {commit[:12]}"
         else:
             baseline = load_baseline(path)

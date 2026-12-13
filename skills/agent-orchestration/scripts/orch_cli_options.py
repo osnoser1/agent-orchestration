@@ -242,6 +242,8 @@ def _usage_and_history_options(core, n, p):
         usage_view.add_argument("--calibration", action="store_true", help="estimate implementer quality (add --check for walk-forward metrics)")
         p.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
         usage_view.add_argument("--pacing", action="store_true", help="project quota from current probe readings")
+        usage_view.add_argument("--by-skill-version", action="store_true",
+                                help="count ledger events by recorded skill version (older rows: unknown)")
         usage_view.add_argument("--gates", action="store_true", help="show gate holds, resolutions, and median waits")
         usage_view.add_argument("--compare", metavar="A,B", help="compare implementer outcomes by model[@effort]")
         p.add_argument("--since", metavar="ISO", help="earliest hold or compared outcome, with UTC offset")

@@ -21,10 +21,49 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "skills/agent-orchestration/scripts"))
 import orch  # noqa: E402
+from tests import _projected_load  # noqa: E402
 from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tools import performance, repo  # noqa: E402
 
 setUpModule = isolate_module
+
+
+class PerformanceDelta(unittest.TestCase):
+    def test_pr_latency_output_includes_signed_delta(self):
+        lines = []
+        failed = performance.compare({"faster": 8.0, "slower": 12.0},
+                                     {"faster": 10.0, "slower": 10.0}, 25, 100, lines.append)
+        self.assertFalse(failed)
+        self.assertIn("delta -2.0 ms (-20.0%)", lines[0])
+        self.assertIn("delta +2.0 ms (+20.0%)", lines[1])
+
+    def test_release_delta_table_shows_both_medians(self):
+        lines = list(performance.release_delta_rows({"select": 8.0}, {"select": 10.0}))
+        self.assertEqual(lines[-1], "| `select` | 10.0 ms | 8.0 ms | -2.0 ms (-20.0%) |")
+
+
+class ProjectedLoad(unittest.TestCase):
+    def test_fixture_is_deterministic_and_spans_the_projected_fleet(self):
+        writers, _ = _projected_load.TIERS["nightly"]
+        repositories = _projected_load.REPOS["nightly"]
+        count = writers * repositories
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = (Path(tmp) / name for name in ("left", "right"))
+            summary = _projected_load.build_fixture(left, "nightly", count)
+            _projected_load.build_fixture(right, "nightly", count)
+            self.assertEqual(left.read_bytes(), right.read_bytes())
+            self.assertEqual(summary["bytes"], left.stat().st_size)
+            rows = [json.loads(line) for line in left.read_text().splitlines()]
+        self.assertEqual(len({row["repo"] for row in rows}), repositories)
+        self.assertEqual(len({row["host_id"] for row in rows}), writers)
+        self.assertEqual(len({row["ref"] for row in rows}), count)
+        self.assertEqual({row["event"] for row in rows}, {"select", "usage"})
+
+    def test_projection_does_not_scale_row_independent_append(self):
+        observed = {"append": .002, "dedup": .4, "usage": .6}
+        report = _projected_load.project(500_000, observed, "weekly")
+        self.assertEqual(report["per_writer_s"], {"append": .002, "dedup": 16, "usage": 24})
+        self.assertEqual(report["serial_burst_s"]["usage"], 24 * 128)
 
 
 class Scaling(unittest.TestCase):

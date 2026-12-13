@@ -53,6 +53,21 @@ class TestHistoryCommand(unittest.TestCase):
             "ok: 3 ref(s); 2 pending follow-up(s); 1 ledger entry has no ref (log with --ref to track them)",
         ])
 
+    def test_history_groups_new_and_archived_legacy_rows_by_skill_version(self):
+        self.write_ledger([{"event": "gate", "ref": "PR-1"}])
+        os.replace(self.ledger, self.ledger + ".archive-0000000000000001")
+        orch._append_ledger(self.ledger, {"event": "gate", "ref": "PR-1"})
+        with open(Path(ORCH).parents[1] / "SKILL.md", encoding="utf-8") as skill:
+            version = next(line.split('"')[1] for line in skill if line.startswith("  version:"))
+        result = run_cli(ORCH, "history", "--by-skill-version", "--assets", self.assets,
+                         text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"{version}: 1 event(s)",
+            "unknown: 1 event(s)",
+            "ok: 2 event(s) across 2 skill version(s)",
+        ])
+
     def test_other_role_select_keeps_the_implementer_attempt(self):
         self.write_ledger([
             {"event": "select", "ref": "PR-42", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"},
