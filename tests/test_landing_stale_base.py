@@ -334,8 +334,9 @@ else:
     def test_expired_deadline_wins_over_exit_status(self):
         # A check that only finishes after the deadline is a timeout, even if it exited 0.
         module = self.load_preflight()
-        with patch.object(module, "MERGED_RESULT_TIMEOUT", 0), redirect_stdout(io.StringIO()) as out:
-            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, ["true"]))
+        command = [sys.executable, "-c", "import time; time.sleep(0.5)"]
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 0.1), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
         self.assertEqual(out.getvalue(), "merged-result: timeout\n")
 
     def test_runs_without_poll_support(self):
@@ -350,7 +351,7 @@ else:
         ready, cleaned = self.root / "ready", self.root / "cleaned"
         child = ("import signal,sys,time\n"
                  "def stop(*_):\n"
-                 "    time.sleep(0.12)\n"
+                 "    time.sleep(0.05)\n"
                  f"    open({str(cleaned)!r}, 'w').close()\n"
                  "    sys.exit(1)\n"
                  "signal.signal(signal.SIGINT, stop)\n"

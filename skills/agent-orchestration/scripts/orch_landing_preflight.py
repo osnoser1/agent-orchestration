@@ -8,7 +8,7 @@ import re
 import selectors
 import subprocess
 import tempfile
-import time
+import threading
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -338,77 +338,70 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
-def _read_check(fd, tail):
-    chunk = os.read(fd, 65536)
-    tail.extend(chunk)
-    del tail[:-_CHECK_TAIL]
-    return bool(chunk)
-
-
-def _capture_check(process, tail):
-    """Read the bounded output until the check exits; EOF only retires the pipe.
-
-    A background process that keeps the pipe open therefore cannot delay the result. The deadline
-    is checked before the exit status, so a check that finishes late still counts as a timeout.
-    """
-    deadline = time.monotonic() + MERGED_RESULT_TIMEOUT
-    fd = process.stdout.fileno()
+def _pump_check(stream, tail, stop):
+    """Keep the last bytes of the check's output; stop soon after the check exits, not at EOF."""
+    fd = stream.fileno()
     os.set_blocking(fd, False)
-    with selectors.DefaultSelector() as reader:
-        reader.register(fd, selectors.EVENT_READ)
-        open_pipe = True
+    with selectors.DefaultSelector() as ready:
+        ready.register(fd, selectors.EVENT_READ)
+        drained = 0
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            if process.poll() is not None:
-                return True
-            if not open_pipe:
-                time.sleep(min(0.05, remaining))
-            elif reader.select(min(0.05, remaining)) and not _read_check(fd, tail):
-                reader.unregister(fd)
-                open_pipe = False
-
-
-def _drain_check(fd, tail):
-    # The pipe is nonblocking. A writer that outlives the check gets at most
-    # 1 MiB or 50 ms of reads, then EPIPE once the pipe is closed.
-    deadline = time.monotonic() + 0.05
-    for _ in range(16):
-        if time.monotonic() >= deadline:
-            break
-        try:
-            if not _read_check(fd, tail):
-                break
-        except BlockingIOError:
-            break
+            if stop.is_set():
+                # A writer that outlives the check gets at most 16 reads, then EPIPE once the
+                # pipe is closed.
+                drained += 1
+                if drained > 16:
+                    return
+            if not ready.select(0 if stop.is_set() else 0.05):
+                if stop.is_set():
+                    return
+                continue
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                return
+            tail.extend(chunk)
+            del tail[:-_CHECK_TAIL]
 
 
 def _run_check(command, checkout, check_env):
-    """Run the check in the operator's process group, as before, so group signals reach it."""
+    """Run the check like subprocess.run(timeout=...), but wait for exit instead of end of output.
+
+    The deadline, kill and Ctrl-C handling are subprocess.run's own: Popen.wait(timeout) plus
+    `except: kill; raise` inside `with Popen`. A reader thread only drains the pipe, so a background
+    process that keeps the output open cannot delay the result. The check stays in the operator's
+    process group, so group signals reach it as before.
+    """
     tail = bytearray()
     try:
         process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError:
         return "command not found", tail
-    with process.stdout:
+    stop = threading.Event()
+    reader = threading.Thread(target=_pump_check, args=(process.stdout, tail, stop), daemon=True)
+    timed_out = False
+    with process:
+        reader.start()
         try:
-            timed_out = not _capture_check(process, tail)
-        except KeyboardInterrupt:
-            # Like subprocess.run: give the check a moment to handle the shared SIGINT.
             try:
-                process.wait(timeout=0.25)
+                process.wait(timeout=MERGED_RESULT_TIMEOUT)
             except subprocess.TimeoutExpired:
-                pass
-            raise
-        finally:
-            if process.poll() is None:
+                timed_out = True
                 process.kill()
-            code = process.wait()
-        _drain_check(process.stdout.fileno(), tail)
+                process.wait()
+            except BaseException:
+                process.kill()
+                raise
+        finally:
+            stop.set()
+            reader.join(1)
+    output = bytes(tail)
+    code = process.returncode
     cause = f"signal {-code}" if code < 0 else f"exit {code}"
-    return "timeout" if timed_out else cause, tail.lstrip(bytes(range(0x80, 0xc0)))
+    return "timeout" if timed_out else cause, output.lstrip(bytes(range(0x80, 0xc0)))
 
 
 def _merged_result_check(root, tip, head, command, extra_env=()):
