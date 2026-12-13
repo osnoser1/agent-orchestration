@@ -17,10 +17,81 @@ export function comments(source: string): string[] {
       else if (char === quote) break;
     }
   };
+  const skipComment = (next: string) => {
+    const start = i;
+    const end = source.indexOf(next === "/" ? "\n" : "*/", i + 2);
+    i = end < 0 ? source.length : end + (next === "*" ? 2 : 0);
+    const value = source.slice(start, i).replaceAll(/\s+/gu, " ").trim();
+    const licenseBlock =
+      next === "*" &&
+      /^\/\*+!?\s*\*?\s*(?:copyright\b|SPDX-License-Identifier\s*:|licen[cs]e\b)/iu.test(value);
+    if (!licenseBlock && !directives.test(value)) found.push(value);
+    return;
+  };
+  const skipTemplate = () => {
+    i++;
+    while (i < source.length) {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === "`") {
+        i++;
+        break;
+      }
+      if (source[i] === "$" && source[i + 1] === "{") {
+        i += 2;
+        regexAllowed = true;
+        scan(true);
+      } else i++;
+    }
+    regexAllowed = false;
+    return;
+  };
+  const skipRegex = () => {
+    i++;
+    let inClass = false;
+    while (i < source.length) {
+      const part = source[i++];
+      if (part === "\\") i++;
+      else if (part === "[") inClass = true;
+      else if (part === "]") inClass = false;
+      else if (part === "/" && !inClass) break;
+      else if (part === "\n") break;
+    }
+    while (/[a-z]/iu.test(source[i] ?? "")) i++;
+    regexAllowed = false;
+    return;
+  };
+  const readWord = () => {
+    const start = i++;
+    while (/[\w$]/u.test(source[i] ?? "")) i++;
+    const lastWord = source.slice(start, i);
+    regexAllowed =
+      /^(?:return|throw|case|delete|void|typeof|instanceof|in|of|yield|await|new)$/u.test(lastWord);
+    return lastWord;
+  };
   const scan = (templateExpression = false) => {
     let braces = 0;
     let lastWord = "";
     const parentheses: boolean[] = [];
+    const punctuation = (char: string) => {
+      i++;
+      if (char === "(") parentheses.push(/^(?:if|while|for|with|switch|catch)$/u.test(lastWord));
+      if (char === ")") {
+        regexAllowed = parentheses.pop() ?? false;
+        lastWord = "";
+        return false;
+      }
+      lastWord = "";
+      if (char === "{") braces++;
+      if (char === "}") {
+        if (templateExpression && braces === 0) return true;
+        braces--;
+      }
+      regexAllowed = !/[\])}]/u.test(char);
+      return false;
+    };
     while (i < source.length) {
       const char = source[i] ?? "";
       const next = source[i + 1] ?? "";
@@ -34,14 +105,7 @@ export function comments(source: string): string[] {
         continue;
       }
       if (char === "/" && (next === "/" || next === "*")) {
-        const start = i;
-        const end = source.indexOf(next === "/" ? "\n" : "*/", i + 2);
-        i = end < 0 ? source.length : end + (next === "*" ? 2 : 0);
-        const value = source.slice(start, i).replaceAll(/\s+/gu, " ").trim();
-        const licenseBlock =
-          next === "*" &&
-          /^\/\*+!?\s*\*?\s*(?:copyright\b|SPDX-License-Identifier\s*:|licen[cs]e\b)/iu.test(value);
-        if (!licenseBlock && !directives.test(value)) found.push(value);
+        skipComment(next);
         continue;
       }
       if (char === '"' || char === "'") {
@@ -50,64 +114,18 @@ export function comments(source: string): string[] {
         continue;
       }
       if (char === "`") {
-        i++;
-        while (i < source.length) {
-          if (source[i] === "\\") {
-            i += 2;
-            continue;
-          }
-          if (source[i] === "`") {
-            i++;
-            break;
-          }
-          if (source[i] === "$" && source[i + 1] === "{") {
-            i += 2;
-            regexAllowed = true;
-            scan(true);
-          } else i++;
-        }
-        regexAllowed = false;
+        skipTemplate();
         continue;
       }
       if (char === "/" && regexAllowed) {
-        i++;
-        let inClass = false;
-        while (i < source.length) {
-          const part = source[i++];
-          if (part === "\\") i++;
-          else if (part === "[") inClass = true;
-          else if (part === "]") inClass = false;
-          else if (part === "/" && !inClass) break;
-          else if (part === "\n") break;
-        }
-        while (/[a-z]/iu.test(source[i] ?? "")) i++;
-        regexAllowed = false;
+        skipRegex();
         continue;
       }
       if (/[\w$]/u.test(char)) {
-        const start = i++;
-        while (/[\w$]/u.test(source[i] ?? "")) i++;
-        lastWord = source.slice(start, i);
-        regexAllowed =
-          /^(?:return|throw|case|delete|void|typeof|instanceof|in|of|yield|await|new)$/u.test(
-            lastWord,
-          );
+        lastWord = readWord();
         continue;
       }
-      i++;
-      if (char === "(") parentheses.push(/^(?:if|while|for|with|switch|catch)$/u.test(lastWord));
-      if (char === ")") {
-        regexAllowed = parentheses.pop() ?? false;
-        lastWord = "";
-        continue;
-      }
-      lastWord = "";
-      if (char === "{") braces++;
-      if (char === "}") {
-        if (templateExpression && braces === 0) return;
-        braces--;
-      }
-      regexAllowed = !/[\])}]/u.test(char);
+      if (punctuation(char)) return;
     }
   };
   scan();

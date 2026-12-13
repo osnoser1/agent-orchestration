@@ -13,12 +13,11 @@ export function* commands(text: string): Generator<Command> {
     word = "";
     started = false;
   }
-  for (let i = 0; i <= text.length; i++) {
-    const c = text[i] ?? "\n";
+  function readPrefix(c: string, i: number): number | undefined {
     if (!quote && c === "#" && !started) {
       const end = text.indexOf("\n", i);
       i = (end < 0 ? text.length : end) - 1;
-      continue;
+      return i;
     }
     if (!quote && text[i - 1] !== "<" && text.startsWith("<<", i)) {
       const match = /^<<-?[ \t]*(\\?)(['"]?)([\w.-]+)\2/u.exec(text.slice(i));
@@ -26,7 +25,7 @@ export function* commands(text: string): Generator<Command> {
         delimiter = match[3] ?? "";
         expandBody = !match[1] && !match[2];
         i += match[0].length - 1;
-        continue;
+        return i;
       }
     }
     if (!quote && c === ">") {
@@ -37,6 +36,43 @@ export function* commands(text: string): Generator<Command> {
       flush();
       const redirection = /^>>?(?:&\d+)?/u.exec(text.slice(i));
       i += (redirection?.[0].length ?? 1) - 1;
+      return i;
+    }
+    return undefined;
+  }
+  function readWord(c: string, i: number): number {
+    if (c === "\\" && quote !== "'") {
+      const next = text[++i];
+      if (next && next !== "\n") {
+        word += next;
+        started = true;
+      }
+      return i;
+    }
+    started = true;
+    if (c === quote) {
+      quote = "";
+      return i;
+    }
+    if (!quote && (c === "'" || c === '"')) {
+      quote = c;
+      return i;
+    }
+    if (quote !== "'" && (c === "`" || text.startsWith("$(", i))) {
+      const start = i + (c === "`" ? 1 : 2);
+      i = endOfExpansion(text, start, c === "`");
+      nested.push(text.slice(start, i));
+      word += "$()";
+      return i;
+    }
+    word += c;
+    return i;
+  }
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i] ?? "\n";
+    const prefix = readPrefix(c, i);
+    if (prefix !== undefined) {
+      i = prefix;
       continue;
     }
     if (!quote && /[\s;&|()]/u.test(c)) {
@@ -46,33 +82,10 @@ export function* commands(text: string): Generator<Command> {
         let body = "";
         if (double) i++;
         if (c === "\n" && delimiter) {
-          const start = i + 1;
-          let end = i;
-          do {
-            end = text.indexOf("\n", i + 1);
-            if (end < 0) end = text.length;
-            const line = text.slice(i + 1, end).trimStart();
-            if (line === delimiter) {
-              body = text.slice(start, i + 1);
-              if (expandBody) {
-                for (let j = 0; j < body.length; j++) {
-                  if (body[j] === "\\") {
-                    j++;
-                    continue;
-                  }
-                  const tick = body[j] === "`";
-                  if (tick || body.startsWith("$(", j)) {
-                    const inner = j + (tick ? 1 : 2);
-                    j = endOfExpansion(body, inner, tick);
-                    nested.push(body.slice(inner, j));
-                  }
-                }
-              }
-              i = end;
-              break;
-            }
-            i = end;
-          } while (end < text.length);
+          const heredoc = readHeredoc(text, i, delimiter, expandBody);
+          body = heredoc.body;
+          i = heredoc.end;
+          nested.push(...heredoc.nested);
           delimiter = "";
         }
         if (words.length) yield { words, nested, body, pipe: c === "|" && !double };
@@ -81,31 +94,7 @@ export function* commands(text: string): Generator<Command> {
       }
       continue;
     }
-    if (c === "\\" && quote !== "'") {
-      const next = text[++i];
-      if (next && next !== "\n") {
-        word += next;
-        started = true;
-      }
-      continue;
-    }
-    started = true;
-    if (c === quote) {
-      quote = "";
-      continue;
-    }
-    if (!quote && (c === "'" || c === '"')) {
-      quote = c;
-      continue;
-    }
-    if (quote !== "'" && (c === "`" || text.startsWith("$(", i))) {
-      const start = i + (c === "`" ? 1 : 2);
-      i = endOfExpansion(text, start, c === "`");
-      nested.push(text.slice(start, i));
-      word += "$()";
-      continue;
-    }
-    word += c;
+    i = readWord(c, i);
   }
 }
 
@@ -132,4 +121,40 @@ function endOfExpansion(text: string, start: number, tick: boolean) {
     if (c === ")" && --depth === 0) return i;
   }
   return text.length;
+}
+
+function readHeredoc(text: string, position: number, delimiter: string, expandBody: boolean) {
+  const start = position + 1;
+  let end = position;
+  let body = "";
+  const nested: string[] = [];
+  do {
+    end = text.indexOf("\n", position + 1);
+    if (end < 0) end = text.length;
+    if (text.slice(position + 1, end).trimStart() === delimiter) {
+      body = text.slice(start, position + 1);
+      if (expandBody) nested.push(...bodyExpansions(body));
+      position = end;
+      break;
+    }
+    position = end;
+  } while (end < text.length);
+  return { body, end: position, nested };
+}
+
+function bodyExpansions(body: string) {
+  const nested: string[] = [];
+  for (let j = 0; j < body.length; j++) {
+    if (body[j] === "\\") {
+      j++;
+      continue;
+    }
+    const tick = body[j] === "`";
+    if (tick || body.startsWith("$(", j)) {
+      const inner = j + (tick ? 1 : 2);
+      j = endOfExpansion(body, inner, tick);
+      nested.push(body.slice(inner, j));
+    }
+  }
+  return nested;
 }

@@ -15,7 +15,7 @@ void test("JavaScript requires a reasoned exception", (t) => {
   writeFileSync(join(root, "new.mjs"), "");
   assert.match(
     checkJavaScript(root, {}).join(),
-    /convert to \.ts or add an allowlist entry with a reason/u,
+    /convert to \.ts or add an entry with a reason to tooling\/js-allowlist.ts/u,
   );
   assert.equal(checkJavaScript(root, { "new.mjs": "fixture" }).length, 0);
   assert.equal(checkJavaScript(root, { "new.mjs": " " }).length, 1);
@@ -24,13 +24,14 @@ void test("JavaScript requires a reasoned exception", (t) => {
   assert.match(checkJavaScript(root, { "new.mjs": "fixture" }).join(), /\.hidden\/nested.js/u);
 });
 
-void test("function limits reject new and growing violations", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "function-limits-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "fixture.ts");
+void test("oxlint diagnostics enforce function limits and modified switch complexity", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "function-limits-process-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "fixture.ts");
+  const cases = Array.from({ length: 25 }, (_, i) => `case ${i}: return ${i};`).join(" ");
   writeFileSync(
     file,
-    `function complex(x) { ${"if (x) x++; ".repeat(21)} }\nfunction long() { ${"foo(); ".repeat(76)} }`,
+    `function switchOnly(x) { switch (x) { ${cases} } }\nfunction f22(x) { ${"if (x) x++; ".repeat(21)} }\nfunction long() { ${"foo(); ".repeat(76)} }`,
   );
   const result = spawnSync(
     process.execPath,
@@ -38,25 +39,17 @@ void test("function limits reject new and growing violations", (t) => {
     { encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Array<{
-    filename: string;
-    code: string;
-    message: string;
-  }>;
+  const diagnostics = JSON.parse(result.stdout).diagnostics as Parameters<typeof checkLimits>[0];
   assert.equal(diagnostics.length, 2);
-  assert.equal(checkLimits(diagnostics, {}).length, 2);
-  const baseline: Record<string, number> = {};
-  for (const diagnostic of diagnostics) {
-    const match = /(?:complexity of |statements \()(\d+)/u.exec(diagnostic.message)!;
-    baseline[
-      `${diagnostic.filename}:${diagnostic.code}:${diagnostic.message.replace(match[1]!, "#")}`
-    ] = Number(match[1]);
-  }
-  assert.deepEqual(checkLimits(diagnostics, baseline), []);
-  const first = diagnostics[0]!;
-  const match = /(?:complexity of |statements \()(\d+)/u.exec(first.message)!;
-  first.message = first.message.replace(match[1]!, String(Number(match[1]) + 1));
-  assert.equal(checkLimits(diagnostics, baseline).length, 1);
+  assert.equal(diagnostics.filter((item) => /f22/u.test(item.message)).length, 1);
+  assert.equal(checkLimits(diagnostics).length, 2);
+  assert.match(checkLimits(diagnostics).join(), /Split the function/u);
+  const cliRoot = mkdtempSync(join(process.cwd(), "limit-fixture-"));
+  t.after(() => rmSync(cliRoot, { recursive: true, force: true }));
+  writeFileSync(join(cliRoot, "fixture.ts"), `function tooLong() { ${"foo(); ".repeat(76)} }`);
+  const cli = spawnSync(process.execPath, ["tooling/function-limits.ts"], { encoding: "utf8" });
+  assert.equal(cli.status, 1, cli.stderr);
+  assert.match(cli.stderr, /fixture\.ts.*Split the function/u);
 });
 
 void test("headroom warns only above ninety percent", (t) => {
