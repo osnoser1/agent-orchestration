@@ -13,7 +13,7 @@
     "unicorn/prefer-node-protocol": "error",
     "unicorn/prefer-string-replace-all": "error"
   },
-  "jsPlugins": ["./tooling/regex-rule.mjs"],
+  "jsPlugins": ["./tooling/regex-rule.ts"],
   "overrides": [
     {
       "files": ["src/**/*.ts"],
