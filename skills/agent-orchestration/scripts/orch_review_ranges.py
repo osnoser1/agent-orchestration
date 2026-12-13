@@ -342,6 +342,13 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
     return [findings[n] for n in sorted(findings)]
 
 
+def _after_final_review(core, reviews, target):
+    final = max((n for n, row in reviews if row.get("cap_decision") == "land"
+                 and (row["base"], row["head"]) == target and not row.get("_implementer_run")
+                 and _identified_review_run(core, row)), default=0)
+    return [(n, row) for n, row in reviews if n >= final]
+
+
 def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_range, options, cutoff, findings,
                                record_delta, merge_prefix, evidence):
     cutoffs = dict.fromkeys((n for n, _ in matching), cutoff)
@@ -361,6 +368,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                     _invalid_range_diff_findings(core, m, prior, rebase_errors)
                     if m not in rebase_errors and prior.get("dirty") is False:
                         source_reviews.append((m, prior))
+            source_reviews = _after_final_review(core, source_reviews, source)
             unresolved = core._review_deltas._landing_delta_reviews(core, bound, source_reviews, options, rebase_errors, record_delta=record_delta, evidence=evidence)
             fixes = delta_resolutions.get(n, set()) if row["scope"] == "merge-resolution" else set()
             findings.update((m, prior) for m, prior in unresolved
@@ -699,6 +707,7 @@ def _landing_matched_review(
     if exact and exact[-1].get("dirty") is not False:
         raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
+        matching = _after_final_review(core, matching, (base, head))
         if any(not row.get("base") and (n not in rebase_errors or row.get("result") != "clean")
                for n, row in numbered if n > matching[-1][0]):
             raise ValueError("record range evidence for the latest unbound review before landing")

@@ -123,6 +123,13 @@ class HotPathCost(unittest.TestCase):
             work = Path(tmp) / "fixture"
             write_a5(work, True, "active", closures=20, usage_per_closure=3)
             ledger = work / "ledger.jsonl"
+            pinned = {"ref": "capped-item", "repo": "example", "ts": performance.NOW, "base": "a" * 40, "head": "b" * 40}
+            cap_rows = [
+                {**pinned, "event": "review-cap", "decision": "final-review", "worker_run": "final"},
+                {**pinned, "event": "review-round", "run_id": "final", "result": "clean", "cap_decision": "land"},
+            ]
+            with ledger.open("a", encoding="utf-8") as stream:
+                stream.writelines(json.dumps(row) + "\n" for row in cap_rows)
             raw = [json.loads(line) for path in work.glob("ledger.jsonl*") for line in path.read_text().splitlines()]
             usage = {}
             projected = HISTORY.ranking_rows(orch, ledger, usage=usage, usage_until=orch.get_now(performance.NOW))

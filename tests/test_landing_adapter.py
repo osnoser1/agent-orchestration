@@ -209,6 +209,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "merge"])
 
     def test_legacy_owner_repo_ref_keeps_historical_ledger_normalization(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 6}}\n")
         for index, ref in enumerate(("team/example#7", "team.example/example#7", "team.example/sub/example#7")):
             self.ref = ref
             self.scope()

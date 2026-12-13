@@ -85,13 +85,13 @@ def _ranking_routes(rows):
                 rows[i] = row
 
 
-def _ranking_rows(core, path):
-    return core._sibling_module("orch_selection_history").ranking_rows(core, path)
+def _ranking_rows(core, path, *, strict=False):
+    return core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=strict)
 
 
-def _ranking_history(core, a, ap):
+def _ranking_history(core, a, ap, *, strict=False):
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    return path, cache(partial(_ranking_rows, core, path))
+    return path, cache(partial(_ranking_rows, core, path, strict=strict))
 
 
 def _anchored_bands(rows, margin):

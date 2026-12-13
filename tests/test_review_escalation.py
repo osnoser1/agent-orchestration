@@ -10,7 +10,7 @@ setUpModule = isolate_module
 
 
 class ReviewEscalationTests(RetroWorkspace):
-    def test_blocking_findings_accumulate_across_rounds(self):
+    def test_review_cap_takes_precedence_over_findings_escalation(self):
         for n in range(1, 4):
             rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-70", "--run-id", f"r{n}",
                                 "--finding-class", "security", "--finding-class", "follow-up=10",
@@ -19,8 +19,8 @@ class ReviewEscalationTests(RetroWorkspace):
             if n < 3:
                 self.assertNotIn("orch.py escalate", out)
             else:
-                self.assertIn("orch.py escalate --role implementer --ref PR-70 --current <", out)
-                self.assertIn("--cause findings --findings 3", out)
+                self.assertIn("action: run orch.py review-round --cap --ref PR-70", out)
+                self.assertNotIn("orch.py escalate", out)
 
     def test_escalation_uses_selection_receipt_and_deduplicates_round_updates(self):
         rows = [dict(event="select", role="implementer", repo="app", ref="PR-74",
@@ -114,6 +114,7 @@ class ReviewEscalationTests(RetroWorkspace):
         self.assertIn('findings below threshold: 0 < 3', self.orch(*args, cwd=checkout)[1])
 
     def test_findings_accumulate_again_after_escalation(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 4}}\n")
         checkout = self.root / 'checkout'
         checkout.mkdir()
         (checkout / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: app\n')

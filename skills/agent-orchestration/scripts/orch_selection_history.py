@@ -13,7 +13,8 @@ _FIELDS = {
     "capacity": ("provider", "model", "step", "until", "run_id"),
     "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run", "executed_model", "verified"),
     "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
-                     "complexity", "risk", "result", "finding_classes", "scope", "head", "red_ci"),
+                     "complexity", "risk", "result", "finding_classes", "scope", "base", "head", "red_ci", "cap_decision"),
+    "review-cap": ("decision", "base", "head", "worker_run"),
     "escalate": ("from", "to", "run_id", "cause"),
     "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
                  "complexity", "risk", "failure_class"),
@@ -26,7 +27,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 7
+_SUMMARY_FORMAT = 8
 BACKLOG_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _BACKLOG_BYTES = tuple(f'"{event}"'.encode("ascii") for event in BACKLOG_EVENTS)
@@ -360,7 +361,7 @@ def _ledger_read_result(core, rows, summary, since, usage, *, legacy=False):
     return rows
 
 
-def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlog=False, cache_writes=True):
+def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlog=False, cache_writes=True, strict=False):
     """Read ordered evidence. Comparisons can also request the latest usage by run key."""
     path = os.path.realpath(path)
     usage_until = _utc_key(usage_until) if usage is not None else None
@@ -388,9 +389,9 @@ def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlo
         if backlog:
             raise
         summary = _LedgerSummary(usage_until, backlog)
-        return _ledger_read_result(core, core._ledger_entries(path), summary, since, usage, legacy=True)
+        return _ledger_read_result(core, core._ledger_entries(path, strict=strict), summary, since, usage, legacy=True)
     except OSError:
-        if backlog:
+        if backlog or strict:
             raise
         # Keep rows already read, as the general ledger reader does.
         return _ledger_read_result(core, enumerate(summary.rows), summary, since, usage)

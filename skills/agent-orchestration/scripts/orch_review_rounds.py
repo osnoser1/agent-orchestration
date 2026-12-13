@@ -14,16 +14,16 @@ DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
-REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "other")
+REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "false-pass", "hang", "other")
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
-                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None):
+                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None):
     rounds = {}
     if entries is None:
         entries = core._ledger_entries(path, strict=strict, validate=validate)
     for pos, row in entries:
-        row_ref = core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
+        row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
         if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
             validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
             if validate_row and not _review_row_shape(core, row):
@@ -247,8 +247,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
-        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases,
-                            strict=True, names=names)
+        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names)
         n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []
@@ -311,6 +310,10 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
+            if not previous:
+                core._sibling_module("orch_review_cap").validate_new_round(
+                    core, path, effective, assets, command_args, repo_dir, retry, names, aliases, options,
+                )
             core._sibling_module("orch_review_receipts").validate_review_evidence(
                 core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
                 aliases, implementer_runs, command_args, retry, requested,
@@ -482,6 +485,10 @@ def _pr_text_review(core, incompatible):
 
 
 def _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases):
+    if a.close_and_redesign:
+        cap = core._sibling_module("orch_review_cap")
+        core._action("run " + cap.close_cap_command(core, a, ref, repo, repo_dir))
+        return 1
     if any((a.run_id, a.self_review, *receipt_fields)) or (a.brief and any((a.text_only, a.base, a.delta_from))):
         flag = "--brief" if a.brief else "--text-only"
         raise ValueError(f"{flag} cannot record a review for {ref}; "
@@ -521,7 +528,7 @@ def review_round_cmd(core, a):
     if a.self_review and any(review_fields):
         core._action("record --self with a pass ID or record the independent review with its result and evidence")
         return 1
-    inspection = a.text_only or a.brief
+    inspection = a.text_only or a.brief or a.cap or a.close_and_redesign
     if not inspection and not core.RUN_ID.fullmatch(a.run_id or ""):
         source = "the self-review pass" if a.self_review else "the independent reviewer run"
         core._action(f"pass --run-id from {source}")
@@ -549,6 +556,9 @@ def review_round_cmd(core, a):
         options = _review_options(core, assets, policy)
         self_limit = options["max_self_passes"]
         ref = core._review_checkout_ref(repo_dir, a.ref)
+        if a.cap:
+            cap = core._sibling_module("orch_review_cap")
+            return cap.decide(core, a, repo_dir, repo, ref, path, assets, options, now, receipt_fields)
         if inspection:
             return _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases)
 
@@ -586,14 +596,24 @@ def review_round_cmd(core, a):
         return 1
     except ValueError as exc:
         return _report_review_record_error(core, exc)
+    return _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate, self_limit,
+                             n, recorded, row, retry, ci)
+
+
+def _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate, self_limit, n, recorded, row, retry, ci):
     try:
+        if not a.self_review:
+            cap = core._sibling_module("orch_review_cap")
+            n, handled = cap.report_recorded_cap(core, a, repo_dir, repo, ref, path, gate.assets, n, recorded, options)
+            if handled:
+                return 0
         total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases)
         rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)
     except (OSError, UnicodeError, ValueError):
         core._action("restore ledger access before reading review findings")
         return 1
     return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row,
-                                total, rung, core._escalation_prefs(assets)["findings"], retry, ci)
+                                total, rung, core._escalation_prefs(gate.assets)["findings"], retry, ci)
 
 
 def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
@@ -629,14 +649,15 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     ci_lines, failed_checks, ci_fixes = ci
     for line in ci_lines:
         print(line)
-    ci_action = None
+    ci_action = ci_retry = None
     warn_ci = (recorded.get("result") == "clean" and failed_checks
                and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)
     if warn_ci:
         failures = ", ".join(failed_checks)
         print(f"advisory: clean review at {recorded['head']} has failed checks: {failures}")
         command = retry(recorded, (), fix=True) + " --forge-state " + shlex.quote(forge_state)
-        ci_action = (f"rerun {failures} on {recorded['head']}, or fix the failures, review the delta, "
+        ci_retry = f"rerun {failures} on {recorded['head']}"
+        ci_action = (f"{ci_retry}, or fix the failures, review the delta, "
                      f"refresh the forge state for the fixed head, and record the new review with {command}")
     outcome = _review_outcome(core, recorded, n, options)
 
@@ -654,6 +675,12 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return "; ".join(steps)
 
     gate.inputs = {"review": row, "options": options, "round": n}
+    if n >= options["max_rounds"] and (ci_action or recorded.get("dirty") or outcome not in ("clean", "nonblocking")):
+        cap = core._sibling_module("orch_review_cap")
+        gate.hold("ci-failed" if ci_action else ("dirty-range" if recorded.get("dirty") else outcome))
+        action = cap.cap_action(core, a, ref, recorded["repo"], options, a.repo_dir)
+        core._action(f"{ci_retry}; if they still fail, {action}" if ci_retry else action)
+        return 0
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
         action = "review the committed range from a clean tree before landing"
         action = f"{action}; {ci_action}" if ci_action else escalation(action)
@@ -673,7 +700,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         command = core._orch_command(a, "land-check", *args, preserve=("assets", "catalog", "ledger"))
         action = (f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk "
                   f'in the PR body for {ref}, then run {command} --risk "$REVIEW_RISK"')
-        core._action(with_ci_fixes(escalation(action) if n >= options["max_rounds"] else action))
+        core._action(with_ci_fixes(action))
         return 0
     actions = {
         "clean": "review complete",
@@ -722,6 +749,8 @@ def _review_options(core, assets, policy):
     return {
         "chain_automatic_merges": project.get("chain_automatic_merges", True),
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
+        "on_cap": core._process_option(project, "on_cap", core._preference(assets, "review.on_cap"), "final-review",
+                                       core._sibling_module("orch_review_cap").valid_policy),
         "stop_on_regression": core._process_option(project, "stop_on_regression", core._preference(assets, "review.stop_on_regression"), True, core._BOOL),
         "block_followups_before_cap": core._process_option(
             project, "block_followups_before_cap", core._preference(assets, "review.block_followups_before_cap"),
@@ -740,6 +769,10 @@ def _review_options(core, assets, policy):
 
 
 def _review_outcome(core, record, rounds, options):
+    if record.get("cap_decision") == "close-and-redesign":
+        return "redesign"
+    if record.get("cap_decision") == "land":
+        return "clean"
     result = record.get("result")
     if result == "clean":
         return "clean"

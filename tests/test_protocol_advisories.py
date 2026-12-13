@@ -59,6 +59,30 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         self.assertNotIn("orch.py escalate", output)
         self.assertNotIn("redesign review-1:", output)
 
+    def test_review_overrun_and_decision_are_visible_without_an_active_worker(self):
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "lead", "ref": "other", "role": "orchestrator", "state": "idle"},
+        ]}))
+        self.seed(*(dict(event="review-round", ref="PR-42", run_id=run, result="clean")
+                    for run in ("", "review-1", "review-2", "review-3")),
+                  dict(event="review-cap", ref="PR-42", decision="close-and-redesign"))
+        notes = json.loads(self.run_orch("board", "--json"))["warnings"]
+        tick = self.run_orch("tick", snapshot)
+        for output in ("\n".join(notes), tick):
+            self.assertIn("PR-42: 4 review rounds exceed cap 3", output)
+            self.assertIn("PR-42: review cap close-and-redesign", output)
+        self.assertNotIn("orch.py escalate", tick)
+
+    def test_tick_counts_one_overrun_for_ledger_and_snapshot_spellings(self):
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "lead", "ref": "pr-42", "role": "orchestrator", "state": "idle", "review_rounds": 5},
+        ]}))
+        self.seed(*(dict(event="review-round", ref="PR-42", run_id=f"r-{n}", result="clean") for n in range(4)))
+        out = self.run_orch("tick", snapshot)
+        self.assertEqual(out.count("review rounds exceed cap"), 1, out)
+
     def test_block_window_survives_item_edits_and_resets_on_reopen(self):
         self.plan.write_text("## Current state\n- Repo: example/app\n"
                              "| ID | Item | State | Needs owner | PR / issue | Updated |\n"
