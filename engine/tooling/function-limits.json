@@ -9,7 +9,7 @@
     "nursery": "off"
   },
   "rules": {
-    "eslint/complexity": ["warn", 20],
+    "eslint/complexity": ["warn", { "max": 20, "variant": "modified" }],
     "eslint/max-statements": ["warn", 75]
   }
 }

@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The hook must start before TypeScript stripping initializes.
-// oxlint does not yet export types for its JavaScript plugin API.
 export const allowedJavaScript: Record<string, string> = {
   "tooling/guard/pre-tool-use.mjs": "Avoid type-stripper startup before the compile cache.",
 };
@@ -16,7 +15,9 @@ export function checkJavaScript(root: string, allowlist = allowedJavaScript): st
       const file = join(directory, entry.name);
       if (entry.isDirectory()) visit(file);
       else if (/\.(?:js|mjs|cjs)$/u.test(file) && !allowlist[file]?.trim())
-        errors.push(`engine/${file}: convert to .ts or add an allowlist entry with a reason.`);
+        errors.push(
+          `engine/${file}: convert to .ts or add an entry with a reason to tooling/js-allowlist.ts.`,
+        );
     }
   }
   visit("");
