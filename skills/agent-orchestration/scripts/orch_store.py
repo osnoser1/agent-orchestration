@@ -19,6 +19,7 @@ class StorageBackend(Protocol):
 
 
 TELEMETRY = ("usage", "quota-sample")
+_RECHECK_BYTES = 64 * 1024
 _ORDER = re.compile(r'^\{"_ledger_order":(\d{1,20}),')
 
 
@@ -108,16 +109,21 @@ class JsonlStore(StorageBackend):
     def has_idempotency_key(self, key, *, shard=None):
         return any(row.get("idempotency_key") == key for _, row in self.iter_entries(shard=shard, strict=True))
 
-    def _mode(self):
+    def _mode(self, *, repair=False):
         try:
-            with open(self.order, "rb") as stream:
-                if not stream.seek(0, os.SEEK_END):
-                    return None
-                stream.seek(-1, os.SEEK_END)
-                mode = stream.read(1)
-                if mode not in (b"S", b"M"):
-                    raise OSError("restore the ledger order file")
-                return mode
+            with open(self.order, "r+b" if repair else "rb") as stream:
+                end = size = stream.seek(0, os.SEEK_END)
+                while end:
+                    stream.seek(end - 1)
+                    mode = stream.read(1)
+                    if not repair or mode in (b"S", b"M"):
+                        if end < size:
+                            stream.truncate(end)
+                        return mode
+                    end -= 1
+                if size and not os.path.exists(self.usage):
+                    stream.truncate(0)
+                return None
         except FileNotFoundError:
             return None
 
@@ -137,45 +143,82 @@ class JsonlStore(StorageBackend):
         with self.ledger._file_lock(self.path + ".lock"), self.ledger._file_lock(self.usage + ".lock"):
             yield
 
-    def _prepare(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        layout, decision_limit, usage_limit = self.settings()
-        desired = b"S" if layout == "split" else b"M"
+    def _switch_locked(self, desired):
+        # Both locks exclude even reservations on the other stream during repair.
+        mode = self._mode(repair=True)
+        if mode is None and os.path.exists(self.usage):
+            raise OSError(f"restore {self.order} from the same backup as {self.usage}")
+        if (mode or b"M") != desired:
+            self.ledger._rotate_locked(self.path, 1)
+            self._reserve(desired)
+            return desired
+        return mode
+
+    def _prepare(self, desired):
         mode = self._mode()
         if (mode or b"M") != desired or (mode is None and os.path.exists(self.usage)):
             with self.both_locks():
-                mode = self._mode()
-                if mode is None and os.path.exists(self.usage):
-                    raise OSError("restore the ledger order file")
-                if (mode or b"M") != desired:
-                    self.ledger._rotate_locked(self.path, 1)
-                    self._reserve(desired)
-        return desired, decision_limit, usage_limit
+                self._switch_locked(desired)
 
     def revision(self, paths, *, usage_only=False):
         return tuple((name, _segment_stamp(name)) for path in paths
                      for name in (*self.ledger._ledger_archives(path), path)
                      if not (usage_only and name == self.path))
 
-    def commit(self, telemetry, prepare, *, scan=True, decisions_only=False, paired=False):
-        """Compute outside the locks. Commit only against the same segments and layout."""
-        desired, decision_limit, usage_limit = self._prepare()
+    def _unaffected(self, before, after, target, invalidates):
+        """A small append to the locked file can leave a prepared result valid."""
+        if before == after:
+            return True
+        if invalidates is None or len(before) != len(after):
+            return False
+        for (name, old), (current, new) in zip(before, after):
+            if name != current:
+                return False
+            if old == new:
+                continue
+            if name != target or not new or (old and old[:2] != new[:2]):
+                return False
+            offset = old[2] if old else 0
+            if not 0 < new[2] - offset <= _RECHECK_BYTES:
+                return False
+            with open(target, "rb") as stream:
+                if offset:
+                    stream.seek(offset - 1)
+                    if stream.read(1) != b"\n":
+                        return False
+                lines = ((target, i, line.decode("utf-8")) for i, line in enumerate(stream, 1))
+                if any(invalidates(row) for _, row in self.ledger._decode_lines(lines, True, False)):
+                    return False
+        return True
+
+    def commit(self, telemetry, prepare, *, scan=True, decisions_only=False, paired=False, invalidates=None):
+        """Try optimistic scans first. Serialize one final attempt even if the layout keeps changing."""
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        settings = self.settings()
+        desired = b"S" if settings.layout == "split" else b"M"
         split_usage = telemetry and desired == b"S"
         target = self.usage if split_usage else self.path
-        limit = usage_limit if split_usage else decision_limit
+        limit = settings.usage_rotate_bytes if split_usage else settings.rotate_bytes
         paths = (self.path,) if decisions_only else (self.path, self.usage)
-        while True:
+        for _ in range(settings.optimistic_attempts):
+            self._prepare(desired)
             revision = self.revision(paths, usage_only=split_usage) if scan else None
             rows, result = prepare()
             with self.ledger._file_lock(target + ".lock"):
                 mode = self._mode()
-                if (mode or b"M") == desired:
-                    if scan and revision != self.revision(paths, usage_only=split_usage):
-                        continue
-                    if rows:
-                        self._write(target, rows, mode, limit, paired)
-                    return result
-            self._prepare()
+                if (mode or b"M") != desired:
+                    continue
+                if scan and not self._unaffected(revision, self.revision(paths, usage_only=split_usage), target, invalidates):
+                    continue
+                if rows:
+                    self._write(target, rows, mode, limit, paired)
+                return result
+        with self.both_locks():
+            mode = self._switch_locked(desired)
+            rows, result = prepare()
+            if rows:
+                self._write(target, rows, mode, limit, paired)
+            return result
 
     def _write(self, target, rows, mode, limit, paired):
         order = self._reserve(mode) if mode else None
@@ -239,7 +282,8 @@ class JsonlStore(StorageBackend):
                     return [], False
             return [row, companion] if companion else [row], True
 
-        return self.commit(telemetry, prepare, scan=bool(dedup_keys), decisions_only=decisions_only, paired=bool(companion))
+        return self.commit(telemetry, prepare, scan=bool(dedup_keys), decisions_only=decisions_only,
+                           paired=bool(companion), invalidates=matches)
 
     def _single_key(self, key, limit):
         """Each physical line accounts for at most one usage row.
@@ -282,4 +326,4 @@ class JsonlStore(StorageBackend):
                         recorded.add(key)
             return _usage_batch(attempt, recorded, limit - count, timestamp)
 
-        return self.commit(True, prepare)
+        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage")

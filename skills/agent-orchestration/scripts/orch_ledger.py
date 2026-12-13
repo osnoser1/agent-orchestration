@@ -5,7 +5,7 @@ import glob
 import json
 import os
 import re
-from collections import Counter
+from collections import Counter, namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -147,13 +147,16 @@ def _encode_event(row, order=None):
 
 DECISION_BYTES = 2 * 1024 * 1024
 USAGE_BYTES = 32 * 1024 * 1024
+OPTIMISTIC_ATTEMPTS = 2
+_Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts",
+                       defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS))
 _store_factory = None
-_options = ContextVar("ledger_options", default=lambda: ("single", DECISION_BYTES, USAGE_BYTES))
+_options = ContextVar("ledger_options", default=_Settings)
 
 
 @contextmanager
-def ledger_settings(*, layout="single", rotate_bytes=DECISION_BYTES, usage_rotate_bytes=USAGE_BYTES, load=None):
-    token = _options.set(load or (lambda: (layout, rotate_bytes, usage_rotate_bytes)))
+def ledger_settings(*, load=None, **overrides):
+    token = _options.set(load or (lambda: _Settings(**overrides)))
     try:
         yield
     finally:
@@ -173,6 +176,7 @@ def ledger_preference_fields(core, assets):
         ("ledger.layout", core._preference(assets, "ledger.layout"), lambda value: value in ("single", "split"), "single or split"),
         ("ledger.rotate_bytes", core._preference(assets, "ledger.rotate_bytes"), core._NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.usage_rotate_bytes", core._preference(assets, "ledger.usage_rotate_bytes"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.optimistic_attempts", core._preference(assets, "ledger.optimistic_attempts"), core._POSITIVE_INT, "positive integer"),
         ("ledger.quota_sample_min_minutes", core._preference(assets, "ledger.quota_sample_min_minutes"), core._NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.usage_max_rows", core._preference(assets, "ledger.usage_max_rows"), core._POSITIVE_INT, "positive integer"),
         ("ledger.usage_live_seconds", core._preference(assets, "ledger.usage_live_seconds"), core._NONNEGATIVE_INT, "non-negative integer"),
@@ -184,14 +188,16 @@ def ledger_preference_fields(core, assets):
 def command_settings(core, args):
     @lru_cache(maxsize=1)
     def load():
-        assets = core._assets_at(core._opt_str(args, "assets") or core.def_assets())
+        # All harnesses writing the same files must agree on the storage settings.
+        assets = core._read_assets(core._opt_str(args, "assets") or core.def_assets())
         layout = core._preference(assets, "ledger.layout", "single")
 
-        def limit(value, default):
-            return value if type(value) is int and value >= 0 else default
+        def limit(value, default, minimum=0):
+            return value if type(value) is int and value >= minimum else default
 
-        return (layout, limit(core._preference(assets, "ledger.rotate_bytes"), DECISION_BYTES),
-                limit(core._preference(assets, "ledger.usage_rotate_bytes"), USAGE_BYTES))
+        return _Settings(layout, limit(core._preference(assets, "ledger.rotate_bytes"), DECISION_BYTES),
+                         limit(core._preference(assets, "ledger.usage_rotate_bytes"), USAGE_BYTES),
+                         limit(core._preference(assets, "ledger.optimistic_attempts"), OPTIMISTIC_ATTEMPTS, 1))
 
     return ledger_settings(load=load)
 
@@ -521,7 +527,7 @@ def _append_tier_friction(ledger, pending):
         new = pending.keys() - seen
         return [row for key, row in pending.items() if key in new], new
 
-    return store.commit(False, prepare, decisions_only=True)
+    return store.commit(False, prepare, decisions_only=True, invalidates=lambda row: row.get("event") == "friction")
 
 
 def _usage_rows(ledger, role=None, ref=None):

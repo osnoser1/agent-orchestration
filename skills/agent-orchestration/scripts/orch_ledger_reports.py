@@ -64,23 +64,62 @@ def _migrate_ledger_segment(core, path, aliases):
             os.unlink(tmp)
 
 
+class _MigrationConflict(Exception):
+    """An external writer changed a segment even while both ledger locks were held."""
+
+
 def _migrate_ledger(core, path, aliases):
     path = os.path.realpath(path)
     if not aliases or not os.path.isdir(os.path.dirname(path)):
         return 0
     store = core._ledger.backend(path)
     paths = (path, store.usage)
-    with ExitStack() as stack:
-        revision = store.revision(paths)
-        staged = [stack.enter_context(_migrate_ledger_segment(core, name, aliases))
-                  for name, stamp in revision if stamp is not None]
-        with store.both_locks():
+    attempts = store.settings().optimistic_attempts
+    for attempt in range(attempts + 1):
+        locked = attempt == attempts
+        with ExitStack() as stack:
+            if locked:
+                stack.enter_context(store.both_locks())
+            revision = store.revision(paths)
+            try:
+                staged = [stack.enter_context(_migrate_ledger_segment(core, name, aliases))
+                          for name, stamp in revision if stamp is not None]
+            except FileNotFoundError:
+                # A rotation can move the active file before staging opens it.
+                if store.revision(paths) == revision:
+                    raise
+                if locked:
+                    raise _MigrationConflict from None
+                continue
+            if not locked:
+                stack.enter_context(store.both_locks())
             if store.revision(paths) != revision:
-                raise OSError("ledger changed during alias migration")
+                if locked:
+                    raise _MigrationConflict
+                continue
             for changed, tmp, name in staged:
                 if changed:
                     os.replace(tmp, name)
-        return sum(changed for changed, _, _ in staged)
+            return sum(changed for changed, _, _ in staged)
+
+
+def _migration_error(core, a, exc):
+    command = ["orch.py", "ledger-check", "--migrate"]
+    for key in ("assets", "ledger", "repo", "repo_dir", "plans_dir"):
+        if value := core._opt_str(a, key):
+            command.extend(("--" + key.replace("_", "-"), value))
+    if isinstance(exc, _MigrationConflict):
+        reason = "ledger changed during alias migration"
+        fix = "stop external ledger edits"
+    elif isinstance(exc, UnicodeError):
+        reason = "ledger contains invalid UTF-8"
+        fix = "repair the ledger encoding"
+    else:
+        reason = exc.strerror or "ledger I/O failed"
+        fix = "resolve the ledger I/O error"
+    print(f"ledger: {reason}")
+    print(f"error: 1 problem(s); action: {fix} and rerun {shlex.join(command)}")
+    return 1
 
 
 def _ledger_active_attempts(core, pdir, repo, aliases, last_row, finished_at, selections, note):
@@ -223,12 +262,11 @@ def ledger_check_cmd(core, a):
     if a.migrate:
         try:
             print(f"migrated: {_migrate_ledger(core, path, aliases)} row(s)")
-        except (OSError, UnicodeError):
-            print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
-            return 1
+        except (_MigrationConflict, OSError, UnicodeError) as exc:
+            return _migration_error(core, a, exc)
     store = core._ledger.backend(path)
-    _, decision_limit, usage_limit = store.settings()
-    for stream, limit in ((store.path, decision_limit), (store.usage, usage_limit)):
+    settings = store.settings()
+    for stream, limit in ((store.path, settings.rotate_bytes), (store.usage, settings.usage_rotate_bytes)):
         try:
             if limit and core._ledger._rotate_ledger(stream, limit):
                 print("rotated: archived the active ledger")

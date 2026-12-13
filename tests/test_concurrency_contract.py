@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import json
 import multiprocessing
+from multiprocessing.connection import wait
 import os
 from pathlib import Path
 from time import monotonic, perf_counter, sleep
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from tests._concurrency_fixture import (
-    BASE_ROWS, FLEETS, NOW, PLAN, TIERS, Fixture, LockMetrics, calibration, isolate_concurrency,
+    BASE_ROWS, FLEETS, NOW, PLAN, RECOVERY_TIMEOUT, TIERS, Fixture, LockMetrics, calibration, isolate_concurrency,
     percentile, phase_timeout, poisson_offsets, processes, receive, row, write_rows,
 )
 from tests._orch_test_support import orch
@@ -26,6 +27,21 @@ def arrive(barrier, timeout, delay):
     barrier.wait(timeout)
     if delay:
         sleep(delay)  # Model Poisson arrivals at each shared resource.
+
+
+def contended_writer(path, channel):
+    # Force an append after every optimistic scan, independent of machine speed.
+    metrics = LockMetrics()
+    lines = orch._ledger._ledger_lines
+
+    def raced(source):
+        yield from lines(source)
+        if source == str(path) and not metrics.acquired:
+            channel.send("scanned")
+            channel.recv()
+
+    with metrics.measure(), patch.object(orch._ledger, "_ledger_lines", raced):
+        return orch._append_ledger(path, dict(row("shared"), outcome="done"), ("event", "ref"), latest_field="outcome")
 
 
 def mixed_worker(fixture, barriers, timeout, index, delay):
@@ -84,6 +100,24 @@ class TestConcurrencyContract(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix="ao-concurrency-")
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
+
+    def test_writer_under_sustained_contention_completes(self):
+        path = self.root / "ledger.jsonl"
+        write_rows(path, BASE_ROWS)
+        parent, child = multiprocessing.get_context("fork").Pipe()
+        deadline = monotonic() + RECOVERY_TIMEOUT
+        with parent, child, processes(contended_writer, [(path, child)]) as [(_, result)]:
+            scans = 0
+            while parent in wait((parent, result), max(0, deadline - monotonic())):
+                self.assertEqual(parent.recv(), "scanned")
+                scans += 1
+                self.assertLessEqual(scans, 2, "writer is still retrying under sustained contention")
+                orch._append_ledger(path, dict(row("shared"), outcome="pending"))
+                parent.send("appended")
+            self.assertTrue(receive(result, deadline))
+        self.assertEqual(scans, 2)
+        self.assertEqual([r["outcome"] for _, r in orch._ledger_entries(path) if r["ref"] == "shared"],
+                         ["pending"] * scans + ["done"])
 
     def test_mixed_writers_and_readers(self):
         tier = os.getenv("AO_CONCURRENCY_TIER", "pr")

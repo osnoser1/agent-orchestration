@@ -5,6 +5,7 @@ import re
 from datetime import timedelta
 
 DEFAULT_PATTERNS = ("at capacity", "overloaded", "temporarily unavailable", "service unavailable", "high load")
+_STATE_EVENTS = ("capacity", "complete", "capacity-success")
 QUOTA = re.compile(r"(?<![A-Za-z0-9])(?:usage[ _-]+limits?|weekly[ _-]+limits?|quotas?|rate[ _-]?limits?|\d+[ -]hour[ -]+limits?)(?![A-Za-z0-9])", re.I)
 BARE_HTTP = re.compile(r"^\s*(?:503|529)(?:\s+service\s+unavailable)?\s*$", re.I)
 HTTP = re.compile(r"\b(?:(?:http(?:/\d(?:\.\d)?)?|status|error)(?:[ _:-]*code)?[ _:=/-]*(?:503|529)|(?:503|529)[ _:=/-]*(?:http|status|error))\b", re.I)
@@ -109,7 +110,7 @@ def state(core, assets, catalog, path, now, *, strict=False, rows=None, active_o
         resolver.append(resolve)
     identities = {}
     for pos, row in rows:
-        if row.get("event") not in ("capacity", "complete", "capacity-success"):
+        if row.get("event") not in _STATE_EVENTS:
             continue
         if not isinstance(row.get("provider"), str) or not isinstance(row.get("model"), str):
             continue
@@ -169,7 +170,8 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
             row["run_id"] = run_id
         return [item for item in (row, signal) if item], until
 
-    return store.commit(False, prepare, decisions_only=True, paired=bool(signal))
+    return store.commit(False, prepare, decisions_only=True, paired=bool(signal),
+                        invalidates=lambda row: row.get("event") in _STATE_EVENTS)
 
 
 def overlay(core, assets, catalog, path, now, rows=None):

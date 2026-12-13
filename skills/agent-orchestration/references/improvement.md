@@ -17,9 +17,13 @@ Pass the same `--ref <item>` on every log of an item.
 
 ## Ledger storage
 
-Set `preferences.ledger.layout` in user assets to `split` to send new usage and quota samples to `<ledger>.usage.jsonl`. Decisions stay in the main ledger. Restore `single` (default) to resume mixed writes. The first write after each switch archives the previous main segment. Both layouts read the complete history in append order.
+Set storage options under the shared `preferences.ledger` in user assets. All harnesses use the same settings for layout, rotation and retries.
 
-Under `preferences.ledger`, `rotate_bytes` defaults to 2097152 (2 MiB) for the main stream and `usage_rotate_bytes` to 33554432 (32 MiB) for telemetry. Once a stream reaches its limit, the next write or ledger audit archives it. Set either limit to 0 to disable size-based rotation for that stream. Run `orch.py check` to validate the settings.
+- **Layout.** Set `layout` to `split` to send new usage and quota samples to `<ledger>.usage.jsonl`. Decisions stay in the main ledger. Restore `single` (default) to resume mixed writes. The first write after each switch archives the previous main segment. Both layouts read the complete history in append order.
+- **Rotation.** `rotate_bytes` defaults to 2097152 (2 MiB) for the main stream and `usage_rotate_bytes` to 33554432 (32 MiB) for telemetry. Once a stream reaches its limit, the next write or ledger audit archives it. Set either limit to 0 to disable size-based rotation for that stream.
+- **Contention.** `optimistic_attempts` (default 2, positive integer) limits how many times writers and `ledger-check --migrate` scan outside the locks. If concurrent changes invalidate every attempt, the final scan holds both stream locks.
+
+Run `orch.py check` to validate the settings.
 
 **Backups and moves.** Keep both streams, their numbered archives and `<ledger>.order` together. Rotation retains every segment.
 
