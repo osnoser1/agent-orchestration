@@ -265,6 +265,38 @@ class AutoSignalTests(_OrchCliFixture):
         self.assertIn("1 occurrence(s)", out)
         self.assertIn("demo/demo-app/issues/7", out)
         self.assertTrue("reopen" in out or "follow-up" in out, out)
+        self.assertIn(f"<!-- orch:friction-signature {SIGNATURE} -->", out)
+
+    def test_failed_closed_search_keeps_open_markers_and_warns(self):
+        self.seed(self.signal(ref="one"), self.signal(ref="two"))
+        self.seed(self.signal("capacity:pool:closed", ref="a"), self.signal("capacity:pool:closed", ref="b"))
+        cache = self.root / ".forge-states.json"
+        cache.write_text(json.dumps({"demo/demo-app": {"8": {"state": "closed", "ts": CLI_NOW,
+            "closed_at": CLI_NOW, "signatures": ["capacity:pool:closed"]}}}), encoding="utf-8")
+        forge = orch._sibling_module("orch_item_refs")
+        node = {"number": 7, "issueState": "OPEN", "createdAt": _hours_ago(300),
+                "body": f"<!-- orch:friction-signature {SIGNATURE} -->"}
+        data = {"repository": {"issues": {"nodes": [node], "pageInfo": {"hasNextPage": False}}}}
+        original_run = forge.subprocess.run
+        for errors in ([], [{"message": "search unavailable", "path": ["search"]}]):
+            with self.subTest(errors=errors), patch.object(forge.subprocess, "run") as run:
+                def fetch(argv, *, errors=errors, **kwargs):
+                    if argv[:3] == ["gh", "api", "graphql"]:
+                        payload_data = {**data, "search": {"nodes": [], "pageInfo": {"hasNextPage": False}}} if errors else data
+                        return orch.argparse.Namespace(stdout=json.dumps({"data": payload_data, "errors": errors}),
+                                                       returncode=1 if errors else 0)
+                    return original_run(argv, **kwargs)
+                run.side_effect = fetch
+                rc, out = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
+                                               "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+            self.assertEqual(rc, 0, out)
+            self.assertIn("demo/demo-app/issues/7", out)
+            self.assertIn("capacity:pool:closed", out)
+            self.assertIn("closed", out)
+            self.assertIn("board --reconcile", out)
+            cached = json.loads(cache.read_text(encoding="utf-8"))["demo/demo-app"]["8"]
+            self.assertEqual(cached["signatures"], ["capacity:pool:closed"])
+            self.assertTrue(cached["signature_unverified"])
 
     def test_closed_signature_boundary_and_missing_close_time(self):
         self.seed(self.signal(ref="one", ts=_hours_ago(12)), self.signal(ref="two", ts=_hours_ago(12)))
@@ -319,11 +351,23 @@ class AutoSignalTests(_OrchCliFixture):
         responses = [{"issues": more, "search": more}, {"issues": empty},
                      {"search": {"nodes": [closed], "pageInfo": {"hasNextPage": False}}}]
         with patch.object(forge, "_github_graphql", side_effect=responses) as fetch:
-            issues = forge._open_issues(orch, "demo/demo-app", 5, "2026-11-01")
+            issues, search_ok = forge._open_issues(orch, "demo/demo-app", 5, "2026-11-01")
+        self.assertTrue(search_ok)
         self.assertEqual(issues["7"]["state"], "closed")
         self.assertEqual(fetch.call_count, 3)
         self.assertIn("states:OPEN", fetch.call_args_list[1].args[2])
         self.assertIn("search(", fetch.call_args_list[2].args[2])
+
+    def test_failed_later_search_page_discards_partial_closed_results(self):
+        forge = orch._sibling_module("orch_item_refs")
+        closed = {"number": 7, "issueState": "CLOSED", "closedAt": _hours_ago(12),
+                  "body": f"<!-- orch:friction-signature {SIGNATURE} -->"}
+        response = {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+                    "search": {"nodes": [closed], "pageInfo": {"hasNextPage": True, "endCursor": "next"}}}
+        with patch.object(forge, "_github_graphql", side_effect=[response, {}]):
+            issues, search_ok = forge._open_issues(orch, "demo/demo-app", 5, "2026-11-01")
+        self.assertFalse(search_ok)
+        self.assertEqual(issues, {})
 
     def test_cached_reader_preserves_positions_across_archives_and_usage(self):
         archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")

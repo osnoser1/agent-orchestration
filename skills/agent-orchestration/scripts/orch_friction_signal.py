@@ -22,6 +22,8 @@ def oldest_in_window(core, assets, now, entries, default_window):
 
 
 def index_cached_signatures(backlog, entry, identity):
+    if entry.get("state") == "closed" and entry.get("signature_unverified"):
+        return
     signatures = entry.get("signatures")
     if not isinstance(signatures, list):
         return
@@ -116,15 +118,15 @@ def distinct_occurrences(core, dated, repository, dedup_hours):
 
 def filing_proposal(core, proposal, available):
     signature, closed_ref = proposal
+    marker = f" with <!-- orch:friction-signature {signature} -->"
     if closed_ref:
         prefix = f"reopen {closed_ref} or file a follow-up for "
         if core._FULL:
-            return prefix + signature
-        if available - len(prefix) > 1:
-            return prefix + core._shown(signature, available - len(prefix))
+            return prefix + signature + marker
+        if (label_space := available - len(prefix + marker)) > 1:
+            return prefix + core._shown(signature, label_space) + marker
         hint = "rerun board --full for the follow-up proposal"
         return hint if len(hint) <= available else ""
-    marker = f" with <!-- orch:friction-signature {signature} -->"
     prefix = "file an issue for "
     if core._FULL:
         return prefix + signature + marker

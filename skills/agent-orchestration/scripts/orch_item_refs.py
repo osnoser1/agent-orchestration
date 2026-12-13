@@ -55,11 +55,16 @@ def _github_graphql(core, repo, query, timeout, *variables, strict=False):
                              env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=timeout, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
         payload = core._map(json.loads(res.stdout))
-        if strict and (res.returncode or payload.get("errors")):
+        errors = payload.get("errors")
+        search_error = bool(errors and query == _COMBINED_QUERY and isinstance(errors, list)
+                            and all(isinstance(error, dict) and isinstance(error.get("path"), list)
+                                    and error["path"][:1] == ["search"]
+                                    for error in errors))
+        if strict and (res.returncode or errors) and not search_error:
             return {}
         data = core._map(payload.get("data"))
         nodes = dict(core._map(data.get("repository")))
-        if "search" in data:
+        if "search" in data and not search_error:
             nodes["search"] = data["search"]
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
@@ -188,62 +193,69 @@ def _open_issues(core, repo, timeout, oldest=None):
         page = core._map(response.get("issues"))
         nodes, info = page.get("nodes"), core._map(page.get("pageInfo"))
         if not isinstance(nodes, list) or type(info.get("hasNextPage")) is not bool:
-            return None
+            return None, False
         for node in nodes:
             node = core._map(node)
             number, body = node.get("number"), node.get("body")
             if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str):
-                return None
+                return None, False
             signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
             issues[str(number)] = {"state": "open", "created_at": node.get("createdAt"), "signatures": signatures}
         if not info["hasNextPage"]:
             break
         cursor = info.get("endCursor")
         if not isinstance(cursor, str) or not cursor or cursor in cursors:
-            return None
+            return None, False
         cursors.add(cursor)
         variables = ["-f", "cursor=" + cursor]
     if search:
-        cursors = set()
+        cursors, closed_issues = set(), {}
         while True:
             page = core._map(search_page)
             nodes, info = page.get("nodes"), core._map(page.get("pageInfo"))
             if not isinstance(nodes, list) or type(info.get("hasNextPage")) is not bool:
-                return None
+                return issues, False
             for node in nodes:
                 node = core._map(node)
                 number, body = node.get("number"), node.get("body")
                 if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str) or node.get("issueState") != "CLOSED":
-                    return None
+                    return issues, False
                 signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
                 if signatures and str(number) not in issues:
-                    issues[str(number)] = {"state": "closed", "created_at": node.get("createdAt"),
-                                           "closed_at": node.get("closedAt"), "signatures": signatures}
+                    closed_issues[str(number)] = {"state": "closed", "created_at": node.get("createdAt"),
+                                                  "closed_at": node.get("closedAt"), "signatures": signatures}
             if not info["hasNextPage"]:
                 break
             cursor = info.get("endCursor")
             if not isinstance(cursor, str) or not cursor or cursor in cursors:
-                return None
+                return issues, False
             cursors.add(cursor)
             response = _github_graphql(core, repo, _SEARCH_QUERY, timeout, "-f", "search=" + search,
                                        "-f", "searchCursor=" + cursor, strict=True)
             search_page = response.get("search")
-    return issues
+        issues.update(closed_issues)
+    return issues, True
 
 
 def reconcile_issue_signatures(core, ap, options, now, repos, oldest=None):
     incomplete = set()
     path = _forge_cache_path(ap)
     for repo in sorted(repos):
-        issues = _open_issues(core, repo, options["forge_timeout_seconds"], oldest)
+        issues, search_ok = _open_issues(core, repo, options["forge_timeout_seconds"], oldest)
         if issues is None:
-            incomplete.add(repo)
+            incomplete.add(f"forge reconciliation incomplete for {repo}")
             continue
+        if not search_ok:
+            incomplete.add(f"closed issue search unavailable for {repo}; run orch.py board --reconcile --forge-repo {repo}")
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with core._file_lock(path + ".lock"):
                 cache = _read_forge_cache(core, path)
                 existing = dict(core._map(cache.get(repo)))
+                if oldest:
+                    existing = {number: ({**core._map(entry), "signature_unverified": not search_ok}
+                                         if core._map(entry).get("state") == "closed" else entry)
+                                for number, entry in existing.items()}
                 stamp = now.isoformat()
                 newer = {number for number, entry in existing.items()
                          if (observed := core._ts(core._map(entry), require_offset=True)) and observed > now}
@@ -257,7 +269,7 @@ def reconcile_issue_signatures(core, ap, options, now, repos, oldest=None):
                     cache[repo] = existing
                     core._atomic_text(path, json.dumps(cache) + "\n")
         except OSError:
-            incomplete.add(repo)
+            incomplete.add(f"forge reconciliation incomplete for {repo}")
     return incomplete
 
 

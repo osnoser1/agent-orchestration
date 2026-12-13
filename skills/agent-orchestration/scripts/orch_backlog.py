@@ -748,7 +748,7 @@ def _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo):
                if (name, n) not in states]
     repos.update(wanted)
     missing_repos = forge.reconcile_issue_signatures(core, ap, options, now, repos, core._sibling_module("orch_friction_signal").oldest_in_window(core, assets, now, entries, BLOCKING_WINDOW_DAYS)) if repo or has_signals else set()
-    return [*(f"forge reconciliation incomplete for {name}" for name in sorted(missing_repos)),
+    return [*sorted(missing_repos),
             *(["forge reconciliation incomplete for " + ", ".join(missing)] if missing else [])]
 
 
