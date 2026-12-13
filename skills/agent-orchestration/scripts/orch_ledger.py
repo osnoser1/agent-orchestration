@@ -153,6 +153,7 @@ OPTIMISTIC_ATTEMPTS = 2
 _Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days",
                        defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90))
 _store_factory = None
+_repair = None
 _options = ContextVar("ledger_options", default=_Settings)
 
 
@@ -382,46 +383,27 @@ class _MixedLayout(ValueError):
     """Collect repair advice across both streams before retrying."""
 
 
-def _rename(source, target):
-    return shlex.join(["mv", "-n", "--", source, target])
-
-
-def _check_segment_names(path):
-    invalid = {}
-    for kind in (".archive-", ".rollup-"):
-        prefix = path + kind
-        for name in sorted(glob.glob(glob.escape(prefix) + "*")):
-            suffix = name[len(prefix):]
-            if not re.fullmatch(r"[0-9]{16}", suffix):
-                digits = suffix.rstrip(".,")
-                invalid[name] = prefix + digits.zfill(16) if re.fullmatch(r"[0-9]{1,16}", digits) else None
-    if not invalid:
-        return
-    targets = Counter(invalid.values())
-    problems = ["Stop writers and back up the ledger family before repairing names"]
-    for name, target in invalid.items():
-        problems.append(f"Invalid segment name {shlex.quote(name)}")
-        if target and targets[target] == 1 and not os.path.lexists(target):
-            problems.append(_rename(name, target))
-        else:
-            problems.append(f"Restore the original 16-digit suffix of {shlex.quote(name)} from the backup "
-                            "inventory without overwriting another segment")
-    raise _MixedLayout("\n".join(problems))
-
-
-def _layout_repair(path, names):
-    message = (f"old-layout conflict in {shlex.join(names)}. Stop writers, upgrade all clients, "
-               f"back up the ledger family and inspect with orch.py history --ledger {shlex.quote(names[0])}")
+def _layout_repair(path, names, *, pending=False):
+    """Move the newest first so every interruption preserves the sorted sequence."""
+    reason = "changed pending source" if pending else "old-layout conflict"
+    message = (f"{reason}: {shlex.join(names)}. Stop writers, upgrade all clients, "
+               f"back up the ledger family outside the ledger folder and inspect with orch.py history --ledger {shlex.quote(names[0])}")
     if any(name.startswith(path + ".rollup-") for name in names):
         return message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup"
     through = int(_rollup(path)["through"])
     newer = [p for p in _numbered_archives(path) if int(p[-16:]) > through]
-    highest = int(newer[-1][-16:]) if newer else through
-    if highest + len(names) >= 10**16:
+    if through + len(names) + len(newer) >= 10**16:
         return message + ". Restore the ledger family from a backup with space for 16-digit archive numbers"
-    edits = [_rename(p, f"{path}.archive-{int(p[-16:]) + len(names):016d}") for p in reversed(newer)]
-    edits.extend(_rename(p, f"{path}.archive-{n:016d}") for n, p in enumerate(names, through + 1))
-    return message + ". Run in order:\n" + "\n".join(edits)
+    if not pending and any(int(b[-16:]) != int(a[-16:]) + 1 for a, b in zip(names, names[1:])):
+        return message + ". Restore missing numbered segments from the same backup"
+    edits = []
+    for number, source in enumerate(names + newer, through + 1):
+        target = f"{path}.archive-{number:016d}"
+        if source > target:
+            return message + ". Restore missing numbered segments from the same backup"
+        if source != target:
+            edits.append(shlex.join(["mv", "-n", "--", source, target]))
+    return message + ". Run in order:\n" + "\n".join(reversed(edits))
 
 
 def _finish_rollup(path, folder):
@@ -441,13 +423,18 @@ def _finish_rollup(path, folder):
             except FileNotFoundError:
                 continue
             if not isinstance(stamp, list) or current[:4] != stamp[:4]:
-                changed.append(name)
-            elif not changed:
+                if not _repair().matches_span(path, index, suffix):
+                    changed.append(name)
+                    continue
+                if _retention_stamp(name)[:4] != current[:4]:
+                    raise OSError("ledger changed during rollup recovery")
+                print(f"ledger: verified copy of published rows in {shlex.quote(name)}")
+            if not changed:
                 os.unlink(name)
         if changed:
-            raise _MixedLayout(f"changed pending source in {shlex.join(changed)}. Stop writers, back up the "
-                               "ledger family, verify the published rollup and set the listed files aside "
-                               "outside the ledger family for reconciliation")
+            changed.extend(p for p in _numbered_archives(path)
+                           if p[-16:] <= index["through"] and p[len(path):] not in index["sources"])
+            raise _MixedLayout(_layout_repair(path, sorted(changed), pending=True))
         _sync_directory(folder)
         _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
         os.replace(path + ".rollup.pending", path + ".rollup")
@@ -493,7 +480,22 @@ def _private_file(path, flags):
 
 
 def _retain(path, cutoff):
-    _check_segment_names(path)
+    problems = _repair().segment_names(path)
+    if problems:
+        index = _rollup(path)
+        if cutoff is not None or (index and not os.path.exists(path + ".rollup-" + index["through"])):
+            raise _MixedLayout(problems)
+    try:
+        _retain_segments(path, cutoff)
+    except _MixedLayout:
+        if problems:
+            raise _MixedLayout(problems) from None
+        raise
+    if problems:
+        print("warning: " + problems)
+
+
+def _retain_segments(path, cutoff):
     if cutoff is None and not glob.glob(glob.escape(path) + ".rollup*"):
         return
     folder = os.path.dirname(path)

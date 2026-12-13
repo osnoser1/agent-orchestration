@@ -1,10 +1,12 @@
 """Lossless split retention, including interrupted publication and overlapping readers."""
 
+import json
 import multiprocessing
 import os
 from pathlib import Path
 import random
 import shlex
+import shutil
 import subprocess
 import tempfile
 from time import monotonic
@@ -270,11 +272,14 @@ class TestRetention(unittest.TestCase):
             ledger._retain(path, 10**20)
         self.assertEqual(ledger._numbered_archives(path), [])
         reused = Path(f"{path}.archive-{1:016d}")
+        expected = read(self.path)
         original = Path(path).read_bytes()
         os.replace(path, reused)
         with self.assertRaisesRegex(ValueError, "changed pending source"):
             ledger._retain(path, None)
         self.assertEqual(reused.read_bytes(), original)
+        self.follow_repair()
+        self.assertEqual(read(self.path), expected)
 
     def test_replaced_rollup_preserves_sources(self):
         self.interrupt_publish()
@@ -303,6 +308,7 @@ class TestRetention(unittest.TestCase):
             self.fixture.cli("ledger-check")
         message = str(error.exception)
         self.assertNotIn("Only for new rows", message)
+        self.assertIn("run the printed commands above in order, then rerun", message)
         commands = [shlex.split(line) for line in message.splitlines() if line.startswith("mv ")]
         self.assertTrue(commands, message)
         for command in commands:
@@ -335,19 +341,107 @@ class TestRetention(unittest.TestCase):
     def test_interleaved_versions(self):
         self.check_rotations(["split", "current", "split"])
 
-    def check_rotations(self, layouts):
+    def test_repair_restarts_after_every_move(self):
+        self.check_rotations(["split"] * 3 + ["single"] * 3, restart=True)
+
+    def test_old_writer_during_repair(self):
+        self.check_rotations(["split"] * 3, restart=True, write=True)
+
+    def test_same_directory_backups(self):
+        self.check_rotations(["single"] * 3, backup=True)
+
+    def test_disabled_retention_ignores_strays(self):
+        self.seed(4)
+        for suffix in ("bad", "1.", "0000000000000003.bak"):
+            Path(f"{self.store.path}.archive-{suffix}").touch()
+        self.fixture.cli("ledger-check")
+
+    def test_pending_copy_after_unterminated_segment(self):
+        self.seed(4)
+        path = self.store.path
+        first, second, third = map(Path, ledger._numbered_archives(path))
+        first.write_bytes(first.read_bytes().rstrip(b"\n"))
+        expected = read(self.path)
+        with patch.object(ledger, "_finish_rollup", side_effect=[None, InterruptedError]), self.assertRaises(InterruptedError):
+            ledger._retain(path, 10**20)
+        first.unlink()
+        for name in (second, third):
+            copy = name.with_suffix(".copy")
+            shutil.copy2(name, copy)
+            os.replace(copy, name)
+        self.assertIn("verified copy", self.fixture.cli("ledger-check"))
+        self.assertEqual(expected, read(self.path))
+        self.assertFalse(ledger._numbered_archives(path))
+
+    def test_gap_between_conflicts_stays_visible(self):
+        self.seed(4)
+        path = self.store.path
+        ledger._retain(path, 10**20)
+        for number in (1, 3):
+            Path(f"{path}.archive-{number:016d}").touch()
+        message = self.repair_error()
+        self.assertIn("Restore missing numbered segments", message)
+        self.assertNotIn("mv -n", message)
+
+    def test_repair_number_limit(self):
+        self.seed(4)
+        path = self.store.path
+        ledger._retain(path, 10**20)
+        through = 10**16 - 2
+        os.rename(ledger._ledger_archives(path)[0], f"{path}.rollup-{through:016d}")
+        Path(path + ".rollup").write_text(json.dumps({"version": 1, "through": str(through), "sources": {}}))
+        first = f"{path}.archive-{1:016d}"
+        Path(first).touch()
+        self.assertIn(f"{path}.archive-{through + 1}", self.repair_error())
+        Path(f"{path}.archive-{2:016d}").touch()
+        message = self.repair_error()
+        self.assertIn("16-digit archive numbers", message)
+        self.assertNotIn("mv -n", message)
+
+    def repair_error(self):
+        with self.assertRaises(RuntimeError) as error:
+            self.fixture.cli("ledger-check")
+        return str(error.exception)
+
+    def check_rotations(self, layouts, restart=False, write=False, backup=False):
         self.seed(4)
         for stream in (self.store.path, self.store.usage):
             ledger._retain(stream, 10**20)
         expected = list(self.store.iter_entries(strict=True))
-        for i, layout in enumerate(layouts):
+
+        def append(i, layout):
             old = layout != "current"
             with (patch.object(ledger, "_ledger_archives", ledger._numbered_archives if old else ledger._ledger_archives),
                   patch.object(ledger, "_numbered_rollups", (lambda _: []) if old else ledger._numbered_rollups),
                   ledger.ledger_settings(layout=layout if old else "split", rotate_bytes=1, usage_rotate_bytes=1)):
                 for event in (row(f"new{i}"), usage(f"usage{i}")):
                     ledger._append_ledger(self.path, event)
-        self.follow_repair()
+
+        for i, layout in enumerate(layouts):
+            append(i, layout)
+        if restart or backup:
+            def commands():
+                return [line for line in self.repair_error().splitlines() if line.startswith("mv ")]
+            remaining = commands()
+            self.assertTrue(remaining)
+            if backup:
+                for name in list(self.path.parent.glob("ledger.jsonl*")):
+                    for suffix in (".bak", ".orig", "~"):
+                        shutil.copy2(name, str(name) + suffix)
+            while remaining:
+                self.assertLess(len(layouts), 30)
+                subprocess.run(shlex.split(remaining.pop(0)), check=True)
+                if write:
+                    append(len(layouts), "split")
+                    layouts.append("split")
+                if restart and remaining:
+                    remaining_now = commands()
+                    if not write:
+                        self.assertEqual(remaining_now, remaining)
+                    remaining = remaining_now
+            self.fixture.cli("ledger-check")
+        else:
+            self.follow_repair()
         actual = list(self.store.iter_entries(strict=True))
         self.assertEqual(actual[:len(expected)], expected)
         self.assertEqual([r.get("ref") or r.get("run_key") for _, r in actual[len(expected):]],
@@ -357,6 +451,9 @@ class TestRetention(unittest.TestCase):
         self.seed(4)
         expected = read(self.path)
         ledger._retain(self.store.usage, 10**20)
+        self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: true}}\n")
+        for name, mark in zip(ledger._numbered_archives(self.store.path)[1:], (" ", ";")):
+            os.rename(name, name + mark)
         for stream, kind, mark in ((self.store.path, "archive", "."), (self.store.usage, "rollup", ",")):
             name = ledger._ledger_archives(stream)[0]
             self.assertIn(f".{kind}-", name)
@@ -366,6 +463,7 @@ class TestRetention(unittest.TestCase):
 
     def test_unrecoverable_suffixes_require_backup_inventory(self):
         self.seed(4)
+        self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: true}}\n")
         names = [f"{self.store.path}.archive-{suffix}" for suffix in ("bad", "1.", "7.", "7,")]
         for name in names:
             Path(name).touch()
@@ -399,8 +497,7 @@ class TestRetention(unittest.TestCase):
         message = str(error.exception)
         self.assertNotIn(unchanged, message)
         self.assertIn("changed pending source", message)
-        self.assertNotIn("old-layout conflict", message)
-        self.assertNotIn("mv -n", message)
+        self.assertIn("mv -n", message)
         for name in (first, last):
             self.assertIn(name, message)
         self.assertEqual(ledger._numbered_archives(stream), [first, unchanged, last])

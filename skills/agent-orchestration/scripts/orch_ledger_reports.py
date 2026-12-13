@@ -281,7 +281,7 @@ def ledger_check_cmd(core, a):
                 conflicts.append(str(exc))
         if conflicts:
             print("\n".join(conflicts))
-            core._action(f"then rerun {_ledger_retry(core, a, path)}")
+            core._action(f"follow the repair advice and run the printed commands above in order, then rerun {_ledger_retry(core, a, path)}")
             return 1
     except (OSError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else f"{exc}. Verify ledger access and backup integrity"
