@@ -319,11 +319,32 @@ class PerformanceGuard(unittest.TestCase):
                 self.assertTrue(performance.compare({name: 301}, baseline, 20, 150, lambda _: None))
 
     def test_noise_floor_allows_jitter_but_keeps_absolute_budget(self):
-        measured = {"jitter": 38, "regression": 43, "absolute": 151}
-        baseline = {"jitter": 32, "regression": 32, "absolute": 149}
+        measured = {"jitter": 38, "regression": 43, "crosses": 151}
+        baseline = {"jitter": 32, "regression": 32, "crosses": 140}
         lines = []
         self.assertTrue(performance.compare(measured, baseline, 20, 150, lines.append, noise=10))
         self.assertEqual([line.rsplit(" ", 1)[-1] for line in lines], ["ok", "FAIL", "FAIL"])
+
+    def test_base_at_the_budget_fails_only_on_a_regression_beyond_noise(self):
+        lines = []
+        self.assertFalse(performance.compare({"land-check": 151.6}, {"land-check": 149.0}, 20, 150, lines.append,
+                                             noise=10))
+        self.assertTrue(lines[0].endswith(" ok"))
+        self.assertIn("advisory: land-check is over its 150 ms budget", lines[1])
+        self.assertTrue(performance.compare({"land-check": 159.1}, {"land-check": 149.0}, 20, 150, lambda _: None,
+                                            noise=10))
+        self.assertFalse(performance.compare({"land-check": 149.0}, {"land-check": 150.9}, 20, 150, lambda _: None,
+                                             noise=10))
+
+    def test_budget_relief_boundaries(self):
+        def passes(value, reference, noise=10):
+            return not performance.compare({"cmd": value}, {"cmd": reference}, 20, 150, lambda _: None, noise=noise)
+
+        self.assertFalse(passes(150.1, 140))  # base exactly budget - noise: no relief
+        self.assertTrue(passes(150.1, 140.1))  # just inside the band
+        self.assertTrue(passes(170, 160))  # base exactly budget + noise: relief up to base + noise
+        self.assertFalse(passes(150.1, 160.1))  # just outside the band: the bare budget applies
+        self.assertFalse(passes(150.1, 150, noise=0))  # zero noise keeps the bare budget
 
     def test_measure_alternates_the_pair_and_discards_warmups(self):
         head, base = ROOT / "candidate", ROOT / "base"
