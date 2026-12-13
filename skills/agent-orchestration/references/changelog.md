@@ -1,5 +1,17 @@
 # Orchestrator changelog
 
+## 0.88.0
+
+- Hold landing when a later review reports blocking findings on a contained range until a resolving round or a newer full review covers them.
+- Let a fresh full review verify an unchanged rebased patch after final review. Accept a dropped merge of the old base in range-diff reviews only when Git reproduces its tree without conflicts. Keep that full-review receipt in ledger summaries so a later rebase can range-diff from it, and do not count it as an extra implementation round.
+- Stamp new ledger rows with a machine-local host identity and a unique idempotency key. Set `AO_HOST_ID` to override the generated host identity.
+- Reject repeated ledger writes that use the same explicit idempotency key.
+- Detect layout changes during usage ingestion without repeating preparation for decision-only rotations.
+- Warn when a changed file approaches its configured line limit.
+- Keep engine tooling TypeScript-first and check JavaScript exceptions and function limits.
+- Warn when changed TypeScript files approach their line limits.
+- Split review and landing implementation modules by responsibility without changing behavior.
+
 ## 0.87.0
 
 - Preserve `--plan` when retrying an explicit landing base after fetching and offer a full review when the recorded base is still ahead.
