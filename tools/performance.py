@@ -1,8 +1,8 @@
 """Offline CLI timings and a profiled unittest budget for repo.py perf.
 
 Refresh test weights from the repository root with:
-    python3 -I tools/performance.py --record-weights
     python3 -I tools/performance.py --record-weights-from-ci RUN_ID
+The --record-weights fallback records local CPU seconds; do not commit those as CI weights.
 """
 
 from hashlib import sha256
@@ -75,6 +75,8 @@ def commands():
 SKILL_PATH = "skills/agent-orchestration"
 ENTRY = Path(SKILL_PATH) / "scripts/orch.py"
 DEFAULT_BASE = "origin/main"
+CI_WEIGHT_REFRESH = ("after the first CI run, refresh weights with python3 -I tools/performance.py "
+                     "--record-weights-from-ci <run-id of a green run of this PR>")
 
 
 def measure_sample(orch, inputs, name, argv):
@@ -406,7 +408,7 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
         missing = result["missing_weights"]
         out(f"weights: {missing} of {result['discovered']} discovered tests have no recorded weight")
         if missing > missing_weight_warning:
-            out("warning: refresh weights with python3 -I tools/performance.py --record-weights")
+            out(f"warning: {CI_WEIGHT_REFRESH}")
     if "timings" in result:
         try:
             weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
@@ -415,9 +417,11 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
         if not isinstance(weights, dict):
             weights = {}
         for name, cpu_time in sorted(result["timings"].items()):
-            if type(weights.get(name)) in (int, float) and cpu_time > max(3 * weights[name], weights[name] + 10):
-                out(f"warning: {name} used {cpu_time:.2f} s CPU (weight {weights[name]:.2f} s); "
-                    "investigate the test or refresh weights with python3 -I tools/performance.py --record-weights")
+            weight = weights.get(name)
+            recorded = type(weight) in (int, float)
+            if cpu_time > (max(3 * weight, weight + 10) if recorded else 10):
+                label = f"weight {weight:.2f} s" if recorded else "unweighted"
+                out(f"warning: {name} used {cpu_time:.2f} s CPU ({label}); investigate the test or {CI_WEIGHT_REFRESH}")
     out(f"CPU breakdown: {test_cpu:.2f} s in tests, {outside_cpu:.2f} s outside tests")
     slowest = result["slow_cpu"] if failed and child_cpu else result["slow_wall"]
     for elapsed, measured_cpu, name in slowest:

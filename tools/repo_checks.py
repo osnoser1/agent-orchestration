@@ -34,6 +34,8 @@ from .repo_versions import check_base, check_versions
 PYTHON_FLOOR = (3, 10)
 _PYTHON_FLOOR_TEXT = ".".join(map(str, PYTHON_FLOOR)) + "+"
 _ORCH_CLI = ORCH_SCRIPTS + "orch_cli.py"
+_CI_WEIGHT_REFRESH = ("after the first CI run, refresh weights with python3 -I tools/performance.py "
+                      "--record-weights-from-ci <run-id of a green run of this PR>")
 
 
 def check_python_floor_declarations(root, texts, cli_description, report):
@@ -105,6 +107,8 @@ def check_test_weights(root, report, base, run):
     """Warn about unweighted tests, including cases generated from fixtures."""
     rc, _ = run(["git", "merge-base", "--", base, "HEAD"], root)
     if rc:
+        report.warning("test-weights", f"cannot resolve merge base; action: run git fetch origin, "
+                       f"then rerun python3 tools/repo.py check --base {shlex.quote(base)}")
         return
     performance = Path(root) / "tools/performance.py"
     if not performance.is_file():
@@ -117,11 +121,9 @@ def check_test_weights(root, report, base, run):
                                 capture_output=True, text=True, check=True, timeout=30)
         missing = set(json.loads(output.stdout)) - weights.keys()
         if missing:
-            report.warning("test-weights", f"{len(missing)} discovered tests have no weight; action: "
-                           "run python3 -I tools/performance.py --record-weights")
+            report.warning("test-weights", f"{len(missing)} discovered tests have no weight; action: {_CI_WEIGHT_REFRESH}")
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-        report.warning("test-weights", f"cannot inspect test weights: {exc}; action: "
-                       "run python3 -I tools/performance.py --record-weights")
+        report.warning("test-weights", f"cannot inspect test weights: {exc}; action: {_CI_WEIGHT_REFRESH}")
 
 
 # ---------- check ----------
@@ -165,7 +167,8 @@ def run_checks(root, base=None, run=sh, terms_file=None):
         check_base(root, report, base, run)
         check_added_comments(root, report, base, run)
         check_line_headroom(root, report, base, run)
-        check_test_weights(root, report, base, run)
+        if not any(error.startswith("version-git:") for error in report.errors):
+            check_test_weights(root, report, base, run)
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)
     check_pointers(root, report, md_files, texts)

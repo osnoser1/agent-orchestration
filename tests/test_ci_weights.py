@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 from tools import ci_weights
 
+CI_REFRESH = 'python3 -I tools/performance.py --record-weights-from-ci <run-id of a green run of this PR>'
+
 
 class CITimings(unittest.TestCase):
     def test_log_parses_each_shard_and_rejects_duplicates(self):
@@ -29,7 +31,7 @@ class CITimings(unittest.TestCase):
             self.assertEqual(len(warnings), 2)
             self.assertTrue(any('slow' in line for line in warnings))
             self.assertTrue(any('large' in line for line in warnings))
-            self.assertTrue(all('python3 -I tools/performance.py --record-weights' in line for line in warnings))
+            self.assertTrue(all(CI_REFRESH in line and 'after the first CI run' in line for line in warnings))
             weights.write_text('[]', encoding='utf-8')
             self.assertEqual(performance.report_suite(tmp, 90, lambda _: None, lambda _: result), 0)
             weights.unlink()
@@ -71,4 +73,51 @@ class WeightAdvisory(unittest.TestCase):
             with patch.object(repo_checks.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '["old", "new"]')):
                 repo_checks.check_test_weights(root, report, 'main', git)
             self.assertFalse(report.errors)
-            self.assertIn('python3 -I tools/performance.py --record-weights', '\n'.join(report.render()))
+            self.assertIn(CI_REFRESH, '\n'.join(report.render()))
+            self.assertIn('after the first CI run', '\n'.join(report.render()))
+        for case in (self._check_merge_base_failure, self._check_discovery_timeout, self._check_unweighted_cpu_floor):
+            with self.subTest(case=case.__name__):
+                case()
+
+    def _check_merge_base_failure(self):
+        from tools import repo_checks
+        from tools.repo_common import Report
+
+        report = Report()
+        repo_checks.check_test_weights('.', report, 'main', lambda *_: (1, 'git failed'))
+        self.assertFalse(report.errors)
+        self.assertTrue(any(line.startswith('warning:') for line in report.render()))
+        self.assertIn('git fetch origin', '\n'.join(report.render()))
+
+    def _check_discovery_timeout(self):
+        from tools import repo_checks
+        from tools.repo_common import Report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'tools').mkdir()
+            (root / 'tools/performance.py').touch()
+            (root / 'tools/suite-weights.json').write_text('{}', encoding='utf-8')
+            report = Report()
+            with patch.object(repo_checks.subprocess, 'run', side_effect=subprocess.TimeoutExpired('discovery', 30)):
+                repo_checks.check_test_weights(root, report, 'main', lambda *_: (0, 'base'))
+            self.assertFalse(report.errors)
+            self.assertTrue(any(line.startswith('warning:') for line in report.render()))
+            self.assertIn(CI_REFRESH, '\n'.join(report.render()))
+
+    def _check_unweighted_cpu_floor(self):
+        from tools import performance
+
+        with tempfile.TemporaryDirectory() as tmp:
+            weights = Path(tmp) / 'tools/suite-weights.json'
+            weights.parent.mkdir()
+            weights.write_text('{}', encoding='utf-8')
+            result = {'cpu': 21, 'metric': 'suite CPU', 'count': 3, 'test_cpu': 21, 'fixtures': [],
+                      'slow_wall': [], 'slow_cpu': [], 'timings': {'below': 9.99, 'floor': 10, 'above': 10.01}}
+            lines = []
+            self.assertEqual(performance.report_suite(tmp, 90, lines.append, lambda _: result), 0)
+            warnings = [line for line in lines if line.startswith('warning:')]
+            self.assertEqual(len(warnings), 1)
+            self.assertIn('above', warnings[0])
+            self.assertIn(CI_REFRESH, warnings[0])
+            self.assertIn('after the first CI run', warnings[0])
