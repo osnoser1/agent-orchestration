@@ -620,7 +620,7 @@ class OrchContract(unittest.TestCase):
         long_spec = os.path.join(long_dir, "orch-role-pr2-review-with-a-long-name.launch.yaml")
         with open(long_spec, "w", encoding="utf-8") as fh:
             fh.write(
-                "version: 1\nrole: orchestrator\ntitle: long name contract launch\nrepo: osnoser1/agent-orchestration\nbrief: brief.md\n"
+                "version: 1\nrole: orchestrator\ntitle: long name contract launch\nrepo: swarm-ax/agent-orchestration\nbrief: brief.md\n"
                 "rubric: {size: 2, uncertainty: 1, deps: 2, consequences: 1, verification: 1, coordination: 2}\n"
                 "workspace: {strategy: worktree, base: origin/main, children: shared}\n"
             )

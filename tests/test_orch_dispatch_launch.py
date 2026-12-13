@@ -280,7 +280,7 @@ class TestLaunchSpec(unittest.TestCase):
             "version: 1\n"
             "role: orchestrator\n"
             'title: "agent-orchestration: orchestrator role PRs"\n'
-            "repo: osnoser1/agent-orchestration\n"
+            "repo: swarm-ax/agent-orchestration\n"
             "brief: brief.md\n"
             "rubric: {size: 2, uncertainty: 1, deps: 2, consequences: 1, verification: 1, coordination: 2}\n"
             "ladder: auto\n"
@@ -505,7 +505,7 @@ class TestLaunchSpec(unittest.TestCase):
 
     def test_degraded_reviewer_notes_header_and_action(self):
         rev_deg = (
-            "version: 1\nrole: reviewer\ntitle: same-model review\nrepo: osnoser1/agent-orchestration\nbrief: brief.md\n"
+            "version: 1\nrole: reviewer\ntitle: same-model review\nrepo: swarm-ax/agent-orchestration\nbrief: brief.md\n"
             "rubric: {size: 1, uncertainty: 1, deps: 1, consequences: 0, verification: 0, coordination: 0}\n"
             "implementer: codex:gpt-6.2-sol\n"
             "available: [codex:gpt-6.2-sol]\nworkspace: {strategy: root}\n"
