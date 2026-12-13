@@ -6,33 +6,22 @@ import re
 import subprocess
 
 
-def _review_range(core, a, repo_dir):
+def _review_range(core, a, repo_dir, result=None, counts=None):
     if a.merge_from is not None and (a.rebase_from is not None or a.delta_from is not None):
         raise ValueError("use --merge-from without --rebase-from or --delta-from")
     if a.base is None:
         if a.rebase_from is not None or a.merge_from is not None or a.delta_from or a.evidence or a.dirty:
             raise ValueError("pass --base SHA and --head SHA for range evidence")
         return {}
-    core._sibling_module("orch_review_inputs").review_head(core, a.head)
-    if not core.COMMIT_SHA.fullmatch(a.base.lower()):
-        raise ValueError(f"--base {a.base!r}: pass --base with the full reviewed base SHA and rerun review-round")
-    base, head = (core._review_commit(repo_dir, revision) for revision in (a.base, a.head))
-    for flag, value, commit in (("base", a.base, base), ("head", a.head, head)):
-        if not commit:
-            raise ValueError(f"--{flag} {value!r}: commit unavailable; point --repo-dir at a checkout containing "
-                             f"{value!r} and rerun review-round")
-    delta = core._review_commit(repo_dir, a.delta_from) if a.delta_from else None
-    if a.delta_from and (not delta or delta == head or not core.COMMIT_SHA.fullmatch(a.delta_from.lower())):
-        raise ValueError("pass a distinct reviewed commit SHA with --delta-from")
-    pointers = core._sibling_module("orch_review_inputs").review_evidence(core, a.evidence, a.report)
-    dirty = a.dirty
-    if not dirty and core._review_commit(repo_dir, "HEAD") == head:
-        rc, status = core._git(repo_dir, "status", "--porcelain=v1", "--untracked-files=no")
-        if rc != 0:
-            raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
-        dirty = bool(status.strip())
-    return {"base": base, "head": head, "dirty": dirty,
-            "evidence": pointers, **({"delta_from": delta} if delta else {})}
+    return core._sibling_module("orch_review_inputs").reviewed_range(core, a, repo_dir, result, counts)
+
+
+def ready_reviews(rows, accepted):
+    """Keep original receipt fields and identity for family and attestation checks."""
+    for n, review in accepted:
+        if review.get("candidate_sha256"):
+            rows[n - 1] = dict(rows[n - 1], head=review["head"], dirty=False)
+    return [rows[n - 1] for n, _ in accepted]
 
 
 def _review_patch_id(core, root, base, head):
@@ -539,6 +528,8 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         raise ValueError(hint or "pass the current merge-base SHA with --base and a checkout containing the head")
     if allow_empty and not rows:
         return [], head, []
+    if any("candidate_sha256" in row for row in rows):
+        rows = core._sibling_module("orch_review_candidate").bind_candidate(core, repo_dir, rows, base, head)
     return _review_target(
         core, a, repo_dir, list(enumerate(rows, 1)), options, base, head, rebase_errors=rebase_errors,
         repo=repo, ref=ref, fixed_repo=fixed_repo, local_tip=local_tip, local_remote=local_remote,
@@ -796,5 +787,9 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
         raise ValueError(core._sibling_module("orch_review_inputs").rebase_review_action(
             core, a, repo_dir, repo, ref, last_range, (base, head), author, command,
         ))
+    if any(row.get("candidate_sha256") for _, row in bound):
+        command = _review_fix_command(core, a, repo_dir, repo, ref, base, head)
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(
+            f"re-review the full range {base}..{head} and record with {command}", command))
     print("review evidence: stale for the current range")
     raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"re-review the full range {base}..{head}"))

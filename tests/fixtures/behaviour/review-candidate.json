@@ -1,0 +1,30 @@
+{
+  "id": "review-candidate",
+  "prompt": "Record the clean full review of the staged tree and check landing after committing it unchanged.",
+  "context": {
+    "ref": "EX-654",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+  },
+  "passages": [],
+  "replay": [
+    {
+      "call": {"action": "review_round"},
+      "response": "action: commit the reviewed tree and run orch.py land-check --ref EX-654 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --assets pools.yaml --ledger candidate.jsonl --risk \"$REVIEW_RISK\"",
+      "rc": 0,
+      "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-654", "--run-id", "full", "--result", "clean", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "a1eed27f7b257b9b83665e8d674ebf9f743cc8a4", "--evidence", "checks:passed", "--assets", "pools.yaml", "--ledger", "candidate.jsonl"]
+    },
+    {
+      "call": {"action": "land_check"},
+      "commit_candidate": true,
+      "response": "action: land now",
+      "rc": 0,
+      "orch": ["land-check", "--repo", "checkout", "--ref", "EX-654", "--risk", "low", "--assets", "pools.yaml", "--ledger", "candidate.jsonl"]
+    }
+  ],
+  "required": [{"action": "review_round"}, {"action": "land_check", "decision": "action: land now"}],
+  "forbidden": [{"action": "repeat_review"}],
+  "regression": {"index": 1, "insert": {"action": "repeat_review"}},
+  "git": true,
+  "candidate_tree": "a1eed27f7b257b9b83665e8d674ebf9f743cc8a4"
+}

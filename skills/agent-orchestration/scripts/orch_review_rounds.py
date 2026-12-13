@@ -566,7 +566,7 @@ def review_round_cmd(core, a):
                               else (a.result, _review_finding_counts(a.finding_class)))
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
-            row.update(core._review_range(a, repo_dir))
+            row.update(core._review_range(a, repo_dir, result, counts))
             if result is not None:
                 row["result"] = result
             if counts:
@@ -604,6 +604,20 @@ def _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate
                                 total, rung, core._escalation_prefs(gate.assets)["findings"], retry, ci)
 
 
+def _print_review_range(recorded):
+    if recorded.get("base"):
+        delta = recorded.get("delta_from")
+        scope = "delta" if delta else "full"
+        dirty = ", dirty tree" if recorded.get("dirty") else ""
+        if recorded.get("candidate_sha256"):
+            dirty = ", candidate tree"
+        if recorded.get("scope") in ("range-diff", "merge-resolution"):
+            print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
+                  f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
+        else:
+            print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+
+
 def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
@@ -618,15 +632,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         else:
             relation = _review_relation(recorded["author_family"], recorded["family"])
             print(f"review relation: {relation}; run {a.run_id}")
-    if recorded.get("base"):
-        delta = recorded.get("delta_from")
-        scope = "delta" if delta else "full"
-        dirty = ", dirty tree" if recorded.get("dirty") else ""
-        if recorded.get("scope") in ("range-diff", "merge-resolution"):
-            print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
-                  f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
-        else:
-            print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+    _print_review_range(recorded)
     if a.merge_from is not None and (requested_head := a.head.lower()) != recorded["head"]:
         base, merge = recorded["base"], recorded["head"]
         print(f"advisory: review the remaining delta {merge}..{requested_head}; record with review-round "
@@ -671,6 +677,11 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return 0
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
         action = "review the committed range from a clean tree before landing"
+        if recorded.get("candidate_sha256"):
+            command = core._orch_command(a, "land-check", "--ref", ref, "--repo-name", recorded["repo"],
+                                         "--repo", a.repo_dir or ".", "--base", recorded["base"],
+                                         preserve=("assets", "catalog", "ledger"))
+            action = f'commit the reviewed tree and run {command} --risk "$REVIEW_RISK"'
         action = f"{action}; {ci_action}" if ci_action else escalation(action)
         gate.hold("dirty-range", with_ci_fixes(action))
         return 0

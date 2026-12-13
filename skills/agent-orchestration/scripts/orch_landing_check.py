@@ -496,7 +496,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
-            ready = [rows[n - 1] for n, _ in accepted]
+            ready = core._review_ranges.ready_reviews(rows, accepted)
             if inherited_findings or blocked:
                 return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery)
     except (OSError, UnicodeError):

@@ -463,7 +463,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--cap", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--close-and-redesign", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
-        p.add_argument("--head", metavar="SHA", help="exact reviewed commit; use with --brief to print verification inputs")
+        p.add_argument("--head", metavar="SHA", help="reviewed commit or tree SHA from git write-tree before full review; --brief prints commit inputs")
         p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")
         p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous range for a range-diff review (combine with --delta-from REBASED_SHA to review a fix on top)")
         p.add_argument("--merge-from", metavar="SHA|BASE..HEAD", help="previous range for a merge resolution review")
