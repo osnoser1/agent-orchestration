@@ -23,18 +23,44 @@ from .repo_hot_path import check_hot_path
 from .repo_versions import check_base, check_versions
 
 
-# PEP 604 unions are evaluated at import time in some of the helper modules.
+# This keeps the declarations in sync and catches syntax drift where feature_version
+# enforces it. The Python 3.10 CI job compiles the helpers with the actual floor.
 PYTHON_FLOOR = (3, 10)
 _PYTHON_FLOOR_TEXT = ".".join(map(str, PYTHON_FLOOR)) + "+"
+_ORCH_CLI = ORCH_SCRIPTS + "orch_cli.py"
 
 
-def check_python_floor_docs(texts, report):
+def check_python_floor_declarations(root, texts, cli_description, report):
     skill = SKILL_PATH + "SKILL.md"
     compatibility = re.search(r"^compatibility: (.*)$", texts.get(skill, ""), re.M)
-    for path, text in ((skill, compatibility[1] if compatibility else ""), ("README.md", texts.get("README.md", ""))):
+    declarations = {
+        skill: compatibility[1] if compatibility else "",
+        "README.md": texts.get("README.md", ""),
+        _ORCH_CLI: cli_description,
+    }
+    for path, text in declarations.items():
         versions = set(re.findall(r"\bPython (\d+\.\d+\+?)", text))
         if versions != {_PYTHON_FLOOR_TEXT}:
             report.error("python-floor", f"{path}: declare Python {_PYTHON_FLOOR_TEXT} for the helper")
+
+    try:
+        config = (Path(root) / "ruff.toml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        config = ""
+    top_level = re.split(r"^\s*\[", config, maxsplit=1, flags=re.M)[0]
+    target = "py%d%d" % PYTHON_FLOOR
+    targets = re.findall(r"""^\s*target-version\s*=\s*["']([^"']+)["']""", top_level, re.M)
+    if targets != [target]:
+        report.error("python-floor", f'ruff.toml: set target-version = "{target}" for Python {_PYTHON_FLOOR_TEXT}')
+
+
+def _cli_description(tree):
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+                and any(isinstance(t, ast.Name) and t.id == "CLI_DESCRIPTION" for t in node.targets)):
+            return node.value.value
+    return ""
 
 
 # ---------- check ----------
@@ -50,6 +76,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
             report.error("read", f"{rel}: {exc}; action: restore read access and valid UTF-8")
     # These sources are read or imported by later rules. Decode them first so
     # Python's import machinery cannot turn invalid UTF-8 into a SyntaxError.
+    cli_description = ""
     target_root = os.path.realpath(root)
     for source_root in dict.fromkeys((target_root, os.path.realpath(REPO_ROOT))):
         paths = list((Path(source_root) / ORCH_SCRIPTS).rglob("*.py"))
@@ -58,7 +85,9 @@ def run_checks(root, base=None, run=sh, terms_file=None):
             try:
                 source = path.read_text(encoding="utf-8")
                 if source_root == target_root and path.is_relative_to(Path(source_root) / ORCH_SCRIPTS):
-                    ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
+                    tree = ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
+                    if path.relative_to(source_root).as_posix() == _ORCH_CLI:
+                        cli_description = _cli_description(tree)
             except FileNotFoundError:
                 continue  # The CLI rule reports missing entry points.
             except SyntaxError as exc:
@@ -69,7 +98,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
                 report.error("read", f"{name}: {exc}; action: restore read access and valid UTF-8")
     if report.errors:
         return report
-    check_python_floor_docs(texts, report)
+    check_python_floor_declarations(root, texts, cli_description, report)
     check_versions(root, report)
     if base:
         check_base(root, report, base, run)

@@ -8,7 +8,7 @@ import shlex
 import stat
 
 
-CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.9+).
+CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.10+).
   orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]

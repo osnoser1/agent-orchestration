@@ -417,7 +417,7 @@ def _observe_check_descendants(process, stop, leftovers):
                     visited.add(child)
                     observed[child] = processes[child][2]
                     roots.append(child)
-        stop.wait(0.2)
+        stop.wait(0.5)
 
     if observed:
         for pid, (_, state, start, name) in sorted(_check_processes().items()):

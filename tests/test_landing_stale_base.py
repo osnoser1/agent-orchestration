@@ -314,10 +314,10 @@ else:
                     "'import signal, time; signal.alarm(10); time.sleep(30)'], "
                     "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
                     f"pathlib.Path({str(pidfile)!r}).write_text(str(child.pid))\n"
-                    f"time.sleep({30 if timeout else 0.5})\n"
+                    f"time.sleep({30 if timeout else 1.25})\n"
                     "os._exit(0)\n"
                 )
-                with patch.object(module, "MERGED_RESULT_TIMEOUT", 1), \
+                with patch.object(module, "MERGED_RESULT_TIMEOUT", 2), \
                         patch.object(module.os, "killpg") as group_signal, redirect_stdout(io.StringIO()) as out:
                     try:
                         self.assertEqual(module._merged_result_check(
