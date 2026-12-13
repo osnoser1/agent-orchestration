@@ -429,6 +429,8 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(rc, 1, out)
         self.assertIn("action: pass --finding-class for a review with findings", out)
         self.assertEqual(self.rows(), before)
+        self.assertEqual(self.orch(*clean, "--result", "findings", "--finding-class", "follow-up")[0], 1)
+        self.assertEqual(self.rows(), before)
 
     def test_refusal_retries_reworded_brief_then_switches(self):
         options = ("failure", 'stop_reason: "refusal"', "--role", "reviewer", "--ref", "PR-7", "--provider", "pool-a", "--model", "claude-sonnet-5-5")

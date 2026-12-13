@@ -189,29 +189,6 @@ def _review_finding_counts(values):
     return counts
 
 
-def _review_report_result(path):
-    headers = {}
-    try:
-        with open(os.path.expanduser(path), encoding="utf-8") as stream:
-            for line in stream:
-                key, _, value = line.partition(":")
-                if key not in ("VERDICT", "FINDINGS"):
-                    continue
-                if key in headers:
-                    raise ValueError(f"use one {key}: line in --from-report")
-                headers[key] = value.strip()
-    except (OSError, UnicodeError):
-        raise ValueError("pass a readable UTF-8 review file with --from-report") from None
-    result = headers.get("VERDICT")
-    if result not in REVIEW_RESULTS:
-        raise ValueError("use VERDICT: " + "|".join(REVIEW_RESULTS) + " in --from-report")
-    counts = _review_finding_counts(headers.get("FINDINGS", "").split())
-    if result == "clean" and counts:
-        raise ValueError("omit FINDINGS: for VERDICT: clean")
-    if result == "findings" and not counts:
-        raise ValueError("include FINDINGS: CLASS=COUNT ... for VERDICT: findings")
-    return result, counts
-
 
 def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     old_base, sep, old_head = value.lower().partition("..")
@@ -307,8 +284,11 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                                  "or record a full review with "
                                  + retry({**effective, "delta_from": None}, ()))
             result = effective.get("result") or DEFAULT_REVIEW_RESULT
-            if result == "clean" and "finding_classes" in record:
+            if (result == "clean" and previous and "finding_classes" not in previous
+                    and "finding_classes" in record):
                 raise ValueError("pass --finding-class for a review with findings")
+            if result == "clean" and any(k not in REVIEW_NONBLOCKING_CLASSES for k in effective.get("finding_classes", {})):
+                raise ValueError("pass only follow-up or accepted-risk --finding-class for a clean review")
             effective["result"] = result
             if not previous:
                 core._sibling_module("orch_review_cap").validate_new_round(
@@ -467,6 +447,8 @@ def _review_brief(core, a, assets, policy, repo_dir):
                           else ([], f"non-GitHub PR ref {core._shown(a.ref, 120)}"))
     print(f"review head: {head}")
     print(f"reviewer_runs_ci_suites: {str(rerun).lower()}")
+    print("report format: VERDICT: clean|findings|regression|design-gap; "
+          "FINDINGS: CLASS=COUNT ... (required for findings; clean permits follow-up and accepted-risk)")
     if unavailable:
         print(f"advisory: CI read unavailable ({unavailable})")
         core._action("have the reviewer run the suites in VERIFICATION; include the reviewed head in the brief")
@@ -574,7 +556,9 @@ def review_round_cmd(core, a):
         else:
             if a.from_report and (a.result is not None or a.finding_class):
                 raise ValueError("use --from-report or --result and --finding-class")
-            result, counts = (_review_report_result(a.from_report) if a.from_report
+            result, counts = (core._sibling_module("orch_review_report").review_report_result(
+                                  a.from_report, _review_finding_counts, REVIEW_RESULTS,
+                                  REVIEW_FINDING_CLASSES, REVIEW_NONBLOCKING_CLASSES) if a.from_report
                               else (a.result, _review_finding_counts(a.finding_class)))
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
@@ -775,7 +759,7 @@ def _review_outcome(core, record, rounds, options):
         return "clean"
     result = record.get("result")
     if result == "clean":
-        return "clean"
+        return "nonblocking" if record.get("finding_classes") else "clean"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
     at_cap = rounds >= options["max_rounds"]
