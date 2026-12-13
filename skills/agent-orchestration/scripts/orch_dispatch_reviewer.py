@@ -187,6 +187,7 @@ def _eval_select_reviewer(
     ref = core._resume_ref(core._opt_str(a, "ref"), assets_exists)
     impl_provider = core._implementer_provider(catalog, impl_id, avail, m)
     _, emerg = core._emergency_access(catalog, assets, m, impl_provider, now)
+    emerg = core._sibling_module("orch_dispatch_candidates")._instance_blocked(core, core._provider_config(assets, impl_provider), emerg)
     impl_baseline = core.best_effort(m, floors[tier], emerg)
     impl_effort = _review_implementer_effort(core, impl_id, impl_baseline)
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")

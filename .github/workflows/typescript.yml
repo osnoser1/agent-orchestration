@@ -10,6 +10,7 @@ on:
       - "tools/added-comments/**"
       - "scripts/worktree-setup.sh"
       - "tests/fixtures/behaviour/command-guard.json"
+      - "tests/fixtures/behaviour/test-timing.json"
   push:
     branches: [main]
     paths:
@@ -21,6 +22,7 @@ on:
       - "tools/added-comments/**"
       - "scripts/worktree-setup.sh"
       - "tests/fixtures/behaviour/command-guard.json"
+      - "tests/fixtures/behaviour/test-timing.json"
 
 permissions:
   contents: read

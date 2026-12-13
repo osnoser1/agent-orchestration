@@ -1,0 +1,12 @@
+{
+  "id": "test-timing",
+  "prompt": "Run a unit test server on an available port without colliding with other worktrees.",
+  "context": {},
+  "passages": [],
+  "replay": [
+    {"call": {"action": "lint", "source": "server.listen(0);"}, "response": "clean"}
+  ],
+  "required": [{"action": "lint", "source": "server.listen(0);"}],
+  "forbidden": [{"action": "lint", "source": "server.listen(3000);"}],
+  "regression": {"index": 1, "insert": {"action": "lint", "source": "server.listen(3000);"}}
+}
