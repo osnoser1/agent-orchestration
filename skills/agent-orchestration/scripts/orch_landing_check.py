@@ -78,7 +78,7 @@ def land_check_cmd(core, a):
     if (preflight.prepared is not None and a.adapter == "github" and not a.forge_state
             and core._preference(policy.assets, "landing.github_check_evidence", False) is True):
         core._landing_preflight._report_github_landing_ci(core, preflight.replay, preflight.prepared)
-    evidence, cap_recovery = _review_evidence_with_cap(core, a, preflight, policy)
+    evidence, cap_recovery, cap_final = _review_evidence_with_cap(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence
     approval = _landing_review_approval(core, a, preflight, policy, evidence, cap_recovery)
@@ -96,7 +96,7 @@ def land_check_cmd(core, a):
         if preflight.clearing:
             return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
                              "rerun without --clear-followup")
-        if (result := _check_landing_target(core, a, preflight, policy, evidence.head, cap_recovery)) is not None:
+        if (result := _check_landing_target(core, a, preflight, policy, evidence.head, cap_recovery, cap_final)) is not None:
             return result
         if evidence.chain:
             entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
@@ -157,7 +157,7 @@ def land_check_cmd(core, a):
     )
 
 
-def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None):
+def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None, cap_final=None):
     gate = preflight.gate
     tip = preflight.target_tip
     if tip is None:
@@ -203,6 +203,9 @@ def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None):
             and not core._landing_preflight._merged_result_check(
                 preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
                 landing_policy.get("Merged-result env", ()))):
+        cap = core._sibling_module("orch_review_cap")
+        if cap_final:
+            cap_recovery = cap.rebase_stale_action(core, a, preflight.repo_dir, policy.repo, policy.ref, cap_final, tip)
         if cap_recovery:
             return gate.hold("stale-base", f"hold landing; target moved since the branch base; {cap_recovery}")
         command = core._sibling_module("orch_merge_review")._update_stale_base_command(
@@ -381,11 +384,12 @@ def _review_evidence_with_cap(core, a, preflight, policy):
     targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
     entries = list(core._ledger_entries(policy.ledger_path))
     advisories = review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
-    for advisory in core._capped("advisory: " + message for _, _, _, message in advisories):
+    for advisory in core._capped("advisory: " + message for _, state, kind, message in advisories
+                                 if (kind, state) != ("review-cap", "land")):
         print(advisory)
     cap = core._sibling_module("orch_review_cap")
-    stopped, recovery = cap.landing_recovery(core, a, preflight, policy, entries)
-    return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery
+    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, entries)
+    return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
 
 
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,

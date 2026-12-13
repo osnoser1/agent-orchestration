@@ -44,9 +44,10 @@ def _tick_conditions(core, snapshot, threads, options, now):
             head = recorded[-1][1].get("head")
             reviews = core._unresolved_reviews([(n, row) for n, row in recorded
                                            if row.get("base") == base and row.get("head") == head])
-        if rounds > options["review"]["max_rounds"]:
+        ordinary = rounds - len(recorded) + cap.ordinary_rounds(row for _, row in recorded)
+        if ordinary > options["review"]["max_rounds"]:
             conditions[f"review-overrun:{ref_key}"] = (
-                f"{ref_key}: {rounds} review rounds exceed cap {options['review']['max_rounds']}")
+                f"{ref_key}: {ordinary} review rounds exceed cap {options['review']['max_rounds']}")
         elif any(core._review_outcome(row, n, options["review"]) == "redesign" for n, row in reviews):
             conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review']['max_rounds']})"
         held = core._ts({"ts": t.get("held_at")})

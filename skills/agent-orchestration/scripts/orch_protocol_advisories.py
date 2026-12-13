@@ -89,9 +89,10 @@ def _review_cap_actions(core, a, key, recorded, decision, options, ledger):
     maximum = options["max_rounds"]
     final = recorded.get(decision.get("worker_run"), (None, {}))[1]
     outcome = final.get("cap_decision") or decision.get("decision")
-    if len(recorded) > maximum:
-        message = f"{ref}: {len(recorded)} review rounds exceed cap {maximum}"
-        actions.append((key, str(len(recorded)), "review-overrun", message))
+    ordinary = cap.ordinary_rounds(row for _, row in recorded.values())
+    if ordinary > maximum:
+        message = f"{ref}: {ordinary} review rounds exceed cap {maximum}"
+        actions.append((key, str(ordinary), "review-overrun", message))
     latest = next(reversed(recorded.values()), (None, {}))[1]
     if outcome or (len(recorded) >= maximum and core._review_outcome(latest, len(recorded), options)
                    not in ("clean", "nonblocking")):

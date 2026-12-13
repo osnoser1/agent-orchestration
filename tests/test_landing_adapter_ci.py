@@ -54,11 +54,21 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
 
     def test_red_ci_on_last_round_routes_to_cap_disposition(self):
         self.review("ordinary-one", "pool-b", "engine-b")
+        (self.root / "pools.yaml").write_text("preferences: {review: {on_cap: ask}}\n")
         self.ci()
         action = self.final_action(self.record_ci("capped-ci"))
+        self.assertTrue(action.startswith(f"action: rerun Build, Unit on {self.head}"), action)
         self.assertIn("review-round --cap", action)
-        self.assertIn("--close-and-redesign", action)
+        self.assertIn("report it to the user", action)
+        self.assertNotIn("--close-and-redesign", action)
         self.assertNotIn("--delta-from", action)
+
+    def test_cap_close_respects_ask_before_a_decision(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {on_cap: ask, max_rounds: 1}}\n")
+        out = self.cli("review-round", "--cap", "--close-and-redesign", "--ref", self.ref,
+                       "--repo-dir", str(self.checkout))
+        self.assertIn("action: report it to the user", out)
+        self.assertNotIn("close or park the PR", out)
 
     def test_printed_command_records_the_fixed_head_with_the_new_reviewer_run(self):
         self.ci()

@@ -58,7 +58,9 @@ class ReviewCapTests(RetroWorkspace):
         self.git("init", "-q")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Base")
         base = self.git("rev-parse", "HEAD")
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Head")
+        (self.root / "change.txt").write_text("Reviewed change\n")
+        self.git("add", "change.txt")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Head")
         return base, self.git("rev-parse", "HEAD")
 
     def test_final_review_claim_is_bound_to_one_run_and_range(self):
@@ -143,11 +145,17 @@ class ReviewCapTests(RetroWorkspace):
                             "--evidence", "tests:passed")
         self.assertEqual(rc, 0, out)
         self.assertIn("file 2 follow-up issue(s)", out)
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Update")
+        (self.root / "change.txt").write_text("Changed after review\n")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "Update")
         changed = self.git("rev-parse", "HEAD")
         dispatch = ("dispatch-check", *ref, "--expected", "pool-a:gpt-6-2-sol@high")
-        repeat = ("review-round", *ref, "--run-id", "extra", "--result", "clean")
-        for command in (dispatch, repeat, ("review-round", "--cap", *ref, "--head", changed),
+        rc, out = self.orch(*dispatch)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("review-round --cap", out)
+        self.assertNotIn("--close-and-redesign", out)
+        repeat = ("review-round", *ref, "--run-id", "extra", "--result", "clean",
+                  "--base", base, "--head", changed, "--evidence", "tests:passed")
+        for command in (repeat, ("review-round", "--cap", *ref, "--head", changed),
                         (*land, "--base", base, "--head", changed)):
             with self.subTest(command=command[0]):
                 rc, out = self.orch(*command)
@@ -158,3 +166,70 @@ class ReviewCapTests(RetroWorkspace):
         rc, out = self.orch(*shlex.split(action.split("run orch.py ", 1)[1]))
         self.assertEqual(rc, 0, out)
         self.assertIn("close or park the PR", out)
+
+    def test_final_review_routes_stale_base_to_equivalent_range_diff(self):
+        self.seed_rounds()
+        base, head = self.checkout()
+        rounds = self.rows()
+        rounds[-1].update(base=base, head=head, dirty=False)
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rounds))
+        self.assets.write_text("preferences: {review: {cross_family_high_risk: true}}\n")
+        ref = ("--ref", "PR-7")
+        author = ("--author", "pool-b:claude-sonnet-5-5@high", "--author-role", "implementer")
+        identity = ("--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        land = ("land-check", *ref, "--repo", self.root, "--risk", "high")
+        self.assertEqual(self.orch("review-round", "--cap", *ref, "--base", base, "--head", head)[0], 0)
+        self.assertEqual(self.orch("dispatch-check", *ref, "--role", "reviewer", "--final-review",
+                                   "--expected", "pool-a:gpt-6-2-sol@high", "--worker-run", "final")[0], 0)
+        rc, out = self.orch("review-round", *ref, "--base", base, "--head", head, "--run-id", "final",
+                            "--result", "clean", "--evidence", "tests:passed", *identity)
+        self.assertEqual(rc, 0, out)
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        rc, out = self.orch(*land, "--base", base, "--head", head)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("action: hold landing; record scope", out)
+        self.assertEqual(self.orch("scope", *ref, "--base", base, *author)[0], 0)
+
+        self.git("checkout", "--detach", base)
+        (self.root / "upstream.txt").write_text("Unrelated upstream change\n")
+        self.git("add", "upstream.txt")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Upstream")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("checkout", "--detach", head)
+        rc, out = self.orch(*land, "--base", base, "--head", head)
+        self.assertEqual(rc, 3, out)
+        self.assertIn(f"rebase --onto {tip} {base}", out)
+        self.assertIn("--rebase-from", out)
+        self.assertNotIn("--close-and-redesign", out)
+
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        rc, out = self.orch(*land, "--base", base, "--head", head)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: land now", out)
+        self.assertNotIn("review cap land", out)
+        self.assertNotIn("exceed cap", out)
+
+        snapshot = self.plans / "cap.threads.json"
+        snapshot.write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "worker", "role": "reviewer", "ref": "PR-7", "state": "idle", "review_rounds": 4},
+        ]}))
+        self.assertNotIn("exceed cap", self.orch("tick", snapshot)[1])
+
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "rebase", "--onto", tip, base)
+        rebased = self.git("rev-parse", "HEAD")
+        rc, out = self.orch(*land, "--base", tip, "--head", rebased)
+        self.assertEqual(rc, 3, out)
+        self.assertIn(f"--rebase-from {base}..{head}", out)
+        self.assertNotIn("--close-and-redesign", out)
+        self.assertEqual(self.orch("scope", *ref, "--base", tip, *author)[0], 0)
+        rc, out = self.orch("review-round", *ref, "--base", tip, "--head", rebased,
+                            "--rebase-from", f"{base}..{head}", "--run-id", "verification",
+                            "--result", "clean", "--evidence", "range-diff:passed", *identity)
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch(*land, "--base", tip, "--head", rebased)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: land now", out)
+        self.assertNotIn("exceed cap", out)

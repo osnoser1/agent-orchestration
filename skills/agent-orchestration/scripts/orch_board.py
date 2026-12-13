@@ -523,7 +523,6 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
     if repos:
         selections = {}
         review_actions = core._sibling_module("orch_protocol_advisories").review_actions
-
         ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
         entries = (list(core._ledger_entries(ledger)) if threads else
                    core._sibling_module("orch_selection_history").ranking_rows(core, ledger))
@@ -580,7 +579,6 @@ def _board_row_lines(core, view, cell, unreadable):
         if row["needs"]:
             return "yes, " + cell(row["decision"])
         return "no" if row["needs"] is False else f"? ({cell(row['problem'])})"
-
     lines = []
     for pl, r in sorted(view.rows, key=lambda item: (
         not item[1].get("owner_question_due"), item[1]["group"] != "needs-owner",

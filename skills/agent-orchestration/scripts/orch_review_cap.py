@@ -85,8 +85,6 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
             return None
         canonical = recorded_ref(rounds, decision, ref)
         checkout = root if core._opt_str(a, "repo_dir") else None
-        if final.get("cap_decision") == "land":
-            return "run " + close_cap_command(core, a, canonical, repo, checkout)
         return cap_action(core, a, canonical, repo, options, checkout, decision.get("decision"))
 
     if final_flag and now is not None:
@@ -121,17 +119,15 @@ def _land(core, a, root, repo, ref, row, options):
         f"file {sum(counts.values()) - accepted} follow-up issue(s) and add {accepted} line(s) to Accepted risk, then "
         if counts else ""
     )
-    core._action(f'{followups}run {command_line} --risk "$REVIEW_RISK" and follow its landing action')
+    retry_ci = f'rerun the failing checks on {row["head"]}, then ' if row.get("red_ci") else ""
+    core._action(f'{retry_ci}{followups}run {command_line} --risk "$REVIEW_RISK" and follow its landing action')
 
 
 def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options):
     outcome = "close-and-redesign" if decision["decision"] == "close-and-redesign" else (final.get("cap_decision") or decision["decision"])
     print(f"review cap: {ref}: {outcome}")
     if outcome == "land":
-        if final.get("red_ci"):
-            core._action("run " + close_cap_command(core, a, ref, repo, root))
-        else:
-            _land(core, a, root, repo, ref, final, options)
+        _land(core, a, root, repo, ref, final, options)
     elif outcome == "close-and-redesign":
         _redesign(core, a, path, assets, repo, ref)
     elif outcome == "ask":
@@ -165,11 +161,12 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
         if not decision and len(rounds) < options["max_rounds"]:
             core._action(_resume_regular_review(core, a, root, repo, ref, len(rounds), options["max_rounds"]))
             return 3
-        if not a.close_and_redesign and final.get("cap_decision") == "land" and (
-                (a.base and a.base != final["base"]) or (a.head and a.head != final["head"])):
-            core._action("run " + close_cap_command(core, a, ref, repo, root))
+        if not a.close_and_redesign and final.get("cap_decision") == "land" and a.head and a.head != final["head"]:
+            base = a.base or final["base"]
+            core._action(updated_range_action(core, a, root, repo, ref, final, base, a.head))
             return 3
-        if a.close_and_redesign and decision.get("decision") != "close-and-redesign":
+        if (a.close_and_redesign and decision.get("decision") != "close-and-redesign"
+                and (decision or options["on_cap"] != "ask")):
             decision = {"event": "review-cap", "repo": repo, "ref": ref, "decision": "close-and-redesign",
                         "ts": now.isoformat(timespec="seconds")}
             core._append_ledger(path, decision)
@@ -192,8 +189,6 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
 
 
 def check_result(core, a, row, decision, final, root, retry):
-    if final.get("cap_decision") == "land":
-        raise ValueError("run " + close_cap_command(core, a, row["ref"], row["repo"], root))
     if (decision["decision"] != "final-review" or final or decision.get("worker_run") != row["run_id"]):
         raise ValueError("run " + cap_command(core, a, row["ref"], row["repo"], root))
     if ((row.get("base"), row.get("head")) != (decision["base"], decision["head"])
@@ -228,7 +223,10 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
             ref = recorded_ref(rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
         return
-    check_result(core, command_args, row, decision, final, repo_dir, retry)
+    if final.get("cap_decision") == "land":
+        check_cap_rebase(core, command_args, row, final, rounds, repo_dir)
+    else:
+        check_result(core, command_args, row, decision, final, repo_dir, retry)
     if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True):
         command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
         raise ValueError(f"run {command} and record the independent reviewer run")
@@ -239,29 +237,101 @@ def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, opt
     number = next((index for index, row in enumerate(rounds, 1) if row.get("run_id") == recorded["run_id"]), n)
     if not recorded.get("cap_decision"):
         return number, False
+    if cap_rebase_receipt(recorded):
+        core._action("review complete")
+        return number, True
     print(f"round: {number}/{options['max_rounds']} for {ref} (final review)")
     report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options)
     return number, True
 
 
+def cap_rebase_receipt(row):
+    return row.get("cap_decision") == "land" and row.get("scope") == "range-diff"
+
+
+def ordinary_rounds(rows):
+    ordinary = [row for row in rows if not cap_rebase_receipt(row)]
+    return len(ordinary) - any(row.get("cap_decision") for row in ordinary)
+
+
+def _reviewed_range(row):
+    return row.get("base"), row.get("head")
+
+
+def _same_reviewed_patch(core, root, final, base, head):
+    source = core._review_patch_id(root, *_reviewed_range(final))
+    target = core._review_patch_id(root, base, head)
+    return source == target if source and target else None
+
+
+def _record_cap_rebase(core, a, root, repo, ref, final, base, head):
+    cmd = core._rebase_review_command(a, root, repo, ref, _reviewed_range(final), base, head,
+                                      {"model": final["implementer"]})
+    return "verify the unchanged patch with git range-diff, then record with " + cmd
+
+
+def updated_range_action(core, a, root, repo, ref, final, base, head):
+    if _same_reviewed_patch(core, root, final, base, head) is False:
+        return "run " + close_cap_command(core, a, ref, repo, root)
+    return _record_cap_rebase(core, a, root, repo, ref, final, base, head)
+
+
+def check_cap_rebase(core, a, row, final, rounds, root):
+    ref, repo = row["ref"], row["repo"]
+    base, head = _reviewed_range(row)
+    sources = {_reviewed_range(prior) for prior in rounds if cap_rebase_receipt(prior)}
+    sources.add(_reviewed_range(final))
+    if row.get("scope") == "range-diff" and (row["old_base"], row["old_head"]) in sources:
+        same_patch = _same_reviewed_patch(core, root, final, base, head)
+        if same_patch is False:
+            raise ValueError("run " + close_cap_command(core, a, ref, repo, root))
+        if same_patch is None:
+            raise ValueError(f"restore readable patch evidence for {base}..{head} and rerun the same --rebase-from command")
+        if row["result"] == "clean":
+            row["cap_decision"] = "land"
+            return
+    if base and head and head != final["head"]:
+        raise ValueError(updated_range_action(core, a, root, repo, ref, final, base, head))
+    raise ValueError("run " + cap_command(core, a, ref, repo, root))
+
+
 def landing_recovery(core, a, preflight, policy, entries):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
     if not decision and len(rounds) < policy.options["max_rounds"]:
-        return None, None
+        return None, None, None
     ref = recorded_ref(rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
-    close = "run " + close_cap_command(core, a, ref, repo, root)
     gate = preflight.gate
     if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final):
-        return gate.hold("review-cap", f"hold landing; {pending}"), None
-    if final:
-        target = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-        base = core._opt_str(a, "base") or preflight.local_tip
-        if (final["cap_decision"] != "land" or final.get("red_ci") or target != final["head"]
-                or (base and base != "HEAD" and base != final["base"])):
-            return gate.hold("review-cap", f"hold landing; {close}"), None
-    return None, close if final else pending
+        return gate.hold("review-cap", f"hold landing; {pending}"), None, None
+    if not final:
+        return None, pending, None
+    if final["cap_decision"] != "land":
+        close = close_cap_command(core, a, ref, repo, root)
+        return gate.hold("review-cap", f"hold landing; run {close}"), None, None
+    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    base = core._review_commit(root, core._opt_str(a, "base")) or preflight.local_tip
+    if base and head and head != final["head"]:
+        verified = next((row for row in reversed(rounds)
+                         if cap_rebase_receipt(row) and _reviewed_range(row) == (base, head)), None)
+        if verified:
+            return None, None, verified
+        same_patch = _same_reviewed_patch(core, root, final, base, head)
+        if same_patch is not None and (not same_patch or base != final["base"]):
+            action = (_record_cap_rebase(core, a, root, repo, ref, final, base, head) if same_patch else
+                      "run " + close_cap_command(core, a, ref, repo, root))
+            return gate.hold("review-cap", f"hold landing; {action}"), None, None
+    return None, None, final
+
+
+def rebase_stale_action(core, a, root, repo, ref, final, tip):
+    git = ("git", "-C", root)
+    check = core.shlex.join((*git, "rev-parse", "HEAD"))
+    command = core.shlex.join((*git, "rebase", "--onto", tip, final["base"]))
+    review = _record_cap_rebase(core, a, root, repo, ref, final, tip, "$REVIEW_HEAD")
+    review = review.replace("'$REVIEW_HEAD'", '"$REVIEW_HEAD"')
+    return f'run test "$({check})" = {final["head"]} && {command}, set REVIEW_HEAD to the rebased head, and {review}'
 
 
 def exhausted_escalation_action(core, a, ref, repo, options):

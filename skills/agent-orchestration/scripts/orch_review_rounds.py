@@ -649,14 +649,15 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     ci_lines, failed_checks, ci_fixes = ci
     for line in ci_lines:
         print(line)
-    ci_action = None
+    ci_action = ci_retry = None
     warn_ci = (recorded.get("result") == "clean" and failed_checks
                and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)
     if warn_ci:
         failures = ", ".join(failed_checks)
         print(f"advisory: clean review at {recorded['head']} has failed checks: {failures}")
         command = retry(recorded, (), fix=True) + " --forge-state " + shlex.quote(forge_state)
-        ci_action = (f"rerun {failures} on {recorded['head']}, or fix the failures, review the delta, "
+        ci_retry = f"rerun {failures} on {recorded['head']}"
+        ci_action = (f"{ci_retry}, or fix the failures, review the delta, "
                      f"refresh the forge state for the fixed head, and record the new review with {command}")
     outcome = _review_outcome(core, recorded, n, options)
 
@@ -677,9 +678,8 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     if n >= options["max_rounds"] and (ci_action or recorded.get("dirty") or outcome not in ("clean", "nonblocking")):
         cap = core._sibling_module("orch_review_cap")
         gate.hold("ci-failed" if ci_action else ("dirty-range" if recorded.get("dirty") else outcome))
-        action = ("run " + cap.close_cap_command(core, a, ref, recorded["repo"], a.repo_dir) if ci_action else
-                  cap.cap_action(core, a, ref, recorded["repo"], options, a.repo_dir))
-        core._action(action)
+        action = cap.cap_action(core, a, ref, recorded["repo"], options, a.repo_dir)
+        core._action(f"{ci_retry}; if they still fail, {action}" if ci_retry else action)
         return 0
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
         action = "review the committed range from a clean tree before landing"

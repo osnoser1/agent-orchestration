@@ -67,7 +67,7 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         self.seed(*(dict(event="review-round", ref="PR-42", run_id=run, result="clean")
                     for run in ("", "review-1", "review-2", "review-3")),
                   dict(event="review-cap", ref="PR-42", decision="close-and-redesign"))
-        notes = json.loads(self.run_orch("board", "--json"))["notes"]
+        notes = json.loads(self.run_orch("board", "--json"))["warnings"]
         tick = self.run_orch("tick", snapshot)
         for output in ("\n".join(notes), tick):
             self.assertIn("PR-42: 4 review rounds exceed cap 3", output)
