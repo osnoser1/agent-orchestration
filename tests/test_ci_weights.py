@@ -44,6 +44,10 @@ class CITimings(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'old': 1})
                 self.assertEqual(ci_weights.refresh('123', path, lambda: ['a']), 1)
                 self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'a': 2})
+            with patch.object(ci_weights.subprocess, 'run', side_effect=[metadata, first, second]):
+                with self.assertRaisesRegex(ValueError, 'must both contain tests'):
+                    ci_weights.refresh('123', path, lambda: [])
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'a': 2})
 
 class WeightAdvisory(unittest.TestCase):
     def test_changed_tests_warn_without_blocking_and_name_refresh(self):

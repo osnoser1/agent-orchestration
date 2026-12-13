@@ -46,6 +46,8 @@ def refresh(run_id, weights_path, discover_ids):
             if str(exc) != 'CI logs contain no shard timings':
                 raise
     expected = set(discover_ids())
+    if not rows or not expected:
+        raise ValueError('CI timings and local discovery must both contain tests; run from the repository root')
     missing, extra = expected - rows.keys(), rows.keys() - expected
     if missing or extra:
         raise ValueError(f'CI timings do not match discovery ({len(missing)} missing, {len(extra)} extra); use a run for this commit')
