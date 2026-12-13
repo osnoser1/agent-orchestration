@@ -85,6 +85,10 @@ Run `repo.py lint` for Ruff and repository lint rules. Add `--base origin/main` 
 
 Use `repo.py behaviour` for offline behavior probes and `repo.py conformance` for harness evidence. Run `repo.py golden-diff` when snapshots change. Update the [route map](tools/workflow-load.json) when a reading route changes and compare it with `repo.py load --full`.
 
+### TypeScript development
+
+See [TypeScript tooling](docs/typescript.md) for worktree setup and source-mode checks.
+
 ### Python concurrency contract
 
 Run `nice -n 19 python3 -m unittest tests.test_concurrency_contract tests.test_concurrency_recovery` on POSIX. The suite uses an isolated temporary home, synthetic repositories, and local files. `AO_CONCURRENCY_TIER` defaults to `pr` (8 writers, 3,200 historical rows). Set it to `nightly` (32 writers, 32,000 rows) or `weekly` (128 writers, 320,000 rows) to match the scheduled CI tiers. Two concurrent cache readers join each burst and seeded Poisson workload. Writers regroup before each shared resource, and a separate two-writer test checks that each lock blocks a competing process before the first write commits. Every tier also checks 3, 30, 100, and 300 repository plans through board, tick, retro, and release recipient discovery.

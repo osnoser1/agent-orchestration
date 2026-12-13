@@ -1,0 +1,4 @@
+engineStrict: true
+virtualStoreType: global
+allowBuilds:
+  node@runtime:26.15.0: true
