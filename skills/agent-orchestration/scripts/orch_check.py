@@ -69,7 +69,6 @@ def source_available():
     package = modules / "node"
     if not (engine / "src/cli.ts").is_file() or not node.is_file() or not os.access(node, os.X_OK):
         return False
-    # Read pnpm's package metadata without executing checkout code from check.
     try:
         if not node.samefile(package / "bin/node"):
             return False

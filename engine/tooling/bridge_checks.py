@@ -91,7 +91,6 @@ class BridgeChecks(unittest.TestCase):
     def test_interrupt_during_append(self):
         self.assertEqual(self.invoke(ENTRY, LOG, 1)[0], 0)
         before = self.ledger.read_bytes()
-        # Stop just before the real append, while the dispatcher holds the writer lock.
         (self.root / "pause.py").write_text("""
 import runpy, signal, sys
 def audit(event, args):
