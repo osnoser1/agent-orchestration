@@ -13,6 +13,26 @@ setUpModule = isolate_module
 class RebaseFix(receipts.ReceiptFixture, unittest.TestCase):
     rebase = receipts.RebaseReview.rebase
 
+    def test_rejected_rebase_suggests_linear_prefix_delta(self):
+        old_base, old_head = self.base, self.head
+        self.scope()
+        self.record("original", old_head)
+        self.git("checkout", "-q", "--detach", old_base)
+        self.git("commit", "--allow-empty", "-qm", "Updated parent branch")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", old_head)
+        prefix = self.git("rev-parse", "HEAD")
+        head = self.advance("Fix after rebase")
+        output = self.record("invalid", head, "--rebase-from", f"{old_base}..{old_head}", rc=1)
+        self.assertIn(f"--rebase-from {old_base}..{old_head} --delta-from {prefix}", output)
+        command = shlex.split(output.split("; record with ", 1)[1])
+        report = self.root / "report.txt"
+        report.write_text("VERDICT: clean\n")
+        values = {"$REVIEW_RUN_ID": "combined", "$REVIEWER": "pool-b:engine-b@high",
+                  "$REVIEW_REPORT_FILE": str(report), "$REVIEW_EVIDENCE": "range-diff:reviewed"}
+        self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]))
+        self.assertIn("action: land now", self.land())
+
     def test_rebase_fix_uses_committed_scope_and_one_review_round(self):
         old_base, old_head = self.base, self.head
         self.record("original", old_head)

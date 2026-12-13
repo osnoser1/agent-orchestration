@@ -82,6 +82,12 @@ def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_ar
         reason = "git range-diff omits the content of unmatched new commits"
         if review_row is None:
             raise ValueError(reason)
+        if not review_row.get("delta_from") and (prefix := rebased_prefix(core, repo_dir, old, current)):
+            author = {"model": review_row["implementer"]} if review_row.get("implementer") else None
+            advice = rebase_review_action(core, command_args, repo_dir, review_row["repo"], review_row["ref"],
+                                          old, current, author, None, prefix=prefix)
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(
+                f"{reason}; {advice}", *advice.steps))
         command = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"],
                                            review_row["base"], review_row["head"])
         message = f"{reason}; review the full range and record with {command}"
@@ -131,9 +137,9 @@ def rebased_prefix(core, repo_dir, old, current):
     return None
 
 
-def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, command):
+def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, command, *, prefix=None):
     old_range = "..".join(old)
-    if prefix := rebased_prefix(core, repo_dir, old, current):
+    if prefix or (prefix := rebased_prefix(core, repo_dir, old, current)):
         base, head = current
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, head, author, delta=prefix)
         message = (f"review the rebase with git range-diff {old_range} {base}..{prefix} and "
