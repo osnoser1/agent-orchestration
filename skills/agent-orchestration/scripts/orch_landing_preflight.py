@@ -220,8 +220,10 @@ def _local_landing_range(core, a, root, *, optional=False):
         if base not in (tip, "HEAD") and (commit := core._review_commit(root, base)):
             rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip)
             if rc:
-                retry = core._land_check_command(a, omit=("base",))
-                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {retry}")
+                fetch = core.shlex.join(("git", "-C", root, "fetch", remote))
+                mode = ("--plan",) if core._opt_bool(a, "plan") else ()
+                retry = core._land_check_command(a, *mode, omit=("base",))
+                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {fetch}, then run {retry}")
         return tip, remote
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = _landing_merge_base(core, root, tip, head) if head else None
