@@ -27,6 +27,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install ruff==0.15.6
+      - name: Inject CPU regression for verification
+        if: matrix.shard == '5/24'
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          path = Path("tests/test_ci_weights.py")
+          text = path.read_text(encoding="utf-8")
+          signature = "    def test_log_parses_each_shard_and_rejects_duplicates(self):\n"
+          injected = signature + "        import time\n        start = time.process_time()\n        while time.process_time() - start < 46.08:\n            pass\n"
+          assert text.count(signature) == 1
+          path.write_text(text.replace(signature, injected), encoding="utf-8")
+          PYCODE
       - run: python3 -I tools/repo.py perf --suite --full --suite-seconds 90 --shard "$AO_SUITE_SHARD"
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
