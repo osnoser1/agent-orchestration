@@ -339,6 +339,47 @@ else:
             self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
         self.assertEqual(out.getvalue(), "merged-result: timeout\n")
 
+    def test_deadline_passed_while_waiting_is_a_timeout(self):
+        # If the operator is suspended past the deadline, a check that exited meanwhile still timed out.
+        module = self.load_preflight()
+        clock = iter([0.0, 1000.0])
+        with patch.object(module.time, "monotonic", lambda: next(clock)), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                         [sys.executable, "-c", "pass"]))
+        self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_selector_failure_fails_before_the_check_starts(self):
+        module = self.load_preflight()
+        marker = self.root / "started"
+
+        def no_selector():
+            raise OSError(24, "Too many open files")
+        with patch.object(module.selectors, "DefaultSelector", no_selector), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                         [sys.executable, "-c", f"open({str(marker)!r}, 'w')"]))
+        self.assertFalse(marker.exists())
+        self.assertEqual(out.getvalue(), "merged-result: command not found or could not run\n")
+
+    def test_interrupt_while_starting_reader_kills_check(self):
+        module = self.load_preflight()
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            if kwargs.get("stdin") is subprocess.DEVNULL:
+                spawned.append(process)
+            return process
+
+        def interrupted_start(_thread):
+            raise KeyboardInterrupt
+        child = "import signal,time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(30)"
+        with patch.object(module.subprocess, "Popen", popen), \
+                patch.object(module.threading.Thread, "start", interrupted_start), \
+                self.assertRaises(KeyboardInterrupt):
+            module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", child])
+        self.assertIsNotNone(spawned[0].poll(), "the check outlived the interrupt")
+
     def test_runs_without_poll_support(self):
         # CPython drops select.poll on some macOS builds; select() must be enough.
         module = self.load_preflight()

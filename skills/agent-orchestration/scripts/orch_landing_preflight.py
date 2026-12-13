@@ -9,6 +9,7 @@ import selectors
 import subprocess
 import tempfile
 import threading
+import time
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -338,11 +339,15 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
-def _pump_check(stream, tail, stop):
-    """Keep the last bytes of the check's output; stop soon after the check exits, not at EOF."""
-    fd = stream.fileno()
-    os.set_blocking(fd, False)
-    with selectors.DefaultSelector() as ready:
+def _pump_check(stream, ready, tail, stop):
+    """Keep the last bytes of the check's output; stop soon after the check exits, not at EOF.
+
+    The reader owns the read end and closes it when it returns, so no other descriptor can take
+    its number while it still reads.
+    """
+    try:
+        fd = stream.fileno()
+        os.set_blocking(fd, False)
         ready.register(fd, selectors.EVENT_READ)
         drained = 0
         while True:
@@ -364,40 +369,57 @@ def _pump_check(stream, tail, stop):
                 return
             tail.extend(chunk)
             del tail[:-_CHECK_TAIL]
+    finally:
+        ready.close()
+        stream.close()
 
 
 def _run_check(command, checkout, check_env):
     """Run the check like subprocess.run(timeout=...), but wait for exit instead of end of output.
 
-    The deadline, kill and Ctrl-C handling are subprocess.run's own: Popen.wait(timeout) plus
-    `except: kill; raise` inside `with Popen`. A reader thread only drains the pipe, so a background
-    process that keeps the output open cannot delay the result. The check stays in the operator's
-    process group, so group signals reach it as before.
+    The deadline, kill and Ctrl-C handling follow subprocess.run: Popen.wait(timeout) plus
+    `except: kill; raise` inside `with Popen`, and a check that ends after the deadline is a timeout.
+    A reader thread only drains the pipe, so a background process that keeps the output open
+    cannot delay the result. The check stays in the operator's process group, so group signals
+    reach it as before.
     """
     tail = bytearray()
+    deadline = time.monotonic() + MERGED_RESULT_TIMEOUT
+    # Created before the check starts: if it fails, the check fails at once instead of timing out.
+    ready = selectors.DefaultSelector()
     try:
         process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except FileNotFoundError:
-        return "command not found", tail
+    except BaseException as exc:
+        ready.close()
+        if isinstance(exc, FileNotFoundError):
+            return "command not found", tail
+        raise
     stop = threading.Event()
-    reader = threading.Thread(target=_pump_check, args=(process.stdout, tail, stop), daemon=True)
+    reader = None
     timed_out = False
     with process:
-        reader.start()
+        stream, process.stdout = process.stdout, None
         try:
+            reader = threading.Thread(target=_pump_check, args=(stream, ready, tail, stop), daemon=True)
+            reader.start()
             try:
                 process.wait(timeout=MERGED_RESULT_TIMEOUT)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 process.kill()
                 process.wait()
-            except BaseException:
-                process.kill()
-                raise
+        except BaseException:
+            process.kill()
+            raise
         finally:
             stop.set()
-            reader.join(1)
+            if reader is not None and reader.ident is not None:
+                reader.join()
+            else:
+                ready.close()
+                stream.close()
+    timed_out = timed_out or time.monotonic() > deadline
     output = bytes(tail)
     code = process.returncode
     cause = f"signal {-code}" if code < 0 else f"exit {code}"
