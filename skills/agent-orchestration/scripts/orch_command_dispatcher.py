@@ -9,6 +9,7 @@ import threading
 # Existing operations can touch local state through caches, receipts or telemetry.
 # Only commands with an explicitly read-only path belong in this allowlist.
 _READ_ONLY = frozenset(("severity", "classify", "surface", "history", "plan-check", "backlog"))
+TS_QUERIES = frozenset()
 _EXECUTION_LOCK = threading.RLock()
 
 
