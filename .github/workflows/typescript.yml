@@ -2,17 +2,23 @@ name: TypeScript
 on:
   pull_request:
     paths:
+      - ".claude/settings.json"
+      - ".codex/config.toml"
       - ".github/workflows/typescript.yml"
       - ".nvmrc"
       - "engine/**"
       - "scripts/worktree-setup.sh"
+      - "tests/fixtures/behaviour/command-guard.json"
   push:
     branches: [main]
     paths:
+      - ".claude/settings.json"
+      - ".codex/config.toml"
       - ".github/workflows/typescript.yml"
       - ".nvmrc"
       - "engine/**"
       - "scripts/worktree-setup.sh"
+      - "tests/fixtures/behaviour/command-guard.json"
 
 permissions:
   contents: read
