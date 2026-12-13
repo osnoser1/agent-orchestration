@@ -278,7 +278,7 @@ def _prepare_landing(core, a, repo_dir):
         a.adapter = adapter
     if a.merge_method and a.adapter != "github":
         raise ValueError("use --merge-method with the github adapter")
-    if any(core._opt_str(a, name) is not None for name in ("base", "head", "now")):
+    if core._opt_str(a, "now") is not None:
         raise ValueError("use the adapter's live range and current time for landing")
     saved = None
     if a.receipt:
@@ -303,6 +303,10 @@ def _prepare_landing(core, a, repo_dir):
     base = _landing_merge_base(core, repo_dir, current["base"], current["head"])
     if not base:
         raise ValueError("fetch both forge commits and ensure they have a unique merge base")
+    if any(value is not None and value.lower() != live for value, live in
+           ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):
+        command = core._land_check_command(a, "--base", base, "--head", current["head"], omit=("base", "head"))
+        raise ValueError(f"live review range is {base}..{current['head']}; rerun with {command}")
     a.base, a.head = base, current["head"]
     return core.LandingPreflight(item, current, coordinates, saved)
 
