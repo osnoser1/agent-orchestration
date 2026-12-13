@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import selectors
 import subprocess
 import tempfile
+import threading
+import time
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -16,6 +19,8 @@ if TYPE_CHECKING:
 
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
 DEFAULT_CI_ADVISORY_CACHE_LIMIT = 500
+MERGED_RESULT_TIMEOUT = 300
+_CHECK_TAIL = 8192
 _RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
 
 
@@ -334,6 +339,93 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
+def _pump_check(stream, ready, tail, stop):
+    """Keep the last bytes of the check's output; stop soon after the check exits, not at EOF.
+
+    The reader owns the read end and closes it when it returns, so no other descriptor can take
+    its number while it still reads.
+    """
+    try:
+        fd = stream.fileno()
+        os.set_blocking(fd, False)
+        ready.register(fd, selectors.EVENT_READ)
+        drained = 0
+        while True:
+            if stop.is_set():
+                # A writer that outlives the check gets at most 16 reads, then EPIPE once the
+                # pipe is closed.
+                drained += 1
+                if drained > 16:
+                    return
+            if not ready.select(0 if stop.is_set() else 0.05):
+                if stop.is_set():
+                    return
+                continue
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                return
+            tail.extend(chunk)
+            del tail[:-_CHECK_TAIL]
+    finally:
+        ready.close()
+        stream.close()
+
+
+def _run_check(command, checkout, check_env):
+    """Run the check like subprocess.run(timeout=...), but wait for exit instead of end of output.
+
+    The deadline, kill and Ctrl-C handling follow subprocess.run: Popen.wait(timeout) plus
+    `except: kill; raise` inside `with Popen`, and a check that ends after the deadline is a timeout.
+    A reader thread only drains the pipe, so a background process that keeps the output open
+    cannot delay the result. The check stays in the operator's process group, so group signals
+    reach it as before.
+    """
+    tail = bytearray()
+    deadline = time.monotonic() + MERGED_RESULT_TIMEOUT
+    # Created before the check starts: if it fails, the check fails at once instead of timing out.
+    ready = selectors.DefaultSelector()
+    try:
+        process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except BaseException as exc:
+        ready.close()
+        if isinstance(exc, FileNotFoundError):
+            return "command not found", tail
+        raise
+    stop = threading.Event()
+    reader = None
+    timed_out = False
+    with process:
+        stream, process.stdout = process.stdout, None
+        try:
+            reader = threading.Thread(target=_pump_check, args=(stream, ready, tail, stop), daemon=True)
+            reader.start()
+            try:
+                process.wait(timeout=MERGED_RESULT_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                process.kill()
+                process.wait()
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            stop.set()
+            if reader is not None and reader.ident is not None:
+                reader.join()
+            else:
+                ready.close()
+                stream.close()
+    timed_out = timed_out or time.monotonic() > deadline
+    output = bytes(tail)
+    code = process.returncode
+    cause = f"signal {-code}" if code < 0 else f"exit {code}"
+    return "timeout" if timed_out else cause, output.lstrip(bytes(range(0x80, 0xc0)))
+
+
 def _merged_result_check(root, tip, head, command, extra_env=()):
     """Run the configured command against a clean materialization of the merged tree."""
     if not command:
@@ -364,22 +456,7 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
-            try:
-                result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                output = result.stdout
-                cause = f"signal {-result.returncode}" if result.returncode < 0 else f"exit {result.returncode}"
-                if result.returncode == 0:
-                    return True
-            except subprocess.TimeoutExpired as exc:
-                output, cause = exc.stdout or b"", "timeout"
-            except FileNotFoundError:
-                output, cause = b"", "command not found"
-            for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
-                safe = "".join(c if c.isprintable() else "?" for c in line)
-                print(f"merged-result: {safe[:200]}")
-            print(f"merged-result: {cause}")
-            return False
+            cause, output = _run_check(command, checkout, check_env)
     except subprocess.TimeoutExpired:
         print("merged-result: timeout")
         return False
@@ -389,3 +466,10 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
     except OSError:
         print("merged-result: command not found or could not run")
         return False
+    if cause == "exit 0":
+        return True
+    for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
+        safe = "".join(c if c.isprintable() else "?" for c in line)
+        print(f"merged-result: {safe[:200]}")
+    print(f"merged-result: {cause}")
+    return False

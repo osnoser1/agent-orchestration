@@ -3,20 +3,66 @@
 import json
 import importlib.util
 import io
+import os
+import selectors
+import shlex
+import signal
 import subprocess
+import sys
+import threading
+import time
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
 from unittest.mock import patch
 
 from tests._landing_adapter_fixture import LandingAdapterFixture
-from tests._isolation import isolate_module
+from tests._isolation import isolate_module, run_cli
 from tests._output_contract import LINE_CHARS
+from tests.test_behaviour import SKILL
 
 setUpModule = isolate_module
 
 
 class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        for sig, handler in ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL),
+                             (signal.SIGHUP, signal.SIG_DFL)):
+            self.addCleanup(signal.signal, sig, signal.signal(sig, handler))
+        mask = signal.pthread_sigmask(signal.SIG_SETMASK, [])
+        self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
+
+    def wait_for_pid(self, path):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                value = path.read_text().strip()
+                if value.isdecimal() and int(value) > 0:
+                    return int(value)
+            except FileNotFoundError:
+                pass
+            time.sleep(0.01)
+        self.fail(f"no valid PID in {path}")
+
+    def assert_stopped(self, pid):
+        state = ""
+        try:
+            deadline = time.monotonic() + 3
+            while True:
+                state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                       capture_output=True, text=True, check=False).stdout.strip()
+                if not state or state.startswith("Z"):
+                    return
+                if time.monotonic() >= deadline:
+                    self.fail(f"process {pid} survived: {state}")
+                time.sleep(0.02)
+        finally:
+            if state and not state.startswith("Z"):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_two_green_changes_can_fail_together(self):
         # Each branch passes alone; combining the first branch's guard and the
         # second branch's reader makes the repository check fail.
@@ -125,7 +171,8 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                     "assert Path(os.environ['TMPDIR']).parent == Path.cwd().parent; "
                     "assert 'GIT_INDEX_FILE' not in os.environ",
                 ]
-                opt_in = '- Merged-result env: ["MERGED_RESULT_TEST_OPTION"]\n' if allowed else ""
+                opt_in = '- Merged-result env: ["MERGED_RESULT_TEST_OPTION", "GIT_INDEX_FILE"]\n' if allowed else ""
+                self.env["GIT_INDEX_FILE"] = str(self.root / "must-not-be-used")
                 self.set_base_policy(policy + f"- Merged-result check: {json.dumps(command)}\n" + opt_in)
                 self.assertIn("pass the receipt", self.prepare())
 
@@ -145,6 +192,14 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         command = ["python3", "-c", "import sys; assert sys.stdin.read() == ''"]
         self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
         self.assertIn("pass the receipt", self.prepare())
+
+    def test_output_tail_drops_partial_utf8_character(self):
+        command = [sys.executable, "-c", "import os; os.write(1, b'y'*1000000+'€'.encode()+b'x'*8191); raise SystemExit(1)"]
+        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
+        result = self.prepare(rc=3)
+        self.assertIn("merged-result: " + "x" * 200, result)
+        self.assertNotIn("�", result)
+        self.assertNotIn("merged-result: y", result)
 
     def test_missing_check_command(self):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["ao-nonexistent-command-569"]\n')
@@ -172,19 +227,238 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                 self.assertIn("land-check", result)
                 self.assertTrue("&&" in action or "setup command above, then the retry" in action)
 
-    def test_timeout_and_conflict_causes(self):
-        path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
+    def test_noncanonical_ref_without_origin_has_exact_action(self):
+        self.git("remote", "remove", "origin")
+        self.ref = "PR-2"
+        self.scope()
+        self.review("noncanonical", "pool-b", "engine-b")
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                          "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
+        retry = shlex.join(["orch.py", "land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                            "--risk", "high", "--base", self.base, "--head", self.head,
+                            "--catalog", str(self.catalog)])
+        self.assertEqual(result.splitlines()[-1], "action: add an origin remote for the target repository "
+                         f"and fetch its default branch, then {retry}")
+
+    def load_preflight(self):
+        path = SKILL / "scripts/orch_landing_preflight.py"
         spec = importlib.util.spec_from_file_location("landing_preflight_test", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        real_run = subprocess.run
-        for cause in ("timeout", "conflict"):
-            def run(argv, *, cause=cause, **kwargs):
-                if cause == "conflict" and "merge-tree" in argv:
-                    raise subprocess.CalledProcessError(1, argv)
-                if cause == "timeout" and argv[0] == "ao-timeout-test":
-                    raise subprocess.TimeoutExpired(argv, 300, output=b"last line\n")
-                return real_run(argv, **kwargs)
-            with self.subTest(cause=cause), patch.object(module.subprocess, "run", side_effect=run), redirect_stdout(io.StringIO()) as out:
-                self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, ["ao-timeout-test"]))
-                self.assertIn(f"merged-result: {cause}", out.getvalue())
+        return module
+
+    def background_check(self, mode, *, timeout=False, detached=False):
+        module = self.load_preflight()
+        pidfile = self.root / "writer.pid"
+        # The parent waits for a ready byte, so it cannot exit before the writer
+        # has started. Never feed an unbounded writer into a regular file.
+        program = f"""
+import os, signal, stat, time
+from pathlib import Path
+r, w = os.pipe()
+if os.fork():
+    os.close(w)
+    assert os.read(r, 1) == b'r'
+    if {timeout}:
+        time.sleep(30)
+    os._exit(0)
+os.close(r)
+if {detached}:
+    os.setsid()
+signal.alarm(10)
+Path({str(pidfile)!r}).write_text(str(os.getpid()))
+mode = {mode!r}
+if mode == "stdout":
+    assert stat.S_ISFIFO(os.fstat(1).st_mode)
+    os.write(1, b'start')
+os.write(w, b'r')
+if mode == "stdout":
+    try:
+        while True:
+            os.write(1, b'x' * 4096)
+    except BrokenPipeError:
+        Path({str(self.root / "broken")!r}).touch()
+elif mode == "files":
+    while True:
+        for directory in (os.environ["HOME"], os.environ["TMPDIR"], os.getcwd()):
+            Path(directory, "file").write_text("x")
+else:
+    time.sleep(30)
+"""
+        with patch.object(module.tempfile, "tempdir", str(self.root)), \
+                patch.object(module, "MERGED_RESULT_TIMEOUT", 1 if timeout else 4), redirect_stdout(io.StringIO()) as out:
+            start = time.monotonic()
+            ok = module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", program])
+            elapsed = time.monotonic() - start
+        pid = self.wait_for_pid(pidfile)
+        if mode == "idle":
+            # As before this change, a descendant that neither writes nor exits outlives the check.
+            os.kill(pid, signal.SIGKILL)
+        self.assert_stopped(pid)
+        self.assertLess(elapsed, 3)
+        self.assertEqual(ok, not timeout, out.getvalue())
+        if timeout:
+            self.assertIn("merged-result: timeout", out.getvalue())
+        if detached:
+            self.assertTrue((self.root / "broken").exists())
+        self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
+
+    def test_inherited_stdout_does_not_delay_success(self):
+        self.background_check("idle")
+
+    def test_real_timeout_returns_promptly(self):
+        self.background_check("idle", timeout=True)
+
+    def test_continuous_writer_after_success(self):
+        self.background_check("stdout")
+
+    def test_continuous_writer_after_timeout(self):
+        self.background_check("stdout", timeout=True)
+
+    def test_escaped_writer_gets_broken_pipe_after_success(self):
+        self.background_check("stdout", detached=True)
+
+    def test_escaped_writer_gets_broken_pipe_after_timeout(self):
+        self.background_check("stdout", detached=True, timeout=True)
+
+    def test_closed_stdout_does_not_end_check(self):
+        module = self.load_preflight()
+        closed = self.root / "closed"
+        command = [sys.executable, "-c", "import os,time; os.close(1); os.close(2); "
+                   f"open({str(closed)!r}, 'w').close(); time.sleep(30)"]
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 3), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+        self.assertTrue(closed.exists(), "the check never reached EOF, so the timeout proves nothing")
+        self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_expired_deadline_wins_over_exit_status(self):
+        # A check that only finishes after the deadline is a timeout, even if it exited 0.
+        module = self.load_preflight()
+        command = [sys.executable, "-c", "import time; time.sleep(0.5)"]
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 0.1), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+        self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_deadline_passed_while_waiting_is_a_timeout(self):
+        # If the operator is suspended past the deadline, a check that exited meanwhile still timed out.
+        module = self.load_preflight()
+        clock = iter([0.0, 1000.0])
+        with patch.object(module.time, "monotonic", lambda: next(clock)), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                         [sys.executable, "-c", "pass"]))
+        self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_selector_failure_fails_before_the_check_starts(self):
+        module = self.load_preflight()
+        marker = self.root / "started"
+
+        def no_selector():
+            raise OSError(24, "Too many open files")
+        with patch.object(module.selectors, "DefaultSelector", no_selector), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                         [sys.executable, "-c", f"open({str(marker)!r}, 'w')"]))
+        self.assertFalse(marker.exists())
+        self.assertEqual(out.getvalue(), "merged-result: command not found or could not run\n")
+
+    def test_interrupt_while_starting_reader_kills_check(self):
+        module = self.load_preflight()
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            if kwargs.get("stdin") is subprocess.DEVNULL:
+                spawned.append(process)
+            return process
+
+        def interrupted_start(_thread):
+            raise KeyboardInterrupt
+        child = "import signal,time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(30)"
+        with patch.object(module.subprocess, "Popen", popen), \
+                patch.object(module.threading.Thread, "start", interrupted_start), \
+                self.assertRaises(KeyboardInterrupt):
+            module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", child])
+        self.assertIsNotNone(spawned[0].poll(), "the check outlived the interrupt")
+
+    def test_runs_without_poll_support(self):
+        # CPython drops select.poll on some macOS builds; select() must be enough.
+        module = self.load_preflight()
+        with patch.object(module.selectors, "DefaultSelector", selectors.SelectSelector):
+            self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                        [sys.executable, "-c", "print('ok')"]))
+
+    def test_keyboard_interrupt_lets_check_finish_its_sigint_handler(self):
+        module = self.load_preflight()
+        ready, cleaned = self.root / "ready", self.root / "cleaned"
+        child = ("import signal,sys,time\n"
+                 "def stop(*_):\n"
+                 "    time.sleep(0.05)\n"
+                 f"    open({str(cleaned)!r}, 'w').close()\n"
+                 "    sys.exit(1)\n"
+                 "signal.signal(signal.SIGINT, stop)\n"
+                 f"open({str(ready)!r}, 'w').close()\n"
+                 "time.sleep(30)\n")
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            if kwargs.get("stdin") is subprocess.DEVNULL:  # the check, not git plumbing
+                spawned.append(process)
+            return process
+
+        def interrupt():
+            deadline = time.monotonic() + 5
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            # What a terminal Ctrl-C does: SIGINT to the check and to the operator.
+            os.kill(spawned[0].pid, signal.SIGINT)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        timer = threading.Thread(target=interrupt)
+        with patch.object(module.subprocess, "Popen", popen), patch.object(module, "MERGED_RESULT_TIMEOUT", 10):
+            timer.start()
+            with self.assertRaises(KeyboardInterrupt):
+                module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", child])
+        timer.join(5)
+        self.assertTrue(cleaned.exists(), "the check was killed before its SIGINT handler finished")
+        self.assertIsNotNone(spawned[0].poll())
+
+    def test_check_stays_in_operator_process_group(self):
+        # Group signals from the operator's terminal or supervisor must still reach the check.
+        module = self.load_preflight()
+        marker = self.root / "pgid"
+        command = [sys.executable, "-c", f"import os; open({str(marker)!r}, 'w').write(str(os.getpgrp()))"]
+        self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+        self.assertEqual(int(marker.read_text()), os.getpgrp())
+
+    def test_inherited_ignore_keeps_check_and_normal_action(self):
+        command = [sys.executable, "-c", "import os,signal; "
+                   "assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN; "
+                   f"os.killpg(os.getpgid(os.getppid()), {int(signal.SIGHUP)}); "
+                   f"open({str(self.root / 'continued')!r}, 'w').close()"]
+        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        result = run_cli(SKILL / "scripts/orch.py", "land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                         "--risk", "high", "--adapter", str(self.adapter), "--target", self.ref, "--write-receipt",
+                         str(self.receipt), "--catalog", str(self.catalog), cwd=self.root, env=self.env,
+                         start_new_session=True, capture_output=True, text=True, timeout=10)
+        self.assertTrue((self.root / "continued").exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^action: .*pass the receipt")
+
+    def test_real_merge_conflict(self):
+        module = self.load_preflight()
+        self.git("checkout", "--quiet", "--detach", self.base)
+        (self.checkout / "conflict").write_text("base side\n")
+        self.git("add", "conflict")
+        self.git("commit", "--quiet", "-m", "base conflict")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "--quiet", "--detach", self.head)
+        (self.checkout / "conflict").write_text("head side\n")
+        self.git("add", "conflict")
+        self.git("commit", "--quiet", "-m", "head conflict")
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), tip, self.git("rev-parse", "HEAD"), ["true"]))
+        self.assertIn("merged-result: conflict", out.getvalue())
