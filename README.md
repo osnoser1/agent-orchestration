@@ -61,6 +61,8 @@ Run `python3 skills/agent-orchestration/scripts/orch.py --help` for commands and
 | Supervise | `orch.py pause`, `orch.py resume`, `orch.py plan`, `orch.py plan-check`, `orch.py item`, `orch.py decide`, `orch.py board`, `orch.py snapshot`, `orch.py tick`, `orch.py rebalance`, `orch.py report` |
 | Measure and improve | `orch.py log`, `orch.py history`, `orch.py ledger-check`, `orch.py backlog`, `orch.py retro-check`, `orch.py usage`, `orch.py export-sessions` |
 
+See the [command API](docs/cli-api.md) for structured output, mutation replay, and the isolated `orch.py hook` probe.
+
 ## Extending per repository
 
 Configure [repository policy](skills/agent-orchestration/references/repo-policy.md#example) and validate it with `orch.py policy --check`. Keep user assets and durable plans outside git. See [policy precedence](skills/agent-orchestration/references/repo-policy.md#precedence).

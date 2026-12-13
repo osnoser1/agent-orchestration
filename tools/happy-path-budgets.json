@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "retry-friction": 2,
     "chain-automatic-merges": 3,
     "text-only-delta": 3,
     "land-after-repo-rename": 2,
@@ -16,6 +17,8 @@
     "retro-critical-filing-dispatch": 3
   },
   "notes": {
+    "budgeted-board": "Requests one schema-1 board page with the default byte budget.",
+    "retry-friction": "Logs one friction row and checks that replay leaves the ledger at one row.",
     "chain-automatic-merges": "Counts one initial review and a landing check after each of two automatic base merges.",
     "text-only-delta": "Counts recording the initial review, checking a text-only delta and checking landing without an independent code re-review.",
     "land-after-repo-rename": "Counts recording a clean review after a repository rename and the landing check.",

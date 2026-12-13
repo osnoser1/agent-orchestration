@@ -635,10 +635,10 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
         backlog.add_plan(plan, snapshot, name, implicit_repo=implicit_repo)
     if entries is None:
         ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-        entries = core._sibling_module("orch_selection_history").ranking_rows(core, ledger, backlog=True)
+        entries = core._sibling_module("orch_selection_history").ranking_rows(
+            core, ledger, backlog=True, cache_writes=getattr(a, "_read_only_query", False) is not True)
     backlog.add_ledger(entries, closed=closed)
     return backlog
-
 
 
 def _load_plans(core, a, ap):
@@ -701,7 +701,6 @@ def backlog_cmd(core, a):
     return 0
 
 
-
 def missing_notes(core, a, backlog, ranked, *, plan=None):
     scoped = {item.ref for item in ranked}
     qualified, unqualified = defaultdict(list), []
@@ -757,7 +756,8 @@ def _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo):
 def board_ranking(core, a, assets, ap, now, options, plans):
     repo = core._forge_repo(core._opt_str(a, "forge_repo"))
     ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    entries = core._sibling_module("orch_selection_history").ranking_rows(core, ledger, backlog=True)
+    entries = core._sibling_module("orch_selection_history").ranking_rows(
+        core, ledger, backlog=True, cache_writes=getattr(a, "_read_only_query", False) is not True)
     notes = _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo) if (
         a.reconcile or options["reconcile"]) else []
     backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, plans=plans)

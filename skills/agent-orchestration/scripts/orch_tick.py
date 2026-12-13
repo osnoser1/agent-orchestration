@@ -355,7 +355,11 @@ def _conversation_steps(core, a, pdir, assignments):
         steps.extend(core._conversation_command("Record: ", record))
     if not core._FULL and len(assignments) > core.CAP:
         steps.append(core._more(len(assignments) - core.CAP))
-        steps.append("Find the remaining assignments to the worker in board --json and repeat their handoff and replacement.")
+        steps.extend([
+            "Find remaining assignments in data.plans from board --json (16 KB per page by default) and repeat their handoff and replacement.",
+            "Use --repo OWNER/REPO to scope the search and --exceptions for exception-only scans.",
+            "Keep the same filters and pass --cursor <next_cursor> until next_cursor is null or absent. Restart without --cursor if it is stale.",
+        ])
     return steps
 
 

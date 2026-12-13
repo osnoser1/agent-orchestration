@@ -55,9 +55,10 @@ class TestBoard(unittest.TestCase):
 
     def test_json_lists_every_row_with_the_decision(self):
         rc, out = self.cli("--plans-dir", self.plans, "--json")
-        doc = json.loads(out)
+        page = json.loads(out)
+        doc = page["data"]
         self.assertEqual(doc["needs_owner"], 1)
-        self.assertTrue(doc["decision"].startswith("action: bring the 1 owner decision(s)"))
+        self.assertTrue(page["decision"]["next"].startswith("bring the 1 owner decision(s)"))
         shop = next(p for p in doc["plans"] if p["plan"] == "shop")
         self.assertEqual([(i["item"], i["needs_owner"], i["decision"]) for i in shop["items"]],
                          [("A cart badge count fix", False, None), ("B checkout copy fixes", True, "approve the merge"),
@@ -89,7 +90,7 @@ class TestBoard(unittest.TestCase):
                "| sample | yes: SAMPLE_SENTINEL |\n```\n## Current state\n~~~\n| Item | Needs owner |\n|---|---|\n| s2 | yes: SENTINEL_2 |\n~~~\n- real\n")
         rc, out = self.cli("--plans-dir", self.plans, "--json")
         self.assertNotIn("SENTINEL", out)
-        self.assertFalse(next(p for p in json.loads(out)["plans"] if p["plan"] == "project-c")["has_items"])
+        self.assertFalse(next(p for p in json.loads(out)["data"]["plans"] if p["plan"] == "project-c")["has_items"])
 
     def test_unreadable_plan_makes_the_board_partial(self):
         # Review of #47: an unreadable plan counted as a brief and the board ended ok.
@@ -100,13 +101,13 @@ class TestBoard(unittest.TestCase):
         self.assertIn("locked: unreadable plan file", out)
         self.assertIn("1 unreadable", out.splitlines()[0])
         self.assertEqual(out.strip().splitlines()[-1], "action: restore read access to 1 plan file(s) (the board is partial), then rerun board")
-        doc = json.loads(self.cli("--plans-dir", self.plans, "--json")[1])
+        doc = json.loads(self.cli("--plans-dir", self.plans, "--json")[1])["data"]
         self.assertEqual(doc["unreadable"], ["locked"])
 
     def test_json_and_messages_carry_no_absolute_path(self):
         # Review of #47: plans_dir and the missing-folder message exposed the absolute local path.
         rc, out = self.cli("--plans-dir", self.plans, "--json")
-        shown = json.loads(out)["plans_dir"]  # "plans", or "~/…/plans" when the temp folder sits under HOME
+        shown = json.loads(out)["data"]["plans_dir"]  # "plans", or "~/…/plans" when the temp folder sits under HOME
         self.assertEqual(shown, orch._safe_path(self.plans))
         self.assertTrue(shown == "plans" or shown.startswith("~/"), shown)
         rc, out = self.cli("--plans-dir", os.path.join(self.tmp.name, "nope"))

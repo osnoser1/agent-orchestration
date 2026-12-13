@@ -11,9 +11,8 @@ from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-
 _NUDGE_STATE = ".board-nudges.json"
-
+_BOARD_FILTERS = ("mine", "plans_dir", "assets", "repo", "available", "now", "ledger", "forge_repo")
 
 def _plan_close_due(core, plan, rows, options, now):
     if not rows or not all(row["needs"] is False and core._state_kind(row["state"], options) == "done" for row in rows):
@@ -303,6 +302,17 @@ def _board_json(core, pdir, plans, nudges, skipped, unreadable, n_owner, options
     }
 
 
+def _board_record_repo(core, record, options):
+    plan, snapshot = record
+    return (core._plan_repo(plan, options) if plan["span"] else None) or core._forge_repo(snapshot.get("repo"))
+
+
+def _board_exception(plan, view):
+    return (plan["stale"] or plan["lag_count"] or plan["forge_incomplete"] or plan.get("holds")
+            or plan["plan"] in view.no_table or plan["plan"] in view.close_due
+            or any(item["readiness"] == "blocked" for item in plan["items"]))
+
+
 def _board_model_labels(core, a, ap, assets):
     discovery = core._opt_str(a, "available")
     if discovery is None:
@@ -532,7 +542,6 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
         data["backlog"] = list(view.backlog)
     if view.close_due:
         data["close_due"] = view.close_due
-    rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
     if publish:
         try:
             if names is None or unreadable:
@@ -544,13 +553,19 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
                    or os.path.basename(path) in (core._FORGE_CACHE, core._FORGE_CACHE + ".lock")
                    for path in (local, os.path.realpath(target))):
                 raise OSError("target overlaps plan state")
-            core._atomic_text(target, rendered)
+            core._atomic_text(target, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
         except OSError:
             print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file"
                   f" (got {core._shown(publish, 120)!r})")
             return 1
     if a.json:
-        print(rendered, end="")
+        if getattr(a, "exceptions", False) is True:
+            data["plans"] = [plan for plan in data["plans"] if _board_exception(plan, view)]
+        try:
+            print(core._sibling_module("orch_json").board_output(a, data), end="")
+        except ValueError as exc:
+            core._action(str(exc))
+            return 1
         return 0
 
 
@@ -682,6 +697,8 @@ def board_cmd(core, a):
     assets = core._assets_at(ap)
     policy = core._project_options(a.repo)
     options = core._board_options(assets, policy)
+    if getattr(a, "_read_only_query", False) is True:
+        options["reconcile"] = False
     if a.mine is not None and not core._thread_id(a.mine, options["thread_id_max_chars"]):
         core._action("pass a valid owner conversation ID with --mine")
         return 1
@@ -697,6 +714,9 @@ def board_cmd(core, a):
         print("error: 1 problem(s); action: run --nudge separately from --publish")
         return 1
     names, records, skipped, unreadable = _board_records(core, a, pdir, options)
+    if repo := core._opt_str(a, "board_repo"):
+        records = {name: record for name, record in records.items()
+                   if _board_record_repo(core, record, options) == core._forge_repo(repo)}
     view = _project_board(core, a, pdir, records=records, options=options, ap=ap, now=now, unreadable=unreadable)
     try:
         version_notes, version_ack = _skill_version_notes(core, a, pdir, bool(view.plans)) if not (a.json or publish) or a.ack_version else ([], None)
@@ -714,15 +734,15 @@ def board_cmd(core, a):
     except (OSError, ValueError):
         print("error: 1 problem(s); action: restore access to valid board nudge state")
         return 1
-    board_filters = ("mine", "plans_dir", "assets", "repo", "available", "now", "ledger", "forge_repo")
     board_flags = ["--reconcile"] if a.reconcile else []
+    if repo or getattr(a, "exceptions", False) is True:
+        board_flags += ["--json", *(["--repo", repo] if repo else []), *(["--exceptions"] if a.exceptions else [])]
     if nudges and nudge_note != _BOARD_NUDGE_NOTE:
         claim = core._orch_command(a, "board", "--nudge", *board_flags, *(["--full"] if core._FULL else []),
-                              preserve=board_filters)
+                              preserve=_BOARD_FILTERS)
         view.parts.append("send the listed daily nudges" if a.nudge else "claim nudges with " + claim)
     notes = [core._FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in view.plans.values()) else []
-    if nudge_note:
-        notes.append(nudge_note)
+    notes.extend([nudge_note] if nudge_note else [])
     backlog = core._sibling_module("orch_backlog")
     try:
         lines, ranking_notes, proposal = backlog.board_ranking(core, a, assets, ap, now, options, records)
@@ -732,7 +752,7 @@ def board_cmd(core, a):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")
     alerts = _board_conversations(core, pdir, view.plans, notes, options) if names is not None else []
     if alerts:
-        recover = core._orch_command(a, "board", "--full", *board_flags, preserve=board_filters)
+        recover = core._orch_command(a, "board", "--full", *board_flags, preserve=_BOARD_FILTERS)
         view.parts.append("confirm current worker status and follow the listed recovery steps" if core._FULL and not a.json
                      else "show the recovery steps with " + recover)
     return _output_board(

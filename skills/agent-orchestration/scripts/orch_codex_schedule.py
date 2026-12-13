@@ -27,7 +27,17 @@ def _run_scheduled_codex_resume(core, thread_id, payload):
             return 0
         argv = payload["argv"]
         print("run: " + shlex.join(argv[:-1]) + " '<continuation>'", flush=True)
-        result = subprocess.run(argv, cwd=payload["cwd"], env=env, stdin=subprocess.DEVNULL)
+        try:
+            sys.stdout.fileno()
+            sys.stderr.fileno()
+            capture = {}
+        except (AttributeError, OSError):
+            # Embedded dispatch captures Python streams without changing the host's file descriptors.
+            capture = {"capture_output": True, "text": True, "errors": "replace"}
+        result = subprocess.run(argv, cwd=payload["cwd"], env=env, stdin=subprocess.DEVNULL, **capture)
+        if capture:
+            sys.stdout.write(result.stdout)
+            sys.stderr.write(result.stderr)
     except (OSError, ValueError):
         core._action("check Codex availability and the session's local rollout before manually continuing it")
         return 1

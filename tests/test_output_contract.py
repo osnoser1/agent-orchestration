@@ -8,7 +8,7 @@ truncated by harnesses. Each command, run on a LARGE fixture, must:
 3. cap every list (10 items) with `… N more (rerun with --full)`, which `--full` removes.
 
 A new subcommand without a case below fails `test_every_subcommand_has_a_contract_case`.
-A `--json` flag (board) is for programs: it prints one JSON document whose `decision` field holds the decision line.
+Structured output uses one budgeted schema-1 document with its decision in `decision`.
 """
 from contextlib import redirect_stdout
 import io
@@ -754,7 +754,7 @@ class OrchContract(unittest.TestCase):
     def test_every_subcommand_has_a_contract_case(self):
         orch = load_module("orch_contract", ORCH)
         sub = next(a for a in orch.build_parser()._actions if hasattr(a, "choices") and a.choices and a.dest == "cmd")
-        self.assertEqual(sorted(self.cases()), sorted(sub.choices), "add a contract case for every orch.py subcommand")
+        self.assertEqual(sorted({*self.cases(), "hook"}), sorted(sub.choices), "add a contract case for every orch.py subcommand")
 
     def test_compact_output_is_bounded_and_ends_with_one_decision(self):
         from tests.test_behaviour import INPUTS, SKILL, behaviour, case_named
