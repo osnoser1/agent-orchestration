@@ -17,6 +17,13 @@ def assert_hold_action(output, parser):
     if OWNER_ACTION.fullmatch(line):
         return
     action = line.removeprefix("action: ")
+    # Target setup must precede the retry; validate the final orch command separately.
+    if action.startswith("add an origin remote for the target repository and fetch its default branch, then "):
+        action = action.rsplit(", then ", 1)[1]
+        line = "action: " + action
+    elif " remote set-head " in action and " && orch.py land-check " in action:
+        action = action.rsplit(" && ", 1)[1]
+        line = "action: " + action
     if line != action and not re.search(r"[<>]|\$|\x60", action):
         try:
             args = shlex.split(action)
