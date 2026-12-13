@@ -227,6 +227,11 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
             raise ValueError("rebased fixture commit IDs do not match")
         for index in range(1, case["rebase"]):
             new_range = fixture_rebase(checkout_dir, env, *new_range, suffix=f"-{index}")
+        if fixed := case["context"].get("rebase_fix_head"):
+            (checkout_dir / "index.txt").write_text("fixed after rebasing\n", encoding="utf-8")
+            fixture_git(checkout_dir, env, "commit", "--quiet", "-am", "fix after rebasing")
+            if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != fixed:
+                raise ValueError("post-rebase fix fixture commit ID does not match")
 
 
 def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):

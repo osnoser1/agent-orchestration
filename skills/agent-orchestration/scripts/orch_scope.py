@@ -52,6 +52,12 @@ def _scope_route(core, a, root):
     return 0
 
 
+def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTHOR"):
+    command = core._orch_command(a, "scope", "--repo", repo_dir, "--base", base, "--head", head,
+                                 "--ref", ref, preserve=("assets", "catalog", "ledger"))
+    return command + f' --author "${author}" --author-role "${author}_ROLE"'
+
+
 def _scope_receipts(core, path, repo, ref, aliases, legacy):
     for _, row in core._ledger_entries(path, strict=True):
         if (row.get("event") == "implementation" and core._alias_repo(row.get("repo"), aliases) == repo
@@ -121,28 +127,37 @@ def scope_cmd(core, a):
         print("error: not a git repository" if rc != 127 else "error: git not found")
         print("action: run scope inside the target repo" if rc != 127 else "action: install git, then rerun scope")
         return 1
-    rc, mb = core._git(root, "merge-base", base, "HEAD")
+    selected_head = core._opt_str(a, "head")
+    head = core._review_commit(root, selected_head if selected_head is not None else "HEAD")
+    if selected_head is not None and (not head or not core.COMMIT_SHA.fullmatch(selected_head.lower())):
+        core._action("pass --head with a full commit SHA available in the repository and rerun scope")
+        return 1
+    rc, mb = core._git(root, "--no-replace-objects", "merge-base", "--", base, head or "HEAD")
     mb = mb.strip()
     if rc != 0 or not mb:
         return _scope_fail(core, f"cannot find a merge-base with {base} (run: git fetch origin; on a shallow clone run: git fetch --unshallow)")
     if any(core._opt_str(a, key) is not None for key in ("author", "author_role", "ref")):
         try:
-            rc, status = core._git(root, "status", "--porcelain=v1", "--untracked-files=no")
-            if rc or status:
-                raise ValueError("record the implementation receipt from a clean tracked tree")
-            _scope_author(core, a, root, mb, core._review_commit(root, "HEAD"))
+            if selected_head is None:
+                rc, status = core._git(root, "status", "--porcelain=v1", "--untracked-files=no")
+                if rc or status:
+                    raise ValueError("record the implementation receipt from a clean tracked tree")
+            _scope_author(core, a, root, mb, head)
         except (OSError, UnicodeError):
             core._action("restore access to the implementation ledger")
             return 1
         except ValueError as exc:
             core._action(str(exc))
             return 1
-    rc, num = core._git(root, "diff", "--numstat", "-z", "-M", mb)
+    committed = (head,) if selected_head is not None else ()
+    rc, num = core._git(root, "--no-replace-objects", "diff", "--numstat", "-z", "-M", mb, *committed, "--")
     if rc != 0:
         return _scope_fail(core, f"git diff against merge-base {mb[:7]} failed: {num.strip() or 'no output'}")
-    rc, new = core._git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    if rc != 0:
-        return _scope_fail(core, f"git ls-files failed: {new.strip() or 'no output'}")
+    new = ""
+    if selected_head is None:
+        rc, new = core._git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        if rc != 0:
+            return _scope_fail(core, f"git ls-files failed: {new.strip() or 'no output'}")
     changed = {}  # path -> changed lines
     toks, i = num.split("\0"), 0
     while i < len(toks):
@@ -161,10 +176,10 @@ def scope_cmd(core, a):
             changed[path] = 0 if b"\0" in data else data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
         except OSError:
             changed[path] = 0
-    return _report_scope(core, base, mb, max_files, max_lines, expect, changed)
+    return _report_scope(core, base, mb, max_files, max_lines, expect, changed, selected_head or "HEAD")
 
 
-def _report_scope(core, base, mb, max_files, max_lines, expect, changed):
+def _report_scope(core, base, mb, max_files, max_lines, expect, changed, head):
     files, lines = len(changed), sum(changed.values())
     manifests = sorted(p for p in changed if any(fnmatch.fnmatchcase(os.path.basename(p), g) for g in MANIFEST_GLOBS))
     patterns = [core._glob_re(g) for g in expect]
@@ -173,7 +188,7 @@ def _report_scope(core, base, mb, max_files, max_lines, expect, changed):
         p for p in changed
         if any(fnmatch.fnmatchcase(os.path.basename(p), g) for g in STRAY_GLOBS) or set(p.split("/")[:-1]) & set(STRAY_DIRS)
     )
-    core._detail(f"base: {mb[:7]} (merge-base of {base} and HEAD)")
+    core._detail(f"base: {mb[:7]} (merge-base of {base} and {head})")
     core._detail(f"files: {files}" + (f"/{max_files}" if max_files is not None else ""))
     core._detail(f"lines: {lines}" + (f"/{max_lines}" if max_lines is not None else ""))
     core._detail("manifests/lockfiles: " + (", ".join(manifests) or "none"))

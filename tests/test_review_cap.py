@@ -203,6 +203,7 @@ class ReviewCapTests(RetroWorkspace):
         self.assertIn(f"rebase --onto {tip} {base}", out)
         self.assertIn("--rebase-from", out)
         self.assertNotIn("--close-and-redesign", out)
+        self.assertIn(f"scope --repo {self.root} --base {tip} --head", out)
 
         self.git("update-ref", "refs/remotes/origin/main", base)
         rc, out = self.orch(*land, "--base", base, "--head", head)
@@ -225,6 +226,11 @@ class ReviewCapTests(RetroWorkspace):
         self.assertIn(f"--rebase-from {base}..{head}", out)
         self.assertNotIn("--close-and-redesign", out)
         self.assertEqual(self.orch("scope", *ref, "--base", tip, *author)[0], 0)
+        rc, out = self.orch("review-round", *ref, "--base", tip, "--head", rebased,
+                            "--rebase-from", f"{base}..{head}", "--run-id", "verification",
+                            "--result", "findings", "--evidence", "range-diff:findings", *identity)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unchanged patch requires a clean result", out)
         rc, out = self.orch("review-round", *ref, "--base", tip, "--head", rebased,
                             "--rebase-from", f"{base}..{head}", "--run-id", "verification",
                             "--result", "clean", "--evidence", "range-diff:passed", *identity)
