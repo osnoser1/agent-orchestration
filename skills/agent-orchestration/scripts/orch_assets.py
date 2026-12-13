@@ -235,9 +235,9 @@ def _provider_choice_errors(path, assets, *, tolerate_unreadable_policy=False):
         if "efforts" in provider:
             efforts = provider["efforts"]
             if (not isinstance(efforts, list) or not efforts
-                    or any(not isinstance(e, str) or e not in EFFORT_ORDER for e in efforts)
-                    or len(set(efforts)) != len(efforts)):
-                yield f"{path}: providers[{key}].efforts: set efforts to a non-empty list of distinct values from {'|'.join(EFFORT_ORDER)}"
+                    or any(not isinstance(e, str) or e.casefold() not in EFFORT_ORDER for e in efforts)
+                    or len({e.casefold() for e in efforts}) != len(efforts)):
+                yield f"{path}: providers[{key}].efforts: {efforts!r}; set efforts to a non-empty list of distinct values from {'|'.join(EFFORT_ORDER)}"
         probe = provider.get("probe")
         if isinstance(probe, dict) and "home" in probe:
             home = probe["home"]

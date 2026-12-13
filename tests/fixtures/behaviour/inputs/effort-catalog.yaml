@@ -5,5 +5,12 @@ models:
     family: family-b
     rating: rated
     cost: normal
-    scores: {low: 35, medium: 45, high: 65, xhigh: 85}
+    scores: {low: 25, medium: 35, high: 45, xhigh: 85}
+    strengths: [code-review]
+  - id: engine-c
+    name: Engine C
+    family: family-c
+    rating: rated
+    cost: normal
+    scores: {high: 65}
     strengths: [code-review]

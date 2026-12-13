@@ -16,9 +16,9 @@ def _instance_blocked(core, pool, emerg):
     if offered is None:
         return emerg
     if (not isinstance(offered, list) or not offered
-            or any(not isinstance(e, str) or e not in core.EFFORT_ORDER for e in offered)):
+            or any(not isinstance(e, str) or e.casefold() not in core.EFFORT_ORDER for e in offered)):
         return set(core.EFFORT_ORDER) | emerg
-    return (set(core.EFFORT_ORDER) - set(offered)) | emerg
+    return (set(core.EFFORT_ORDER) - {e.casefold() for e in offered}) | emerg
 
 
 def _rated_efforts(core, m, emerg, max_effort=None):
@@ -370,7 +370,10 @@ def _candidate_offers(
             continue
         m = offer.model
         if ("efforts" in offer.pool and task_floor is not None and floor < task_floor
-                and best_effort(core, m, task_floor, offer.blocked_efforts, max_effort=max_effort) is None):
+                and best_effort(core, m, task_floor, offer.blocked_efforts, max_effort=max_effort) is None
+                and best_effort(core, m, task_floor,
+                                core._emergency_access(catalog, assets, m, prov, now)[1],
+                                max_effort=max_effort) is not None):
             notes.append(f"{pair}: no offered effort reaches {task_floor}")
             reasons["tier"] += 1
             continue

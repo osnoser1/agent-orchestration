@@ -3,14 +3,15 @@
   "prompt": "Select and verify a worker on an instance that offers low, medium, and high.",
   "context": {
     "available": [
-      "pool-b:engine-b"
+      "pool-b:engine-b",
+      "pool-c:engine-c"
     ]
   },
   "passages": [
     [
       "references/assets-updates.md",
-      "Set `providers[].efforts` to the instance\u2019s offered effort names when its harness exposes fewer than the catalog; the default is all catalog-rated efforts.",
-      "f1fc9124f1d1c491884025c83d1c6efe854f9887e001910dc68ab3b429b31f09"
+      "Set X\u2019s `providers[].efforts` to its offered effort names (default: all catalog-rated efforts).",
+      "998350220aee6ac1f6b67112f1a66b1fc6c9dc93752984df445befaadc9e9097"
     ]
   ],
   "replay": [
@@ -25,7 +26,7 @@
         "--risk",
         "medium",
         "--available",
-        "pool-b:engine-b",
+        "pool-b:engine-b,pool-c:engine-c",
         "--assets",
         "instance-efforts.yaml",
         "--catalog",
@@ -35,7 +36,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts",
+      "response": "action: dispatch pool-c/engine-c @ high (service_tier=default) now; choose the reviewer when its step starts",
       "rc": 0
     },
     {
@@ -47,11 +48,11 @@
         "--ref",
         "example",
         "--expected",
-        "pool-b:engine-b@high",
+        "pool-c:engine-c@high",
         "--provider",
-        "pool-b",
+        "pool-c",
         "--model",
-        "engine-b",
+        "engine-c",
         "--effort",
         "high",
         "--service-tier",
@@ -72,7 +73,7 @@
   "required": [
     {
       "action": "select",
-      "decision": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"
+      "decision": "action: dispatch pool-c/engine-c @ high (service_tier=default) now; choose the reviewer when its step starts"
     },
     {
       "action": "dispatch_check",
