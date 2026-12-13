@@ -284,6 +284,9 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                                  "or record a full review with "
                                  + retry({**effective, "delta_from": None}, ()))
             result = effective.get("result") or DEFAULT_REVIEW_RESULT
+            if (result == "clean" and previous and "finding_classes" not in previous
+                    and "finding_classes" in record):
+                raise ValueError("pass --finding-class for a review with findings")
             if result == "clean" and any(k not in REVIEW_NONBLOCKING_CLASSES for k in effective.get("finding_classes", {})):
                 raise ValueError("pass only follow-up or accepted-risk --finding-class for a clean review")
             effective["result"] = result
