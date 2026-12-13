@@ -3,7 +3,8 @@
   "plugins": ["eslint", "import", "node", "typescript", "unicorn"],
   "options": {
     "typeAware": true,
-    "typeCheck": true
+    "typeCheck": true,
+    "reportUnusedDisableDirectives": "error"
   },
   "ignorePatterns": ["**/node_modules/**"],
   "rules": {
@@ -11,7 +12,38 @@
     "import/no-commonjs": "error",
     "import/no-cycle": "error",
     "unicorn/prefer-node-protocol": "error",
-    "unicorn/prefer-string-replace-all": "error"
+    "unicorn/prefer-string-replace-all": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/return-await": "error",
+    "typescript/require-await": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/consistent-type-exports": "error",
+    "eslint/no-empty": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "eslint/eqeqeq": "error",
+    "eslint/no-shadow": "error",
+    "typescript/no-deprecated": "error",
+    "eslint/no-warning-comments": "error",
+    "import/no-duplicates": "error",
+    "import/no-mutable-exports": "error",
+    "import/first": "error",
+    "import/no-namespace": "error",
+    "import/max-dependencies": "error",
+    "eslint/max-nested-callbacks": "error",
+    "eslint/max-classes-per-file": "error",
+    "unicorn/no-abusive-eslint-disable": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-expect-error": "allow-with-description",
+        "minimumDescriptionLength": 10
+      }
+    ]
   },
   "jsPlugins": ["./tooling/regex-rule.ts"],
   "overrides": [
