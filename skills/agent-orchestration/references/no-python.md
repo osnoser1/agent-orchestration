@@ -25,7 +25,7 @@ Tiers are Artificial Analysis Intelligence Index floors (higher = smarter) from 
 
 ## Worker filtering and effort
 
-Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ultra`). An active `preferences.approved_emergency` grant for `model-id@effort` unlocks that effort on an eligible model. A `model-id` or `provider-id:*` grant also admits matching emergency-cost models and their efforts. Apply the tier floor, effort knee, and role cap to each eligible effort. See [approval windows](assets-updates.md#approval-windows) for expiry.
+Restrict rated efforts to `providers[].efforts` when set; otherwise use all catalog-rated efforts. Skip an instance when its catalog-rated efforts reach the tier but its offered efforts do not; otherwise retain the usual below-tier fallback within the offered set. Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ultra`). An active `preferences.approved_emergency` grant for `model-id@effort` unlocks that effort on an eligible model. A `model-id` or `provider-id:*` grant also admits matching emergency-cost models and their efforts. Apply the tier floor, effort knee, and role cap to each eligible effort. See [approval windows](assets-updates.md#approval-windows) for expiry.
 1. Pick the lowest rated effort whose score meets the tier floor.
 2. **Effort knee**: if stepping down to the immediately lower rated effort drops the score by `<3` points and the lower score still meets the tier floor, take that lower effort once.
 3. **Missing efforts**: evaluate only rated efforts during selection. When no rated effort meets the floor and higher non-emergency efforts are missing, skip the model and note those efforts for one-time research (`references/research-unrated.md`).

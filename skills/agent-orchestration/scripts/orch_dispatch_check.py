@@ -156,6 +156,28 @@ def _dispatch_off(core, a, assets, harness, receipt, worker, run):
     return "off", [], [], None, inputs
 
 
+def _effort_edit(core, *, assets, ap, resolve, expected, reported, mismatches):
+    observed_effort = reported["effort"]
+    expected_effort = expected["effort"]
+    if (mismatches == ["effort"] and observed_effort in core.EFFORT_ORDER
+            and expected_effort in core.EFFORT_ORDER
+            and core.EFFORT_ORDER[observed_effort] < core.EFFORT_ORDER[expected_effort]):
+        pool = core._provider_config(assets, expected["provider"])
+        model, _, _ = core._resolve_offer_model(resolve, expected["model"], pool)
+        offered = pool.get("efforts")
+        available = {e.casefold() for e in offered if isinstance(e, str)} if isinstance(offered, list) else None
+        scores = (model or {}).get("scores") or {}
+        efforts = [e for e in core.EFFORT_ORDER if core.EFFORT_ORDER[e] <= core.EFFORT_ORDER[observed_effort]
+                   and isinstance(scores.get(e), (int, float)) and not isinstance(scores.get(e), bool)
+                   and (available is None or e in available)]
+        if observed_effort not in efforts:
+            efforts.append(observed_effort)
+        value = "[" + ", ".join(efforts) + "]"
+        return (f"set providers[{expected['provider']}].efforts: {value} in {ap}; "
+                                      "adjust the list to what the harness accepts, then rerun select")
+    return None
+
+
 def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None, receipt=None):
     if harness and harness != core._CURRENT_HARNESS:
         assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
@@ -220,6 +242,9 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
     gate_inputs.update(_binding_inputs(receipt, raw, worker, run, executed))
+    if edit := _effort_edit(core, assets=assets, ap=ap, resolve=resolve, expected=expected,
+                            reported=reported, mismatches=mismatches):
+        gate_inputs["effort_edit"] = edit
     if core._opt_bool(a, "resumed") and mismatches:
         recovery = _dispatch_reconfigure(
             core=core, harness=harness, catalog=catalog, assets=assets, raw=raw, target=target, denied=denied,
@@ -274,6 +299,12 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         recorded = False
     if result == "mismatch":
         decision = recovery
+        if gate_inputs.get("effort_edit") and not core._opt_bool(a, "resumed"):
+            stop = recovery or "stop the worker using the harness cancellation control"
+            remove = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement); "
+                      if request else "")
+            decision = f"{stop}; confirm it stopped; {remove}{gate_inputs['effort_edit']}"
+            return 3, decision if recorded else f"{decision}; {retry}"
         if not core._opt_bool(a, "resumed"):
             stop = recovery or "stop the worker using the harness cancellation control"
             replace = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement), "
