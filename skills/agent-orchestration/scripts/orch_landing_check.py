@@ -492,7 +492,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
                 repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author, chain=chain,
                 qualify_fix=core._review_deltas._contained_fix_qualifier(
-                    core, model_catalog, author_for, allow_same_family, range_author_runs,
+                    core, model_catalog, author_for, allow_same_family, range_author_runs, required=policy.required,
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
@@ -522,31 +522,20 @@ def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited
     if cap_recovery:
         return gate.hold("review-findings", f"hold landing; {cap_recovery}")
     fallback = "hold landing; follow review-round for the findings on this range"
+    recovery = core._sibling_module("orch_review_containment").recovery_commands
     if blocked:
         action = fallback + "; fix the findings and re-review the delta"
-        commands = _finding_review_commands(core, a, repo_dir, repo, ref, blocked, fix=True)
+        commands = recovery(core, a, repo_dir, repo, ref, blocked, fix=True)
         if commands:
             action += "; record with " + "; then ".join(commands)
     else:
-        commands = _finding_review_commands(core, a, repo_dir, repo, ref, inherited)
+        commands = recovery(core, a, repo_dir, repo, ref, inherited)
         action = ("hold landing; verify the listed fixes and record each review with " + "; then ".join(commands)
                   if commands else fallback)
     if commands and (core._opt_bool(a, "plan") or core._preference(gate.assets, "review.chain_plan") == "advisory"):
         planner = core._sibling_module("orch_review_plan")
         planner.review_advisory(core, gate, a, planner.Advice(action, *commands))
     return gate.hold("review-findings", action)
-
-
-def _finding_review_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
-    affected = {}
-    for row in rows:
-        if row.get("base") and row.get("run_id"):
-            affected.setdefault((row["base"], row["head"]), set()).add(row["run_id"])
-    return [
-        core._review_fix_command(a, repo_dir, repo, ref, base, None if fix else head,
-                                 delta=head if fix else None, resolves=sorted(runs))
-        for (base, head), runs in affected.items()
-    ]
 
 
 def _landing_review_approval(

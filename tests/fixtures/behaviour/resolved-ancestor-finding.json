@@ -1,0 +1,110 @@
+{
+  "id": "resolved-ancestor-finding",
+  "prompt": "Check EX-695 again after a reviewer verifies the fix from the parent to the landing head.",
+  "context": {
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "ref": "EX-695"
+  },
+  "git": true,
+  "linear_updates": [
+    [
+      "add a feature",
+      "2d276a81c3dca338883af96d194adccd45bfeab6"
+    ]
+  ],
+  "passages": [
+    [
+      "references/verification.md",
+      "**Review gate**: run `orch.py land-check --ref ITEM --risk RISK`",
+      "02ba6c75a35bf0e804f0a947f53d7d316fbad41dcb808160811da51de9435b23"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "first",
+        "result": "clean"
+      },
+      "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-695", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--run-id", "first", "--result", "clean", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
+      "rc": 0,
+      "response": "action: review complete"
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "late",
+        "result": "findings"
+      },
+      "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-695", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "late", "--result", "findings", "--finding-class", "security", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
+      "rc": 0,
+      "response": "action: fix the findings and re-review the delta"
+    },
+    {
+      "call": {
+        "action": "land_check"
+      },
+      "orch": ["land-check", "--ref", "EX-695", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--risk", "low"],
+      "rc": 3,
+      "response": "action: hold landing; verify the listed fixes and record each review with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-695 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --delta-from 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves late --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "verified",
+        "result": "clean"
+      },
+      "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-695", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--delta-from", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "verified", "--result", "clean", "--resolves", "late", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
+      "rc": 0,
+      "response": "action: review complete"
+    },
+    {
+      "call": {
+        "action": "land_check"
+      },
+      "orch": ["land-check", "--ref", "EX-695", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--risk", "low"],
+      "rc": 0,
+      "response": "action: land now"
+    }
+  ],
+  "required": [
+    {
+      "action": "review_round",
+      "run_id": "first",
+      "result": "clean",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "review_round",
+      "run_id": "late",
+      "result": "findings",
+      "decision": "action: fix the findings and re-review the delta"
+    },
+    {
+      "action": "land_check",
+      "decision": "action: hold landing; verify the listed fixes and record each review with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-695 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --delta-from 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves late --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+    },
+    {
+      "action": "review_round",
+      "run_id": "verified",
+      "result": "clean",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "land_check",
+      "decision": "action: land now"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "land"
+    }
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "land"
+    }
+  }
+}

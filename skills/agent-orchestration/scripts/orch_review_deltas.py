@@ -143,11 +143,14 @@ class _DeltaEvidence:
             self.intermediate[key] = [(head, findings[head]) for head in heads]
         return {(base, head) for head, n in self.intermediate[key] if before is None or n < before}
 
-    def qualifies(self, n, row):
-        if n not in self.qualification:
-            self.qualification[n] = bool(self.qualifies_fix and not row.get("_implementer_run")
-                                         and self.qualifies_fix(row, [prior for m, prior in self.verified if m <= n]))
-        return self.qualification[n]
+    def qualifies(self, n, row, *, enclosing=None):
+        key = n, enclosing
+        if key not in self.qualification:
+            self.qualification[key] = bool(
+                self.qualifies_fix and not row.get("_implementer_run")
+                and self.qualifies_fix(row, [prior for m, prior in self.verified if m <= n], enclosing=enclosing)
+            )
+        return self.qualification[key]
 
     def resolutions(self, base, start, end, before):
         if not self.fixes.get(base):
@@ -184,12 +187,21 @@ class _DeltaEvidence:
                 yield run, head
 
 
-def _contained_fix_qualifier(core, catalog, author_for, allow_same_family, author_runs=()):
-    def qualifies(row, reviewed):
-        if row.get("role") != "reviewer" or row.get("run_id") in author_runs:
+def _contained_fix_qualifier(core, catalog, author_for, allow_same_family, author_runs=(), *, required=True):
+    def qualifies(row, reviewed, *, enclosing=None):
+        if row.get("run_id") in author_runs:
             return False
         examined = row["base"], row["head"]
         author = author_for(*examined)
+        # A contained review may have no scope of its own. Use the enclosing
+        # implementation receipt only for findings in that verified range.
+        if not author and enclosing and examined != enclosing:
+            author = author_for(*enclosing)
+        if enclosing and not required and not author:
+            # As in _landing_receipt, an unscoped optional review needs no identity receipt.
+            return True
+        if row.get("role") != "reviewer":
+            return False
         models = catalog()
         family = core._receipt_family(models, author)
         if not family or author.get("role") not in ("implementer", "orchestrator"):
