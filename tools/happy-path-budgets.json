@@ -3,6 +3,7 @@
   "overrides": {
     "prepare-rebase-fix-review": 3,
     "land-rebase-with-reviewed-fix": 2,
+    "land-equivalent-rebase": 5,
     "retry-friction": 2,
     "chain-automatic-merges": 3,
     "text-only-delta": 3,

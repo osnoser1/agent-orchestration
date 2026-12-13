@@ -50,3 +50,11 @@ When a review signal is configured, add `--reviewer <P:M@E> --implementer <model
 Pass live signal evidence as `--attestation FILE` through the [landing process](repo-policy.md#landing-adapter) and follow its `action:` line.
 
 *Done when*: `land-check` accepts both effective attempts and the current review with a clean or non-blocking decision, or landing is held.
+
+## Review-chain planner
+
+After a rebase or target merge, run `land-check --plan` with the landing arguments to get the next review commands. Use the same ref for `review-round` and `land-check`. Review each printed range before recording its result.
+
+To include the plan on review-evidence holds, set `preferences.review.chain_plan: advisory` in assets (default `off`).
+
+*Done when*: `land-check` returns the decision for the reviewed head.
