@@ -72,7 +72,7 @@ void test("regex plugin detects literals and constructors", (t) => {
   const dir = mkdtempSync(join(process.cwd(), "src/regex-fixture-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "fixture.ts");
-  writeFileSync(file, "const a = /x/; const b = new RegExp('x');\n");
+  writeFileSync(file, "export const a = /x/; export const b = new RegExp('x');\n");
   const result = spawnSync(
     process.execPath,
     ["node_modules/oxlint/bin/oxlint", "-f", "json", file],
@@ -81,7 +81,7 @@ void test("regex plugin detects literals and constructors", (t) => {
   assert.equal(result.status, 1, result.stderr);
   const diagnostics = JSON.parse(result.stdout).diagnostics as Array<{ code: string }>;
   assert.equal(diagnostics.filter((item) => item.code === "parity(no-raw-regex)").length, 2);
-  writeFileSync(file, "const a = 'x'; const b = 'x';\n");
+  writeFileSync(file, "export const a = 'x'; export const b = 'x';\n");
   const clean = spawnSync(
     process.execPath,
     ["node_modules/oxlint/bin/oxlint", "-f", "json", file],

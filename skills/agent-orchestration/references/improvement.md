@@ -106,7 +106,7 @@ The first final completion, clean implementation review, stall, or idle gap clos
 
 Read the per-stratum lines for counts and coverage. A recorded attempt has a completion. Review or stall evidence can supply a derived outcome. Worker run identities link tokens, and coverage requires counts for every linked turn. Advisories count recorded and derived outcomes with missing selector fields.
 
-Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
+Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks and full reviews that verify a rebase after the review cap. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
 
 ## Filing retrospective findings upstream
 
