@@ -107,8 +107,7 @@ class TestRealRepo(unittest.TestCase):
         self.assertIn("ok: policy valid", result.stdout)
 
     def test_one_time_backfill_accepts_only_the_reviewed_changelog(self):
-        text = read(REPO_ROOT, repo.CHANGELOG_PATH)
-        updated = text.split("\n## ", 1)[0].rstrip() + "\n\n" + text[text.index("## 0.63.0\n"):]
+        updated = read(REPO_ROOT, repo.SKILL_PATH + "references/changelog-archive-0.63.0.md")
         original = re.sub(r"(?ms)^## 0\.62\.0\n.*?(?=^## 0\.60\.0\n)", "", updated)
         self.assertTrue(repo.is_changelog_backfill(original, updated))
         self.assertFalse(repo.is_changelog_backfill(updated, updated))
@@ -339,6 +338,39 @@ class TestRelease(unittest.TestCase):
                 self.assertNotIn(repo.NO_ORCHESTRATOR_CHANGES, files[repo.CHANGELOG_PATH])
                 self.assertEqual(files[".claude-plugin/plugin.json"], read(root, ".claude-plugin/plugin.json").replace("1.0.0", want))
                 self.assertEqual(files[repo.SKILL_PATH + "SKILL.md"], repo.FIX_SKILL.replace("1.0.0", want))
+
+    def test_release_rotates_only_over_the_limit_and_still_passes_check(self):
+        for limit in (9, 8):
+            with self.subTest(limit=limit):
+                root = fixture_dir(self)
+                config = json.loads(read(root, "tools/lint-limits.json"))
+                config["limits"]["skills/*/references/changelog*.md"] = limit
+                write(root, "tools/lint-limits.json", json.dumps(config))
+                write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+                repo._git_repo(root)
+                _, files, removed = repo.release_plan(root, "HEAD")
+                archive = repo.SKILL_PATH + "references/changelog-archive-1.0.0.md"
+                if limit == 9:
+                    self.assertNotIn(archive, files)
+                    self.assertEqual(len(files[repo.CHANGELOG_PATH].splitlines()), limit)
+                else:
+                    self.assertEqual(files[archive], read(root, repo.CHANGELOG_PATH))
+                    self.assertNotIn("## 1.0.0", files[repo.CHANGELOG_PATH])
+                for path, content in files.items():
+                    write(root, path, content)
+                for path in removed:
+                    Path(root, path).unlink()
+                result = run_cli(Path(REPO_ROOT, "tools/repo.py"), "check", "--root", root,
+                                 "--base", "HEAD", capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_release_refuses_a_single_oversized_section(self):
+        root = fixture_dir(self)
+        write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT + "- First.\n- Another note.\n")
+        write(root, "tools/lint-limits.json", '{"limits": {"skills/*/references/*.md": 5}}')
+        repo._git_repo(root)
+        with self.assertRaisesRegex(ValueError, "shorten pending change fragments"):
+            repo.release_plan(root, "HEAD")
 
     def test_default_pr_mode_dry_run_retry_and_post_merge_tag(self):
         root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))

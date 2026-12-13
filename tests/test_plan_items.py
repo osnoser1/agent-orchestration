@@ -276,8 +276,9 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         entry = skill / "SKILL.md"
         entry.write_text(re.sub(r'(?m)^  version: "[^"]+"', '  version: "1.0.2"', entry.read_text()), encoding="utf-8")
         (skill / "references/changelog.md").write_text(
-            "# Changelog\n\n## 1.0.2\n\n- No orchestrator-facing changes.\n"
-            "\n## 1.0.1\n\n- Updated the dispatch instructions.\n", encoding="utf-8")
+            "# Changelog\n\n## 1.0.2\n\n- No orchestrator-facing changes.\n", encoding="utf-8")
+        (skill / "references/changelog-archive-1.0.1.md").write_text(
+            "# Changelog\n\n## 1.0.1\n\n- Updated the dispatch instructions.\n", encoding="utf-8")
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
         state = self.plans / ".skill-versions.json"
 

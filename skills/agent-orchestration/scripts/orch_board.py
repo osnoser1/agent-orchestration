@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import sys
@@ -372,8 +373,9 @@ def _skill_version_notes(core, a, pdir, tracked):
         raise ValueError("restore the installed version in SKILL.md")
     version = match[1]
     entries = {}
-    with open(os.path.join(skill, "references", "changelog.md"), encoding="utf-8") as fh:
-        for line in fh:
+    references = Path(skill, "references")
+    for path in (references / "changelog.md", *references.glob("changelog-archive-*.md")):
+        for line in path.read_text(encoding="utf-8").splitlines():
             if heading := re.fullmatch(r"## (\d+\.\d+\.\d+)\s*", line):
                 entries[heading[1]] = []
             elif entries and line.startswith("- "):
