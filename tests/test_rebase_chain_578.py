@@ -93,6 +93,7 @@ class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
         self.git("checkout", "-q", "--detach", base)
         self.git("merge", "-q", "--no-ff", "-m", "Merge upstream work", side)
         target = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", target)
         self.git("cherry-pick", f"{base}..{rebased}")
         self.range = ["--base", target, "--head", self.git("rev-parse", "HEAD")]
         self.cli("scope", "--repo", str(self.checkout), "--base", target, "--ref", self.ref,

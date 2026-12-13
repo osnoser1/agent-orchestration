@@ -120,6 +120,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("action: land now", self.orch(*land)[1])
         self.assertEqual(self.orch(*review, "--run-id", "late-review", "--head", first)[0], 0)
         self.assertIn("action: land now", self.orch(*land)[1])
+        self.set_target(checkout, first)
         self.assertIn("re-review the full range", self.orch("land-check", "--repo", checkout, "--ref", "PR-7",
                                                             "--risk", "low", "--base", first)[1])
 
@@ -148,10 +149,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         (checkout / "other.txt").write_text("unrelated")
         self.git("add", "other.txt", cwd=checkout)
         new_base = self.review_commit(checkout, "base")
+        self.set_target(checkout, new_base)
         new_head = self.review_commit(checkout, "change")
         self.assertEqual(self.orch(*land, "--base", new_base)[0], 3)
-        self.assertEqual(self.orch(*review, "--run-id", "resolution", "--result", "clean",
-                                   "--resolves", "angle-a")[0], 0)
+        self.assertEqual(self.orch(*review, "--run-id", "resolution", "--result", "clean", "--resolves", "angle-a")[0], 0)
         rc, out = self.orch(*land, "--base", new_base, "--head", new_head)
         self.assertEqual(rc, 0, out)
         self.assertIn("equivalent", out)
@@ -160,7 +161,6 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(rc, 3, out)
         self.assertIn(f"{base}..{head}", out)
         self.assertIn(f"{new_base}..{whitespace_head}", out)
-
         newline_head = self.review_commit(checkout, "change\n")
         self.assertEqual(self.orch(*land, "--base", new_base, "--head", newline_head)[0], 3)
 

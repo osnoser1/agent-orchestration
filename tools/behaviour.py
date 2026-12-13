@@ -159,6 +159,7 @@ def fixture_rebase(cwd, env, base, head, *, suffix="", separate_fix=True):
         fixture_git(cwd, env, "commit", "--quiet", "-am", "adapt to updated base")
     else:
         fixture_git(cwd, env, "commit", "--quiet", "--amend", "-a", "--no-edit")
+    fixture_target(cwd, env, new_base)
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
@@ -176,6 +177,7 @@ def fixture_merge(cwd, env, base, head):
     (cwd / "index.txt").write_text("resolved\n", encoding="utf-8")
     fixture_git(cwd, env, "add", "index.txt")
     fixture_git(cwd, env, "commit", "--quiet", "-m", "merge upstream")
+    fixture_target(cwd, env, new_base)
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 def fixture_automatic_merges(cwd, env, base, head, count):
@@ -286,6 +288,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             if "orch" not in row:
                 yield row, row
                 continue
+            if tip := row.get("fetched_tip"):
+                fixture_target(checkout_dir, env, tip)
             result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
             response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))
