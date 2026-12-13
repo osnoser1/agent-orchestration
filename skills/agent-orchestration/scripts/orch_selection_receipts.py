@@ -133,7 +133,7 @@ def bind(core, path, receipt, ref, now, check):
     else:
         provider, model, effort = core._parse_pme(receipt["rung"], allow_slash=True)
     row = {
-        **receipt, "event": "select", "ts": now.isoformat(timespec="seconds"),
+        **{k: v for k, v in receipt.items() if k != "idempotency_key"}, "event": "select", "ts": now.isoformat(timespec="seconds"),
         "ref": core._clean_ref(ref), "worker_run": run, "requested": receipt["rung"],
         "provider": provider, "model": model, "effort": effort, "verified": verified,
         "provider_instance": provider if verified else receipt.get("provider_instance", provider),
