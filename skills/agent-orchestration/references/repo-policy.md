@@ -109,6 +109,10 @@ The merged-result check runs PR code unsandboxed with the operator's permissions
 inherits `PATH` and `LANG` and uses temporary `HOME` and `TMPDIR` paths. `Merged-result env`
 adds explicitly named variables to the configured command only; `GIT_INDEX_FILE` is excluded.
 
+Stop and wait for every background process started by the check before it exits. On POSIX,
+`land-check` warns about descendants it observed that are still alive after the check finishes
+or times out. A process that detaches between snapshots can escape detection.
+
 - **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
   `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
   Use `--receipt FILE --operation merge` after preflight. The merge method defaults to squash
