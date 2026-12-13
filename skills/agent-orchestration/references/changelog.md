@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.82.3
+
+- Keep merged-result checks responsive when background processes inherit their output: `land-check` waits for the check to exit instead of for end of output, keeps only the last 8 KiB, and closes the pipe so leftover writers stop. The check stays in the operator's process group, so signals behave as before.
+
 ## 0.82.2
 
 - Exclude stale-base and unknown target-tip landing holds from recurring friction proposals.
