@@ -246,6 +246,7 @@ def _usage_and_history_options(core, n, p):
         usage_view.add_argument("--calibration", action="store_true", help="estimate implementer quality (add --check for walk-forward metrics)")
         p.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
         usage_view.add_argument("--pacing", action="store_true", help="project quota from current probe readings")
+        usage_view.add_argument("--by-skill-version", action="store_true", help=argparse.SUPPRESS)
         usage_view.add_argument("--gates", action="store_true", help="show gate holds, resolutions, and median waits")
         usage_view.add_argument("--compare", metavar="A,B", help="compare implementer outcomes by model[@effort]")
         p.add_argument("--since", metavar="ISO", help="earliest hold or compared outcome, with UTC offset")
@@ -261,7 +262,8 @@ def _usage_and_history_options(core, n, p):
         p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
         p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), metavar="ROLE",
                        help="filter to one role")
-        p.add_argument("--by", metavar="GROUP", help="model with --usage, model,effort for role history")
+        p.add_argument("--by", metavar="GROUP",
+                       help="model with --usage, model,effort by role; --by-skill-version counts events by version")
 
 
 def _escalation_and_landing_options(core, n, p):

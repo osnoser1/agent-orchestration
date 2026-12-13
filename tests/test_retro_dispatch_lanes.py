@@ -456,6 +456,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         self.assertEqual(self.rows()[-1], {
             "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch", "repo": "demo-app",
             "ref": "#21", "owner_approved": "https://example.invalid/decisions/7",
+            "skill_version": orch._ledger.installed_skill_version(),
         })
         recorded = self.ledger.read_bytes()
         self.assertIn("action: continue #21: already counted", self.cli(*approved))
@@ -509,6 +510,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 self.assertEqual(self.rows()[2:], [{
                     "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch-exempt", "repo": "demo-app",
                     "ref": "#21", "owner_approved": "decision-7", "severity": severity,
+                    "skill_version": orch._ledger.installed_skill_version(),
                 }])
 
     def test_approval_obeys_cap_and_is_preserved_in_retry(self):

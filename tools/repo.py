@@ -11,7 +11,7 @@ Commands:
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
-  release [--publish]               verify release preconditions; dry run unless --publish
+  release [--publish] [--perf-runs N]  verify release preconditions; dry run unless --publish
 
 Output contract (see tests/test_repo_output_contract.py): compact by
 default, every list capped at 10 per rule followed by `… N more (rerun with --full)`,
@@ -326,6 +326,8 @@ def build_parser():
     f.add_argument("--harness-version", metavar="VERSION", help="report unverified when the fixture version differs")
     r = add("release", "plan or publish a release from pending fragments", "release  # dry run before authorized --publish")
     r.add_argument("--publish", action="store_true", help="write and publish the release commit or PR (default: dry run)")
+    r.add_argument("--perf-runs", metavar="N", type=int, default=repo_release.DEFAULT_RELEASE_PERF_RUNS,
+                   help=f"dry-run timing samples per command per revision (default: {repo_release.DEFAULT_RELEASE_PERF_RUNS}; 0 skips)")
     return ap
 
 
@@ -338,7 +340,8 @@ def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, ou
 
 
 def main(argv=None):
-    a = build_parser().parse_args(argv)
+    parser = build_parser()
+    a = parser.parse_args(argv)
     if a.cmd == "lint":
         return cmd_lint(a.root, a.base, update=a.update_baseline, json_output=a.json, full=a.full)
     if a.cmd in {"check", "check-pr"}:
@@ -359,7 +362,9 @@ def main(argv=None):
         return cmd_behaviour(a)
     if a.cmd == "conformance":
         return cmd_conformance(a)
-    return cmd_release(os.path.abspath(a.root), a.publish, full=a.full)
+    if a.perf_runs < 0:
+        parser.error("--perf-runs must be non-negative")
+    return cmd_release(os.path.abspath(a.root), a.publish, full=a.full, perf_runs=a.perf_runs)
 
 
 if __name__ == "__main__":

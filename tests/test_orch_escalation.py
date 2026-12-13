@@ -100,6 +100,7 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertEqual(self.rows(), [{
             "ts": "2026-11-20T21:00:00+00:00", "event": "escalate", "repo": "demo-app", "role": "implementer", "ref": "PR-7",
             "from": "codex:gpt-6-2-sol@medium", "to": "codex:gpt-6-2-sol@high", "cause": "rework",
+            "skill_version": orch._ledger.installed_skill_version(),
         }])
 
     def test_escalation_keeps_the_actual_offer_and_rejects_an_unoffered_route(self):
@@ -330,7 +331,9 @@ class TestQualityEscalation(unittest.TestCase):
         ])
         self.assertEqual({k: v for k, v in self.rows()[-1].items() if k not in ("ts", "repo")}, {
             "event": "escalate", "role": "orchestrator", "ref": "PR-7", "from": "antigravity:gemini-4-argon@high",
-            "to": "codex:gpt-6-2-sol@medium", "cause": "status", "approved": True})
+            "to": "codex:gpt-6-2-sol@medium", "cause": "status", "approved": True,
+            "skill_version": orch._ledger.installed_skill_version(),
+        })
         # unknown current score: the user's approval stands in for the proof
         rc, lines = self.esc("claude:claude-fable-5-2@high", "claude:claude-fable-5-2,claude:claude-opus-5-5", approved=True,
                              to="claude:claude-opus-5-5@xhigh", ref="PR-8")
