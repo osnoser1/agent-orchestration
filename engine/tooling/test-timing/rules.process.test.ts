@@ -80,6 +80,10 @@ test('j', {skip: false, todo: false, only: false}, () => {});
       }>;
     }
   ).diagnostics;
+  checkDiagnostics(diagnostics);
+});
+
+function checkDiagnostics(diagnostics: Array<{ code: string; filename: string }>) {
   const codes = (file: string) =>
     diagnostics.filter((item) => basename(item.filename) === file).map((item) => item.code);
   const contains = (file: string, rule: string) =>
@@ -102,7 +106,7 @@ test('j', {skip: false, todo: false, only: false}, () => {});
     9,
   );
   contains("behaviour-regression.test.ts", "no-fixed-listen-ports");
-});
+}
 
 void test("exemptions suppress only matching findings and warn when invalid or stale", (t) => {
   const dir = mkdtempSync(join(engine, "timing-exempt-"));

@@ -212,6 +212,9 @@ importers:
 
   .:
     devDependencies:
+      '@osnoser1/swarmready':
+        specifier: 0.1.1
+        version: 0.1.1(@oxlint/plugins@1.97.0)(oxlint@1.97.0)
       '@oxlint/plugins':
         specifier: 1.97.0
         version: 1.97.0
@@ -238,6 +241,13 @@ importers:
         version: 7.1.0-rc.3
 
 packages:
+
+  '@osnoser1/swarmready@0.1.1':
+    resolution: {integrity: sha512-rYW0zVTXrUK6kghJnaB8hIiqVbOCdIqXB/1DfFV/vNuBlDLau6fhxe5kfGyhjnp/liVoErF/EdwNmxGbCoorGQ==}
+    engines: {node: '>=22.17.0'}
+    peerDependencies:
+      '@oxlint/plugins': ~1.97.0
+      oxlint: ~1.97.0
 
   '@oxfmt/binding-android-arm-eabi@0.82.0':
     resolution: {integrity: sha512-VCKu4THx21RKLm6GskANVuZq3TMq9d6FPtGMlZuVKKmCt/J2qJmhULkHZ04c7OdcddxgnuxZRiXI9IkrzWKotA==}
@@ -829,6 +839,11 @@ packages:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
 snapshots:
+
+  '@osnoser1/swarmready@0.1.1(@oxlint/plugins@1.97.0)(oxlint@1.97.0)':
+    dependencies:
+      '@oxlint/plugins': 1.97.0
+      oxlint: 1.97.0
 
   '@oxfmt/binding-android-arm-eabi@0.82.0':
     optional: true

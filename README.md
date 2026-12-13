@@ -19,7 +19,7 @@ Works in multi-provider harnesses and inside single-provider harnesses. Models a
 Use the current [Node.js LTS](https://nodejs.org/en/about/previous-releases) for the installer, which itself needs Node.js 22.20 or later ([`skills`](https://github.com/vercel-labs/skills)).
 
 ```bash
-npx skills add osnoser1/agent-orchestration --skill agent-orchestration -g
+npx skills add swarm-ax/agent-orchestration --skill agent-orchestration -g
 npx skills update agent-orchestration
 npx skills remove agent-orchestration
 ```
@@ -29,11 +29,11 @@ For project-level installs, omit `-g`.
 | Harness | User-level path | Native install option | Config-dir override |
 |---|---|---|---|
 | Antigravity | `~/.gemini/antigravity/skills/` (or `~/.agents/skills/`) | Copy `skills/agent-orchestration/` or pass `-a antigravity` | — (project `.agents/skills/`) |
-| Claude Code | `~/.claude/skills/` | `/plugin marketplace add osnoser1/agent-orchestration` then `/plugin install agent-orchestration@agent-orchestration` | `CLAUDE_CONFIG_DIR` (symlink `~/.agents/skills/agent-orchestration` into `$CLAUDE_CONFIG_DIR/skills/`) |
-| Codex CLI | `~/.agents/skills/` | `codex plugin marketplace add osnoser1/agent-orchestration` then `codex plugin add agent-orchestration@agent-orchestration` (also ships `agents/openai.yaml`) | `CODEX_HOME` |
+| Claude Code | `~/.claude/skills/` | `/plugin marketplace add swarm-ax/agent-orchestration` then `/plugin install agent-orchestration@agent-orchestration` | `CLAUDE_CONFIG_DIR` (symlink `~/.agents/skills/agent-orchestration` into `$CLAUDE_CONFIG_DIR/skills/`) |
+| Codex CLI | `~/.agents/skills/` | `codex plugin marketplace add swarm-ax/agent-orchestration` then `codex plugin add agent-orchestration@agent-orchestration` (also ships `agents/openai.yaml`) | `CODEX_HOME` |
 | Gemini CLI | `~/.gemini/skills/` (or `~/.agents/skills/`) | `gemini skills install` or pass `-a gemini-cli` | — (project `.gemini/skills/`) |
 | T3 Code | Inherits linked provider harness skill paths | Uses each linked provider's skill install | Per-provider (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) |
-| Others via `skills` | Harness-specific path managed by `npx skills` | `npx skills add osnoser1/agent-orchestration --skill agent-orchestration -g -a <harness>` | Per-harness |
+| Others via `skills` | Harness-specific path managed by `npx skills` | `npx skills add swarm-ax/agent-orchestration --skill agent-orchestration -g -a <harness>` | Per-harness |
 
 ## Automatic quota tracking
 
@@ -41,7 +41,7 @@ Copy the example assets file (override the path with `$AGENT_ORCHESTRATION_ASSET
 
 ```bash
 mkdir -p ~/.config/agent-orchestration
-curl -fsSL https://raw.githubusercontent.com/osnoser1/agent-orchestration/main/skills/agent-orchestration/assets/assets.example.yaml \
+curl -fsSL https://raw.githubusercontent.com/swarm-ax/agent-orchestration/main/skills/agent-orchestration/assets/assets.example.yaml \
   -o ~/.config/agent-orchestration/assets.yaml
 ```
 
