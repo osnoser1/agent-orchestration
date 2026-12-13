@@ -461,7 +461,7 @@ class _BoardProjection(NamedTuple):
     n_owner: int
     parts: list
     backlog: tuple = ()
-    proposal: str = ""
+    proposal: tuple[str, str] | None = None
 
 
 def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
@@ -746,7 +746,7 @@ def board_cmd(core, a):
     backlog = core._sibling_module("orch_backlog")
     try:
         lines, ranking_notes, proposal = backlog.board_ranking(core, a, assets, ap, now, options, records)
-        view = view._replace(backlog=tuple(lines), proposal=proposal or "")
+        view = view._replace(backlog=tuple(lines), proposal=proposal)
         notes.extend(ranking_notes)
     except (OSError, ValueError, core.PauseStateError):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")

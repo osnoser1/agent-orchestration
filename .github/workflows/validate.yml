@@ -31,16 +31,28 @@ jobs:
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
 
+  python_floor:
+    name: Python 3.10 compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.10" }
+      - run: python3 -m compileall -q skills/agent-orchestration/scripts
+
   validate:
-    needs: unit
+    needs: [unit, python_floor]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Require every unit shard
-        run: test "$AO_SUITE_RESULT" = success
+      - name: Require every unit shard and the Python floor check
+        run: test "$AO_SUITE_RESULT" = success && test "$AO_PYTHON_FLOOR_RESULT" = success
         env:
           AO_SUITE_RESULT: ${{ needs.unit.result }}
+          AO_PYTHON_FLOOR_RESULT: ${{ needs.python_floor.result }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # tools/repo.py check --base needs the merge-base

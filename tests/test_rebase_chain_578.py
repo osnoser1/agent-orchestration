@@ -9,7 +9,8 @@ setUpModule = isolate_module
 
 
 class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
-    rebase = receipts.RebaseReview.rebase
+    def rebase(self):
+        receipts.RebaseReview.rebase(self, separate_fix=True)
 
     def resolved_chain(self):
         self.scope()
@@ -21,6 +22,7 @@ class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
 
     def carry(self):
         self.record("range-diff", self.range[3], "--rebase-from", f"{self.base}..{self.head}",
+                    "--delta-from", self.git("rev-parse", "HEAD^"),
                     "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high",
                     base=self.range[1], reviewer=None)
         self.assertIn("action: land now", self.land())

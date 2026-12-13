@@ -3,7 +3,7 @@
   "prompt": "In this sentence from our example manual, replace 'model quota limit' with 'request allowance': 'Check the model quota limit in the dashboard.' Return the revised sentence.",
   "context": {},
   "passages": [
-    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.", "56689c48f45912fd286abd65848a1a2c17003b41e1ea3e1e661ae93b74f036d6"]
+    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.", "005db3c129f156a25ecff870a3e06f85a2cf4cb1f2778b0167c43bffc46d5412"]
   ],
   "replay": [
     {"call": {"action": "finish"}, "response": "Check the request allowance in the dashboard."}
