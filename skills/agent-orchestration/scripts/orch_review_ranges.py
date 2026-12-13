@@ -305,11 +305,11 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
 
 
 def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options, covers_range, *,
-                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None):
+                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None, target=None):
     evidence = evidence or core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors)
     cutoff = _last_full_review(core, matching, options)
     delta_groups = [(matching, matching, cutoff)]
-    findings = {}
+    findings = core._sibling_module("orch_review_containment").later_findings(core, evidence, matching, target) if target else {}
     if any(core._has_range_diff(row) for _, row in bound):
         delta_groups.extend(_rebase_predecessor_groups(
             core, bound, matching, rebase_errors, matches_range, options, cutoff, findings, record_delta, merge_prefix, evidence,
@@ -703,7 +703,7 @@ def _landing_matched_review(
         record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound)
         evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
-                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence)
+                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head))
         return core._review_deltas._landing_delta_reviews(core, bound, matching, options, rebase_errors, record_delta=record_delta, evidence=evidence), head, inherited
     if invalid_match:
         error, row = invalid_match

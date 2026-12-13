@@ -431,7 +431,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("full-current", current)
         self.assertIn("action: land now", self.land())
         self.record("later", previous, "--finding-class", "security", result="findings")
-        self.assertIn("action: land now", self.land())
+        self.assertIn("--resolves later", self.land(rc=3))
 
     def test_hold_lists_current_and_predecessor_findings(self):
         previous = self.head
