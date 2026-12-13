@@ -385,11 +385,11 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
 
 
 def _review_evidence_with_cap(core, a, preflight, policy):
-    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+    protocol = core._sibling_module("orch_protocol_advisories")
 
     targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
-    entries = list(core._ledger_entries(policy.ledger_path))
-    advisories = review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
+    entries = list(protocol.review_entries(core._ledger.backend(policy.ledger_path).iter_entries()))
+    advisories = protocol.review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
     for advisory in core._capped("advisory: " + message for _, state, kind, message in advisories
                                  if (kind, state) != ("review-cap", "land")):
         print(advisory)
@@ -496,7 +496,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
-            ready = [rows[n - 1] for n, _ in accepted]
+            ready = core._review_ranges.ready_reviews(rows, accepted)
             if inherited_findings or blocked:
                 return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery)
     except (OSError, UnicodeError):

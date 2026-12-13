@@ -22,7 +22,7 @@ _FIELDS = {
 
 
 def _report_entries(core, path, *, full):
-    for pos, row in core._ledger_entries(path, strict=True):
+    for pos, row in core._ledger.backend(path).iter_entries(strict=True):
         event = row.get("event")
         # Keep gates for the retro gate-friction report.
         if (event != "gate" and event in core._ledger.REPO_OPTIONAL_EVENTS

@@ -398,7 +398,7 @@ def scoped_handback_count(core, path, resolve, now, hours, *, assets, limit, eff
     if not limit:
         return 0
     rung = _handback_rung(core, resolve, effective)
-    runs = _handback_runs(core, core._ledger_entries(path), resolve, now, hours, _counted_outcomes(core, assets)).get(rung, ())
+    runs = _handback_runs(core, core._ledger.backend(path).iter_entries(), resolve, now, hours, _counted_outcomes(core, assets)).get(rung, ())
     if handback_limit_reached(len(runs), limit):
         provider, model, effort = rung
         print(f"advisory: select would demote {provider}:{model}@{effort} ({len(runs)} early handbacks in {hours}h)")

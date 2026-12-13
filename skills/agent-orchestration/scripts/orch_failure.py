@@ -141,7 +141,7 @@ def prior_failures(core, ledger_path, ref, *, repo=None, role=None, aliases=None
     A completion with `outcome: ok` and no `failure_class` ends the item's cycle and restarts the count.
     """
     seen = []
-    for _, e in core._ledger_entries(ledger_path):
+    for _, e in core._ledger.backend(ledger_path).iter_entries():
         if core._ledger_ref_key(e.get("ref")) != ref or e.get("event") == "friction":
             continue
         if repo is not None and core._alias_repo(e.get("repo"), aliases) != repo:
@@ -276,7 +276,7 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
             # Retries count per provider instance; the family limit counts only families recorded on each row.
             # A run ID with a refusal row is idempotent: its decision is replayed from the ledger, never rewritten.
             attempts_by, refused, families, unattributed, replay = {}, set(), set(), 0, None
-            for _, row in core._ledger_entries(path, strict=True):
+            for _, row in core._ledger.backend(path).iter_entries(strict=True):
                 if (row.get("repo"), core._ledger_ref_key(row.get("ref")), core._entry_role(row)) != (repo, ref, role):
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
@@ -357,7 +357,7 @@ def _refusal_run_recorded(core, path, repo, ref, role, run):
     try:
         return any(row.get("event") == "friction" and row.get("category") == "refusal"
                    and (row.get("repo"), core._ledger_ref_key(row.get("ref")), core._entry_role(row), row.get("run_id")) == (repo, ref, role, run)
-                   for _, row in core._ledger_entries(path, strict=False))
+                   for _, row in core._ledger.backend(path).iter_entries(strict=False))
     except (OSError, UnicodeError, ValueError):
         return False
 
@@ -365,7 +365,7 @@ def _refusal_run_recorded(core, path, repo, ref, role, run):
 def _prior_rate_limits(core, path, assets, repo, ref, role):
     aliases = core._repo_aliases(assets)
     count = 0
-    for _, row in core._ledger_entries(path):
+    for _, row in core._ledger.backend(path).iter_entries():
         if (row.get("event") != "complete" or core._alias_repo(row.get("repo"), aliases) != repo
                 or core._ledger_ref_key(row.get("ref")) != ref or core._entry_role(row) != role):
             continue

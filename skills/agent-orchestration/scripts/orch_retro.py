@@ -25,7 +25,7 @@ def _retro_state(core, ledger_path, repo, routes=None, *, entries=None):
     marker, since, friction = None, None, []
     rows_at_start = 0
     cutoff = (-1, None)
-    for pos, e in (core._ledger_entries(ledger_path) if entries is None else entries):
+    for pos, e in (core._ledger.backend(ledger_path).iter_entries() if entries is None else entries):
         if e.get("event") == "retro" and e.get("repo") == repo:
             if e.get("phase") == "start":
                 marker = {**e, "line": pos + 1}
@@ -145,7 +145,7 @@ def _retro_filings(rows):
 
 
 def _retro_filing_events(core, path, repo, now, *, entries=None):
-    source = core._ledger_entries(path, strict=True) if entries is None else entries
+    source = core._ledger.backend(path).iter_entries(strict=True) if entries is None else entries
     events = [r for _, r in source if r.get("repo") == repo and r.get("event") in (*RETRO_DISPATCH_EVENTS, "filing")
               and isinstance(r.get("ref"), str)]
     filings = _retro_filings(events)
@@ -174,7 +174,7 @@ def _retro_dispatch_priority(core, ledger_path, repo, ref, events):
     priorities = [row for row in reservations if row.get("severity") in core.SEVERITIES]
     linked = [row["rows"] for row in reservations if row.get("severity") not in core.SEVERITIES and row.get("rows")]
     if linked:
-        priorities.extend(row for pos, row in core._ledger_entries(ledger_path, strict=True)
+        priorities.extend(row for pos, row in core._ledger.backend(ledger_path).iter_entries(strict=True)
                           if row.get("repo") == repo and row.get("event") == "friction"
                           and any(pos + 1 in lines for lines in linked))
     return _retro_priority(core, priorities)

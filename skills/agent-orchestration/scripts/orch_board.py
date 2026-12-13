@@ -522,11 +522,11 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
     repos = {core._alias_repo(records[name][1].get("repo"), aliases) for name in view.plans}
     if repos:
         selections = {}
-        review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+        protocol = core._sibling_module("orch_protocol_advisories")
         ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-        entries = (list(core._ledger_entries(ledger)) if threads else
+        entries = (list(protocol.review_entries(core._ledger.backend(ledger).iter_entries())) if threads else
                    core._sibling_module("orch_selection_history").ranking_rows(core, ledger))
-        for _, _, _, action in review_actions(core, a, entries, {key[:2] for key in threads}, assets,
+        for _, _, _, action in protocol.review_actions(core, a, entries, {key[:2] for key in threads}, assets,
                                              core._review_options(assets, core._project_options(a.repo)), ledger, cap_repos=repos):
             notes.append("advisory: " + action)
         for _, entry in entries:

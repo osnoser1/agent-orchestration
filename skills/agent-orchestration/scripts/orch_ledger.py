@@ -360,11 +360,6 @@ def _ledger_lines(path):
                 yield path, number, line
 
 
-def _ledger_entries(ledger_path, strict=False, validate=False):
-    """Yield object rows and their physical positions across archived and active segments."""
-    yield from backend(ledger_path).iter_entries(strict=strict, validate=validate)
-
-
 def _decode_lines(lines, strict, validate):
     try:
         for pos, (segment, number, line) in enumerate(lines):
@@ -418,7 +413,7 @@ def _repo_alias_map(value):
 
 def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     current = {}
-    for _, row in _ledger_entries(path, strict=strict):
+    for _, row in backend(path).iter_entries(strict=strict):
         if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
                 or _alias_repo(row.get("repo"), aliases) != repo):
             continue
@@ -449,7 +444,7 @@ def _alias_repo(raw, aliases):
 
 def skill_version_counts(path, ref=None, role=None):
     counts = Counter()
-    for _, row in _ledger_entries(path, strict=True):
+    for _, row in backend(path).iter_entries(strict=True):
         if ref is not None and _ledger_ref_key(row.get("ref")) != ref:
             continue
         if role is not None and _entry_role(row) != role:
@@ -466,7 +461,7 @@ def read_ledger_refs(ledger_path, *, want=None):
     count as `implementer`.
     """
     runs, unreferenced = {}, 0
-    for pos, e in _ledger_entries(ledger_path):
+    for pos, e in backend(ledger_path).iter_entries():
         if e.get("event") in NON_ATTEMPT_EVENTS:  # escalations, friction, and retros are not attempts
             continue
         ref = e.get("ref")
@@ -531,5 +526,5 @@ def _append_tier_friction(ledger, pending):
 
 
 def _usage_rows(ledger, role=None, ref=None):
-    return (row for _, row in _ledger_entries(ledger) if row.get("event") == "usage"
+    return (row for _, row in backend(ledger).iter_entries() if row.get("event") == "usage"
             and (role is None or row.get("role") == role) and (ref is None or _ledger_ref_key(row.get("ref")) == ref))

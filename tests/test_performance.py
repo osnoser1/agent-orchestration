@@ -262,6 +262,27 @@ class Scaling(unittest.TestCase):
 
         self.assert_scales(board(10), board(50), memory_mib=48)
 
+    def test_tick_streams_unrelated_ledger_rows(self):
+        snapshot = self.root / "worker.threads.json"
+        shutil.copyfile(ROOT / "tests/fixtures/golden/input" / snapshot.name, snapshot)
+        run = self.command(orch.tick_cmd, "tick", snapshot)
+        ledger = self.root / "ledger.jsonl"
+        review = {"repo": "workers", "event": "review-round", "ref": "PR-2", "run_id": "first"}
+        first = json.dumps(dict(review, result="clean")) + "\n"
+        second = json.dumps(dict(review, run_id="second", result="design-gap")) + "\n"
+        ledger.write_text(first + second, encoding="utf-8")
+        expected = run()
+        self.assertIn("2 review rounds require redesign", expected)
+        snapshot.with_name("worker.tick.json").unlink()
+        # Updating the first round must not displace the second as the latest.
+        ledger.write_text(first + second + performance.LEDGER_USAGE_ROW * 5000 + first, encoding="utf-8")
+        tracemalloc.start()
+        try:
+            self.assertEqual(run(), expected)
+            self.assertLess(tracemalloc.get_traced_memory()[1], 2 * 1024**2)
+        finally:
+            tracemalloc.stop()
+
     def test_tick_scales_to_a_five_hundred_thread_snapshot(self):
         def tick(count):
             path = self.root / f"tick-{count}.threads.json"

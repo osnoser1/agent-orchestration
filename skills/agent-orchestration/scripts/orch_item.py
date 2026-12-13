@@ -165,7 +165,7 @@ def _blocked_item_advisory(core, a, plan, row, options, assets, ap, now):
             refs.update((repo, core._clean_ref(ref)) for ref in re.split(r"[,;]", linked) if ref.strip())
     refs.add((repo, core._ledger_ref_key(updated_ref)))
     since = core._ts({"ts": unblocks.get(row["id"])})
-    for _, entry in core._ledger_entries(core.def_ledger(ap)):
+    for _, entry in core._ledger.backend(core.def_ledger(ap)).iter_entries():
         key = core._alias_repo(entry.get("repo"), aliases), core._ledger_ref_key(entry.get("ref"))
         if key[1] and key in refs and entry.get("event") in ("friction", "failure"):
             when = core._ts(entry)

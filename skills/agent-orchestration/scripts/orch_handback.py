@@ -126,7 +126,7 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
     effective = raw_effective if core._parse_pme(raw_effective, allow_slash=True) else None
     active, matching_run = {}, {}
     recent, latest_dispatch, latest_selection = {}, {}, {}
-    for _, row in core._ledger_entries(path):
+    for _, row in core._ledger.backend(path).iter_entries():
         item = row.get("ref")
         if (not isinstance(item, str) or not item or (ref and item not in (ref, raw_ref.strip()))
                 or not repo or core._alias_repo(row.get("repo"), aliases) != repo):

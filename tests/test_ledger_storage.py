@@ -26,7 +26,7 @@ def usage(key):
 
 def read(path):
     return b"".join(json.dumps([pos, record], separators=(",", ":")).encode() + b"\n"
-                    for pos, record in orch._ledger_entries(path, strict=True))
+                    for pos, record in orch._ledger.backend(path).iter_entries(strict=True))
 
 
 def split_writer(path, barrier, index):
@@ -85,7 +85,7 @@ class TestStorage(unittest.TestCase):
                 orch._append_ledger(self.path, row("third"))
             self.assertEqual({name for name, _, _ in metrics.samples}, {"ledger.jsonl.lock", "ledger.jsonl.usage.jsonl.lock"})
             self.assertEqual(order.read_bytes(), original + b"S")
-        self.assertEqual([r.get("ref", r.get("run_key")) for _, r in orch._ledger_entries(self.path)],
+        self.assertEqual([r.get("ref", r.get("run_key")) for _, r in orch._ledger.backend(self.path).iter_entries()],
                          ["first", "second", "third"])
 
     def test_lazy_switch_and_rollback(self):
@@ -106,6 +106,11 @@ class TestStorage(unittest.TestCase):
         self.assertEqual(orch._append_usage(self.path, [(usage("third"), False)], 3, NOW)[0], 1)
         self.assertIn(b'"third"', self.path.read_bytes())
         self.assertNotIn(b'"third"', self.telemetry.read_bytes())
+
+    def test_no_legacy_reader(self):
+        scripts = Path(ledger.__file__).parent
+        self.assertEqual([p.name for p in scripts.glob("*.py")
+                          if "_ledger_entries" in p.read_text(encoding="utf-8")], [])
 
     def test_random_interleavings_match_single_bytes(self):
         rng = random.Random(594)
@@ -191,11 +196,11 @@ class TestStorage(unittest.TestCase):
                 orch._append_usage(self.path, [(usage(key), False)], 3, NOW)
             reports = orch._sibling_module("orch_ledger_reports")
             self.assertEqual(reports._migrate_ledger(orch, self.path, {"old": "new"}), 4)
-            self.assertEqual({e["repo"] for _, e in orch._ledger_entries(self.path)}, {"new"})
+            self.assertEqual({e["repo"] for _, e in orch._ledger.backend(self.path).iter_entries()}, {"new"})
             self.assertFalse(orch._append_ledger(self.path, row("a", "new"), ("event", "ref", "repo")))
             batch = [(usage(key), False) for key in ("a", "b", "c", "c", "d")]
             self.assertEqual(orch._append_usage(self.path, iter(batch), 3, NOW), (1, 2, 1, 0, 0, True))
-            self.assertEqual(len(list(orch._ledger_entries(self.path))), 5)
+            self.assertEqual(len(list(orch._ledger.backend(self.path).iter_entries())), 5)
 
     def test_revision_conflict_rechecks_one_shot_usage_input_outside_lock(self):
         with ledger.ledger_settings(layout="split"):
@@ -218,7 +223,7 @@ class TestStorage(unittest.TestCase):
             self.assertEqual(result, (0, 1, 0, 0, 0, False))
             self.assertEqual(metrics.scanned, {})
             self.assertEqual({name for name, _, _ in metrics.samples}, {"ledger.jsonl.usage.jsonl.lock"})
-            self.assertEqual(len(list(orch._ledger_entries(self.path))), 2)
+            self.assertEqual(len(list(orch._ledger.backend(self.path).iter_entries())), 2)
 
     def test_unrelated_appends_do_not_repeat_full_scans(self):
         capacity = orch._sibling_module("orch_capacity")
@@ -264,7 +269,7 @@ class TestStorage(unittest.TestCase):
             with ledger.ledger_settings(layout="split", usage_rotate_bytes=limit):
                 self.assertEqual(orch._append_usage(path, batch, 5, NOW)[0], 5)
                 self.assertEqual(len(ledger._ledger_archives(ledger.backend(path).usage)), 4 if limit else 0)
-                self.assertEqual([e["run_key"] for _, e in orch._ledger_entries(path)], list("01234"))
+                self.assertEqual([e["run_key"] for _, e in orch._ledger.backend(path).iter_entries()], list("01234"))
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX process fixtures")
     def test_split_writers_rotate_and_preserve_order(self):
@@ -274,7 +279,7 @@ class TestStorage(unittest.TestCase):
             deadline = monotonic() + RECOVERY_TIMEOUT
             for _, channel in children:
                 receive(channel, deadline)
-        records = [r for _, r in orch._ledger_entries(self.path, strict=True, validate=True)]
+        records = [r for _, r in orch._ledger.backend(self.path).iter_entries(strict=True, validate=True)]
         refs = [r["ref"] for r in records if r["event"] == "select"]
         self.assertCountEqual(refs, [f"{i}-{n}" for i in range(writers) for n in range(6)])
         self.assertCountEqual([r["run_key"] for r in records if r["event"] == "usage"], ["shared", *refs])
@@ -300,7 +305,7 @@ class TestStorage(unittest.TestCase):
                 for channel in ready:
                     receive(channel, deadline)
                     pending.remove(channel)
-        rows = [r for _, r in orch._ledger_entries(self.path, strict=True, validate=True)]
+        rows = [r for _, r in orch._ledger.backend(self.path).iter_entries(strict=True, validate=True)]
         keys = [f"{i}-{n}" for i in range(writers) for n in range(rounds)]
         self.assertCountEqual([r["ref"] for r in rows if r["event"] == "select"],
                               keys + [f"shared-{n}" for n in range(rounds)])
@@ -330,7 +335,7 @@ class TestStorage(unittest.TestCase):
         with patch.object(reports, "_migrate_ledger_segment", racing), metrics.measure():
             self.assertEqual(reports._migrate_ledger(orch, self.path, {"old": "new"}), 3)
         self.assertEqual(attempts, [0, 0, 2])
-        self.assertEqual([(r["ref"], r["repo"]) for _, r in orch._ledger_entries(self.path)],
+        self.assertEqual([(r["ref"], r["repo"]) for _, r in orch._ledger.backend(self.path).iter_entries()],
                          [("before", "new"), ("1", "new"), ("2", "new")])
         self.assertFalse(list(self.fixture.root.glob(".orch-*")))
 
@@ -375,4 +380,4 @@ class TestStorage(unittest.TestCase):
         with patch.object(reports, "_migrate_ledger_segment", rotated), metrics.measure():
             self.assertIn("migrated: 1 row(s)", self.fixture.cli("ledger-check", "--migrate"))
         self.assertEqual(attempts, [0, 2])
-        self.assertEqual([r["repo"] for _, r in orch._ledger_entries(self.path)], ["new"])
+        self.assertEqual([r["repo"] for _, r in orch._ledger.backend(self.path).iter_entries()], ["new"])
