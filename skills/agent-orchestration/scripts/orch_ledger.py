@@ -379,31 +379,49 @@ def _recover_rollup(path, folder):
 
 
 class _MixedLayout(ValueError):
-    def __init__(self, names):
-        self.names = names
-        super().__init__(f"old-layout conflict in {shlex.join(names)}")
+    """Collect repair advice across both streams before retrying."""
+
+
+def _rename(source, target):
+    return shlex.join(["mv", "-n", "--", source, target])
+
+
+def _check_segment_names(path):
+    invalid = {}
+    for kind in (".archive-", ".rollup-"):
+        prefix = path + kind
+        for name in sorted(glob.glob(glob.escape(prefix) + "*")):
+            suffix = name[len(prefix):]
+            if not re.fullmatch(r"[0-9]{16}", suffix):
+                digits = suffix.rstrip(".,")
+                invalid[name] = prefix + digits.zfill(16) if re.fullmatch(r"[0-9]{1,16}", digits) else None
+    if not invalid:
+        return
+    targets = Counter(invalid.values())
+    problems = ["Stop writers and back up the ledger family before repairing names"]
+    for name, target in invalid.items():
+        problems.append(f"Invalid segment name {shlex.quote(name)}")
+        if target and targets[target] == 1 and not os.path.lexists(target):
+            problems.append(_rename(name, target))
+        else:
+            problems.append(f"Restore the original 16-digit suffix of {shlex.quote(name)} from the backup "
+                            "inventory without overwriting another segment")
+    raise _MixedLayout("\n".join(problems))
 
 
 def _layout_repair(path, names):
-    index = _rollup(path) or {"through": "", "sources": {}}
-    archives = _numbered_archives(path)
-    rollups = _numbered_rollups(path)
-    conflicts = set(names)
-    candidates = [p for p in archives if p[-16:] <= index["through"]]
-    candidates.extend(p for p in rollups if p[-16:] != index["through"])
-    for name in candidates:
-        stamp = index["sources"].get(name[len(path):])
-        if not stamp or _retention_stamp(name) != stamp:
-            conflicts.add(name)
-    first = min(conflicts)
-    message = (f"old-layout conflict in {shlex.join(sorted(conflicts))}. Stop writers, upgrade all clients, "
-               f"back up the ledger family and inspect with orch.py history --ledger {shlex.quote(first)}")
-    if conflicts.intersection(rollups):
+    message = (f"old-layout conflict in {shlex.join(names)}. Stop writers, upgrade all clients, "
+               f"back up the ledger family and inspect with orch.py history --ledger {shlex.quote(names[0])}")
+    if any(name.startswith(path + ".rollup-") for name in names):
         return message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup"
-    highest = max([int(index["through"] or 0), *(int(name[-16:]) for name in archives)])
-    edits = [shlex.join(["mv", "-n", "--", name, f"{path}.archive-{number:016d}"])
-             for number, name in enumerate(sorted(conflicts), highest + 1)]
-    return message + ". Only for new rows following the last archive, run in order: " + " && ".join(edits)
+    through = int(_rollup(path)["through"])
+    newer = [p for p in _numbered_archives(path) if int(p[-16:]) > through]
+    highest = int(newer[-1][-16:]) if newer else through
+    if highest + len(names) >= 10**16:
+        return message + ". Restore the ledger family from a backup with space for 16-digit archive numbers"
+    edits = [_rename(p, f"{path}.archive-{int(p[-16:]) + len(names):016d}") for p in reversed(newer)]
+    edits.extend(_rename(p, f"{path}.archive-{n:016d}") for n, p in enumerate(names, through + 1))
+    return message + ". Run in order:\n" + "\n".join(edits)
 
 
 def _finish_rollup(path, folder):
@@ -412,6 +430,7 @@ def _finish_rollup(path, folder):
         _sync_directory(folder)
         if _retention_stamp(path + ".rollup-" + index["through"])[:3] != index.get("data"):
             raise OSError("restore the published rollup before deleting sources")
+        changed = []
         for suffix, stamp in index["sources"].items():
             if (not re.fullmatch(r"\.(archive|rollup)-[0-9]{16}", suffix)
                     or suffix[-16:] > index["through"] or suffix == ".rollup-" + index["through"]):
@@ -421,9 +440,14 @@ def _finish_rollup(path, folder):
                 current = _retention_stamp(name)
             except FileNotFoundError:
                 continue
-            if current != stamp:
-                raise _MixedLayout([name])
-            os.unlink(name)
+            if not isinstance(stamp, list) or current[:4] != stamp[:4]:
+                changed.append(name)
+            elif not changed:
+                os.unlink(name)
+        if changed:
+            raise _MixedLayout(f"changed pending source in {shlex.join(changed)}. Stop writers, back up the "
+                               "ledger family, verify the published rollup and set the listed files aside "
+                               "outside the ledger family for reconciliation")
         _sync_directory(folder)
         _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
         os.replace(path + ".rollup.pending", path + ".rollup")
@@ -457,7 +481,7 @@ def _publish_rollup(path, folder, sources):
         if any(_retention_stamp(path + suffix) != stamp for suffix, stamp in sources.items()):
             raise OSError("ledger changed during rollup")
         if os.path.lexists(path + ".rollup-" + through):
-            raise _MixedLayout([path + ".rollup-" + through])
+            raise _MixedLayout(_layout_repair(path, [path + ".rollup-" + through]))
         os.replace(tmp, path + ".rollup-" + through)
         _sync_directory(folder)
         os.replace(pending, path + ".rollup")
@@ -469,6 +493,7 @@ def _private_file(path, flags):
 
 
 def _retain(path, cutoff):
+    _check_segment_names(path)
     if cutoff is None and not glob.glob(glob.escape(path) + ".rollup*"):
         return
     folder = os.path.dirname(path)
@@ -481,7 +506,7 @@ def _retain(path, cutoff):
             conflicts.extend(p for p in _numbered_archives(path) if p[-16:] <= through)
             _retention_stamp(path + ".rollup-" + through)
         if conflicts:
-            raise _MixedLayout(sorted(conflicts))
+            raise _MixedLayout(_layout_repair(path, sorted(conflicts)))
         if cutoff is None:
             return
         sources = {}

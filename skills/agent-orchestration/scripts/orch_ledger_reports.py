@@ -278,9 +278,11 @@ def ledger_check_cmd(core, a):
             try:
                 core._ledger._retain(stream, None if conflicts else cutoff)
             except core._ledger._MixedLayout as exc:
-                conflicts.append(core._ledger._layout_repair(stream, exc.names))
+                conflicts.append(str(exc))
         if conflicts:
-            raise ValueError(". ".join(conflicts))
+            print("\n".join(conflicts))
+            core._action(f"then rerun {_ledger_retry(core, a, path)}")
+            return 1
     except (OSError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else f"{exc}. Verify ledger access and backup integrity"
         core._action(f"{reason}, then rerun {_ledger_retry(core, a, path)}")

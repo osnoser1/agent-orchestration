@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import random
 import shlex
+import subprocess
 import tempfile
 from time import monotonic
 import unittest
@@ -117,7 +118,7 @@ class TestRetention(unittest.TestCase):
         ledger._retain(self.store.path, 2_000_000_000)
         archive.write_bytes(b'{"event":"legacy"}\n')
         self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: true}}\n")
-        with self.assertRaisesRegex(RuntimeError, "old-layout.*orch.py ledger-check --ledger"):
+        with self.assertRaisesRegex(RuntimeError, "(?s)old-layout.*orch.py ledger-check --ledger"):
             self.fixture.cli("ledger-check")
         self.assertEqual(archive.read_bytes(), b'{"event":"legacy"}\n')
 
@@ -271,7 +272,7 @@ class TestRetention(unittest.TestCase):
         reused = Path(f"{path}.archive-{1:016d}")
         original = Path(path).read_bytes()
         os.replace(path, reused)
-        with self.assertRaisesRegex(ValueError, "old-layout conflict"):
+        with self.assertRaisesRegex(ValueError, "changed pending source"):
             ledger._retain(path, None)
         self.assertEqual(reused.read_bytes(), original)
 
@@ -297,32 +298,95 @@ class TestRetention(unittest.TestCase):
             ledger._retain(path, None)
         self.assertEqual({p: Path(p).read_bytes() for p in ledger._numbered_archives(path)}, sources)
 
+    def follow_repair(self):
+        with self.assertRaises(RuntimeError) as error:
+            self.fixture.cli("ledger-check")
+        message = str(error.exception)
+        self.assertNotIn("Only for new rows", message)
+        commands = [shlex.split(line) for line in message.splitlines() if line.startswith("mv ")]
+        self.assertTrue(commands, message)
+        for command in commands:
+            self.assertEqual(command[:3], ["mv", "-n", "--"])
+            self.assertFalse(os.path.lexists(command[4]))
+            subprocess.run(command, check=True)
+        self.fixture.cli("ledger-check")
+
     def test_mixed_stream_repair_lists_every_rename_in_order(self):
         self.seed(7)
         expected = read(self.path)
-        edits = []
         for stream, through in ((self.store.path, 3), (self.store.usage, 4)):
             for name in ledger._numbered_archives(stream)[through:]:
                 os.utime(name, (3, 3))
             ledger._retain(stream, 2_000_000_000)
-            for i in (1, 2):
-                source = f"{stream}.archive-{i:016d}"
-                target = f"{stream}.archive-{i + 4:016d}"
-                os.replace(target, source)
-                edits.append((source, target))
+            for i in range(1, 7 - through):
+                os.rename(f"{stream}.archive-{through + i:016d}", f"{stream}.archive-{i:016d}")
+        self.follow_repair()
+        self.assertEqual(read(self.path), expected)
+
+    def test_downgraded_rotations(self):
+        self.check_rotations(["split"] * 3)
+
+    def test_downgraded_single(self):
+        self.check_rotations(["single"] * 3)
+
+    def test_downgraded_layout_switch(self):
+        self.check_rotations(["split"] * 3 + ["single"] * 3)
+
+    def test_interleaved_versions(self):
+        self.check_rotations(["split", "current", "split"])
+
+    def check_rotations(self, layouts):
+        self.seed(4)
+        for stream in (self.store.path, self.store.usage):
+            ledger._retain(stream, 10**20)
+        expected = list(self.store.iter_entries(strict=True))
+        for i, layout in enumerate(layouts):
+            old = layout != "current"
+            with (patch.object(ledger, "_ledger_archives", ledger._numbered_archives if old else ledger._ledger_archives),
+                  patch.object(ledger, "_numbered_rollups", (lambda _: []) if old else ledger._numbered_rollups),
+                  ledger.ledger_settings(layout=layout if old else "split", rotate_bytes=1, usage_rotate_bytes=1)):
+                for event in (row(f"new{i}"), usage(f"usage{i}")):
+                    ledger._append_ledger(self.path, event)
+        self.follow_repair()
+        actual = list(self.store.iter_entries(strict=True))
+        self.assertEqual(actual[:len(expected)], expected)
+        self.assertEqual([r.get("ref") or r.get("run_key") for _, r in actual[len(expected):]],
+                         [key for i in range(len(layouts)) for key in (f"new{i}", f"usage{i}")])
+
+    def test_punctuation_in_segment_names(self):
+        self.seed(4)
+        expected = read(self.path)
+        ledger._retain(self.store.usage, 10**20)
+        for stream, kind, mark in ((self.store.path, "archive", "."), (self.store.usage, "rollup", ",")):
+            name = ledger._ledger_archives(stream)[0]
+            self.assertIn(f".{kind}-", name)
+            os.rename(name, name + mark)
+        self.follow_repair()
+        self.assertEqual(read(self.path), expected)
+
+    def test_unrecoverable_suffixes_require_backup_inventory(self):
+        self.seed(4)
+        names = [f"{self.store.path}.archive-{suffix}" for suffix in ("bad", "1.", "7.", "7,")]
+        for name in names:
+            Path(name).touch()
         with self.assertRaises(RuntimeError) as error:
             self.fixture.cli("ledger-check")
         message = str(error.exception)
-        commands = [shlex.join(["mv", "-n", "--", src, dst]) for src, dst in edits]
-        for command in commands:
-            self.assertIn(command, message)
-        positions = [message.index(command) for command in commands]
-        self.assertEqual(positions, sorted(positions))
-        for src, dst in edits:
-            self.assertFalse(Path(dst).exists())
-            os.rename(src, dst)
+        self.assertIn("backup inventory", message)
+        self.assertNotIn("mv -n", message)
+        for name in names:
+            self.assertIn(name, message)
+
+    def test_pending_metadata_changes(self):
+        self.interrupt_publish()
+        expected = read(self.path)
+        first, middle, last = ledger._numbered_archives(self.store.usage)
+        os.link(first, self.path.parent / "backup")
+        os.chmod(middle, 0o640)
+        os.utime(last, ns=(123, os.stat(last).st_mtime_ns))
         self.fixture.cli("ledger-check")
         self.assertEqual(read(self.path), expected)
+        self.assertFalse(ledger._numbered_archives(self.store.usage))
 
     def test_pending_conflicts_exclude_unchanged_sources(self):
         self.interrupt_publish()
@@ -334,8 +398,11 @@ class TestRetention(unittest.TestCase):
             self.fixture.cli("ledger-check")
         message = str(error.exception)
         self.assertNotIn(unchanged, message)
-        for number, name in enumerate((first, last), 4):
-            self.assertIn(shlex.join(["mv", "-n", "--", name, f"{stream}.archive-{number:016d}"]), message)
+        self.assertIn("changed pending source", message)
+        self.assertNotIn("old-layout conflict", message)
+        self.assertNotIn("mv -n", message)
+        for name in (first, last):
+            self.assertIn(name, message)
         self.assertEqual(ledger._numbered_archives(stream), [first, unchanged, last])
 
     def test_gap_prevents_consolidation(self):
