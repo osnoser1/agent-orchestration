@@ -161,6 +161,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.git("commit", "--allow-empty", "-qm", "final base")
         final_base = self.git("rev-parse", "HEAD")
         self.git("cherry-pick", middle)
+        prefix = self.git("rev-parse", "HEAD")
         self.git("cherry-pick", original)
         (self.checkout / "extra.txt").write_text("extra\n")
         self.git("add", "extra.txt")
@@ -169,7 +170,8 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", final_base, "--head", final]
         self.cli("scope", "--repo", str(self.checkout), "--base", final_base, "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        self.record("second-rebase", final, "--rebase-from", f"{middle_base}..{middle}", base=final_base)
+        self.record("second-rebase", final, "--rebase-from", f"{middle_base}..{middle}",
+                    "--delta-from", prefix, base=final_base)
         held = self.land(rc=3)
         self.assertIn("late", held)
         self.record("full-final", final, base=final_base)

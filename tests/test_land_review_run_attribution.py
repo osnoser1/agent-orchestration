@@ -127,7 +127,8 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", middle_base, "--head", middle]
         self.cli("scope", "--repo", str(self.checkout), "--base", middle_base,
                  "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        self.record("first-rebase", middle, "--rebase-from", f"{self.base}..{current}", base=middle_base)
+        self.record("first-rebase", middle, "--rebase-from", f"{self.base}..{current}",
+                    "--delta-from", self.git("rev-parse", "HEAD^"), base=middle_base)
         self.record("late", original, "--finding-class", "security", result="findings")
         final_base, final = behaviour.fixture_rebase(self.checkout, self.env, middle_base, middle, suffix="-again")
         self.range = ["--base", final_base, "--head", final]
@@ -149,7 +150,8 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
                     rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
                     next(row for row in rows if row.get("run_id") == "full-middle").pop("relation")
                     self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
-                self.record("second-rebase", final, "--rebase-from", f"{middle_base}..{middle}", base=final_base)
+                self.record("second-rebase", final, "--rebase-from", f"{middle_base}..{middle}",
+                            "--delta-from", self.git("rev-parse", "HEAD^"), base=final_base)
                 if self_review:
                     self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                              "--self", "--run-id", "full-middle")

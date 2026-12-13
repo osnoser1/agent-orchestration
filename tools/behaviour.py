@@ -145,7 +145,7 @@ def fixture_target(cwd, env, base):
     fixture_git(cwd, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 
-def fixture_rebase(cwd, env, base, head, *, suffix=""):
+def fixture_rebase(cwd, env, base, head, *, suffix="", separate_fix=True):
     fixture_git(cwd, env, "reset", "--hard", base)
     update = f"base-update{suffix}.txt"
     (cwd / update).write_text("updated base\n", encoding="utf-8")
@@ -155,7 +155,10 @@ def fixture_rebase(cwd, env, base, head, *, suffix=""):
     fixture_git(cwd, env, "cherry-pick", f"{base}..{head}")
     with (cwd / "index.txt").open("a", encoding="utf-8") as content:
         content.write("adapted to updated base\n")
-    fixture_git(cwd, env, "commit", "--quiet", "-am", "adapt to updated base")
+    if separate_fix:
+        fixture_git(cwd, env, "commit", "--quiet", "-am", "adapt to updated base")
+    else:
+        fixture_git(cwd, env, "commit", "--quiet", "--amend", "-a", "--no-edit")
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
