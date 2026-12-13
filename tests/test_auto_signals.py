@@ -65,6 +65,28 @@ class AutoSignalTests(_OrchCliFixture):
             self.seed(self.signal("hold:land-check:review-required", ref=f"PR-{number}"))
         self.assertNotIn("file an issue", self.board())
 
+    def test_expected_landing_holds_do_not_recur_even_from_old_signals(self):
+        for reason in ("stale-base", "target-tip-unknown"):
+            with self.subTest(reason=reason):
+                args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
+                for ref in ("PR-1", "PR-2"):
+                    orch._Gate(args, "land-check", ref, repo="demo-app").hold(reason)
+                gates = [row for row in self.rows() if row["event"] == "gate" and row["reason"] == reason]
+                self.assertEqual(len(gates), 2)
+                self.assertFalse(any(row.get("signature") == f"hold:land-check:{reason}" for row in self.rows()))
+                for ts, ref in ((_hours_ago(25), "PR-1"), (CLI_NOW, "PR-1"), (CLI_NOW, "PR-2")):
+                    self.seed(self.signal(f"hold:land-check:{reason}", source="land-check", ref=ref, ts=ts))
+                self.assertNotIn("recurring:", self.board())
+                self.assertNotIn("file an issue", self.board())
+
+    def test_other_landing_holds_still_recur(self):
+        args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
+        for ref in ("PR-1", "PR-2"):
+            orch._Gate(args, "land-check", ref, repo="demo-app").hold("review-ledger")
+        self.assertIn("hold:land-check:review-ledger", self.board())
+        self.assertIn("2 occurrence(s)", self.board())
+        self.assertIn("file an issue", self.board())
+
     def test_repeated_cap_events_on_one_item_count_once_even_with_different_runs(self):
         signal = "cap:escalate:implementer"
         self.seed(self.signal(signal, source="escalate", ref="PR-9", run_id="run-a"),
