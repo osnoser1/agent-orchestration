@@ -68,6 +68,9 @@ class Report:
     def error(self, rule, msg):
         self.lines.append(("error", "%s: %s" % (rule, msg)))
 
+    def warning(self, rule, msg):
+        self.lines.append(("warning", "%s: %s" % (rule, msg)))
+
     def note(self, msg, brief=False, compact=False):
         self.lines.append(("note", msg))
         if brief:
@@ -89,7 +92,8 @@ class Report:
         groups = {}
         for t in self.errors:
             groups.setdefault(t.split(":", 1)[0], []).append("error: " + t)
-        return [line for lines in groups.values() for line in capped(lines, False)] + self.compact_notes
+        return ([line for lines in groups.values() for line in capped(lines, False)]
+                + ["warning: " + text for kind, text in self.lines if kind == "warning"] + self.compact_notes)
 
     def closing(self, command="check"):
         """The last line: `ok: …` or `error: N problem(s); action: …`."""

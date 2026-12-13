@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import tempfile
-from .repo_checks import run_checks
+from .repo_checks import cmd_check, run_checks
 from .repo_common import CHANGELOG_PATH, SKILL_PATH, capped, sh
 from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
 from .repo_pr import cmd_check_pr
@@ -254,6 +254,34 @@ def pr_self_test_cases():
     ]
 
 
+def headroom_self_tests():
+    """Exercise the public check output with tracked and untracked fixture files."""
+    for name, initial, changed, percent, expected in (
+        ("touched above threshold", 91, True, None, True),
+        ("touched below threshold", 89, True, None, False),
+        ("untouched above threshold", 91, False, None, False),
+        ("threshold equality stays silent", 90, True, None, False),
+        ("configured threshold", 81, True, 80, True),
+    ):
+        with tempfile.TemporaryDirectory(prefix="repo-headroom-selftest-") as tmp:
+            write_fixture(tmp)
+            config = {"limits": {"*.py": 100}, "baseline": {}, "aggregates": {}}
+            if percent is not None:
+                config["headroom_percent"] = percent
+            _write(tmp, "tools/lint-limits.json", json.dumps(config))
+            _write(tmp, "large.py", "# line\n" * initial)
+            _git_repo(tmp)
+            if changed:
+                _edit(tmp, "large.py", "# line", "# changed")
+            lines = []
+            rc = cmd_check(tmp, "HEAD", out=lines.append)
+            warnings = [line for line in lines if line.startswith("warning: line-headroom:")]
+            wanted = (f"warning: line-headroom: large.py: {initial} lines, limit 100; action: "
+                      "split large.py by responsibility in a separate refactor PR before adding code")
+            good = rc == 0 and warnings == ([wanted] if expected else []) and lines[-1].startswith("ok:")
+            yield name, good, lines
+
+
 def cmd_self_test(out=print, full=False):
     failures, cases, failed = 0, 0, []
     for name, rule, mutate, base in self_test_cases():
@@ -302,6 +330,13 @@ def cmd_self_test(out=print, full=False):
             else:
                 failures += 1
                 failed.append("error: self-test: %s expected exit %d, got %d: %s" % (name, want, rc, lines[-1]))
+    for name, good, lines in headroom_self_tests():
+        cases += 1
+        if not good:
+            failures += 1
+            failed.append("error: self-test: %s: got %s" % (name, lines))
+        elif full:
+            out("self-test ok: %s" % name)
     for line in capped(failed, full):
         out(line)
     if failures:
