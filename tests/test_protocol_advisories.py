@@ -64,7 +64,8 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         snapshot.write_text(json.dumps({"repo": "app", "threads": [
             {"id": "lead", "ref": "other", "role": "orchestrator", "state": "idle"},
         ]}))
-        self.seed(*(dict(event="review-round", ref="PR-42", run_id=f"review-{n}", result="clean") for n in range(4)),
+        self.seed(*(dict(event="review-round", ref="PR-42", run_id=run, result="clean")
+                    for run in ("", "review-1", "review-2", "review-3")),
                   dict(event="review-cap", ref="PR-42", decision="close-and-redesign"))
         notes = json.loads(self.run_orch("board", "--json"))["notes"]
         tick = self.run_orch("tick", snapshot)

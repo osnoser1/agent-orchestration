@@ -220,7 +220,10 @@ class MeasuredCostTest(unittest.TestCase):
             stream.write(br'{"event":"us\u0061ge","run_id":"discard"}' + b"\r\n")
             stream.write(br'{"event":"review-\u0072ound","repo":"example","ref":"first-0","run_id":"escaped"}' + b"\r\n")
         history = orch._sibling_module("orch_selection_history")
-        with mock.patch.object(history, "ranking_rows", side_effect=lambda core, path: list(core._ledger_entries(path))):
+        def original_rows(core, path, *, strict=False):
+            return list(core._ledger_entries(path, strict=strict))
+
+        with mock.patch.object(history, "ranking_rows", side_effect=original_rows):
             original = self.select()
         self.assertIn("demoted first:", original[1])
         self.assertIn("review rounds/item 2.40", original[1])

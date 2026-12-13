@@ -120,7 +120,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual(board["plans"][0]["threads"][0]["surface_rule"], "phases")
 
     def test_review_help_and_errors_share_finding_classes(self):
-        classes = "regression-vs-base, security, data-loss, follow-up, accepted-risk, other"
+        classes = "regression-vs-base, security, data-loss, follow-up, accepted-risk, false-pass, hang, other"
         help_text = self.cli("review-round", "--help")
         rejected = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                             "--run-id", "invalid", "--finding-class", "blocker=3", rc=1)
