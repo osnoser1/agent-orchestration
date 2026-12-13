@@ -132,10 +132,12 @@ class TestConcurrencyContract(unittest.TestCase):
             rows = [json.loads(line) for line in ledger]
         self.assertEqual([entry["ref"] for entry in rows[:scale * BASE_ROWS]],
                          [f"seed-{i}" for i in range(scale * BASE_ROWS)])
-        recorded = [entry for entry in rows[scale * BASE_ROWS:] if entry["event"] == "select"]
-        self.assertCountEqual(recorded, [row(ref) for ref in expected_refs | {"shared"}])
-        self.assertEqual([entry["run_key"] for entry in rows[scale * BASE_ROWS:] if entry["event"] == "usage"],
-                         ["shared-usage"])
+        appended = rows[scale * BASE_ROWS:]
+        version = orch._ledger.installed_skill_version()
+        self.assertEqual({entry["skill_version"] for entry in appended}, {version})
+        recorded = [entry for entry in appended if entry["event"] == "select"]
+        self.assertCountEqual(recorded, [dict(row(ref), skill_version=version) for ref in expected_refs | {"shared"}])
+        self.assertEqual([entry["run_key"] for entry in appended if entry["event"] == "usage"], ["shared-usage"])
         self.assertEqual(len(rows), scale * BASE_ROWS + writers + 2)
         # The weekly writers share one plan, which must fit as a complete row.
         plans = fixture.board_plans("--limit", max(16_384, 512 * (writers + 1)))

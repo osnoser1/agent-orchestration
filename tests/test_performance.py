@@ -21,10 +21,115 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "skills/agent-orchestration/scripts"))
 import orch  # noqa: E402
+from tests import _projected_load  # noqa: E402
 from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tools import performance, repo  # noqa: E402
 
 setUpModule = isolate_module
+
+
+class PerformanceDelta(unittest.TestCase):
+    def test_pr_latency_output_includes_signed_delta(self):
+        lines = []
+        failed = performance.compare({"faster": 8.0, "slower": 12.0},
+                                     {"faster": 10.0, "slower": 10.0}, 25, 100, lines.append)
+        self.assertFalse(failed)
+        self.assertIn("delta -2.0 ms (-20.0%)", lines[0])
+        self.assertIn("delta +2.0 ms (+20.0%)", lines[1])
+
+    def test_release_delta_table_shows_both_medians(self):
+        lines = list(performance.release_delta_rows({"select": 8.0}, {"select": 10.0}))
+        self.assertEqual(lines[-1], "| `select` | 10.0 ms | 8.0 ms | -2.0 ms (-20.0%) |")
+
+
+class ReleasePerformance(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        entry = self.root / performance.ENTRY
+        entry.parent.mkdir(parents=True)
+        (self.root / "tests/fixtures/golden/input").mkdir(parents=True)
+        entry.write_text("10.0\n", encoding="utf-8")
+        repo._git_repo(tmp.name)
+        self.git("tag", "v1.0.0")
+        self.git("remote", "add", "origin", ".")
+        entry.write_text("8.0\n", encoding="utf-8")
+        self.git("commit", "-qam", "Release candidate")
+        self.candidate = self.git("rev-parse", "HEAD")
+        self.git("tag", "v1.0.1")
+        entry.write_text("12.0\n", encoding="utf-8")
+        self.git("commit", "-qam", "Later work")
+        self.state = {"problems": [], "notes": [], "version": "1.0.1", "steps": [], "plan": None}
+
+    def git(self, *args):
+        rc, out = repo.sh(["git", *repo.GIT_FIXTURE_CFG, *args], self.root)
+        self.assertEqual(rc, 0, out)
+        return out.strip()
+
+    def dry_run(self, *args, timing=None):
+        output = io.StringIO()
+        with (patch.object(repo.repo_release, "release_state", return_value=self.state),
+              patch.object(repo.repo_release, "load_repo_tool", return_value=performance),
+              patch.object(performance, "commands", return_value={"--help": ["--help"]}),
+              patch.object(performance, "measure_cli", side_effect=timing) as samples,
+              contextlib.redirect_stdout(output)):
+            rc = repo.main(["release", "--root", str(self.root), *args])
+        self.assertEqual(rc, 0, output.getvalue())
+        return output.getvalue().splitlines(), samples.call_count
+
+    @staticmethod
+    def timing(entry, *_args, **_kwargs):
+        return float(entry.read_text(encoding="utf-8"))
+
+    def test_planned_release_prints_measured_delta_at_default_sample_count(self):
+        self.state["previous_release"] = ("v1.0.0", self.git("rev-parse", "v1.0.0"))
+        lines, samples = self.dry_run(timing=self.timing)
+        self.assertIn("| `--help` | 10.0 ms | 12.0 ms | +2.0 ms (+20.0%) |", lines)
+        self.assertIn("Performance delta vs v1.0.0", lines)
+        self.assertEqual(samples, 16)
+
+    def test_committed_release_compares_candidate_to_tag_on_its_parent(self):
+        self.state["candidate_commit"] = self.candidate
+        lines, samples = self.dry_run("--perf-runs", "1", timing=self.timing)
+        self.assertIn("| `--help` | 10.0 ms | 8.0 ms | -2.0 ms (-20.0%) |", lines)
+        self.assertIn("Performance delta vs v1.0.0", lines)
+        self.assertEqual(samples, 4)
+
+    def test_release_reports_unavailable_performance_measurement(self):
+        self.state["previous_release"] = ("v1.0.0", self.git("rev-parse", "v1.0.0"))
+        lines, _ = self.dry_run(timing=ValueError("fixture measurement failed"))
+        self.assertIn("Performance delta vs v1.0.0 (unavailable): fixture measurement failed", lines)
+
+    def test_release_can_skip_performance_measurement(self):
+        with patch.object(performance, "measure_against") as measure:
+            lines, _ = self.dry_run("--perf-runs", "0")
+        measure.assert_not_called()
+        self.assertFalse(any(line.startswith("Performance delta") for line in lines), lines)
+
+
+class ProjectedLoad(unittest.TestCase):
+    def test_fixture_is_deterministic_and_spans_the_projected_fleet(self):
+        writers, _ = _projected_load.TIERS["nightly"]
+        repositories = _projected_load.REPOS["nightly"]
+        count = writers * repositories
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = (Path(tmp) / name for name in ("left", "right"))
+            summary = _projected_load.build_fixture(left, "nightly", count)
+            _projected_load.build_fixture(right, "nightly", count)
+            self.assertEqual(left.read_bytes(), right.read_bytes())
+            self.assertEqual(summary["bytes"], left.stat().st_size)
+            rows = [json.loads(line) for line in left.read_text().splitlines()]
+        self.assertEqual(len({row["repo"] for row in rows}), repositories)
+        self.assertEqual(len({row["host_id"] for row in rows}), writers)
+        self.assertEqual(len({row["ref"] for row in rows}), count)
+        self.assertEqual({row["event"] for row in rows}, {"select", "usage"})
+
+    def test_projection_does_not_scale_row_independent_append(self):
+        observed = {"append": .002, "dedup": .4, "usage": .6}
+        report = _projected_load.project(500_000, observed, "weekly")
+        self.assertEqual(report["per_writer_s"], {"append": .002, "dedup": 16, "usage": 24})
+        self.assertEqual(report["serial_burst_s"]["usage"], 24 * 128)
 
 
 class Scaling(unittest.TestCase):

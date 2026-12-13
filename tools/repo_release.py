@@ -4,16 +4,18 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 from .repo_checks import run_checks
-from .repo_common import CHANGELOG_PATH, Report, VERSIONS_PATH, capped, sh
+from .repo_common import CHANGELOG_PATH, Report, VERSIONS_PATH, capped, load_repo_tool, sh
 from .repo_golden import GOLDEN_DIR
 from .repo_markdown import load_orch
 from .repo_versions import check_versions, git_files, git_output, mechanical_release, release_plan
 
 
 # ---------- release ----------
+DEFAULT_RELEASE_PERF_RUNS = 7
 GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 
@@ -119,21 +121,22 @@ def release_state(root, run=sh, check_fn=run_checks):
             # the verified release commit, even if the default branch advanced.
             steps = release_tag_steps(root, run, state, committed[0], allow_published=True)
             if steps:
-                state["steps"] = steps
+                state.update(steps=steps, candidate_commit=committed[0])
                 return state
         plan = release_plan(root, head, run)
         if not plan:
             problems.append("no pending change fragments or unpublished mechanical release")
             state["action"] = "merge a valid changes/<branch-slug>.md fragment into the default branch"
             return state
-        if not remote_release_tag(root, run, "v" + version):
+        previous_tag = "v" + version
+        previous_commit = remote_release_tag(root, run, previous_tag)
+        if not previous_commit:
             problems.append(f"current version v{version} has no tag on origin")
             state["action"] = f"tag the release commit for v{version} first"
             return state
         version = plan[0]
-        state["plan"] = plan
-        state["version"] = version
-        state["tag"] = "v" + version
+        state.update(plan=plan, version=version, tag="v" + version,
+                     previous_release=(previous_tag, previous_commit))
         tag_steps = release_tag_steps(root, run, state, None)
         if state["mode"] == "commit":
             state["steps"] = tag_steps
@@ -246,7 +249,31 @@ def release_notice_lines(root, full):
     return capped([f"release notice: {thread}" for thread in threads], full)
 
 
-def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=False):
+def release_performance_lines(root, state, run, perf_runs):
+    perf = load_repo_tool("performance")
+    title = "Performance delta vs previous release"
+    try:
+        candidate = state.get("candidate_commit")
+        previous = state.get("previous_release")
+        if previous is None:
+            tag = git_output(root, run, "describe", "--first-parent", "--tags", "--abbrev=0",
+                             "--match", "v[0-9]*.[0-9]*.[0-9]*", f"{candidate}^1").strip()
+            commit = remote_release_tag(root, run, tag)
+            if not commit:
+                raise ValueError(f"previous release tag {tag} is missing on origin")
+        else:
+            tag, commit = previous
+        title = f"Performance delta vs {tag}"
+        if not Path(root, perf.ENTRY).is_file():
+            raise ValueError("the checkout has no Python CLI")
+        measured, baseline = perf.measure_against(Path(root), perf_runs, commit, candidate_commit=candidate)
+        return [title, *perf.release_delta_rows(measured, baseline)]
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return [f"{title} (unavailable): {str(exc).splitlines()[0]}"]
+
+
+def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=False, *,
+                perf_runs=DEFAULT_RELEASE_PERF_RUNS):
     state = release_state(root, run, check_fn)
     for line in capped(["error: release: " + p for p in state["problems"]], full):
         out(line)
@@ -266,6 +293,9 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for argv in steps:
         out("  " + " ".join(argv))
     if not publish:
+        if perf_runs:
+            for line in release_performance_lines(root, state, run, perf_runs):
+                out(line)
         for line in release_notice_lines(root, full) if steps else ():
             out(line)
         out(f"ok: dry run v{version}; action: show the steps above to the user, then rerun with --publish only under "

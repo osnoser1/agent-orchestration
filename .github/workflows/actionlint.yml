@@ -1,0 +1,26 @@
+name: Workflow lint
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint workflows with actionlint v1.7.12
+        run: |
+          lint_dir=$(mktemp -d)
+          trap 'rm -rf -- "$lint_dir"' EXIT
+          archive="$lint_dir/actionlint.tar.gz"
+          curl -fsSL --output "$archive" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$lint_dir" actionlint
+          "$lint_dir/actionlint" -color -shellcheck=

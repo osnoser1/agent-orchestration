@@ -1,7 +1,6 @@
 """Model-scoped transient capacity cooldowns, derived from the decision ledger."""
 
 import copy
-import json
 import os
 import re
 from datetime import timedelta
@@ -169,7 +168,7 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
         if run_id:
             row["run_id"] = run_id
         with core._ledger._ledger_writer(path) as fh:
-            fh.write("".join(json.dumps(item, separators=(",", ":")) + "\n" for item in (row, signal) if item))
+            fh.write("".join(core._ledger._encode_event(item) for item in (row, signal) if item))
     return until
 
 
