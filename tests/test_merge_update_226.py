@@ -281,6 +281,27 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", base, "--head", extra]
         self.assertIn("hold landing", self.land(risk="low", rc=3))
 
+    def test_rebase_preserves_a_fix_after_a_reviewed_merge(self):
+        self.scope()
+        old = self.head
+        self.record("finding", old, "--finding-class", "security", result="findings")
+        _, base, merge = self.merge_update(True)
+        self.record("resolution", merge, "--merge-from", f"{self.base}..{old}", base=base)
+        previous = self.base
+        self.base = base
+        fixed = self.advance("Fix after the merge")
+        self.record("fix", fixed, "--delta-from", merge, "--resolves", "finding")
+        self.assertIn("action: land now", self.land())
+
+        # Retarget without dropping the reviewed merge resolution.
+        self.base = previous
+        self.git("commit", "--amend", "-qm", "Reword the fix")
+        updated = self.git("rev-parse", "HEAD")
+        self.range = ["--base", previous, "--head", updated]
+        self.scope()
+        self.record("rebased", updated, "--rebase-from", f"{base}..{fixed}")
+        self.assertIn("action: land now", self.land())
+
     def test_findings_then_merge_then_fix_with_automatic_chaining_disabled(self):
         self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
         self.scope()
@@ -408,7 +429,10 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         shallow = self.root / "shallow"
         self.git("clone", "-q", "--depth=2", "--branch", "fixture-head", self.checkout.as_uri(), str(shallow))
         self.checkout = shallow
-        self.assertIn("fetch --unshallow", self.land(risk="low", rc=3))
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
+        out = self.land(risk="low", rc=3)
+        self.assertIn("in a shallow checkout", out)
+        self.assertIn("fetch --unshallow", out)
 
     def test_missing_reviewed_commit_holds_with_fetch_command(self):
         old, _, _ = self.start_chain()

@@ -59,6 +59,8 @@ def _merge_chain(core, repo_dir, old, current, *, allow_leading=False):
             raise ValueError(f"cannot verify ancestry of {ancestor} in {tip}; run {fetch}")
         return rc == 0
 
+    if not require_ancestor(old[1], current[1]):
+        raise ValueError(f"{old[1]} is not an ancestor of {current[1]}")
     for tip in (old[1], current[0]):
         if not require_ancestor(old[0], tip):
             raise ValueError(f"cannot chain the reviewed range {old[0]}..{old[1]}; "
@@ -196,6 +198,9 @@ def _verify_review_merge_chain(core, repo_dir, old, current, command_args, revie
 
 
 def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author, *, resolves=()):
+    if rebase_author is None:
+        full = core._review_fix_command(a, repo_dir, repo, ref, *target)
+        return f"review the full range {target[0]}..{target[1]} with {full}"
     base, sha = merge_range
     show = core.shlex.join(("git", "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--"))
     scope = ""
@@ -285,7 +290,11 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
              and core._review_row_shape(row)]
     exact = [row for row in clean if (row["base"], row["head"]) == target]
 
-    if any(not row.get("delta_from") and not core._has_range_diff(row) for row in exact):
+    # Full reviews stand on their own. The landing gate evaluates their findings below.
+    if any(n not in rebase_errors and (row.get("base"), row.get("head")) == target
+           and row.get("dirty") is False and not row.get("_implementer_run")
+           and not row.get("delta_from") and not core._has_range_diff(row) and core._review_row_shape(row)
+           for n, row in bound):
         return (), {}
     if resolution_head := _rebased_resolution(core, repo_dir, bound, clean, target[1]):
         raise ValueError(f"review the full range {target[0]}..{target[1]} after reviewed merge "
