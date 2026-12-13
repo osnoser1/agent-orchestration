@@ -33,9 +33,11 @@ Claude spend-cap probes record a monthly window and any daily or weekly sub-caps
 
 Upgrade every skill copy before adding `preferences.runtime`. Older checks suggest removing even a Python rollback pin. Installed commands still run in Python.
 
-An explicit `python` in `preferences.runtime.engine` or `AO_ENGINE` wins. This keeps a rollback pin effective even if a harness still exports a stale value. Otherwise a nonempty `AO_ENGINE` wins for that process. With neither set, the default is `python`. A nonempty `AO_NATIVE` overrides `preferences.runtime.native`. Empty variables inherit the [assets settings](../assets/assets.example.yaml).
+An explicit `python` in `preferences.runtime.engine` or `AO_ENGINE` wins. This keeps a rollback pin effective even if a harness still exports a stale value. Otherwise a nonempty `AO_ENGINE` wins for that process. With neither set, the default is `python`. Empty variables inherit the [assets settings](../assets/assets.example.yaml).
 
-**Rollback.** Set `preferences.runtime.engine` to `python`. Run `orch.py check` in each harness. If it reports a conflict, run `unset AO_ENGINE` and remove the stale export from that harness. Confirm the check succeeds without an engine conflict.
+Native is preferred by default. Either `preferences.runtime.native: false` or `AO_NATIVE=0` disables it. A stale `AO_NATIVE=1` cannot undo a false pin.
+
+**Rollback.** Set `preferences.runtime.engine` to `python` for all commands or `preferences.runtime.native` to `false` to disable only native execution. Run `orch.py check` in each harness. For each conflict, run the reported `unset AO_ENGINE` or `unset AO_NATIVE` and remove that export from the harness. Rerun the check to confirm the conflict cleared. To keep only hooks on Python, prefix the hook command with `AO_ENGINE=python` and leave the harness environment unchanged.
 
 ## Approval windows
 

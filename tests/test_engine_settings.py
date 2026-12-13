@@ -20,8 +20,11 @@ class EngineSettings(TestCase):
             assets = home / "runtime.yaml"
             assets.write_text("preferences:\n  runtime:\n    " + settings + "\n", encoding="utf-8")
             argv.extend(["--assets", str(assets)])
+        return self.run_check(argv, overrides)
+
+    def run_check(self, argv, overrides):
         env = {k: v for k, v in os.environ.items() if k not in ("AO_ENGINE", "AO_NATIVE")}
-        return run_orch(orch, ORCH, argv, home, {**env, **overrides})
+        return run_orch(orch, ORCH, argv, Path.home(), {**env, **overrides})
 
     def test_python_pin_without_conflict(self):
         for override in ("", "python"):
@@ -44,8 +47,60 @@ class EngineSettings(TestCase):
                 for part in (f"AO_ENGINE={override}", f"preferences.runtime.engine={pin}",
                              f"using {winner}", "unset AO_ENGINE"):
                     self.assertIn(part, action)
-                self.assertEqual(probe.called, winner != "python")
-                self.assertEqual("hook" in action, winner == "ts")
+                probe.assert_not_called()
+                self.assertNotIn("hook", action)
+
+    def test_follow_runtime_actions_keeps_host_pin(self):
+        for pin, available in (("ts", True), ("hybrid", False)):
+            with self.subTest(pin=pin), patch.object(orch._check_module, "source_available", return_value=available):
+                settings = f"engine: {pin}"
+                env = {"AO_ENGINE": "python"}
+                status, text = self.check(settings, **env)
+                self.assertEqual(status, 0)
+                self.assertEqual(text.count("action:"), 1)
+                self.assertNotIn("Set preferences.runtime.engine", text)
+                self.assertIn("unset AO_ENGINE", text)
+                env.pop(text.split("unset ")[1].split()[0])
+                assets = Path.home() / "runtime.yaml"
+                original = assets.read_bytes()
+
+                argv = ["check", "--assets", str(assets)]
+                status, text = self.run_check(argv, env)
+                self.assertEqual(status, 0)
+                self.assertEqual(text.count("action:"), 1)
+                self.assertNotIn("Set AO_ENGINE=python", text)
+                if available:
+                    self.assertIn("AO_ENGINE=python", text)
+                    self.assertIn("only on the hook command", text)
+                    hook = {**env, "AO_ENGINE": "python"}
+                    self.assertIn("using python", self.run_check(argv, hook)[1])
+                    self.assertEqual(self.run_check(argv, env), (0, text))
+                else:
+                    self.assertIn("scripts/worktree-setup.sh", text)
+                    with patch.object(orch._check_module, "source_available", return_value=True):
+                        self.assertNotIn("action:", self.run_check(argv, env)[1])
+                self.assertEqual(assets.read_bytes(), original)
+
+    def test_native_rollback_both_directions(self):
+        for pin, override in (("false", "1"), ("true", "0")):
+            with self.subTest(pin=pin):
+                status, text = self.check(f"native: {pin}", AO_NATIVE=override)
+                self.assertEqual(status, 0)
+                self.assertEqual(text.count("action:"), 1)
+                for part in (f"AO_NATIVE={override}", f"preferences.runtime.native={pin}",
+                             "using native=false", "unset AO_NATIVE"):
+                    self.assertIn(part, text)
+        for pin, override in (("true", "1"), ("false", "0"), ("true", ""), ("false", "")):
+            self.assertNotIn("action:", self.check(f"native: {pin}", AO_NATIVE=override)[1])
+        self.assertNotIn("action:", self.check(AO_NATIVE="0")[1])
+
+    def test_combined_conflict_only_repairs_environment(self):
+        status, text = self.check("engine: hybrid\n    native: false", AO_ENGINE="ts", AO_NATIVE="1")
+        self.assertEqual(status, 0)
+        self.assertEqual(text.count("action:"), 1)
+        self.assertIn("unset AO_ENGINE", text)
+        self.assertIn("unset AO_NATIVE", text)
+        self.assertNotIn("AO_ENGINE=python", text)
 
     def test_bad_values_have_specific_repairs_even_under_override(self):
         for setting, repair in (("engine: auto", "preferences.runtime.engine to python"),
@@ -65,7 +120,7 @@ class EngineSettings(TestCase):
                 status, output = self.check(settings, **env)
             self.assertEqual(status, 0, output)
             self.assertEqual(output.count("action:"), 1, output)
-            self.assertIn("AO_ENGINE=python", output)
+            self.assertIn("scripts/worktree-setup.sh", output)
             self.assertTrue(output.startswith("ok:"), output)
             self.assertTrue(output.splitlines()[-1].startswith("action:"), output)
 
@@ -74,7 +129,7 @@ class EngineSettings(TestCase):
             for settings, override in (("engine: hybrid", ""), ("", "hybrid")):
                 status, output = self.check(settings, AO_ENGINE=override, AO_NATIVE="")
                 self.assertEqual(status, 0, output)
-                self.assertIn("AO_ENGINE=python", output)
+                self.assertIn("scripts/worktree-setup.sh", output)
                 self.assertNotIn("unset AO_ENGINE", output)
 
     def test_source_only_ts_warns_about_hooks(self):

@@ -86,32 +86,38 @@ def _check_runtime(core, assets):
     engines = ("python", "hybrid", "ts")
     absent = object()
     engine = core._preference(assets, "runtime.engine", absent)
-    native = core._preference(assets, "runtime.native", True)
+    native = core._preference(assets, "runtime.native", absent)
     if engine is not absent and engine not in engines:
         errors.append("set preferences.runtime.engine to python, hybrid or ts")
-    if not isinstance(native, bool):
+    if native is not absent and not isinstance(native, bool):
         errors.append("set preferences.runtime.native to true or false")
     override = os.environ.get("AO_ENGINE")
     if override and override not in engines:
         errors.append("unset AO_ENGINE or use python, hybrid or ts")
-    if os.environ.get("AO_NATIVE") not in (None, "", "0", "1"):
+    native_override = os.environ.get("AO_NATIVE")
+    if native_override not in (None, "", "0", "1"):
         errors.append("unset AO_NATIVE or use 0 or 1")
     if errors:
         return 1, "; ".join(errors) + " and rerun orch.py check"
     pin = None if engine is absent else engine
     requested = "python" if "python" in (pin, override) else override or pin or "python"
-    notes = []
+    conflicts = []
     if pin and override and pin != override:
-        repair = ("Set preferences.runtime.engine to python, then run unset AO_ENGINE"
-                  if override == "python" else "Run unset AO_ENGINE to use the stored value")
-        notes.append(f"AO_ENGINE={override} conflicts with preferences.runtime.engine={pin}, using {requested}. {repair}")
-    if requested != "python":
-        if not source_available():
-            notes.append("Node 26+ or TypeScript source unavailable, using Python. "
-                         "Set AO_ENGINE=python or run scripts/worktree-setup.sh in a development checkout")
-        elif requested == "ts":
-            notes.append("Node source hooks can exceed the latency budget. Set AO_ENGINE=python for hooks")
-    return 0, ". ".join(notes) or None
+        conflicts.append(f"AO_ENGINE={override} conflicts with preferences.runtime.engine={pin}, "
+                         f"using {requested}. Run unset AO_ENGINE in the exporting harness")
+    if native is not absent and native_override and native != (native_override == "1"):
+        conflicts.append(f"AO_NATIVE={native_override} conflicts with preferences.runtime.native={str(native).lower()}, "
+                         "using native=false. Run unset AO_NATIVE in the exporting harness")
+    if conflicts:
+        return 0, ". ".join(conflicts)
+    if requested == "python":
+        return 0, None
+    if not source_available():
+        return 0, ("Node 26+ or TypeScript source unavailable, using Python. "
+                   "Run scripts/worktree-setup.sh in a development checkout to enable the requested engine")
+    if requested == "ts":
+        return 0, "Node source hooks can exceed the latency budget. Use AO_ENGINE=python only on the hook command"
+    return 0, None
 
 
 def check(core, a):

@@ -14,10 +14,41 @@ def finite_number(raw):
     return value
 
 
+def parse_request(document):
+    overflow = object()
+    rejected = 0
+
+    def number(raw):
+        nonlocal rejected
+        try:
+            return finite_number(raw) if any(c in raw for c in ".eE") else int(raw)
+        except ValueError:
+            rejected += 1
+            return overflow
+
+    request = json.loads(document, parse_constant=finite_number, parse_int=number, parse_float=number)
+    if isinstance(request, list):
+        for index, item in enumerate(request):
+            if not isinstance(item, dict):
+                continue
+            request_id = item.get("id")
+            if request_id is overflow:
+                rejected -= 1
+                request[index] = None
+            elif type(request_id) is int:
+                try:
+                    float(request_id)
+                except OverflowError:
+                    request[index] = None
+    if rejected:
+        raise ValueError("JSON number outside supported range")
+    return request
+
+
 def main():
     try:
         document = sys.stdin.buffer.read().decode("utf-8")
-        request = json.loads(document, parse_constant=finite_number, parse_float=finite_number)
+        request = parse_request(document)
     except (ValueError, RecursionError):
         response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
     else:

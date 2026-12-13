@@ -20,6 +20,20 @@ LOG = ["log", "--ledger", "ledger.jsonl", "--ref", "sample", "--complexity", "st
        "--risk", "low", "--provider", "codex", "--model", "gpt-6.2-sol", "--effort", "low"]
 
 
+AUDITED_ENTRY = """
+import os, runpy, sys
+def reject_interpreter(event, args):
+    if event in {"subprocess.Popen", "os.posix_spawn", "os.exec", "os.system"}:
+        if event == "subprocess.Popen" and args[0] == "git":
+            return
+        print("unexpected process:", event, args[0], file=sys.stderr, flush=True)
+        os._exit(97)
+sys.addaudithook(reject_interpreter)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 class BridgeChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -53,9 +67,49 @@ class BridgeChecks(unittest.TestCase):
                 for args in (["severity"], ["check"], ["history"], ["select", "--complexity", "standard",
                              "--risk", "low", "--available", "codex:gpt-6.2-sol"]):
                     with self.subTest(args=args, pin=pin, engine=engine):
-                        status, _, errors = self.invoke([sys.executable, "-I", SCRIPT], args, 0)
+                        entry = [sys.executable, "-I", "-c", AUDITED_ENTRY, SCRIPT]
+                        status, _, errors = self.invoke(entry, args, 0)
                         self.assertEqual(status, 0, errors)
                         self.assertEqual(self.invoke(ENTRY, args, 1)[0], status)
+
+    def test_lossy_environment_name(self):
+        for name in (b"K\xff", "K\ufffd", b"K\xc0\xaf"):
+            with self.subTest(name=name):
+                self.env[name] = "v"
+                status, stdout, stderr = self.invoke(ENTRY, LOG, 0)
+                self.assertEqual((status, stdout), (2, b""))
+                self.assertIn(b"action:", stderr)
+                self.assertFalse(self.ledger.exists())
+                del self.env[name]
+
+    def test_signal_exit_status(self):
+        shim = self.root / "python3"
+        signals = [signal.SIGTERM, signal.SIGKILL, signal.SIGUSR1]
+        if hasattr(signal, "SIGRTMIN"):
+            signals.extend([signal.SIGRTMIN, signal.SIGRTMIN + 1, signal.SIGRTMAX])
+        for sig in signals:
+            shim.write_text(f'#!/bin/sh\necho "$1" >> calls\nkill -{int(sig)} $$\n')
+            for mode in ("severity", "--rpc"):
+                with self.subTest(sig=sig, mode=mode):
+                    status, output, _ = self.invoke(ENTRY, [mode], 1)
+                    self.assertEqual((status, output), (128 + sig, b""))
+
+    def test_batch_keeps_valid_replies(self):
+        query = {"jsonrpc": "2.0", "method": "query", "params": {"command": "severity"}}
+        invalid = {"jsonrpc": "2.0", "method": "mutate", "id": 10**400,
+                   "params": {"command": LOG[0], "argv": LOG[1:]}}
+        batch = [{**query, "id": 2**54 + 1}, invalid, query, {**query, "id": 2}]
+        for number in ("1" + "0" * 400, "1e999", "9" * 5000):
+            with self.subTest(digits=len(number)):
+                data = json.dumps(batch).replace(str(invalid["id"]), number).encode()
+                status, output, errors = self.invoke(ENTRY, ["--rpc"], 1, data)
+                self.assertEqual((status, errors), (0, b""))
+                replies = json.loads(output)
+                self.assertIsInstance(replies, list)
+                self.assertEqual([item["id"] for item in replies], [2**54 + 1, None, 2])
+                self.assertEqual(replies[1]["error"]["code"], -32600)
+                self.assertEqual(replies[0]["result"], replies[2]["result"])
+                self.assertFalse(self.ledger.exists())
 
     def test_lossy_process_input(self):
         for path, value in ((b"led\xff.jsonl", "ok"), ("led\ufffd.jsonl", "ok"),

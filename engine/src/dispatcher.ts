@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 
 import { isRpcResponse } from "./contracts.ts";
 
+export function exitStatus(code: number | null, signal: string | number | null): number {
+  if (signal === null) return code ?? 1;
+  const numbers: Readonly<Record<string, number>> = constants.signals;
+  const number = typeof signal === "number" ? signal : numbers[signal];
+  return typeof number === "number" && number > 0 ? 128 + number : 1;
+}
+
 function recoverId(reply: unknown): string | number | null {
   if (typeof reply !== "object" || reply === null || !("id" in reply)) return null;
   const id = reply.id;
@@ -44,6 +51,7 @@ function lossy(value: string): boolean {
 export function dispatch(argv: string[]): number | undefined {
   if (
     argv.some(lossy) ||
+    Object.getOwnPropertyNames(process.env).some(lossy) ||
     Object.entries(process.env).some(
       ([key, value]) => lossy(key) || value === undefined || lossy(value),
     )
@@ -57,7 +65,11 @@ export function dispatch(argv: string[]): number | undefined {
   const entry = rpc ? "../bridge.py" : "../../skills/agent-orchestration/scripts/orch.py";
   const path = fileURLToPath(new URL(entry, import.meta.url));
   const args = rpc ? [] : argv;
-  const child = spawn("python3", ["-I", path, ...args], {
+  const linux = process.platform === "linux";
+  const supervisor = fileURLToPath(new URL("../wait-linux.sh", import.meta.url));
+  const prefix = linux ? ["--noprofile", "--norc", "-p", supervisor, "python3"] : [];
+  const child = spawn(linux ? "/bin/bash" : "python3", [...prefix, "-I", path, ...args], {
+    env: process.env,
     stdio: ["inherit", rpc ? "pipe" : "inherit", "inherit"],
   });
   const forward = (signal: NodeJS.Signals): void => {
@@ -76,8 +88,7 @@ export function dispatch(argv: string[]): number | undefined {
   });
   child.once("close", (code, signal) => {
     for (const name of signals) process.off(name, forward);
-    if (process.exitCode === undefined)
-      process.exitCode = signal === null ? (code ?? 1) : 128 + constants.signals[signal];
+    if (process.exitCode === undefined) process.exitCode = exitStatus(code, signal);
     if (rpc && process.exitCode === 0) emitReply(output);
   });
   return undefined;
