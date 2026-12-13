@@ -78,12 +78,12 @@ action: hold landing; re-review the delta <REVIEW_PRIOR>..<REVIEW_HEAD> and reco
 rc: 3
 review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
 review evidence: <REVIEW_PRIOR> is not an ancestor of <REVIEW_HEAD>
-action: hold landing; re-review the full range <REVIEW_PRIOR>..<REVIEW_HEAD>, or record scope --base <REVIEW_BASE> --author P:M@E --author-role ROLE --ref ITEM at <REVIEW_PRIOR> for the previously reviewed range to enable a range-diff review
+action: hold landing; re-review the full range <REVIEW_PRIOR>..<REVIEW_HEAD> with orch.py review-round --repo-dir <TMP>/review-tree --repo review-tree --ref PR-2 --base <REVIEW_PRIOR> --head <REVIEW_HEAD> --ledger <TMP>/evidence.jsonl --from-report "$REVIEW_REPORT_FILE" --run-id "$REVIEW_RUN_ID" --evidence "$REVIEW_EVIDENCE" --reviewer "$REVIEWER" --implementer "$IMPLEMENTER", or record scope for the previously reviewed range with orch.py scope --repo <TMP>/review-tree --base <REVIEW_BASE> --head <REVIEW_PRIOR> --ref PR-2 --ledger <TMP>/evidence.jsonl --author "$AUTHOR" --author-role "$AUTHOR_ROLE" and rerun land-check
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR> --full
 rc: 3
 review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
 review evidence: <REVIEW_PRIOR> is not an ancestor of <REVIEW_HEAD>
-action: hold landing; re-review the full range <REVIEW_PRIOR>..<REVIEW_HEAD>, or record scope --base <REVIEW_BASE> --author P:M@E --author-role ROLE --ref ITEM at <REVIEW_PRIOR> for the previously reviewed range to enable a range-diff review
+action: hold landing; re-review the full range <REVIEW_PRIOR>..<REVIEW_HEAD> with orch.py review-round --repo-dir <TMP>/review-tree --repo review-tree --ref PR-2 --base <REVIEW_PRIOR> --head <REVIEW_HEAD> --ledger <TMP>/evidence.jsonl --from-report "$REVIEW_REPORT_FILE" --run-id "$REVIEW_RUN_ID" --evidence "$REVIEW_EVIDENCE" --reviewer "$REVIEWER" --implementer "$IMPLEMENTER", or record scope for the previously reviewed range with orch.py scope --repo <TMP>/review-tree --base <REVIEW_BASE> --head <REVIEW_PRIOR> --ref PR-2 --ledger <TMP>/evidence.jsonl --author "$AUTHOR" --author-role "$AUTHOR_ROLE" and rerun land-check
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR>
 rc: 0
 action: land now

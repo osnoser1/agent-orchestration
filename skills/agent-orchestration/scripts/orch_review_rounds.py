@@ -150,7 +150,8 @@ def _review_row_shape(core, row):
     if _has_range_diff(row) and not (
         row.get("scope") in ("range-diff", "merge-resolution") and sha(row.get("old_base")) and sha(row.get("old_head"))
         and row.get("base") and row["old_base"] not in (row["base"], row["old_head"])
-        and row["old_head"] != row.get("head") and row.get("delta_from") is None
+        and row["old_head"] != row.get("head")
+        and (row.get("scope") == "range-diff" or row.get("delta_from") is None)
     ):
         return False
     if row.get("base") is None:
@@ -170,7 +171,7 @@ def _receipt_family(core, catalog, row):
 
 
 def _unresolved_reviews(reviews):
-    resolved = {run for _, row in reviews if not _has_range_diff(row) for run in row.get("resolves", ())}
+    resolved = {run for _, row in reviews if not _has_range_diff(row) or row.get("delta_from") for run in row.get("resolves", ())}
     return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
 
 
@@ -276,7 +277,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 raise ValueError(f"implementer run {run_id} cannot record --resolves; "
                                  f"request an independent review and record with {retry(effective, explicit)}")
             delta = effective.get("delta_from")
-            if delta and not any(
+            if delta and not _has_range_diff(effective) and not any(
                 row.get("base") == effective["base"] and row.get("head") == delta and row.get("dirty") is False
                 for row in earlier
             ):
@@ -364,7 +365,7 @@ def _review_resolution_rows(core, rows, options, implementer_runs):
     for n, row in enumerate(rows, 1):
         run = row.get("run_id")
         row = {**row, "_implementer_run": isinstance(run, str) and run in implementer_runs}
-        if "resolves" in row and not _has_range_diff(row):
+        if "resolves" in row and (not _has_range_diff(row) or row.get("delta_from")):
             independent = not row["_implementer_run"] and _resolution_source_ready(core, row, n, options)
             row["resolves"] = [
                 target_run for target_run in row["resolves"] if target_run in earlier
@@ -545,9 +546,12 @@ def review_round_cmd(core, a):
             return _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases)
 
         def retry(review, runs, *, fix=False):
+            rebase = ((review["old_base"], review["old_head"])
+                      if not fix and review.get("scope") == "range-diff" and review.get("delta_from") else None)
             return core._review_fix_command(a, repo_dir, repo, ref, review.get("base"),
                                             None if fix else review.get("head"),
-                                            delta=review.get("head") if fix else review.get("delta_from"), resolves=runs)
+                                            delta=review.get("head") if fix else review.get("delta_from"),
+                                            rebase=rebase, resolves=runs)
 
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
         review_catalog = None
