@@ -276,7 +276,15 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             if not remote or case.get("checkout_default_branch"):
                 fixture_target(checkout_dir, env, base)
             fixture_branch_updates(case, checkout_dir, env, base, head)
+            if case.get("candidate_tree"):
+                fixture_git(checkout_dir, env, "reset", "--soft", base)
+                if fixture_git(checkout_dir, env, "write-tree") != case["candidate_tree"]:
+                    raise ValueError("candidate fixture tree ID does not match")
         for row in case["replay"]:
+            if row.get("commit_candidate"):
+                fixture_git(checkout_dir, env, "commit", "--quiet", "-m", "head")
+                if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != head:
+                    raise ValueError("candidate fixture commit ID does not match")
             if "orch" not in row:
                 yield row, row
                 continue
