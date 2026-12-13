@@ -85,15 +85,30 @@ def matches_span(path, index, suffix):
 
 
 def _archive_fingerprint(paths):
-    """Renames preserve device, inode and size, even across a restart."""
+    """Frame each file by length so the digest survives moves and copies."""
     digest = hashlib.sha256()
     for path in paths:
-        stat = os.lstat(path)
-        digest.update(f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}\n".encode())
+        with open(path, "rb") as source:
+            digest.update(os.fstat(source.fileno()).st_size.to_bytes(8, "big"))
+            while block := source.read(64 * 1024):
+                digest.update(block)
     return [len(paths), digest.hexdigest()]
 
 
-def first_gap(index, names, newer):
+def _interrupted(conflict, source, start, end):
+    prefix = source[:-16]
+    action = "preserve the current files and restore the whole ledger family from one consistent snapshot"
+    advice = (f"Interrupted repair or changed files. A shifted archive may already contain the rows from "
+              f"{shlex.quote(f'{prefix}{start:016d}')}. Do not restore individual archives. Instead, {action}.")
+    if end - start <= 100:
+        placeholders = "\n".join(f": >> {shlex.quote(f'{prefix}{n:016d}')}" for n in range(start, end))
+        advice += (" Alternatively, after verifying the surviving rows and accepting any loss, "
+                   f"fill only the empty slots with placeholders:\n{placeholders}")
+        action += " or follow the verified placeholder option above"
+    raise conflict(advice, action=action)
+
+
+def first_gap(index, names, newer, conflict):
     """A completed prefix of reverse moves leaves holes but preserves the ordered files."""
     start = int(index["through"]) + 1
     for number, source in enumerate(newer, start):
@@ -107,6 +122,12 @@ def first_gap(index, names, newer):
                     if int(name[-16:]) != n:
                         return n
                 return None
+        end = int(source[-16:])
+        filled = len(names) - (end - number)
+        offset = number - start
+        if marker is not None or (0 <= filled <= offset and all(
+                os.lstat(p).st_size == 0 for p in newer[offset - filled:offset])):
+            _interrupted(conflict, source, number, end)
         return number
     return None
 
@@ -122,10 +143,10 @@ def layout_plan(path, names, index, archives, conflict, *, pending):
     newer = [p for p in archives if int(p[-16:]) > through]
     if through + len(names) + len(newer) >= 10**16:
         return conflict(message + ". Restore the ledger family from a backup with space for 16-digit archive numbers")
+    missing = first_gap(index, names, newer, conflict)
     for a, b in zip(names, names[1:]):
         if not pending and int(b[-16:]) != int(a[-16:]) + 1:
             return conflict.gap(message, path, int(a[-16:]) + 1)
-    missing = first_gap(index, names, newer)
     if missing is not None:
         return conflict.gap(message, path, missing)
     edits = []
@@ -149,19 +170,36 @@ def _check_published(ledger, path, moves):
     published = path + ".rollup-" + index["through"]
     if not os.path.exists(published):
         published = next((src for src, dst in moves if dst == published), published)
+    candidates = set()
+    for source, _ in moves:
+        if source != published:
+            ledger._retention_stamp(source)
+            with open(source, "rb") as segment:
+                candidates.update(_line_key(line) for line in segment)
+    if not candidates:
+        return
     with open(published, "rb") as data:
-        keys = {_line_key(line) for line in data}
+        candidates.intersection_update(_line_key(line) for line in data)
+    if not candidates:
+        return
     for source, _ in moves:
         if source == published:
             continue
-        ledger._retention_stamp(source)
+        hits = []
+        count = 0
         with open(source, "rb") as segment:
-            hits = [str(n) for n, line in enumerate(segment, 1) if _line_key(line) in keys]
+            for n, line in enumerate(segment, 1):
+                if _line_key(line) in candidates:
+                    count += 1
+                    if len(hits) < 20:
+                        hits.append(str(n))
         if hits:
+            more = f" and {count - len(hits)} more" if count > len(hits) else ""
             raise ledger._MixedLayout(
-                f"Rows already published in {shlex.quote(published)} match {shlex.quote(source)} lines {', '.join(hits)}. "
+                f"Rows already published in {shlex.quote(published)} match {shlex.quote(source)} lines {', '.join(hits)}{more}. "
                 "Back up the ledger family outside its folder. For a wrong-generation restore, replace the file "
-                "from the same backup as its neighbours. Otherwise remove only the listed lines and keep all other rows.")
+                "from the same backup as its neighbours. Otherwise remove only the listed lines, keep all other rows "
+                "and rerun to check for further matches.")
 
 
 def _apply_plans(ledger, plans):

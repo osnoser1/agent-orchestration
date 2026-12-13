@@ -510,7 +510,7 @@ def _inspect_segments(path, folder, *, repair=False):
         conflicts.extend(p for p in archives if p[-16:] <= through)
         _retention_stamp(path + ".rollup-" + through)
         if not conflicts:
-            missing = _repair().first_gap(index, [], archives)
+            missing = _repair().first_gap(index, [], archives, _MixedLayout)
             if missing is not None:
                 raise _MixedLayout.gap("Ledger gap", path, missing)
             if "repair" in index:
