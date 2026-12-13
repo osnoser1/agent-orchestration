@@ -45,6 +45,8 @@ EXCEPTIONS = {
 LOCKED_READERS = {"_ledger_entries", "_ledger_lines", "iter_entries", "iter_decisions", "query_ref", "query_window", "has_idempotency_key"}
 LOCKED_SCAN_DEBT = {
     ("orch_failure", "_refusal_failure", "iter_entries"),
+    # Last-resort keyed write after optimistic retries; serialization preserves uniqueness.
+    ("orch_store", "append_decision", "has_idempotency_key"),
 }
 
 

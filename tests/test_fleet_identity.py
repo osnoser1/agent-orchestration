@@ -133,7 +133,7 @@ class FleetIdentity(unittest.TestCase):
                 store = orch._ledger.backend(Path(root) / 'ledger')
                 original_open = open
 
-                def failing_open(path, *args, **kwargs):
+                def failing_open(path, *args, case=case, identity=identity, original_open=original_open, **kwargs):
                     if case == 'unreadable' and str(path) == str(identity):
                         raise PermissionError('unreadable')
                     return original_open(path, *args, **kwargs)
