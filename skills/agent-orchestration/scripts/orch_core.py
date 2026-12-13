@@ -259,14 +259,20 @@ def severity_cmd(a):
     print(_severity_text(_opt_str(a, "assets") or def_assets()))
     return 0
 
-def _atomic_text(path, text, *, mode=None):
+def _atomic_text(path, text, *, mode=None, expected=None):
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".orch-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
         if mode is not None:
             os.chmod(tmp, mode)
+        if expected is not None:
+            # External editors do not take our lock. Compare after staging, as late as possible.
+            with open(path, "rb") as current:
+                if current.read() != expected:
+                    return False
         os.replace(tmp, path)
+        return True
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.82.4
+
+- Preserve the next ledger entry after an interrupted write.
+- Retry item updates over concurrent prose edits and report conflicting table edits before replacing the plan.
+
 ## 0.82.3
 
 - Keep merged-result checks responsive when background processes inherit their output: `land-check` waits for the check to exit instead of for end of output, keeps only the last 8 KiB, and closes the pipe so leftover writers stop. The check stays in the operator's process group, so signals behave as before.
