@@ -24,7 +24,7 @@ def interrupted_append(fixture, entered, parked, tail):
     ledger = str(fixture.ledger)
 
     def partial_open(path, mode, **kwargs):
-        if path == ledger and mode == "a":
+        if path == ledger and mode in ("a", "a+"):
             with open(path, mode, **kwargs) as stream:
                 stream.write(tail)
                 stream.flush()
@@ -59,6 +59,20 @@ def paused_replace(fixture, entered, proceed, cache=None):
         return [entry["ref"] for _, entry in rows]
 
 
+def paused_item(fixture, entered, proceed):
+    # The staged plan is complete. Pause before the revision check, outside os.replace.
+    chmod = os.chmod
+
+    def staged(path, mode):
+        chmod(path, mode)
+        if Path(path).parent == fixture.plans:
+            entered.set()
+            proceed.wait()
+
+    with patch.object(os, "chmod", staged):
+        fixture.cli("item", fixture.plan, "In flight", "--new")
+
+
 def write_resource(fixture, resource, writer):
     if resource == "ledger":
         return orch._append_ledger(str(fixture.ledger), row("shared"), ("event", "repo", "ref"))
@@ -74,7 +88,7 @@ def parked_writer(fixture, resource, entered, proceed):
             return write_resource(fixture, resource, "first")
 
     def pause_before_append(path, mode="r", **kwargs):
-        if path == str(fixture.ledger) and mode == "a":
+        if path == str(fixture.ledger) and mode in ("a", "a+"):
             entered.set()
             proceed.wait()
         return open(path, mode, **kwargs)
@@ -134,14 +148,15 @@ class TestConcurrencyRecovery(unittest.TestCase):
                 self.assertFalse(self.append("before"), "lock or dedup state did not recover")
 
     def test_first_append_after_torn_tail_is_visible(self):
-        self.assertTrue(self.append("before"))
-        self.kill_at_boundary(interrupted_append, '{"event":"select"')
-        self.assertTrue(self.append("after"))
-        refs = self.refs()
-        self.assertIn(refs, (["before"], ["before", "after"]))
-        # #631: remove assertRaises when the writer repairs the incomplete line.
-        with self.assertRaises(AssertionError):
-            self.assertEqual(refs, ["before", "after"])
+        self.assertTrue(self.append("archived"))
+        self.assertTrue(orch._ledger._rotate_ledger(str(self.fixture.ledger), 1))
+        for tail in ('{"event":"select"', '\0' * 64):
+            with self.subTest(tail=repr(tail[:16])):
+                self.fixture.ledger.write_text(json.dumps(row("before")) + "\n", encoding="utf-8")
+                self.kill_at_boundary(interrupted_append, tail)
+                self.assertTrue(self.append("after"))
+                self.assertEqual(self.refs(), ["archived", "before", "after"])
+                self.assertFalse(self.append("after"))
 
     def test_killed_before_plan_replace_preserves_previous_document(self):
         self.kill_at_boundary(paused_replace)
@@ -171,10 +186,10 @@ class TestConcurrencyRecovery(unittest.TestCase):
 
     def test_item_preserves_prose_saved_during_replace(self):
         entered, proceed = self.context.Event(), self.context.Event()
-        with processes(paused_replace, [(self.fixture, entered, proceed)]) as [(child, channel)]:
+        with processes(paused_item, [(self.fixture, entered, proceed)]) as [(child, channel)]:
             self.assertTrue(entered.wait(RECOVERY_TIMEOUT), "item writer did not reach atomic replace")
             editor_copy = self.fixture.root / "editor-save.md"
-            editor_copy.write_text(PLAN.replace("Prose to preserve.", "New prose."), encoding="utf-8")
+            editor_copy.write_text(PLAN.replace("Prose to preserve.", "New prose.\nAnother line."), encoding="utf-8")
             os.replace(editor_copy, self.fixture.plan)
             proceed.set()
             receive(channel, monotonic() + RECOVERY_TIMEOUT)
@@ -182,10 +197,28 @@ class TestConcurrencyRecovery(unittest.TestCase):
             self.assertEqual(child.exitcode, 0)
         plan = self.fixture.plan.read_text(encoding="utf-8")
         self.assertIn("In flight", plan)
-        self.assertTrue("Prose to preserve." in plan or "New prose." in plan)
-        # #632: remove assertRaises when concurrent prose survives an item update.
-        with self.assertRaises(AssertionError):
-            self.assertIn("New prose.", plan)
+        self.assertIn("New prose.", plan)
+        self.assertNotIn("Prose to preserve.", plan)
+
+    def test_item_leaves_conflicting_or_repeated_saves_intact(self):
+        for change in ("Seed item", "Prose to preserve."):
+            with self.subTest(change=change):
+                self.fixture.plan.write_text(PLAN, encoding="utf-8")
+                saves = []
+                chmod = os.chmod
+
+                def save_during_staging(path, mode, chmod=chmod, change=change, saves=saves):
+                    chmod(path, mode)
+                    if Path(path).parent == self.fixture.plans:
+                        saves.append(PLAN.replace(change, f"Editor save {len(saves)}"))
+                        self.fixture.plan.write_text(saves[-1], encoding="utf-8")
+
+                with patch.object(os, "chmod", save_during_staging):
+                    with self.assertRaisesRegex(RuntimeError, "action: .*retry"):
+                        self.fixture.cli("item", self.fixture.plan, "In flight", "--new")
+                self.assertEqual(len(saves), 1 if change == "Seed item" else 2)
+                self.assertEqual(self.fixture.plan.read_text(encoding="utf-8"), saves[-1])
+                self.assertFalse(list(self.fixture.plans.glob(".orch-*")))
 
     def test_competing_writers_wait_at_each_storage_boundary(self):
         files = {"ledger": ("ledger.jsonl.lock", self.fixture.root),

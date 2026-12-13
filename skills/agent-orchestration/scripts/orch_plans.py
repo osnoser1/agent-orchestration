@@ -435,6 +435,28 @@ def _record_unblocks(core, plan, rows, options, result, stamp, eol):
 
 
 def _write_items(core, plan, rows, now, *, options=None, close_note=None):
+    current = plan
+    for attempt in range(2):
+        text = _render_items(core, current, rows, now, options, close_note)
+        expected = "".join(current["lines"]).encode("utf-8")
+        if core._atomic_text(current["path"], text, mode=current["mode"], expected=expected):
+            plan["items_written"] = True
+            return
+        if attempt:
+            break
+        current = _read_plan(core, plan["path"], strict=True)
+        old, new = plan["layout"], current["layout"]
+        if not old or not new or current["closed"] != plan["closed"]:
+            break
+        # Replay only against an unchanged table. Prose above it may have shifted the rows.
+        if plan["lines"][old["start"]:old["end"]] != current["lines"][new["start"]:new["end"]]:
+            break
+        shift = new["start"] - old["start"]
+        rows = [dict(row, line=row["line"] + shift) if row["line"] is not None else row for row in rows]
+    raise ValueError("plan changed during update; read the latest plan and retry the command")
+
+
+def _render_items(core, plan, rows, now, options, close_note):
     layout, lines = plan["layout"], plan["lines"]
     if layout:
         start, end = layout["start"], layout["end"]
@@ -500,8 +522,7 @@ def _write_items(core, plan, rows, now, *, options=None, close_note=None):
     for i in range(len(result) - 1):
         if not result[i].endswith(("\n", "\r")):
             result[i] += eol
-    core._atomic_text(plan["path"], "".join(result), mode=plan["mode"])
-    plan["items_written"] = True
+    return "".join(result)
 
 
 _PLAN_FIELD = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?([a-z][a-z /_-]*?)(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$", re.I)
