@@ -21,10 +21,10 @@ export function* commands(text: string): Generator<Command> {
       continue;
     }
     if (!quote && text[i - 1] !== "<" && text.startsWith("<<", i)) {
-      const match = /^<<-?\s*(['"]?)(\w+)\1/u.exec(text.slice(i));
+      const match = /^<<-?[ \t]*(\\?)(['"]?)([\w.-]+)\2/u.exec(text.slice(i));
       if (match) {
-        delimiter = match[2] ?? "";
-        expandBody = !match[1];
+        delimiter = match[3] ?? "";
+        expandBody = !match[1] && !match[2];
         i += match[0].length - 1;
         continue;
       }

@@ -1,6 +1,6 @@
 # TypeScript development
 
-The TypeScript workspace is opt-in. Python commands and tests run without installing the workspace. The TypeScript workflow runs on changes to `engine/`, its toolchain files, or its workflow.
+The TypeScript workspace is opt-in. Python commands and tests run without installing the workspace. The TypeScript workflow runs on changes to `engine/`, its toolchain files, its workflow, the hook settings or the command guard fixture.
 
 From a TypeScript worktree, run `scripts/worktree-setup.sh` with pnpm on `PATH`. The workspace lives in `engine/`. The script uses the lockfile in offline mode, then retries with `--prefer-offline` after any failure. The first run may need network access, including when pnpm on `PATH` differs from the pinned version. The worktree gets its own `node_modules`. By default, `virtualStoreType: global` in `pnpm-workspace.yaml` lets pnpm share packages through its store. Set it to `project` for a local virtual store, or use pnpm's `storeDir` setting to choose a different store.
 
@@ -13,6 +13,10 @@ To change the project pins, update `devEngines.packageManager.version` for pnpm.
 ## Project command guard
 
 The project settings register a PreToolUse hook for Bash and Monitor in Claude Code and Bash in Codex. Other harnesses can pipe the same JSON event to `sh engine/tooling/guard/run.sh` from the repository root. The launcher prefers the worktree Node and falls back to `node` on PATH. Use the pinned version. The compile cache lives under `$XDG_CACHE_HOME/agent-orchestration/node` (default cache root `~/.cache`).
+
+Codex loads project `.codex/` hooks only for trusted projects. Inspect the checkout before accepting the project trust prompt. Open `/hooks` in the Codex CLI, review the PreToolUse command and the scripts it calls, then trust the hook if you approve them. Review changes there again when prompted.
+
+Both [Codex](../.codex/config.toml) and [Claude Code](../.claude/settings.json) set the command's `timeout` to 15 seconds. Edit that field in the corresponding project file to change the limit. If the launcher or Node is missing, the command exits 0 and the guard offers no protection.
 
 Run `pnpm -C engine test` to check both the command corpus and hook exit codes without running the example commands.
 

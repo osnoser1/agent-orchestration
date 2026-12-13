@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/engine/tooling/guard/run.sh\""
+            "command": "[ \"${AO_CMD_GUARD:-1}\" != 0 ] && [ -n \"${CLAUDE_PROJECT_DIR:-}\" ] || exit 0; f=\"$CLAUDE_PROJECT_DIR/engine/tooling/guard/run.sh\"; [ -f \"$f\" ] && [ -r \"$f\" ] || exit 0; exec sh \"$f\"",
+            "timeout": 15
           }
         ]
       }

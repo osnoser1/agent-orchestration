@@ -15,7 +15,7 @@ if (process.env.AO_CMD_GUARD !== "0") {
     if (result !== "allow") {
       console.error(
         result === "process"
-          ? 'Shared host. Use kill -TERM "$pid" only with the PID recorded at launch.'
+          ? "Shared host. Run pgrep -af <pattern>, verify ownership, then kill <literal PID you recorded>. Override with AO_CMD_GUARD=0 in the harness environment."
           : "Shared GitHub quota. Use the harness PR watch or run gh pr checks once when needed. For a user-requested poll, prepend export AO_GITHUB_POLL=user-requested;",
       );
       process.exitCode = 2;

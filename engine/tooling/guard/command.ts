@@ -5,6 +5,17 @@ import { commands } from "./shell.ts";
 type Verdict = "allow" | "process" | "poll";
 type Loop = { kind: string; read: boolean; delay: boolean };
 const optIn = "AO_GITHUB_POLL=user-requested";
+const wrappers = new Set([
+  "command",
+  "builtin",
+  "env",
+  "sudo",
+  "exec",
+  "xargs",
+  "nohup",
+  "nice",
+  "timeout",
+]);
 
 function executable(words: string[]) {
   let index = 0;
@@ -17,17 +28,23 @@ function executable(words: string[]) {
       index++;
       continue;
     }
-    if (!["command", "builtin", "env", "sudo", "exec", "xargs", "nohup", "nice"].includes(name))
-      break;
+    if (!wrappers.has(name)) break;
     index++;
     while (words[index]?.startsWith("-")) {
-      const option = words[index++];
+      const option = words[index++]!;
+      if (option === "--") break;
+      if (name === "command" && /^-p*[vV]/u.test(option)) return { name: "", args: [] };
+      if (name === "timeout") {
+        if (["-s", "--signal", "-k", "--kill-after"].includes(option)) index++;
+        continue;
+      }
       if (
-        ["-u", "-g", "-n", "-I", "-P", "-L", "-d"].includes(option ?? "") &&
+        ["-u", "-g", "-n", "-I", "-P", "-L", "-d"].includes(option) &&
         !(name === "sudo" && option === "-n")
       )
         index++;
     }
+    if (name === "timeout") index++; // Duration
   }
   return { name: basename(words[index] ?? ""), args: words.slice(index + 1) };
 }
@@ -115,10 +132,11 @@ export function guard(text: string, pollAllowed = false): Verdict {
       const found = ["pgrep", "ps", "lsof", "pidof", "fuser"].includes(name);
       discovery ||= found || expanded;
       if (
-        ["pkill", "killall"].includes(name) ||
+        (["pkill", "killall"].includes(name) && !["--help", "--version"].includes(args[0] ?? "")) ||
         (name === "fuser" && args.some((a) => a === "--kill" || /^-[^-]*k/u.test(a))) ||
         (name === "kill" &&
           args[0] !== "-0" &&
+          !((args[0] === "-s" || args[0] === "-n") && args[1] === "0") &&
           args[0] !== "-l" &&
           (pipeline ||
             expanded ||

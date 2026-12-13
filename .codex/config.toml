@@ -3,4 +3,5 @@ matcher = "^Bash$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = 'sh "$(git rev-parse --show-toplevel)/engine/tooling/guard/run.sh"'
+command = '[ "${AO_CMD_GUARD:-1}" != 0 ] || exit 0; root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; f="$root/engine/tooling/guard/run.sh"; [ -f "$f" ] && [ -r "$f" ] || exit 0; exec sh "$f"'
+timeout = 15
