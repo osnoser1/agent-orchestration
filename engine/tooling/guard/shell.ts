@@ -24,7 +24,9 @@ export function* commands(text: string): Generator<Command> {
       const match = /^<<-?[ \t]*(\\?)(['"]?)([\w.-]+)\2/u.exec(text.slice(i));
       if (match) {
         delimiter = match[3] ?? "";
-        expandBody = !match[1] && !match[2];
+        expandBody =
+          (match[1] === undefined || match[1] === "") &&
+          (match[2] === undefined || match[2] === "");
         i += match[0].length - 1;
         return i;
       }
@@ -45,7 +47,7 @@ export function* commands(text: string): Generator<Command> {
     let i = index;
     if (c === "\\" && quote !== "'") {
       const next = text[++i];
-      if (next && next !== "\n") {
+      if (next !== undefined && next !== "" && next !== "\n") {
         word += next;
         started = true;
       }

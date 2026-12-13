@@ -72,10 +72,14 @@ test('j', {skip: false, todo: false, only: false}, () => {});
     { cwd: engine, encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Array<{
-    code: string;
-    filename: string;
-  }>;
+  const diagnostics = (
+    JSON.parse(result.stdout) as {
+      diagnostics: Array<{
+        code: string;
+        filename: string;
+      }>;
+    }
+  ).diagnostics;
   const codes = (file: string) =>
     diagnostics.filter((item) => basename(item.filename) === file).map((item) => item.code);
   const contains = (file: string, rule: string) =>

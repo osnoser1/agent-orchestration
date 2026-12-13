@@ -34,7 +34,11 @@ function isTarget(value: string): value is Target {
 function hostTarget(): Target {
   const libc = process.report.getReport() as { header: { glibcVersionRuntime?: string } };
   const abi =
-    process.platform === "linux" ? (libc.header.glibcVersionRuntime ? "-gnu" : "-musl") : "";
+    process.platform === "linux"
+      ? (libc.header.glibcVersionRuntime ?? "") !== ""
+        ? "-gnu"
+        : "-musl"
+      : "";
   const host = `${process.platform}-${process.arch}${abi}`;
   if (!isTarget(host)) throw new Error(`Unsupported native build host: ${host}`);
   return host;
@@ -132,11 +136,12 @@ function compile(command: "coverage" | "build", args: string[], env: NodeJS.Proc
   const errors = report.diagnostics.filter((diagnostic) => diagnostic.severity === "error");
   if (result.status !== 0 || !report.success || errors.length > 0) {
     for (const diagnostic of errors.length ? errors : report.diagnostics) {
-      const label = diagnostic.file
-        ? `${diagnostic.file}:${diagnostic.line}:${diagnostic.column}`
-        : "src/cli.ts";
+      const label =
+        (diagnostic.file ?? "") !== ""
+          ? `${diagnostic.file}:${diagnostic.line}:${diagnostic.column}`
+          : "src/cli.ts";
       console.error(`${label}: ${diagnostic.code}: ${diagnostic.message}`);
-      if (diagnostic.hint) console.error(diagnostic.hint);
+      if ((diagnostic.hint ?? "") !== "") console.error(diagnostic.hint);
     }
     throw new Error(
       `scriptc ${command} failed (exit ${result.status}, ${errors.length} error diagnostic(s))`,

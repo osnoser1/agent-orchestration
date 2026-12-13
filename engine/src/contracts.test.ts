@@ -4,16 +4,30 @@ import test from "node:test";
 import events from "../contracts/events-v1.json" with { type: "json" };
 import wire from "../contracts/wire-v1.json" with { type: "json" };
 import { decodeEnvelopeV1, envelopeByteBudget, isEventV1, isRpcResponse } from "./contracts.ts";
-import { pythonJson } from "./parity/json.ts";
+import { pythonJson, type Json } from "./parity/json.ts";
+
+function isJson(value: unknown): value is Json {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  )
+    return true;
+  if (Array.isArray(value)) return value.every(isJson);
+  return typeof value === "object" && Object.values(value).every(isJson);
+}
 
 void test("schema-1 board page preserves UTF-8, data and its cursor", () => {
   assert.equal(wire.byte_budget, envelopeByteBudget);
   const page = decodeEnvelopeV1(wire.page_stdout);
   assert.equal(page.truncated, true);
-  assert.ok(page.next_cursor);
+  assert.ok(page.next_cursor !== null && page.next_cursor !== "");
   assert.deepEqual(page.data, { plans: [{ plan: "a" }] });
+  const parsed: unknown = JSON.parse(wire.page_stdout);
+  assert.ok(isJson(parsed));
   assert.equal(
-    pythonJson(JSON.parse(wire.page_stdout), { ensureAscii: false, separators: [",", ":"] }) + "\n",
+    pythonJson(parsed, { ensureAscii: false, separators: [",", ":"] }) + "\n",
     wire.page_stdout,
   );
   // Same character count as the remaining bytes, but twice as many UTF-8 bytes.

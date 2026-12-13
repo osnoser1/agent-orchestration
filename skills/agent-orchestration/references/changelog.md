@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.89.0
+
+- Perf gate: when the base already sits at a command's absolute budget, fail only on a regression beyond the noise allowance, and print an advisory that the command is over budget, instead of failing every PR on jitter.
+- Enable lossless segment retention with `preferences.ledger.retention_enabled` in split mode. Ledger checks consolidate archives after 90 days by default. Set `retention_days` to change the window or disable retention to stop consolidation.
+- Split asset model resolution and preference diagnostics into focused modules.
+
 ## 0.88.0
 
 - Hold landing when a later review reports blocking findings on a contained range until a resolving round or a newer full review covers them.

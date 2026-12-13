@@ -14,7 +14,7 @@ export function checkJavaScript(root: string, allowlist = allowedJavaScript): st
       if (entry.name === "node_modules") continue;
       const file = join(directory, entry.name);
       if (entry.isDirectory()) visit(file);
-      else if (/\.(?:js|mjs|cjs)$/u.test(file) && !allowlist[file]?.trim())
+      else if (/\.(?:js|mjs|cjs)$/u.test(file) && (allowlist[file]?.trim() ?? "") === "")
         errors.push(
           `engine/${file}: convert to .ts or add an entry with a reason to tooling/js-allowlist.ts.`,
         );
