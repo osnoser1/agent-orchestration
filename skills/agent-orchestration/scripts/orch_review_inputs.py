@@ -51,7 +51,15 @@ def verify_rebase(core, repo_dir, old, current, rebased_head, review_row, comman
                     review_row=review_row, command_args=command_args)
 
 
-def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_args=None):
+def require_full_review(core, repo_dir, row, command_args, reason):
+    if row is None:
+        raise ValueError(reason)
+    command = core._review_fix_command(command_args, repo_dir, row["repo"], row["ref"], row["base"], row["head"])
+    message = f"{reason} with a full review: {command}"
+    raise ValueError(core._sibling_module("orch_review_plan").Advice(message, command))
+
+
+def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_args=None, inferred_base=False):
     for base, head in (old, current):
         rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
         if rc:
@@ -65,9 +73,10 @@ def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_ar
         if rc:
             raise ValueError("restore access to both Git ranges for range-diff review")
         merge_sets.append(set(merges.splitlines()))
-    if merge_sets[0] != merge_sets[1]:
-        raise ValueError(f"review unpaired merge commits with a full review: orch.py review-round --base {current[0]} "
-                         f"--head {current[1]} --ref ITEM --run-id RUN --result RESULT --evidence LABEL")
+    dropped = merge_sets[0] != merge_sets[1]
+    if dropped and (inferred_base or not core._sibling_module("orch_review_range_evidence").dropped_base_merge(
+            core, repo_dir, old[0], *merge_sets)):
+        require_full_review(core, repo_dir, review_row, command_args, "review unpaired merge commits")
     try:
         rc, summary = core._git(repo_dir, "--no-replace-objects", "range-diff", "--no-color", "--no-notes",
                            "--no-ext-diff", "--no-textconv", "--no-patch", "--abbrev=12",
@@ -78,6 +87,8 @@ def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_ar
         raise ValueError("restore access to both Git ranges for range-diff review")
     if not re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ [=!] +[0-9]+: +[0-9a-f]+(?: |$)", summary):
         raise ValueError("git range-diff pairs no commits between the two ranges")
+    if dropped and re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ < +-:", summary):
+        require_full_review(core, repo_dir, review_row, command_args, "review other dropped commits")
     if re.search(r"(?m)^ *-: +-+ > +[0-9]+:", summary):
         reason = "git range-diff omits the content of unmatched new commits"
         if review_row is None:
@@ -107,7 +118,7 @@ def validate_rebase_source(core, command_args, repo_dir, row):
     reason = f"{old[0]} is not an ancestor of {old[1]}"
     if rc == 0 and corrected not in (old[1], current[0]):
         try:
-            range_diff_pair(core, repo_dir, (corrected, old[1]), (current[0], delta or current[1]))
+            range_diff_pair(core, repo_dir, (corrected, old[1]), (current[0], delta or current[1]), inferred_base=True)
         except ValueError:
             pass
         else:

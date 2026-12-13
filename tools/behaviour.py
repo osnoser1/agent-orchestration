@@ -216,6 +216,8 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
             raise ValueError("linear update fixture commit ID does not match")
     if updates := case.get("automatic_merges"):
         actual = fixture_automatic_merges(checkout_dir, env, base, head, len(updates))
+        if case.get("checkout_first_merge"):
+            fixture_git(checkout_dir, env, "checkout", "--quiet", "--detach", actual[0][1])
         if actual != updates:
             raise ValueError("automatic merge fixture commit IDs do not match")
     if case.get("merge"):
@@ -237,6 +239,19 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
             fixture_git(checkout_dir, env, "commit", "--quiet", "-am", "fix after rebasing")
             if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != fixed:
                 raise ValueError("post-rebase fix fixture commit ID does not match")
+
+
+def fixture_step(case, row, checkout_dir, env, head):
+    if expected := row.get("rebased_merge_head"):
+        old_base = case["automatic_merges"][0][0]
+        tip = case["context"]["new_base"]
+        fixture_git(checkout_dir, env, "rebase", "--onto", tip, old_base)
+        if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != expected:
+            raise ValueError("rebased merge fixture commit ID does not match")
+    if row.get("commit_candidate"):
+        fixture_git(checkout_dir, env, "commit", "--quiet", "-m", "head")
+        if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != head:
+            raise ValueError("candidate fixture commit ID does not match")
 
 
 def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
@@ -281,10 +296,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                 if fixture_git(checkout_dir, env, "write-tree") != case["candidate_tree"]:
                     raise ValueError("candidate fixture tree ID does not match")
         for row in case["replay"]:
-            if row.get("commit_candidate"):
-                fixture_git(checkout_dir, env, "commit", "--quiet", "-m", "head")
-                if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != head:
-                    raise ValueError("candidate fixture commit ID does not match")
+            if case.get("git"):
+                fixture_step(case, row, checkout_dir, env, head)
             if "orch" not in row:
                 yield row, row
                 continue
