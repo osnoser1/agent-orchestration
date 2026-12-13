@@ -6,6 +6,7 @@ import os
 import re
 from urllib.parse import unquote
 from .repo_common import (
+    ARCHIVE_PREFIX,
     CHANGELOG_PATH,
     FRAGMENT_PATH,
     HERE,
@@ -185,7 +186,7 @@ def check_changelog_pointers(report, paths, read):
     """Check printed 'see FILE under SECTION' pointers in release notes."""
     cache = {}
     for path in sorted(paths):
-        if path != CHANGELOG_PATH and not FRAGMENT_PATH.fullmatch(path):
+        if path != CHANGELOG_PATH and not path.startswith(ARCHIVE_PREFIX) and not FRAGMENT_PATH.fullmatch(path):
             continue
         body = blank_code(strip_pr_comments(read(path)), inline=False)
         for match in CHANGELOG_POINTER.finditer(body):
