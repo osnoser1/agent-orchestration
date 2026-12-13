@@ -41,14 +41,14 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
             raise ValueError(errors[n])
         resolution_history = [row for m, row in verified if m < n]
     if range_diff:
-        if explicit:
+        if explicit and not delta:
             raise ValueError(f"review {effective['run_id']} covers only the range-diff; record a full review with "
                              + retry(effective, explicit))
         command = core._rebase_review_command(command_args, repo_dir, effective["repo"], effective["ref"],
                                                (effective["old_base"], effective["old_head"]),
                                                effective["base"], effective["head"],
                                                {"model": effective.get("implementer", "MODEL")},
-                                               merge=effective["scope"] == "merge-resolution")
+                                               merge=effective["scope"] == "merge-resolution", delta=delta)
         try:
             core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
                                    allow_same_family=allow_same_family, implementer_runs=range_author_runs,

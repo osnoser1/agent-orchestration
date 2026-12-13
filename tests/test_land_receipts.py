@@ -569,13 +569,17 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.review("approved", "pool-b", "engine-b")
         self.rebase()
         action = self.land(rc=3).splitlines()[-1]
-        self.assertIn(f"git range-diff {self.base}..{self.head} {self.range[1]}..{self.range[3]}", action)
+        rebased = self.git("rev-parse", f"{self.range[3]}^")
+        self.assertIn(f"git range-diff {self.base}..{self.head} {self.range[1]}..{rebased}", action)
+        self.assertIn(f"--delta-from {rebased}", action)
         prefix, separator, command = action.partition("; record with ")
         self.assertTrue(separator, prefix)
         command = shlex.split(command)
         self.assertEqual(command[:2], ["orch.py", "review-round"])
+        report = self.root / "report.txt"
+        report.write_text("VERDICT: clean\n")
         values = {"$REVIEW_RUN_ID": "range-diff", "$REVIEWER": "pool-a:engine-a@high",
-                  "$REVIEW_RESULT": "clean", "$REVIEW_EVIDENCE": "range-diff:reviewed"}
+                  "$REVIEW_REPORT_FILE": str(report), "$REVIEW_EVIDENCE": "range-diff:reviewed"}
         out = self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]))
         self.assertIn("(range-diff)", out)
         row = json.loads(self.ledger.read_text().splitlines()[-1])
@@ -611,14 +615,13 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.scope()
         self.review("approved", "pool-b", "engine-b")
         self.rebase(record_author=False)
-        self.assertIn("scope --base", self.record(rc=1))
+        self.assertIn(f"--base {self.range[1]} --head {self.range[3]}", self.record(rc=1))
         self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
                  "--author", "pool-b:engine-b@high", "--author-role", "implementer")
         self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a", rc=1))
         self.assertIn("clean tree", self.record("--dirty", rc=1))
         self.assertIn("pass a distinct full old head SHA", self.record("--rebase-from", "", rc=1))
-        self.assertIn("record a clean cross-family review",
-                      self.record("--rebase-from", f"{self.head}..{self.base}", rc=1))
+        self.assertIn("is not an ancestor", self.record("--rebase-from", f"{self.head}..{self.base}", rc=1))
         self.record()
         self.record()
         self.assertIn("action: land now", self.land())
@@ -653,7 +656,8 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         action = self.land(*options, risk=risk, rc=3).splitlines()[-1]
         self.assertIn("re-review the full range", action)
         self.assertIn(reason, action)
-        self.assertNotIn("review-round --repo-dir", action)
+        self.assertIn("review-round --repo-dir", action)
+        self.assertNotIn(" --rebase-from ", action)
 
     def test_hold_rejects_missing_old_commits_and_receipts(self):
         self.scope()

@@ -45,6 +45,10 @@ def _merge_chain(core, repo_dir, old, current, *, allow_leading=False, allow_div
         if not core._review_commit(repo_dir, sha):
             raise ValueError(f"cannot verify commit {sha}; restore it in {repo_dir} with {fetch}")
 
+    # A linear patch can start after merges already incorporated into the new target.
+    if allow_divergent and old[0] != current[0] and core._review_deltas._linear_delta(core, repo_dir, *current):
+        return [], False, old[1]
+
     rc, parents = core._git(repo_dir, "--no-replace-objects", "rev-list", "--first-parent",
                             "--parents", "--reverse", f"{old[1]}..{current[1]}")
     if rc:
@@ -211,13 +215,8 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
         author = rebase_author(old, merge_range, earlier, merge=True)
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, sha, author, merge=True)
     except core._review_ranges._RangeDiffScopeNeeded as exc:
-        # Scope records HEAD, so a merge followed by commits needs a checkout at the merge itself.
-        checkout = core.shlex.join(("git", "-C", repo_dir, "switch", "--detach", exc.head))
-        scope_command = core._orch_command(a, "scope", "--repo", repo_dir, "--base", exc.base, "--ref", ref,
-                                           preserve=("assets", "catalog", "ledger"))
-        scope = f"run {checkout} and {scope_command}" + ' --author "$AUTHOR" --author-role "$AUTHOR_ROLE"; '
-        if (exc.base, exc.head) == old:
-            scope += f"then restore the merge checkout at {sha} and rerun land-check; "
+        scope_command = core._sibling_module("orch_scope")._committed_scope_command(core, a, repo_dir, ref, exc.base, exc.head)
+        scope = f"run {scope_command} and rerun land-check before recording the review; "
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, sha, None, merge=True)
     action = f"review the merge resolution with {show}; {scope}record with {command}"
     if merge_range != target:
