@@ -293,16 +293,17 @@ def exhaust(core, a):
     if (invalid := _validate_exhaust(core, a)) is not None:
         return invalid
 
+    ap = core._opt_str(a, "assets") or core.def_assets()
+    assets = core._assets_at(ap)
     if not core._opt_str(a, "run_id"):
-        thread = os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CODEX_THREAD_ID")
-        a.signal_run_id = thread.strip() if thread and thread.strip() else uuid.uuid4().hex
-        a.generated_signal_id = not thread or not thread.strip()
+        limit = core._board_options(assets, {})["thread_id_max_chars"]
+        thread = core._harness_thread_id(limit)
+        a.signal_run_id = thread or uuid.uuid4().hex
+        a.generated_signal_id = thread is None
     if (core._opt_bool(a, "is_self") or core._opt_bool(a, "self")) and not core._opt_str(a, "ref"):
         a.ref = f"orchestrator-self-{core._opt_str(a, 'run_id') or a.signal_run_id}"
 
     now = core.get_now(core._opt_str(a, "now"))
-    ap = core._opt_str(a, "assets") or core.def_assets()
-    assets = core._assets_at(ap)
     capacity = core._sibling_module("orch_capacity")
     if capacity.is_capacity(core, assets, a.message):
         model_arg = core._opt_str(a, "model")

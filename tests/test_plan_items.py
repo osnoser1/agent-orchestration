@@ -16,6 +16,12 @@ setUpModule = isolate_module
 
 
 class PlanItems(PlanItemsFixture, unittest.TestCase):
+    def test_owner_guidance_uses_harness_override(self):
+        env = {**os.environ, "T3CODE_THREAD_ID": "t3-owner", "CODEX_THREAD_ID": " codex-owner ",
+               "AGENT_ORCHESTRATION_HARNESS": "codex"}
+        output = self.run_orch("item", "sample", "Work", "--new", env=env)
+        self.assertIn("action: add Owner thread: codex-owner", output)
+
     def test_reuses_answers_across_plans_and_routes_foreign_updates(self):
         header = ("## Current state\n- Owner thread: {owner}\n"
                   "| ID | Item | State | Needs owner | PR / issue |\n|---|---|---|---|---|\n")
