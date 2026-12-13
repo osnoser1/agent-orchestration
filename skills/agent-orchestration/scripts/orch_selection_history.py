@@ -395,7 +395,7 @@ def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlo
         if backlog:
             raise
         summary = _LedgerSummary(usage_until, backlog)
-        return _ledger_read_result(core, core._ledger_entries(path, strict=strict), summary, since, usage, legacy=True)
+        return _ledger_read_result(core, core._ledger.backend(path).iter_entries(strict=strict), summary, since, usage, legacy=True)
     except OSError:
         if backlog or strict:
             raise

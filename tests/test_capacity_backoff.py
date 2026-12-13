@@ -24,7 +24,7 @@ class CapacityBackoffTests(unittest.TestCase):
             self.assertEqual(rc, 0, output)
             self.assertIn("21:05:00", output)
             version = orch._ledger.installed_skill_version()
-            rows = [row for _, row in orch._ledger_entries(ledger, strict=True)]
+            rows = [row for _, row in orch._ledger.backend(ledger).iter_entries(strict=True)]
             self.assertEqual([(row["event"], row.get("skill_version")) for row in rows],
                              [("capacity", version), ("friction", version)])
             rc, output = _run(orch.select, _sel(assets, "claude:claude-opus-5-5,claude:claude-sonnet-5-5"))
@@ -161,11 +161,11 @@ class CapacityBackoffTests(unittest.TestCase):
             during = orch.get_now("2026-11-20T21:01:00Z")
             end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", during, "run-0")
             self.assertEqual(end.isoformat(), "2026-11-20T21:05:00+00:00")
-            self.assertEqual(len(list(orch._ledger_entries(ledger))), 6)
+            self.assertEqual(len(list(orch._ledger.backend(ledger).iter_entries())), 6)
             later = orch.get_now("2026-11-20T21:06:00Z")
             end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", later, "run-0")
             self.assertEqual(end.isoformat(), "2026-11-20T21:16:00+00:00")
-            self.assertEqual(len(list(orch._ledger_entries(ledger))), 7)
+            self.assertEqual(len(list(orch._ledger.backend(ledger).iter_entries())), 7)
 
     def test_decay_and_out_of_order_rows(self):
         with tempfile.TemporaryDirectory() as tmp:

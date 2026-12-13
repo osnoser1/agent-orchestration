@@ -97,7 +97,7 @@ def _stale(core, receipt, now, hours):
 
 
 def _rows(core, path, run_id):
-    return [row for _, row in core._ledger_entries(path, strict=True) if row.get("run_id") == run_id]
+    return [row for _, row in core._ledger.backend(path).iter_entries(strict=True) if row.get("run_id") == run_id]
 
 
 def lookup(core, selection, assets, path, now):
@@ -181,7 +181,7 @@ def _valid_receipt(core, row):
 def audit(core, path, repo, aliases, now, assets):
     receipts, bindings, findings = {}, set(), []
     hours = _ttl(core, assets)
-    for pos, row in core._ledger_entries(path, strict=True):
+    for pos, row in core._ledger.backend(path).iter_entries(strict=True):
         if repo and core._alias_repo(row.get("repo"), aliases) != repo:
             continue
         event, run_id = row.get("event"), row.get("run_id")

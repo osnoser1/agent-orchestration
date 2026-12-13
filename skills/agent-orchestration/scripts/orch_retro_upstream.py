@@ -98,7 +98,7 @@ def _check_private_terms(core, title, body):
 def _check_consumer_refs(core, path, tracking, target, title, body, aliases):
     consumers = {tracking.casefold(): tracking}
     names = {}
-    for _, row in core._ledger_entries(path, strict=True):
+    for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if isinstance(repo := row.get("repo"), str) and repo.strip():
             names[core._repo_key(repo).casefold()] = repo
             if full := core._forge_repo(repo):
@@ -173,7 +173,7 @@ def _link_tracking(tracking, number, upstream_url):
 
 
 def routed_issues(core, path, repo, claim):
-    return sorted({_safe_url(row["issue"]) for _, row in core._ledger_entries(path)
+    return sorted({_safe_url(row["issue"]) for _, row in core._ledger.backend(path).iter_entries()
                    if row.get("event") == "retro-upstream" and row.get("repo") == repo
                    and row.get("claim") == claim and isinstance(row.get("issue"), str)})
 
@@ -191,14 +191,14 @@ def _tracking_bound(core, repo, aliases, events, claim, tracking, number, tracki
 
 def _recorded_issue(core, path, tracking_url, target):
     prefix = _issue_url(target, "")
-    return next((row["issue"] for _, row in core._ledger_entries(path, strict=True)
+    return next((row["issue"] for _, row in core._ledger.backend(path).iter_entries(strict=True)
                  if row.get("event") == "retro-upstream" and row.get("ref") == tracking_url
                  and isinstance(row.get("issue"), str) and row["issue"].startswith(prefix)), None)
 
 
 def _tracking_marker(core, path, row, target):
     # The caller holds the retro ledger lock across the lookup, append and tracker calls.
-    for _, pending in core._ledger_entries(path, strict=True):
+    for _, pending in core._ledger.backend(path).iter_entries(strict=True):
         if (pending.get("event") == "retro-upstream" and pending.get("ref") == row["ref"]
                 and pending.get("target") == target and isinstance(marker := pending.get("marker"), str)
                 and re.fullmatch(r"[0-9a-f]{32}", marker)):

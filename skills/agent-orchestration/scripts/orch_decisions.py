@@ -52,7 +52,7 @@ def report_cmd(core, a):
     try:
         seen, item_hint = core._ledger_writes().record_report(
             path, entry, item_hint, refresh_key, core._ledger_writes().may_write(a),
-            lock=core._file_lock, entries=core._ledger_entries, append=core._append_ledger,
+            lock=core._file_lock, entries=core._ledger.backend(path).iter_entries, append=core._append_ledger,
         )
     except (OSError, UnicodeError):
         core._action("restore ledger access to record this reporting event")

@@ -116,7 +116,7 @@ class TestConcurrencyContract(unittest.TestCase):
                 parent.send("appended")
             self.assertTrue(receive(result, deadline))
         self.assertEqual(scans, 2)
-        self.assertEqual([r["outcome"] for _, r in orch._ledger_entries(path) if r["ref"] == "shared"],
+        self.assertEqual([r["outcome"] for _, r in orch._ledger.backend(path).iter_entries() if r["ref"] == "shared"],
                          ["pending"] * scans + ["done"])
 
     def test_mixed_writers_and_readers(self):
