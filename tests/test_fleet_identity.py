@@ -26,6 +26,19 @@ def append_cross_stream(path, barrier, telemetry):
             store.append_decision(row)
 
 
+def append_distinct_key(path, barrier, index, telemetry):
+    store = orch._ledger.backend(path)
+    revision = iter(range(100))
+    with orch._ledger.ledger_settings(layout='split', optimistic_attempts=1), \
+         patch.object(store, 'revision', side_effect=lambda *args, **kwargs: next(revision)):
+        barrier.wait(30)
+        row = {'event': 'usage' if telemetry else 'sample', 'idempotency_key': f'key-{index}'}
+        if telemetry:
+            store.append_usage([({**row, 'run_key': f'run-{index}', 'role': 'test'}, False)], 100, '2026-01-01')
+        else:
+            store.append_decision(row)
+
+
 class FleetIdentity(unittest.TestCase):
     def test_identity_persists_locally_and_differs_between_state_dirs(self):
         with tempfile.TemporaryDirectory() as root:
@@ -99,3 +112,73 @@ class FleetIdentity(unittest.TestCase):
             self.assertTrue(store.append_decision({'event': 'decision', 'idempotency_key': 'decision-key'}))
             third = {**first, 'run_key': 'three', 'idempotency_key': 'decision-key'}
             self.assertEqual(store.append_usage(iter([(third, False)]), 5, '2026-01-01')[0], 0)
+
+    def test_broken_host_identity_never_blocks_writes(self):
+        import contextlib
+        import io
+
+        for case in ('unreadable', 'unwritable', 'empty', 'directory', 'invalid'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                state = Path(root) / 'state'
+                identity = state / 'agent-orchestration' / 'host-id'
+                identity.parent.mkdir(parents=True)
+                if case == 'empty':
+                    identity.write_text('  ')
+                elif case == 'directory':
+                    identity.mkdir()
+                elif case == 'invalid':
+                    identity.write_bytes(b'\xff\xfe')
+                elif case == 'unreadable':
+                    identity.write_text('old')
+                store = orch._ledger.backend(Path(root) / 'ledger')
+                original_open = open
+
+                def failing_open(path, *args, **kwargs):
+                    if case == 'unreadable' and str(path) == str(identity):
+                        raise PermissionError('unreadable')
+                    return original_open(path, *args, **kwargs)
+
+                stderr = io.StringIO()
+                with patch.dict(os.environ, {'XDG_STATE_HOME': str(state)}, clear=False), \
+                     patch('builtins.open', side_effect=failing_open), \
+                     patch('tempfile.mkstemp', side_effect=PermissionError('unwritable') if case == 'unwritable' else tempfile.mkstemp), \
+                     contextlib.redirect_stderr(stderr):
+                    store.append_decision({'event': 'one'})
+                    store.append_decision({'event': 'two'})
+                self.assertEqual(len(list(store.iter_entries())), 2)
+                warning = stderr.getvalue().splitlines()
+                self.assertEqual(len(warning), 1)
+                self.assertIn('warning:', warning[0])
+                self.assertIn(str(identity), warning[0])
+                self.assertIn('mv ', warning[0])
+
+    def test_duplicate_key_emits_warning(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {'XDG_STATE_HOME': root}):
+            store = orch._ledger.backend(Path(root) / 'ledger')
+            row = {'event': 'one', 'idempotency_key': 'same'}
+            store.append_decision(row)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertFalse(store.append_decision({**row, 'event': 'copied'}))
+            self.assertIn('warning:', stderr.getvalue())
+            self.assertIn('idempotency_key', stderr.getvalue())
+
+    def test_distinct_keyed_writers_serialize_after_conflicts(self):
+        for telemetry in (False, True):
+            with self.subTest(telemetry=telemetry), tempfile.TemporaryDirectory() as root, \
+                 patch.dict(os.environ, {'XDG_STATE_HOME': root}):
+                path = Path(root) / 'ledger'
+                ctx = multiprocessing.get_context('fork')
+                barrier = ctx.Barrier(8)
+                workers = [ctx.Process(target=append_distinct_key, args=(path, barrier, i, telemetry))
+                           for i in range(8)]
+                for worker in workers:
+                    worker.start()
+                for worker in workers:
+                    worker.join(30)
+                    self.assertEqual(worker.exitcode, 0)
+                rows = [row for _, row in orch._ledger.backend(path).iter_entries(strict=True)]
+                self.assertEqual({row['idempotency_key'] for row in rows}, {f'key-{i}' for i in range(8)})
+                self.assertEqual(len(rows), 8)

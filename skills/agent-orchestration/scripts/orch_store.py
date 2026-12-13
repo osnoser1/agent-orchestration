@@ -227,8 +227,6 @@ class JsonlStore(StorageBackend):
                 if rows:
                     self._write(target, rows, mode, limit, paired)
                 return result
-        if keyed:
-            raise OSError("ledger changed during idempotency lookup; retry the write with the same key")
         with self.both_locks():
             mode = self._switch_locked(desired)
             rows, result = prepare()
@@ -356,6 +354,8 @@ class JsonlStore(StorageBackend):
             for _ in range(settings.optimistic_attempts + 1):
                 revision = self.revision(paths)
                 if self.has_idempotency_key(key):
+                    print("warning: ledger row dropped because its idempotency_key already exists; "
+                          "remove the key from copied rows or use a new key", file=sys.stderr)
                     return False
                 rows, result = prepare()
                 with self.both_locks():
@@ -367,7 +367,18 @@ class JsonlStore(StorageBackend):
                     if rows:
                         self._write(target, rows, mode, limit, bool(companion))
                     return result
-            raise OSError("ledger changed during idempotency lookup; retry the write with the same key")
+            with self.both_locks():
+                if self.has_idempotency_key(key):
+                    print("warning: ledger row dropped because its idempotency_key already exists; "
+                          "remove the key from copied rows or use a new key", file=sys.stderr)
+                    return False
+                rows, result = prepare()
+                mode = self._switch_locked(b"S" if settings.layout == "split" else b"M")
+                target = self.usage if telemetry and settings.layout == "split" else self.path
+                limit = settings.usage_rotate_bytes if target == self.usage else settings.rotate_bytes
+                if rows:
+                    self._write(target, rows, mode, limit, bool(companion))
+                return result
         return self.commit(telemetry, prepare, scan=bool(dedup_keys), decisions_only=decisions_only,
                            paired=bool(companion), invalidates=matches)
 
@@ -390,7 +401,8 @@ class JsonlStore(StorageBackend):
     def append_usage(self, entries, limit, timestamp, *, shard=None):
         _local(shard)
         wanted = {entry["run_key"] for entry, _ in entries} if isinstance(entries, (list, tuple)) else None
-        replay = iter(entries)
+        replay, inspect = tee(iter(entries))
+        explicit_identity = any(entry.get("idempotency_key") for entry, _ in inspect)
 
         def prepare():
             nonlocal replay
@@ -420,4 +432,4 @@ class JsonlStore(StorageBackend):
                         recorded.add(key)
             return _usage_batch(attempt, recorded, limit - count, timestamp, has_identity)
 
-        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage", explicit_identity=True)
+        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage", explicit_identity=explicit_identity)

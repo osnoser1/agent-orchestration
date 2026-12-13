@@ -227,6 +227,23 @@ class TestStorage(unittest.TestCase):
             self.assertEqual({name for name, _, _ in metrics.samples}, {"ledger.jsonl.usage.jsonl.lock"})
             self.assertEqual(len(list(orch._ledger.backend(self.path).iter_entries())), 2)
 
+    def test_decision_writes_do_not_repeat_unkeyed_usage_preparation(self):
+        store_module = orch._sibling_module("orch_store")
+        with ledger.ledger_settings(layout="split", optimistic_attempts=3):
+            orch._append_ledger(self.path, row("seed"))
+            original = store_module._usage_batch
+            calls = []
+
+            def concurrent_decision(*args, **kwargs):
+                calls.append(1)
+                if len(calls) <= 2:
+                    orch._append_ledger(self.path, row(f"decision-{len(calls)}"))
+                return original(*args, **kwargs)
+
+            with patch.object(store_module, "_usage_batch", concurrent_decision):
+                orch._append_usage(self.path, iter([(usage("new"), False)]), 100, NOW)
+            self.assertEqual(len(calls), 1)
+
     def test_unrelated_appends_do_not_repeat_full_scans(self):
         capacity = orch._sibling_module("orch_capacity")
         now = orch.get_now(NOW)
