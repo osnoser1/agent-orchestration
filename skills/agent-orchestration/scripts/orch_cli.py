@@ -8,8 +8,64 @@ import shlex
 import stat
 
 
+CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.9+).
+  orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
+  orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
+  orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
+  orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
+  orch.py [--harness NAME] select --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
+                    [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
+  orch.py dispatch-check --ref ITEM --expected P:M@E[,TIER]|@RECEIPT [--observed FILE|- | setting flags]
+  orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
+  orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--spec FILE --session UUID]
+  orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
+                    --available ... [--implementer M] [--ui] [--prefer-family F] [--below-tier M]
+                    [--pool-busy POOL=N[,...]] [--pool-cap N]
+                    [--user-hold --needs N [--after ISO] [--on-recovery]] [--catalog F] [--assets F] [--now ISO]
+  orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R | --stale | --expire | --restore R] [--available ...] [--catalog F] [--assets F] [--now ISO]
+  orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
+                    --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
+                    --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] [--component project|skill:NAME] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
+  orch.py handback --ref ITEM --report FILE [--expect-pr] [--design-block] [--run-id ID --effective P:M@E]
+  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
+  orch.py export-sessions --from t3 --out FILE [--state-db FILE]
+  orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
+  orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
+  orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
+                    [--self --coordination 0|1|2 --available ... [--schedule ID] | --role orchestrator --coordination 0|1|2 --available ...
+                     | --complexity C --risk R --available ... [--role implementer|reviewer] [--implementer M]]
+                    [--catalog F] [--assets F] [--now ISO]
+  orch.py status    <provider> ok|low [--assets F] [--now ISO]
+  orch.py failure   "<error text>" --ref ITEM --role R --repo DIR [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--ledger F] [--dry-run]
+  orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
+  orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
+  orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
+  orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
+  orch.py decide    <plan> <id> "<decision>" [--source THREAD]
+  orch.py pause|resume --plan PLAN [--item ID | --ref REF] (--reason TEXT for pause)
+  orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
+  orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
+  orch.py backlog --repo NAME [--plan PLAN] | orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
+  orch.py snapshot  --from t3|codex <input>... [--out F]
+  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
+  orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
+  orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
+  orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--revision SHA] [--remote NAME] [--observation-until ISO]
+  orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
+  orch.py board     [--mine THREAD] [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
+Exit codes (only the final `action:` line carries the decision):
+  0  ok;  1  validation or invocation error
+  2  no candidate meets the required tier (select / exhaust with selection args), no reviewer is usable, or no higher rung (escalate)
+  3  quota, escalation, conversation authorization, landing or production hold, or a dispatch mismatch
+  4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
+  5  defer refused: a usable model exists (dispatch or stage now)
+Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`.
+"""
+
+
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
     "severity": "severity",
+    "hook": "hook probe",
     "check": "check --available claude:claude-opus-5-5",
     "probe": "probe --available claude:claude-opus-5-5",
     "surface": "surface --phases 3 --children 4",
@@ -148,7 +204,8 @@ class _ArgumentParser(argparse.ArgumentParser):
         if not self._has_checkout_alias or directory is None:
             return
         for_landing = parsed.cmd == "land-check"
-        if normalized := _checkout_directory(directory, for_landing=for_landing):
+        board_json = parsed.cmd == "board" and parsed.json
+        if not board_json and (normalized := _checkout_directory(directory, for_landing=for_landing)):
             parsed.repo = normalized
             parsed._repo_spelling = directory
             return
@@ -171,7 +228,25 @@ class _ArgumentParser(argparse.ArgumentParser):
                     end, value = next(tokens)
                     end += 1
                 selectors.append((index, end, flag, value))
+        if board_json:
+            checkouts = []
+            for selector in selectors:
+                _, _, flag, value = selector
+                if (flag != "--repo-dir" and self._core._forge_repo(value)
+                        and not os.path.isdir(os.path.expanduser(value))):
+                    parsed.board_repo = value
+                else:
+                    checkouts.append(selector)
+            if not checkouts:
+                parsed.repo = None
+                return
+            selectors = checkouts
+            parsed.repo = directory = selectors[-1][3]
         index, end, flag, value = selectors[-1]
+        if normalized := _checkout_directory(directory, for_landing=for_landing):
+            parsed.repo = normalized
+            parsed._repo_spelling = directory
+            return
         replacement = ["--repo-dir", "<checkout>"]
         if for_landing and flag == "--repo" and getattr(parsed, "repo_name", None) is None:
             replacement = ["--repo-name", value, *replacement]
@@ -366,9 +441,8 @@ def _valid_example(core, args):
 
 
 def _parse_example(core, args):
-    parser = build_parser(core)
-    for candidate in (parser, *parser._command_parsers.values()):
-        candidate._validating_example = True
+    parser = build_parser(core, lazy=True)
+    parser._validating_example = True
     try:
         parsed, extras = parser.parse_known_args(args)
     except (argparse.ArgumentError, _EmptyPathOption):
@@ -376,81 +450,112 @@ def _parse_example(core, args):
     return None if extras else parsed
 
 
-def build_parser(core):
-    options = core._sibling_module("orch_cli_options")
+class _LazyCommands(argparse._SubParsersAction):
+    def __call__(self, parser, namespace, values, option_string=None):
+        command = values[0]
+        if self.choices[command] is None:
+            del self.choices[command]
+            _build_command(parser, self, command, parser._core)
+        super().__call__(parser, namespace, values, option_string)
+
+
+def build_parser(core=None, *, lazy=False):
     ap = _ArgumentParser(
-        description=core._CLI_DESCRIPTION,
+        description=CLI_DESCRIPTION,
         formatter_class=_ArgumentHelp,
     )
     ap._core = core
     ap.add_argument("--harness", dest="current_harness", help=argparse.SUPPRESS)
-    sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>", action=_LazyCommands)
+    if lazy:
+        sub.choices.update(dict.fromkeys(EXAMPLES))
+    else:
+        for command in EXAMPLES:
+            _build_command(ap, sub, command, core)
     ap._command_parsers = sub.choices
-    for n in EXAMPLES:
-        usage = (
-            f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--failure-stage dispatch|delegate] [--category SLUG --severity P0-P3 --note TEXT [--issue REF | --unlinked]] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
-            if n == "log"
-            else "orch.py history [options] [--ledger FILE]"
-            if n == "history"
-            else "orch.py launch <spec> [options]"
-            if n == "launch"
-            else "orch.py defer [options] [--assets F] [--catalog F] [--now ISO]"
-            if n == "defer"
-            else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
-            if n == "exhaust"
-            else "orch.py item <plan> <id-or-title> [options] | item lifecycle <plan> (--event-file JSON | --snapshot JSON) | item sync <plan> [--receipt] [--apply] | item ready <plan> | item handoff <plan>"
-            if n == "item"
-            else "orch.py plan-check <plan.md> [options]"
-            if n == "plan-check"
-            else "orch.py review-round [options] [--assets FILE]"
-            if n == "review-round"
-            else f"orch.py {n} [options]"
-        )
-        if n in ("log", "failure", "retro-check"):
-            usage += " (scale: --full --help)"
-        p = sub.add_parser(
-            n,
-            usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-            formatter_class=_CompactHelp if n in ("exhaust", "followups", "history", "review-round", "select", "dispatch-check") else _ArgumentHelp,
-            epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
-        )
-        p._parent_parser = ap
-        p._core = core
-        p._command = n
-        p.add_argument(
-            "--full",
-            action="store_true",
-            help=argparse.SUPPRESS if n in ("log", "item", "review-round") else "print every detail line and remove the list caps",
-        )
-        if n not in ("policy", "classify", "plan-check", "export-sessions"):
-            p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage", "retro-check") else None)
-        elif n in ("policy", "classify", "export-sessions"):
-            p.add_argument("--assets")
-        if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "backlog", "tick", "snapshot", "board", "item", "decide", "plan", "prod-check", "report"):
-            p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
-        options._check_and_probe_options(core, n, p)
-        options._selection_options(core, n, p)
-        options._launch_and_defer_options(core, n, p)
-        options._followup_and_log_options(core, n, p)
-        options._usage_and_history_options(core, n, p)
-        options._escalation_and_landing_options(core, n, p)
-        options._failure_and_item_options(core, n, p)
-        options._plan_and_snapshot_options(core, n, p)
-        options._review_command_options(core, n, p)
-        options._ledger_and_policy_options(core, n, p)
-        options._exhaust_and_status_options(core, n, p)
-        p.add_checkout_alias()
-        for act in p._actions:
-            if act.option_strings and (act.metavar in ("DIR", "FILE", "PATH", "PATH_OR_HOST", "GLOB", ("HARNESS", "FILE"))
-                                       or act.dest in ("assets", "catalog", "ledger", "lockfile")):
-                act.type = _path_option_type(n, act.option_strings[0])
-            if act.choices is not None and act.metavar is not None and act.help != argparse.SUPPRESS:
-                choices = "choices: " + "|".join(map(str, act.choices))
-                act.help = f"{act.help} ({choices})" if act.help else choices
-            if act.option_strings and act.required:
-                act.help = "(required) " + (act.help or "")
     return ap
+
+
+def _build_command(ap, sub, n, core):
+    options = core._sibling_module("orch_cli_options")
+    usage = (
+        f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--failure-stage dispatch|delegate] [--category SLUG --severity P0-P3 --note TEXT [--issue REF | --unlinked]] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+        if n == "log"
+        else "orch.py history [options] [--ledger FILE]"
+        if n == "history"
+        else "orch.py launch <spec> [options]"
+        if n == "launch"
+        else "orch.py defer [options] [--assets F] [--catalog F] [--now ISO]"
+        if n == "defer"
+        else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
+        if n == "exhaust"
+        else "orch.py item <plan> <id-or-title> [options] | item lifecycle <plan> (--event-file JSON | --snapshot JSON) | item sync <plan> [--receipt] [--apply] | item ready <plan> | item handoff <plan>"
+        if n == "item"
+        else "orch.py plan-check <plan.md> [options]"
+        if n == "plan-check"
+        else "orch.py review-round [options] [--assets FILE]"
+        if n == "review-round"
+        else f"orch.py {n} [options]"
+    )
+    if n in ("log", "failure", "retro-check"):
+        usage += " (scale: --full --help)"
+    p = sub.add_parser(
+        n,
+        usage=usage,  # the options below list everything; a wrapped usage block would repeat them
+        formatter_class=_CompactHelp if n in ("exhaust", "followups", "history", "review-round", "select", "dispatch-check") else _ArgumentHelp,
+        epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
+    )
+    p._parent_parser = ap
+    p._core = core
+    p._command = n
+    p._validating_example = ap._validating_example
+    if n == "hook":
+        p.add_argument("operation", choices=("probe",))
+        return
+    p.add_argument(
+        "--full",
+        action="store_true",
+        help=argparse.SUPPRESS if n in ("log", "item", "review-round") else "print every detail line and remove the list caps",
+    )
+    if n not in ("policy", "classify", "plan-check", "export-sessions"):
+        p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round") else None)
+        p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage", "retro-check") else None)
+    elif n in ("policy", "classify", "export-sessions"):
+        p.add_argument("--assets")
+    if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "backlog", "tick", "snapshot", "board", "item", "decide", "plan", "prod-check", "report"):
+        p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
+    options._check_and_probe_options(core, n, p)
+    options._selection_options(core, n, p)
+    options._launch_and_defer_options(core, n, p)
+    options._followup_and_log_options(core, n, p)
+    options._usage_and_history_options(core, n, p)
+    options._escalation_and_landing_options(core, n, p)
+    options._failure_and_item_options(core, n, p)
+    options._plan_and_snapshot_options(core, n, p)
+    options._review_command_options(core, n, p)
+    options._ledger_and_policy_options(core, n, p)
+    options._exhaust_and_status_options(core, n, p)
+    if n in ("board", "item"):
+        structured = core._sibling_module("orch_json")
+        p.add_argument("--fields", type=structured.parse_fields, metavar="KEY[,KEY...]",
+                       help="project the selected JSON data fields" if n == "board" else argparse.SUPPRESS)
+        p.add_argument("--limit", type=structured.parse_limit, metavar="BYTES",
+                       help=f"JSON byte budget (default: {structured.DEFAULT_LIMIT})" if n == "board" else argparse.SUPPRESS)
+        if n == "board":
+            p.add_argument("--cursor", type=structured.parse_cursor, help="resume JSON plan pagination")
+            p.add_argument("--exceptions", action="store_true", help="show only plans with exceptions in JSON")
+    p.add_argument("--idempotency-key", metavar="KEY", default=argparse.SUPPRESS,
+                   help=argparse.SUPPRESS)  # Keep existing compact help output.
+    p.add_checkout_alias()
+    for act in p._actions:
+        if act.option_strings and (act.metavar in ("DIR", "FILE", "PATH", "PATH_OR_HOST", "GLOB", ("HARNESS", "FILE"))
+                                   or act.dest in ("assets", "catalog", "ledger", "lockfile")):
+            act.type = _path_option_type(n, act.option_strings[0])
+        if act.choices is not None and act.metavar is not None and act.help != argparse.SUPPRESS:
+            choices = "choices: " + "|".join(map(str, act.choices))
+            act.help = f"{act.help} ({choices})" if act.help else choices
+        if act.option_strings and act.required:
+            act.help = "(required) " + (act.help or "")
 
 
 def _t3_discovered_providers(core, discovery):

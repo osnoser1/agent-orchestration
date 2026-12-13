@@ -71,7 +71,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         for worker in (*specs, "unlisted", "missing"):
             flags = ("--thread", worker) if worker != "missing" else ()
             out = self.run_orch("item", "sample", f"Work {worker}", "--state", "in progress", "--json", *flags)
-            rows[worker] = json.loads(out)["id"]
+            rows[worker] = json.loads(out)["data"]["id"]
         self.run_orch("item", other, "Second failure", "--state", "in progress", "--thread", "failed")
         self.run_orch("item", "sample", "Shared failure", "--state", "in progress", "--thread", "failed")
         self.run_orch("item", "sample", "Finished item", "--state", "done", "--thread", "slow")
@@ -104,7 +104,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertEqual(claim["thread_key"], sha256(b"owner-a").hexdigest())
         self.assertNotIn("orchestrator:", same_day)
         self.assertIn("provide verified observations for unlisted", same_day.splitlines()[-1])
-        board = json.loads(self.run_orch("board", "--json"))
+        board = json.loads(self.run_orch("board", "--json"))["data"]
         alerts = board["stalled_conversations"]
         self.assertEqual({r["classification"] for r in alerts},
                          {"stalled", "failed", "interrupted", "cancelled", "quota", "finished-unreported", "no-thread"})
@@ -112,7 +112,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
                          {rows[k] for k in ("stalled", "failed", "interrupted", "cancelled", "quota", "finished", "missing")})
         self.run_orch("item", "sample", rows["stalled"], "--thread", "worker-replacement")
         self.run_orch("item", "sample", rows["finished"], "--state", "done")
-        alerts = json.loads(self.run_orch("board", "--json"))["stalled_conversations"]
+        alerts = json.loads(self.run_orch("board", "--json"))["data"]["stalled_conversations"]
         self.assertFalse(any(r["thread"] in ("stalled", "finished") for r in alerts))
         self.assertIn("Worker ID: interrupted", self.run_orch("tick", *args, now="2026-11-21T21:00:00Z"))
 
@@ -159,7 +159,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         full = self.run_orch("board", "--mine", "owner-a", "--full")
         self.assertIn("Worker ID: " + worker, full)
         self.assertIn("resume the worker", full)
-        board = json.loads(self.run_orch("board", "--mine", "owner-b", "--json"))
+        board = json.loads(self.run_orch("board", "--mine", "owner-b", "--json"))["data"]
         self.assertEqual([p["plan"] for p in board["plans"]], ["other"])
         self.assertEqual([r["thread"] for r in board["stalled_conversations"]], ["worker-b"])
         remaining = self.run_orch("tick", "--snapshot", snapshot)
@@ -314,10 +314,11 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         old = "2026-11-19T20:00:00Z"
         stamp = datetime.fromisoformat(old).timestamp()
         os.utime(self.plan, (stamp, stamp))
-        board = json.loads(self.run_orch("board", "--nudge", "--json"))
+        page = json.loads(self.run_orch("board", "--nudge", "--json"))
+        board = page["data"]
         self.assertIsNotNone(board["plans"][0]["nudge"])
-        self.assertIn("send the listed daily nudges", board["decision"])
-        self.assertTrue(any("quality claim telemetry could not be written" in note for note in board["notes"]))
+        self.assertIn("send the listed daily nudges", page["decision"]["next"])
+        self.assertTrue(any("quality claim telemetry could not be written" in note for note in page["warnings"]))
         self.assertIsNone(self.board("--nudge")["nudge"])
 
         snapshot = self.root / "snapshot.json"
@@ -392,12 +393,13 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
                 claims.write_text(invalid, encoding="utf-8")
                 out = self.run_orch("board")
                 self.assertEqual(out.count("note: board nudge state"), 1)
-                doc = json.loads(self.run_orch("board", "--json"))
+                page = json.loads(self.run_orch("board", "--json"))
+                doc = page["data"]
                 self.assertTrue(doc["plans"][0]["stale"])
-                self.assertEqual(len(doc["notes"]), 1)
+                self.assertEqual(len(page["warnings"]), 1)
                 export = self.root / "board.json"
                 self.run_orch("board", "--publish", export)
-                self.assertEqual(json.loads(export.read_text())["notes"], doc["notes"])
+                self.assertEqual(json.loads(export.read_text())["notes"], page["warnings"])
                 self.run_orch("board", "--nudge", want=1)
                 self.assertEqual(claims.read_text(), invalid)
 

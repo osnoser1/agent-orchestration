@@ -273,7 +273,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
             response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))
-            yield row, {**row, "response": response, "rc": result.returncode}
+            yield row, {**row, "response": response, "rc": result.returncode,
+                        "stdout_bytes": len(result.stdout.encode("utf-8"))}
 
 
 def decision(response):
@@ -379,6 +380,19 @@ def load_budgets(root, names):
     return effective_budgets(config, names)
 
 
+def _happy_decision(row, response):
+    if "--json" not in row["orch"]:
+        return decision(response)
+    try:
+        page = json.loads(response)
+        value = page["decision"]
+        if page["schema"] == 1:
+            return f"{value['kind']}: {value['summary']}"
+    except (ValueError, TypeError, KeyError):
+        pass
+    return "invalid schema-1 decision"
+
+
 def replay_happy_paths(root, cli=None):
     workflows = load_happy_paths(root)
     counts = happy_counts(workflows)
@@ -399,8 +413,11 @@ def replay_happy_paths(root, cli=None):
                 raise ValueError(f"{name}: happy-path rows must invoke orch.py")
             seen[name] += 1
             expected = recorded["response"]
-            if actual["rc"] != 0 or decision(actual["response"]) != expected:
-                failures.setdefault(name, f"expected {expected!r}, got {decision(actual['response'])!r} (exit {actual['rc']})")
+            observed = _happy_decision(recorded, actual["response"])
+            if actual["rc"] != 0 or observed != expected:
+                failures.setdefault(name, f"expected {expected!r}, got {observed!r} (exit {actual['rc']})")
+            if "stdout_bytes" in recorded and actual["stdout_bytes"] > recorded["stdout_bytes"]:
+                failures.setdefault(name, f"stdout used {actual['stdout_bytes']} bytes, budget {recorded['stdout_bytes']}")
         for name in workflow["steps"]:
             count, budget = seen[name], budgets[name]
             problems = [failures[name]] if name in failures else []

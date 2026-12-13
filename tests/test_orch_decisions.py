@@ -48,7 +48,7 @@ class TestDecisionCli(_OrchCliFixture):
 
     def test_an_open_question_lists_itself_once(self):
         self.plan("sample", self.row())
-        item = json.loads(self.board_cli("board", "--json"))["plans"][0]["items"][0]
+        item = json.loads(self.board_cli("board", "--json"))["data"]["plans"][0]["items"][0]
         self.assertEqual([(entry["plan"], entry["item"]) for entry in item["decision_plans"]], [("sample", "task")])
 
     def test_answer_to_another_question_is_only_a_note(self):

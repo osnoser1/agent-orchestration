@@ -75,5 +75,5 @@ class SurfaceTests(RetroWorkspace):
         }))
         rc, out = self.orch("board", "--json")
         self.assertEqual(rc, 0, out)
-        thread = json.loads(out)["plans"][0]["threads"][0]
+        thread = json.loads(out)["data"]["plans"][0]["threads"][0]
         self.assertEqual((thread["surface"], thread["surface_rule"]), ("conversation", "phases"))

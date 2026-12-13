@@ -523,7 +523,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text('- Board: {"language":"pt","stale_hours":1}\n')
         snapshot = self.snapshot([dict(id="lead", ref="PR-4", role="orchestrator", state="running")], updated_at="2026-11-20T18:00:00Z")
-        self.assertEqual(json.loads(self.orch("board", "--json")[1])["language"], "pt")
+        self.assertEqual(json.loads(self.orch("board", "--json")[1])["data"]["language"], "pt")
         out = self.orch("board", "--repo", self.root)[1]
         self.assertIn("stale: work ", out)
         alias = self.plans / "latest.json"

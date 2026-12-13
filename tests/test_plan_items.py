@@ -42,7 +42,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
                                  "--complexity", "standard", "--risk", "low",
                                  "--available", "codex:gpt-6-2-sol")
         self.assertIn("action: reuse decision", selected)
-        board_json = json.loads(self.run_orch("board", "--mine", "owner-a", "--json"))
+        board_json = json.loads(self.run_orch("board", "--mine", "owner-a", "--json"))["data"]
         self.assertEqual(board_json["needs_owner"], 0)
         self.assertEqual(board_json["plans"][0]["items"][0]["reuse_decision"], "Tomorrow")
         selected = self.run_orch("select", "--ref", "acme/app#12", "--complexity", "standard",
@@ -83,7 +83,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
 
     def test_closing_plan_preserves_audit_and_hides_it_from_board(self):
         row = json.loads(self.run_orch("item", "sample", "Open work", "--needs-owner", "When?",
-                                       "--note", "Existing context", "--json"))
+                                       "--note", "Existing context", "--json"))["data"]
         (self.plans / "brief.md").write_text("# Brief\n")
         output = self.run_orch("board")
         self.assertNotIn("skipped", output)
@@ -93,10 +93,10 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("Existing context", stored)
         self.assertIn("Scope dropped", stored)
         self.assertNotIn("yes: When?", stored)
-        self.assertEqual(json.loads(self.run_orch("board", "--json"))["plans"], [])
+        self.assertEqual(json.loads(self.run_orch("board", "--json"))["data"]["plans"], [])
         self.run_orch("plan", "close", "sample", "--outcome", "dropped", "--note", "Scope dropped")
         self.assertEqual(self.plan.read_text(), stored)
-        closed = json.loads(self.run_orch("item", "sample", row["id"], "--json"))
+        closed = json.loads(self.run_orch("item", "sample", row["id"], "--json"))["data"]
         self.assertEqual(closed["state"], "dropped")
         self.run_orch("plan", "reopen", "sample")
         reopened = self.board()["items"][0]
@@ -104,7 +104,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("Scope dropped", reopened["note"])
 
     def test_child_progress_reports_only_meaningful_changes_by_default(self):
-        item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["data"]["id"]
         output = self.run_orch("item", "sample", item, "--from", "child-a", "--note", "Started")
         self.assertRegex(output.splitlines()[-1], r"^action: add Owner thread: .+; then silent$")
         self.plan.write_text(self.plan.read_text().replace("## Current state\n", "## Current state\n- Owner thread: owner-a\n", 1))
@@ -116,7 +116,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
             self.assertEqual(output.splitlines()[-1], "action: " + want)
 
     def test_child_reports_changed_blocked_reason(self):
-        item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["data"]["id"]
         self.plan.write_text(self.plan.read_text().replace("## Current state\n", "## Current state\n- Owner thread: owner-a\n", 1))
         self.run_orch("item", "sample", item, "--from", "child-a", "--state", "blocked: waiting CI")
         out = self.run_orch("item", "sample", item, "--from", "child-a", "--state", "blocked: owner must pick scope")
@@ -254,7 +254,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         board = self._owner_question_board()
         self.assets.write_text("preferences:\n  board:\n    owner_question_reminder_hours: tomorrow\n")
         self.assertIn("preferences.board.owner_question_reminder_hours", self.run_orch("check", want=1))
-        self.assertEqual(json.loads(self.run_orch("board", "--json"))["needs_owner"], 1)
+        self.assertEqual(json.loads(self.run_orch("board", "--json"))["data"]["needs_owner"], 1)
         self.assertIn("action: bring the 1 owner decision(s)", self.run_orch("board"))
         self.assertIn("action: bring the 1 owner decision(s)", self.run_orch(*board))
         self.assertIn("1 unchanged owner decision(s) already reported",
@@ -302,7 +302,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
     def test_finished_plan_age_and_supervision_override(self):
         self.assets.write_text("preferences:\n  board: {close_after_days: 1}\n"
                                "  supervision: {report_progress: always}\nproviders: []\n")
-        row = json.loads(self.run_orch("item", "sample", "Finish rollout", "--state", "done", "--json"))
+        row = json.loads(self.run_orch("item", "sample", "Finish rollout", "--state", "done", "--json"))["data"]
         self.assertNotIn("close due", self.run_orch("board"))
         self.assertIn("close due: sample", self.run_orch("board", now="2026-11-21T21:00:00Z"))
         self.assertTrue(self.run_orch("item", "sample", row["id"], "--from", "worker").endswith("action: report\n"))
@@ -310,7 +310,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
     def test_decide_routes_and_records_an_answer_without_overwriting_item_fields(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "Which scope?",
-                                       "--note", "Keep this note", "--thread", "worker-a", "--json"))
+                                       "--note", "Keep this note", "--thread", "worker-a", "--json"))["data"]
         item = row["id"]
         self.assertIn(f"plan {self.plan}", self.run_orch("board"))
         args = ("decide", "sample", item, r"Use A | B\C", "--source", "other-thread")
@@ -324,7 +324,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertEqual(row["decisions"], [
             {"at": "2026-11-20T21:00:00.000000+00:00", "text": r"Use A | B\C", "source": "other-thread", "question": "Which scope?"},
         ])
-        self.assertEqual(json.loads(self.run_orch("item", "sample", item, "--json"))["decisions"], row["decisions"])
+        self.assertEqual(json.loads(self.run_orch("item", "sample", item, "--json"))["data"]["decisions"], row["decisions"])
         self.assertIn("owner decision:", self.run_orch("board", "--mine", "owner-a"))
         self.run_orch("item", "sample", item, "--needs-owner", "When?")
         self.run_orch("decide", "sample", item, "Tomorrow", now="2026-11-21T21:00:00Z")
@@ -332,7 +332,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
                          [r"Use A | B\C", "Tomorrow"])
 
     def test_decide_rejects_bad_input_and_reports_a_missing_owner(self):
-        item = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))["data"]["id"]
         before = self.plan.read_bytes()
         for argv in (("missing", "Tomorrow"), (item, "line\nbreak"), (item, "Yes", "--source", "a b")):
             self.run_orch("decide", "sample", *argv, want=1)
@@ -343,7 +343,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
 
     def test_decide_routes_to_owner_even_if_the_plan_cannot_be_written(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
-        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))["data"]
         self.plan.with_suffix(".md.items.lock").unlink(missing_ok=True)
         self.plan.with_suffix(".md.items.lock").mkdir()
         before = self.plan.read_bytes()
@@ -378,7 +378,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         self.assets.write_text("preferences: {board: {state_prefixes: {needs-owner: [ask], blocked: [paused]}}}\n",
                                encoding="utf-8")
-        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--state", "ask", "--json"))
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--state", "ask", "--json"))["data"]
         self.run_orch("decide", "sample", row["id"], "Use the current scope", "--source", "owner-a")
         updated = self.board()["items"][0]
         self.assertEqual((updated["state"], updated["readiness"]), ("paused", "blocked"))
@@ -446,7 +446,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         foreign = self.plans / "foreign.md"
         foreign.write_text(HEADER, encoding="utf-8")
         self.run_orch("item", foreign, "Another plan")
-        foreign_id = next(row for row in json.loads(self.run_orch("board", "--json"))["plans"]
+        foreign_id = next(row for row in json.loads(self.run_orch("board", "--json"))["data"]["plans"]
                           if row["plan"] == "foreign")["items"][0]["id"]
         before = self.plan.read_bytes()
         for selector, flags, hint in (("i-00000000", (), "ID"), (foreign_id, ("--new",), "title"), ("deploy", (), "--new")):

@@ -168,10 +168,11 @@ class OwnerPause(PlanItemsFixture, unittest.TestCase):
         for path in ("00-directory.md", "01-invalid-utf8.md", "02-broken.md"):
             self.assertIn(path, out)
         self.assertTrue(out.endswith("action: hold ref sample/api until the owner resumes it\n"), out)
-        board = json.loads(self.run_orch("board", "--json"))
+        page = json.loads(self.run_orch("board", "--json"))
+        board = page["data"]
         self.assertEqual(board["unreadable"], ["00-directory", "01-invalid-utf8", "02-broken"])
         self.assertEqual([plan["plan"] for plan in board["plans"]], ["sample"])
-        self.assertIn("hold ref sample/api", board["decision"])
+        self.assertIn("hold ref sample/api", page["decision"]["next"])
         self.assertIn("02-broken.md", self.run_orch("board"))
         snapshot = self.root / "batch.json"
         snapshot.write_text('{"threads": []}', encoding="utf-8")
@@ -186,7 +187,7 @@ class OwnerPause(PlanItemsFixture, unittest.TestCase):
         self.assertIn("02-broken.md", out)
 
     def test_deleted_item_pause_can_be_resumed_by_id(self):
-        item = json.loads(self.run_orch("item", "sample", "api", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "api", "--new", "--json"))["data"]["id"]
         self.run_orch("pause", "--plan", "sample", "--item", item, "--reason", "Await approval")
         text = self.plan.read_text()
         self.plan.write_text("".join(line for line in text.splitlines(keepends=True)

@@ -288,7 +288,7 @@ class BacklogTest(_OrchCliFixture):
         board = self.cli("board", flags=flags)
         self.assertLess(board.index("| #3 |"), board.index("| #1 |"))
         self.assertLess(board.index("| #1 |"), board.index("| #2 |"))
-        data = json.loads(self.cli("board", "--json", flags=flags))["plans"][0]["items"]
+        data = json.loads(self.cli("board", "--json", flags=flags))["data"]["plans"][0]["items"]
         self.assertTrue(all("backlog" not in row for row in data))
         self.assertEqual(self.rank().splitlines()[-1], "action: dispatch #2 next")
 

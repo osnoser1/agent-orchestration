@@ -25,14 +25,15 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
 
     def test_blocked_item_advises_without_refusing_or_writing_friction(self):
         self.plan.write_text("## Current state\n- Owner thread: plan-owner\n")
-        task = json.loads(self.run_orch("item", "sample", "Task", "--new", "--json"))["id"]
+        task = json.loads(self.run_orch("item", "sample", "Task", "--new", "--json"))["data"]["id"]
         output = self.assert_advisory_contract(("item", "sample", "Task", "--state", "blocked"), f"advisory: item {task}")
         self.assertIn(f"run: orch.py log --event friction --ref {task}", output)
         self.assertIn("| blocked |", self.plan.read_text())
         self.assertFalse((self.root / "ledger.jsonl").exists())
-        row = json.loads(self.run_orch("item", "sample", task, "--state", "blocked", "--json"))
+        page = json.loads(self.run_orch("item", "sample", task, "--state", "blocked", "--json"))
+        row = page["data"]
         self.assertIn("run: orch.py log", row["advisory"])
-        self.assertEqual(row["decision"], output.splitlines()[-1])
+        self.assertEqual(page["decision"]["next"], output.splitlines()[-1].removeprefix("action: "))
 
     def test_tick_names_skipped_steps_once_per_review_run(self):
         snapshot = self.plans / "sample.threads.json"
@@ -44,7 +45,7 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         self.seed(dict(event="select", ref="PR-42", effective="codex:gpt-6-2-sol@medium",
                        complexity="standard", risk="high"), review, review)
         board = json.loads(self.run_orch("board", "--json"))
-        self.assertEqual(sum("orch.py escalate" in note for note in board["notes"]), 1)
+        self.assertEqual(sum("orch.py escalate" in note for note in board["warnings"]), 1)
         output = self.run_orch("tick", snapshot)
         self.assertEqual(output.count("orch.py escalate"), 1)
         self.assertIn("--current codex:gpt-6-2-sol@medium --cause findings --findings 3", output)
@@ -82,7 +83,7 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
     def test_block_warning_can_be_disabled(self):
         self.assets.write_text("preferences:\n  plans:\n    warn_blocked_without_friction: false\n")
         row = json.loads(self.run_orch("item", "sample", "Task", "--new",
-                                       "--needs-owner", "Proceed?", "--json"))
+                                       "--needs-owner", "Proceed?", "--json"))["data"]
         self.assertNotIn("advisory", row)
         self.assertNotIn("Block window", self.plan.read_text())
         self.assertIn("yes: Proceed?", self.plan.read_text())

@@ -34,7 +34,7 @@ class PlanItemsFixture:
         return p.stdout
 
     def board(self, *args, **kwargs):
-        return json.loads(self.run_orch("board", "--json", *args, **kwargs))["plans"][0]
+        return json.loads(self.run_orch("board", "--json", *args, **kwargs))["data"]["plans"][0]
 
     def fake_forge(self, response):
         fake_bin = self.root / "bin"

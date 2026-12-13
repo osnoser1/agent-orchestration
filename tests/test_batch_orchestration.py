@@ -328,7 +328,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertIn("action: add Owner thread: actual-owner", out)
         rc, out = self.orch(*args, "--json")
         self.assertEqual(rc, 0, out)
-        self.assertIn("add Owner thread:", json.loads(out)["decision"])
+        self.assertIn("add Owner thread:", json.loads(out)["decision"]["next"])
         plan.write_text(plan.read_text().replace("## Current state\n", "## Current state\n- Owner thread: <owning-thread-id>\n"))
         self.assertIn("action: add Owner thread: actual-owner", self.orch(*args, "--owner-thread", "actual-owner")[1])
         plan.write_text(plan.read_text().replace("<owning-thread-id>", "actual-owner"))

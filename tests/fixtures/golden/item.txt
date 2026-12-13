@@ -8,10 +8,10 @@ item: B checkout copy fixes -> queued
 action: add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md; then fill <id> and <harness> from the dispatch and run orch.py item ./plan-items.md B '--thread=<id>' '--thread-harness=<harness>'
 === item <TMP>/plan-items.md C --thread worker-1 --thread worker-2 --json --now 2026-11-20T21:00:00Z
 rc: 0
-{"id": "C", "title": "price rounding in receipts", "state": "review", "threads": ["worker-1", "worker-2"], "decision": "action: add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md"}
+{"schema":1,"ok":true,"decision":{"kind":"action","code":0,"summary":"add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md","next":"add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md"},"warnings":[],"data":{"id":"C","title":"price rounding in receipts","state":"review","threads":["worker-1","worker-2"]},"truncated":false,"next_cursor":null}
 === item <TMP>/plan-items.md C --thread worker-1 --thread worker-2 --json --now 2026-11-20T21:00:00Z --full
 rc: 0
-{"id": "C", "title": "price rounding in receipts", "state": "review", "threads": ["worker-1", "worker-2"], "decision": "action: add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md"}
+{"schema":1,"ok":true,"decision":{"kind":"action","code":0,"summary":"add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md","next":"add Owner thread: <owning-thread-id> as the first field under Current state in plan-items.md"},"warnings":[],"data":{"id":"C","title":"price rounding in receipts","state":"review","threads":["worker-1","worker-2"]},"truncated":false,"next_cursor":null}
 === item <TMP>/plan-items.md new task --after B --now 2026-11-20T21:00:00Z
 rc: 0
 item: i-90fa7fff new task -> pending

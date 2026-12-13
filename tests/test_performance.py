@@ -151,8 +151,8 @@ class Scaling(unittest.TestCase):
             for index in range(count):
                 (path / f"plan-{index}.md").write_text(header + "".join(
                     f"| item-{i} | Example {i} | pending | | no |\n" for i in range(200)), encoding="utf-8")
-            run = self.command(orch.board_cmd, "board", "--plans-dir", path, "--json")
-            self.assertEqual(sum(len(plan["items"]) for plan in json.loads(run())["plans"]), count * 200)
+            run = self.command(orch.board_cmd, "board", "--plans-dir", path, "--json", "--limit", "5000000")
+            self.assertEqual(sum(len(plan["items"]) for plan in json.loads(run())["data"]["plans"]), count * 200)
             return run
 
         self.assert_scales(board(10), board(50), memory_mib=48)
@@ -516,6 +516,11 @@ class InstalledCache(unittest.TestCase):
             output = run_cli(scripts / "orch.py", "--help", cwd=project, check=True, capture_output=True, text=True)
             self.assertTrue(output.stdout.startswith("usage: orch.py"))
             ignore = scripts / "__pycache__/.gitignore"
+            self.assertTrue(list(ignore.parent.glob("orch_cli.*.pyc")))
+            self.assertFalse(list(ignore.parent.glob("orch_core.*.pyc")))
+            run_cli(scripts / "orch.py", "hook", "probe", cwd=project, check=True, input="{}", text=True)
+            self.assertEqual(git("status", "--short", "--untracked-files=all"), before)
+            run_cli(scripts / "orch.py", "severity", cwd=project, check=True, capture_output=True)
             self.assertTrue(list(ignore.parent.glob("orch_core.*.pyc")))
             self.assertEqual(ignore.read_text(encoding="utf-8"), "*\n")
             self.assertEqual(git("status", "--short", "--untracked-files=all"), before)

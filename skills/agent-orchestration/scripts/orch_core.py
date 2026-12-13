@@ -1,56 +1,4 @@
-"""Optional, dependency-free helper for the agent-orchestration skill (Python 3.9+).
-  orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
-  orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
-  orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
-  orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
-  orch.py [--harness NAME] select --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
-                    [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
-  orch.py dispatch-check --ref ITEM --expected P:M@E[,TIER]|@RECEIPT [--observed FILE|- | setting flags]
-  orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
-  orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--spec FILE --session UUID]
-  orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
-                    --available ... [--implementer M] [--ui] [--prefer-family F] [--below-tier M]
-                    [--pool-busy POOL=N[,...]] [--pool-cap N]
-                    [--user-hold --needs N [--after ISO] [--on-recovery]] [--catalog F] [--assets F] [--now ISO]
-  orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R | --stale | --expire | --restore R] [--available ...] [--catalog F] [--assets F] [--now ISO]
-  orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
-                    --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
-                    --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] [--component project|skill:NAME] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
-  orch.py handback --ref ITEM --report FILE [--expect-pr] [--design-block] [--run-id ID --effective P:M@E]
-  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
-  orch.py export-sessions --from t3 --out FILE [--state-db FILE]
-  orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
-  orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
-  orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
-                    [--self --coordination 0|1|2 --available ... [--schedule ID] | --role orchestrator --coordination 0|1|2 --available ...
-                     | --complexity C --risk R --available ... [--role implementer|reviewer] [--implementer M]]
-                    [--catalog F] [--assets F] [--now ISO]
-  orch.py status    <provider> ok|low [--assets F] [--now ISO]
-  orch.py failure   "<error text>" --ref ITEM --role R --repo DIR [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--ledger F] [--dry-run]
-  orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
-  orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
-  orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
-  orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
-  orch.py decide    <plan> <id> "<decision>" [--source THREAD]
-  orch.py pause|resume --plan PLAN [--item ID | --ref REF] (--reason TEXT for pause)
-  orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
-  orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
-  orch.py backlog --repo NAME [--plan PLAN] | orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
-  orch.py snapshot  --from t3|codex <input>... [--out F]
-  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
-  orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
-  orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--revision SHA] [--remote NAME] [--observation-until ISO]
-  orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
-  orch.py board     [--mine THREAD] [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
-Exit codes (only the final `action:` line carries the decision):
-  0  ok;  1  validation or invocation error
-  2  no candidate meets the required tier (select / exhaust with selection args), no reviewer is usable, or no higher rung (escalate)
-  3  quota, escalation, conversation authorization, landing or production hold, or a dispatch mismatch
-  4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
-  5  defer refused: a usable model exists (dispatch or stage now)
-Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
-"""
+"""Shared setup, command handlers and core compatibility exports."""
 import argparse as argparse
 import sys as sys
 import hashlib as hashlib
@@ -61,7 +9,6 @@ from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache, partial
 from importlib.util import module_from_spec, spec_from_file_location
 
-_CLI_DESCRIPTION = __doc__
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -101,6 +48,8 @@ _EmptyPathOption = _compat["_EmptyPathOption"]
 _assets = _compat["_assets"]
 _catalog_model_resolver = _compat["_catalog_model_resolver"]
 _dispatch_launch_module = _compat["_dispatch_launch_module"]
+_cli_module = _compat["_cli_module"]
+__doc__ = _cli_module.CLI_DESCRIPTION
 _expand_available = _compat["_expand_available"]
 _harness_config = _compat["_harness_config"]
 _harness_offers = _compat["_harness_offers"]
@@ -548,15 +497,85 @@ def _invalid_pause_state(exc):
     return 1
 
 
-def main():
-    global _CURRENT_HARNESS
+_COMMAND_HANDLERS = {
+    "severity": "severity_cmd",
+    "hook": "hook_cmd",
+    "check": "check",
+    "probe": "probe",
+    "classify": "classify_cmd",
+    "select": "select",
+    "dispatch-check": "dispatch_check_cmd",
+    "launch": "launch_cmd",
+    "schedule-codex": "schedule_codex_cmd",
+    "defer": "defer_cmd",
+    "followups": "followups_cmd",
+    "log": "log_cmd",
+    "usage": "usage_cmd",
+    "export-sessions": "t3_sessions_cmd",
+    "history": "history_cmd",
+    "escalate": "escalate_cmd",
+    "exhaust": "exhaust",
+    "status": "status_cmd",
+    "failure": "failure_cmd",
+    "scope": "scope_cmd",
+    "land-check": "land_check_cmd",
+    "policy": "policy_cmd",
+    "handback": "orch_handback.handback_cmd",
+    "item": "item_cmd",
+    "decide": "decide_cmd",
+    "plan": "plan_cmd",
+    "pause": "pause_cmd",
+    "resume": "pause_cmd",
+    "plan-check": "plan_check_cmd",
+    "ledger-check": "ledger_check_cmd",
+    "retro-check": "retro_check_cmd",
+    "backlog": "orch_backlog.backlog_cmd",
+    "snapshot": "snapshot_cmd",
+    "tick": "tick_cmd",
+    "rebalance": "rebalance_cmd",
+    "surface": "surface_cmd",
+    "review-round": "review_round_cmd",
+    "prod-check": "prod_check_cmd",
+    "report": "report_cmd",
+    "board": "board_cmd",
+}
+
+
+def _parse_command(argv):
+    return _cli_module.build_parser(_core_globals, lazy=True).parse_args(argv)
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
     try:
-        a = build_parser().parse_args()
+        parsed = _parse_command(args)
     except _EmptyPathOption as exc:
-        command, flag = exc.args
-        print(f"error: {flag} requires a non-empty path")
-        help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
-        print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
+        return _empty_path_error(exc)
+    return command_dispatcher().cli(parsed)
+
+
+def _empty_path_error(exc):
+    command, flag = exc.args
+    print(f"error: {flag} requires a non-empty path")
+    help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
+    print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
+    return 1
+
+
+def command_dispatcher():
+    module = _sibling_module("orch_command_dispatcher")
+    return module.CommandDispatcher(_core_globals, _parse_command, _run_command, _COMMAND_HANDLERS)
+
+
+def hook_cmd(a):
+    return _sibling_module("orch_hook").main([a.operation])
+
+
+def _run_command(a):
+    global _CURRENT_HARNESS, _FULL
+    _CURRENT_HARNESS, _FULL = None, False
+    if not getattr(a, "json", False) and any(getattr(a, flag, None) for flag in ("fields", "limit", "cursor", "exceptions")):
+        _action("pass --json with structured output options")
         return 1
     if a.cmd in ("select", "defer"):
         _begin(a)
@@ -593,50 +612,12 @@ def main():
         if not offers and a.cmd in ("select", "escalate"):
             _action("discover a model in a pool exposed by this harness and rerun")
             return 2
-    handler = {
-        "severity": severity_cmd,
-        "check": check,
-        "probe": probe,
-        "classify": classify_cmd,
-        "select": select,
-        "dispatch-check": dispatch_check_cmd,
-        "launch": launch_cmd,
-        "schedule-codex": schedule_codex_cmd,
-        "defer": defer_cmd,
-        "followups": followups_cmd,
-        "log": log_cmd,
-        "usage": usage_cmd,
-        "export-sessions": t3_sessions_cmd,
-        "history": history_cmd,
-        "escalate": escalate_cmd,
-        "exhaust": exhaust,
-        "status": status_cmd,
-        "failure": failure_cmd,
-        "scope": scope_cmd,
-        "land-check": land_check_cmd,
-        "policy": policy_cmd,
-        "handback": partial(_sibling_module("orch_handback").handback_cmd, _core_globals) if a.cmd == "handback" else None,
-        "item": item_cmd,
-        "decide": decide_cmd,
-        "plan": plan_cmd,
-        "pause": pause_cmd,
-        "resume": pause_cmd,
-        "plan-check": plan_check_cmd,
-        "ledger-check": ledger_check_cmd,
-        "retro-check": retro_check_cmd,
-        "backlog": partial(_sibling_module("orch_backlog").backlog_cmd, _core_globals) if a.cmd == "backlog" else None,
-        "snapshot": snapshot_cmd,
-        "tick": tick_cmd,
-        "rebalance": rebalance_cmd,
-        "surface": surface_cmd,
-        "review-round": review_round_cmd,
-        "prod-check": prod_check_cmd,
-        "report": report_cmd,
-        "board": board_cmd,
-    }[a.cmd]
     try:
         with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
-            return handler(a)
+            module, separator, handler = _COMMAND_HANDLERS[a.cmd].rpartition(".")
+            if separator:
+                return getattr(_sibling_module(module), handler)(_core_globals, a)
+            return globals()[handler](a)
     except PauseStateError as exc:
         return _invalid_pause_state(exc)
     except _sibling_module("orch_policy").PolicyReadError as exc:
