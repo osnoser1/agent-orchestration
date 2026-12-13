@@ -1,0 +1,152 @@
+{
+  "byte_budget": 16384,
+  "page_stdout": "{\"schema\":1,\"ok\":true,\"decision\":{\"kind\":\"ok\",\"code\":0,\"summary\":\"plans\",\"next\":null},\"warnings\":[\"café\"],\"data\":{\"plans\":[{\"plan\":\"a\"}]},\"truncated\":true,\"next_cursor\":\"p1-067212faa92bafd1\"}\n",
+  "rpc": [
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": "severity",
+        "method": "query",
+        "params": {
+          "command": "severity"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "severity",
+        "result": {
+          "status": 0,
+          "stdout": "P0: Damage now or imminent: data loss, secret leak, production broken, a gate that routinely lands unreviewed code\nP1: A serious fault in everyday work or a clearly broken gate, no damage yet\nP2: A real fault that can let something wrong through, or costs significant time, in specific conditions\nP3: A rare or low-impact case: a confusing message, a missing test\nP4: Cosmetic or cleanup\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "query",
+        "params": {
+          "command": "item",
+          "argv": ["a", "b"]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {
+          "code": -32602,
+          "message": "Use mutate for commands that can write state"
+        }
+      }
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "method": "mutate",
+        "params": {
+          "command": "log",
+          "argv": false
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+          "code": -32602,
+          "message": "Invalid params"
+        }
+      }
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "missing"
+      },
+      "response": null
+    },
+    {
+      "request": [],
+      "response": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+          "code": -32600,
+          "message": "Invalid Request"
+        }
+      }
+    },
+    {
+      "request": [
+        {},
+        {
+          "jsonrpc": "2.0",
+          "id": 0,
+          "method": "missing"
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "missing"
+        }
+      ],
+      "response": [
+        {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32600,
+            "message": "Invalid Request"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 0,
+          "error": {
+            "code": -32601,
+            "message": "Method not found"
+          }
+        }
+      ]
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": "board",
+        "method": "query",
+        "params": {
+          "command": "board",
+          "argv": ["--json"]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "board",
+        "result": {
+          "status": 0,
+          "stderr": "",
+          "output": {
+            "schema": 1,
+            "ok": true,
+            "decision": {
+              "kind": "ok",
+              "code": 0,
+              "summary": "plans",
+              "next": null
+            },
+            "warnings": ["café"],
+            "data": {
+              "plans": [
+                {
+                  "plan": "a"
+                }
+              ]
+            },
+            "truncated": true,
+            "next_cursor": "p1-067212faa92bafd1"
+          }
+        }
+      }
+    }
+  ]
+}

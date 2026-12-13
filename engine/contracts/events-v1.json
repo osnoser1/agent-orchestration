@@ -1,0 +1,10 @@
+[
+  "{\"schema\":1,\"event\":\"SelectClaimed\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"ref\":\"#42\",\"run_id\":\"run-1\",\"provider\":\"demo\",\"model\":\"model-a\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"RunCompleted\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"ref\":\"#42\",\"run_id\":\"run-1\",\"outcome\":\"ok\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"ReviewRoundRecorded\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"ref\":\"#42\",\"run_id\":\"run-2\",\"result\":\"clean\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"GateEvaluated\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"ref\":\"demo/app/#42\",\"gate\":\"land-check\",\"reason\":\"checks passed\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"PlanItemTransitioned\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"plan\":\"release\",\"item\":\"review\",\"previous\":\"pending\",\"state\":\"done\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"FrictionObserved\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"ref\":\"#42\",\"category\":\"navigation\",\"severity\":\"P2\",\"note\":\"Revisi\\u00f3n\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"OwnerDecisionRecorded\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"plan\":\"release\",\"item\":\"review\",\"text\":\"Contin\\u00faa\"},\"skill_version\":\"1.2.3\"}\n",
+  "{\"schema\":1,\"event\":\"QuotaSampled\",\"ts\":\"2026-01-02T03:04:05+00:00\",\"data\":{\"provider\":\"demo\",\"scope\":\"short\",\"state\":\"available\"},\"skill_version\":\"1.2.3\"}\n"
+]
