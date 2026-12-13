@@ -358,6 +358,16 @@ def _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
     return None
 
 
+def _report_cap(core, a, path, now, role, ref, cap, explicit_repo, aliases):
+    if core._ledger_writes().may_write(a):
+        friction = core._sibling_module("orch_friction_signal")
+        repo = explicit_repo or _escalation_repo(core, a, aliases)
+        friction.append_signal(core, path, friction.signal(
+            core, "escalate", ("cap", "escalate", role), now.isoformat(timespec="seconds"), repo=repo, ref=ref))
+    core._action(f"escalation cap reached ({cap} of {cap}) for {ref}: report it to the user with the evidence")
+    return 3
+
+
 def escalate_cmd(core, a):
     """Quality escalation for any role: on rework, too many findings, or a child's `STATUS: ESCALATE`, the next rung strictly
     above --current (effort, then model; never down), capped per item and role, logged with its cause. An ask (unknown
@@ -456,8 +466,7 @@ def escalate_cmd(core, a):
                if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and core._clean_ref(e["ref"]) == ref and core._entry_role(e) == role
                and (not explicit_repo or core._alias_repo(e.get("repo"), aliases) == explicit_repo))
     if done >= cap:
-        core._action(f"escalation cap reached ({cap} of {cap}) for {ref}: report it to the user with the evidence")
-        return 3
+        return _report_cap(core, a, ledger_path, now, role, ref, cap, explicit_repo, aliases)
 
     return _finish_escalation(
         core=core, a=a, inputs=inputs, catalog=catalog, assets=assets, floors=floors, now=now,

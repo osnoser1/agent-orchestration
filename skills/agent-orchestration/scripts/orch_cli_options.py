@@ -171,6 +171,7 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--ledger", help=argparse.SUPPRESS)
         p.add_argument("--catalog", help=argparse.SUPPRESS)
         p.add_argument("--event", choices=core.LOG_EVENTS, help=argparse.SUPPRESS)
+        p.add_argument("--failure-stage", choices=["dispatch", "delegate"], help=argparse.SUPPRESS)
         p.add_argument("--pr-head", metavar="SHA", help=argparse.SUPPRESS)
         p.add_argument("--revert-sha", metavar="SHA", help=argparse.SUPPRESS)
         p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
@@ -421,6 +422,8 @@ def _plan_and_snapshot_options(core, n, p):
         p.add_argument("--publish", metavar="FILE", help="atomically write the JSON board to a local file")
         p.add_argument("--repo", metavar="DIR", help="repository policy to use for the board")
         p.add_argument("--reconcile", action="store_true", help="check refs against the forge")
+        p.add_argument("--forge-repo", metavar="OWNER/REPO", help="reconcile issues and signature markers in this repository")
+        p.add_argument("--ledger", metavar="FILE", help="use a local decision ledger")
         p.add_argument("--nudge", action="store_true", help="claim daily nudges for delivery by the caller")
     if n == "tick":
         p.add_argument("--managed", action="store_true", help="reconcile completions against a single managed plan")

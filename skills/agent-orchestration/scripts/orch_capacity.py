@@ -137,7 +137,7 @@ def state(core, assets, catalog, path, now, *, strict=False, rows=None, active_o
     return result
 
 
-def record_capacity(core, path, assets, catalog, provider, model, now, run_id=None):
+def record_capacity(core, path, assets, catalog, provider, model, now, run_id=None, *, signal=None):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._ledger._file_lock(os.path.realpath(path) + ".lock"):
         key = identity(core, assets, catalog, provider, model)
@@ -169,7 +169,7 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
         if run_id:
             row["run_id"] = run_id
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+            fh.write("".join(json.dumps(item, separators=(",", ":")) + "\n" for item in (row, signal) if item))
     return until
 
 

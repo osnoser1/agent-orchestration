@@ -25,7 +25,8 @@ def _report_entries(core, path, *, full):
     for pos, row in core._ledger_entries(path, strict=True):
         event = row.get("event")
         # Keep gates for the retro gate-friction report.
-        if event != "gate" and event in core._ledger.REPO_OPTIONAL_EVENTS:
+        if (event != "gate" and event in core._ledger.REPO_OPTIONAL_EVENTS
+                or event == "friction" and row.get("signature")):
             continue
         fields = _FIELDS.get(event, ()) if isinstance(event, str) else ()
         if full and event == "friction":

@@ -448,6 +448,8 @@ class _BoardProjection(NamedTuple):
     no_table: list
     n_owner: int
     parts: list
+    backlog: tuple = ()
+    proposal: str = ""
 
 
 def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
@@ -524,6 +526,8 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
                     thread.update(surface=core._rule_surface(rule), surface_rule=rule)
     data = _board_json(core, pdir, view.plans, nudges, skipped, unreadable, view.n_owner, options, decision, notes)
     data["stalled_conversations"] = alerts
+    if view.backlog:
+        data["backlog"] = list(view.backlog)
     if view.close_due:
         data["close_due"] = view.close_due
     rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
@@ -635,6 +639,8 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
         if core._FULL or p["stale"] or p["lag_count"]
     ):
         print(line)
+    for line in view.backlog:
+        print(line)
     for note in notes:
         print("note: " + note)
     for line in core._capped("  " + nudge["action"] for nudge in nudges.values()):
@@ -646,12 +652,17 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
 
 
 def _board_decision(core, pdir, view, names, *, acknowledged, due, unchanged):
-    if names is None:
+    if names is None and not (view.parts or view.proposal):
         return f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
     if due:
         view.parts.insert(bool(view.answers),
                           f"bring the {due} owner decision(s) to the owner, one line each (SKILL.md Step 7)")
     view.parts[:0] = list(dict.fromkeys(hold for plan in view.plans.values() for hold in plan["holds"]))
+    if view.proposal:
+        friction = core._sibling_module("orch_friction_signal")
+        used = len("action: ") + sum(len(part) + len("; ") for part in view.parts)
+        if proposal := friction.filing_proposal(core, view.proposal, core.PLAN_LINE_MAX - used):
+            view.parts.append(proposal)
     if view.parts:
         return "action: " + "; ".join(view.parts)
     if acknowledged:
@@ -671,6 +682,10 @@ def board_cmd(core, a):
     options = core._board_options(assets, policy)
     if a.mine is not None and not core._thread_id(a.mine, options["thread_id_max_chars"]):
         core._action("pass a valid owner conversation ID with --mine")
+        return 1
+    forge_repo = core._opt_str(a, "forge_repo")
+    if forge_repo and not core._forge_repo(forge_repo):
+        core._action("pass --forge-repo OWNER/REPO with a valid repository name")
         return 1
     publish = core._opt_str(a, "publish")
     if a.ack_version and (not a.mine or not os.path.isdir(pdir)):
@@ -697,7 +712,7 @@ def board_cmd(core, a):
     except (OSError, ValueError):
         print("error: 1 problem(s); action: restore access to valid board nudge state")
         return 1
-    board_filters = ("mine", "plans_dir", "assets", "repo", "available", "now")
+    board_filters = ("mine", "plans_dir", "assets", "repo", "available", "now", "ledger", "forge_repo")
     board_flags = ["--reconcile"] if a.reconcile else []
     if nudges and nudge_note != _BOARD_NUDGE_NOTE:
         claim = core._orch_command(a, "board", "--nudge", *board_flags, *(["--full"] if core._FULL else []),
@@ -706,6 +721,13 @@ def board_cmd(core, a):
     notes = [core._FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in view.plans.values()) else []
     if nudge_note:
         notes.append(nudge_note)
+    backlog = core._sibling_module("orch_backlog")
+    try:
+        lines, ranking_notes, proposal = backlog.board_ranking(core, a, assets, ap, now, options, records)
+        view = view._replace(backlog=tuple(lines), proposal=proposal or "")
+        notes.extend(ranking_notes)
+    except (OSError, ValueError, core.PauseStateError):
+        notes.append("unable to read backlog evidence; restore ledger access and rerun board")
     alerts = _board_conversations(core, pdir, view.plans, notes, options) if names is not None else []
     if alerts:
         recover = core._orch_command(a, "board", "--full", *board_flags, preserve=board_filters)

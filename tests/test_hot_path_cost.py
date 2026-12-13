@@ -145,3 +145,17 @@ class HotPathCost(unittest.TestCase):
             self.assertEqual({row["result"] for row in raw if row["event"] == "review-round"}, {"clean", "findings"})
             self.assertTrue(any(row["event"] == "complete" and row["outcome"] == "rework" for row in raw))
             self.assertTrue(usage)
+
+
+    def test_backlog_reader_fixture_covers_projected_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "ledger.jsonl"
+            events = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
+                      "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
+            fixture = [{"event": event, "ts": performance.NOW, "ref": "item", "repo": "example"} for event in events]
+            fixture[0].update(signature="cap:escalate:implementer", source="escalate")
+            ledger.write_text("".join(json.dumps(row) + "\n" for row in fixture), encoding="utf-8")
+            expected = list(enumerate(fixture))
+            self.assertEqual(set(HISTORY.BACKLOG_EVENTS), set(events))
+            self.assertEqual(HISTORY.ranking_rows(orch, ledger, backlog=True), expected)
+            self.assertEqual(HISTORY.ranking_rows(orch, ledger, backlog=True), expected)

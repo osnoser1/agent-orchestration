@@ -36,7 +36,7 @@ def _retro_state(core, ledger_path, repo, routes=None, *, entries=None):
                 retained = set(e.get("deferred") or [])
                 friction = ([r for r in friction[:rows_at_start] if r["line"] in retained] + friction[rows_at_start:]) if marker else []
                 marker = None
-        elif e.get("event") == "friction":
+        elif e.get("event") == "friction" and not e.get("signature"):
             component = e.get("component")
             target = routes.get(component) if isinstance(component, str) else None
             matches = target.casefold() == repo.casefold() if target else e.get("repo") == repo
