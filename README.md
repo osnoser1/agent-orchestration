@@ -83,6 +83,14 @@ Run `repo.py lint` for Ruff and repository lint rules. Add `--base origin/main` 
 
 Use `repo.py behaviour` for offline behavior probes and `repo.py conformance` for harness evidence. Run `repo.py golden-diff` when snapshots change. Update the [route map](tools/workflow-load.json) when a reading route changes and compare it with `repo.py load --full`.
 
+### Python concurrency contract
+
+Run `nice -n 19 python3 -m unittest tests.test_concurrency_contract tests.test_concurrency_recovery` on POSIX. The suite uses an isolated temporary home, synthetic repositories, and local files. `AO_CONCURRENCY_TIER` defaults to `pr` (8 writers, 3,200 historical rows). Set it to `nightly` (32 writers, 32,000 rows) or `weekly` (128 writers, 320,000 rows) to match the scheduled CI tiers. Two concurrent cache readers join each burst and seeded Poisson workload. Every tier also checks 3, 30, 100, and 300 repository plans through board, tick, retro, and release recipient discovery.
+
+Each run reports fsync p50/p95, Python startup p95, host load, workload wall time, and lock wait, hold, and commit p95. The latency unit is the sum of Python startup p95 and fsync p95. The wait and commit ceilings are 12 and 14 units per writer. The hold ceiling is the greater of 12 and the writer count for plan and asset locks, to accommodate scheduler preemption. For the ledger, the hold ceiling is 12 units and all three ceilings also multiply by the fixture scale while the existing dedup and usage scans are in place. Row counts under lock and the ledger fsync count are separate hard assertions. Repo checks reject new direct ledger scans under write locks.
+
+The tiers use 60, 180, and 600 second per-phase process timeouts, respectively. Startup p95 at or above 25 or 50 milliseconds raises those timeouts by 1.5× or 2×. Passing phases over 35% of their timeout print a warning. The scheduled workflows run Monday through Saturday for the nightly tier and Sunday for the weekly tier.
+
 ## Standards followed
 
 - [Agent Skills specification](https://agentskills.io/specification) (validated with `skills-ref`)

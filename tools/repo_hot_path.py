@@ -44,6 +44,16 @@ EXCEPTIONS = {
 }
 
 
+LOCKED_READERS = {"_ledger_entries", "_ledger_lines"}
+LOCKED_SCAN_DEBT = {
+    ("orch_capacity", "record_capacity", "_ledger_entries"),
+    ("orch_failure", "_refusal_failure", "_ledger_entries"),
+    ("orch_ledger", "_append_ledger", "_ledger_entries"),
+    ("orch_ledger", "_append_usage", "_ledger_entries"),
+    ("orch_ledger", "_append_tier_friction", "_ledger_entries"),
+}
+
+
 def name(node):
     if isinstance(node, ast.Attribute):
         return node.attr
@@ -89,12 +99,14 @@ class _Calls(ast.NodeVisitor):
         self.function = "<module>"
         self.loops = 0
         self.calls = []
+        self.locked_calls = []
+        self.locks = 0
 
     def visit_FunctionDef(self, node):
-        previous = self.function
-        self.function = node.name
+        previous, locks = self.function, self.locks
+        self.function, self.locks = node.name, 0
         self.generic_visit(node)
-        self.function = previous
+        self.function, self.locks = previous, locks
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
@@ -106,10 +118,25 @@ class _Calls(ast.NodeVisitor):
     visit_For = visit_AsyncFor = visit_While = _loop
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _loop
 
+    def visit_With(self, node):
+        previous = self.locks
+        for item in node.items:
+            self.visit(item)
+            call = item.context_expr
+            if isinstance(call, ast.Call) and name(call.func) in {"_file_lock", "write_lock"}:
+                self.locks += 1
+        for statement in node.body:
+            self.visit(statement)
+        self.locks = previous
+
+    visit_AsyncWith = visit_With
+
     def visit_Call(self, node):
         symbol = name(node.func)
         if symbol in READERS or symbol == "Dataset" or (symbol == "_catalog_model_resolver" and self.loops):
             self.calls.append((self.function, symbol, node))
+        if self.locks and symbol in LOCKED_READERS:
+            self.locked_calls.append((self.function, symbol, node))
         self.generic_visit(node)
 
 
@@ -129,9 +156,18 @@ def check_hot_path(root, report):
         report.error("hot-path", f"{exc.filename}:{exc.lineno}: {exc.msg}")
         return
     used = Counter()
-    for module in _reachable(trees):
+    hot_path = set(_reachable(trees))
+    for module in sorted(trees):
         visitor = _Calls()
         visitor.visit(trees[module])
+        for function, symbol, node in visitor.locked_calls:
+            key = module, function, symbol
+            used[("locked", *key)] += 1
+            if key not in LOCKED_SCAN_DEBT or used[("locked", *key)] > 1:
+                report.error("locked-scan", f"{ORCH_SCRIPTS}{module}.py:{node.lineno}: {function} calls {symbol} "
+                             "under a write lock; move the scan outside the lock or use a bounded lookup")
+        if module not in hot_path:
+            continue
         for function, symbol, node in visitor.calls:
             if _excepted(module, function, symbol, node):
                 key = module, function, symbol

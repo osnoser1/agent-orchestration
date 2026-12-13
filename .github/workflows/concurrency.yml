@@ -1,0 +1,28 @@
+name: Python concurrency contract
+
+on:
+  pull_request:
+  schedule:
+    - cron: "37 4 * * 1-6"
+    - cron: "37 4 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      AO_CONCURRENCY_TIER: ${{ github.event_name == 'pull_request' && 'pr' || github.event.schedule == '37 4 * * 0' && 'weekly' || 'nightly' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: Exercise concurrent writers and readers
+        run: |
+          scratch_home=$(mktemp -d)
+          trap 'rm -rf -- "$scratch_home"' EXIT
+          env -u T3CODE_THREAD_ID -u T3CODE_SESSION_ID -u CODEX_THREAD_ID HOME="$scratch_home" \
+            nice -n 19 python3 -m unittest tests.test_concurrency_contract tests.test_concurrency_recovery
