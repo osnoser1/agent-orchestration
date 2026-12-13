@@ -28,6 +28,8 @@ Run `orch.py check` to validate the settings.
 
 **Backups and moves.** Keep `<ledger>.order` and both streams together, including each stream’s numbered archives, `.rollup` index and `.rollup-*` data files. Rollups and indexes use owner-only permissions (0600).
 
+**Repair.** By default, `ledger-check` reports conflicting archives without renaming them. Back up the ledger family outside its folder, then follow the `action:` line. Run `ledger-check --repair` when offered. It recomputes the moves under both stream locks and removes verified partial copies. Use the printed placeholder only if the segment is unavailable from backup and you accept losing its rows. *Done when* the check exits 0 and `orch.py history` shows the surviving rows once in append order.
+
 ## Friction and the retro loop
 
 Reach this section when a child reports obstacles, a delegation or child fails (`SKILL.md` Step 6), the owner corrects you, a batch closes, or issues labelled `retro` arrive.

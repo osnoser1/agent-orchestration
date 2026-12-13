@@ -500,6 +500,7 @@ def _ledger_and_policy_options(core, n, p):
     if n == "ledger-check":
         p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
         p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
+        p.add_argument("--repair", action="store_true", help="repair ledger segment names and verified partial copies under lock")
         p.add_argument("--migrate", action="store_true", help="rewrite mapped repo aliases in the entire ledger")
     if n == "backlog":
         p.add_argument("--repo", required=True, metavar="NAME", help="repository name or alias")

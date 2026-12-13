@@ -2,6 +2,9 @@
   "workflows": [
     {
       "steps": {
+        "ledger-repair": [
+          {"orch": ["ledger-check", "--repair", "--ledger", "repair.jsonl", "--assets", "retention.yaml", "--now", "2099-01-01T00:00:00Z"], "response": "ok: no ledger gaps found", "line_counts": {"repair.jsonl.archive-0000000000000001": 0, "repair.jsonl.archive-0000000000000002": 1}}
+        ],
         "ledger-retention": [
           {"orch": ["ledger-check", "--ledger", "retention.jsonl", "--assets", "retention.yaml", "--now", "2099-01-01T00:00:00Z"], "response": "ok: no ledger gaps found", "line_counts": {"retention.jsonl.archive-0000000000000001": 0, "retention.jsonl.rollup-0000000000000001": 1}}
         ]

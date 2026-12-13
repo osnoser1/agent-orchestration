@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 import shlex
 import shutil
-import subprocess
+import threading
 import tempfile
 from time import monotonic
 import unittest
@@ -120,7 +120,7 @@ class TestRetention(unittest.TestCase):
         ledger._retain(self.store.path, 2_000_000_000)
         archive.write_bytes(b'{"event":"legacy"}\n')
         self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: true}}\n")
-        with self.assertRaisesRegex(RuntimeError, "(?s)old-layout.*orch.py ledger-check --ledger"):
+        with self.assertRaisesRegex(RuntimeError, "(?s)old-layout.*orch.py ledger-check --repair"):
             self.fixture.cli("ledger-check")
         self.assertEqual(archive.read_bytes(), b'{"event":"legacy"}\n')
 
@@ -308,13 +308,10 @@ class TestRetention(unittest.TestCase):
             self.fixture.cli("ledger-check")
         message = str(error.exception)
         self.assertNotIn("Only for new rows", message)
-        self.assertIn("run the printed commands above in order, then rerun", message)
-        commands = [shlex.split(line) for line in message.splitlines() if line.startswith("mv ")]
-        self.assertTrue(commands, message)
-        for command in commands:
-            self.assertEqual(command[:3], ["mv", "-n", "--"])
-            self.assertFalse(os.path.lexists(command[4]))
-            subprocess.run(command, check=True)
+        self.assertNotIn("mv -n", message)
+        command = shlex.split(message.split("then rerun ")[-1])
+        self.assertEqual(command[:3], ["orch.py", "ledger-check", "--repair"])
+        self.fixture.cli(*command[1:])
         self.fixture.cli("ledger-check")
 
     def test_mixed_stream_repair_lists_every_rename_in_order(self):
@@ -340,6 +337,60 @@ class TestRetention(unittest.TestCase):
 
     def test_interleaved_versions(self):
         self.check_rotations(["split", "current", "split"])
+
+    def test_rotation_between_check_and_repair(self):
+        self.seed(4)
+        expected = read(self.path)
+        for stream in (self.store.path, self.store.usage):
+            ledger._retain(stream, 10**20)
+        with (patch.object(ledger, "_ledger_archives", ledger._numbered_archives),
+              patch.object(ledger, "_numbered_rollups", lambda _: []),
+              ledger.ledger_settings(layout="split", rotate_bytes=1, usage_rotate_bytes=1)):
+            for i in range(3):
+                ledger._append_ledger(self.path, row(f"old{i}"))
+                ledger._append_ledger(self.path, usage(f"usage{i}"))
+        command = shlex.split(self.repair_error().split("then rerun ")[-1])
+        self.assertIn("--repair", command)
+        self.assertTrue(ledger._rotate_ledger(self.store.path, 1))
+        self.assertTrue(ledger._rotate_ledger(self.store.usage, 1))
+        self.fixture.cli(*command[1:])
+        self.assertTrue(read(self.path).startswith(expected))
+        entries = list(self.store.iter_entries(strict=True))
+        self.assertEqual([r.get("ref") or r.get("run_key") for _, r in entries[8:]],
+                         ["old0", "usage0", "old1", "usage1", "old2", "usage2"])
+
+    def test_repair_blocks_writer_between_moves(self):
+        self.seed(7)
+        path = self.store.path
+        before = read(self.path)
+        for name in ledger._numbered_archives(path)[3:]:
+            os.utime(name, (3, 3))
+        ledger._retain(path, 2_000_000_000)
+        for n in (1, 2, 3):
+            os.rename(f"{path}.archive-{n + 3:016d}", f"{path}.archive-{n:016d}")
+        started = threading.Event()
+        done = threading.Event()
+
+        def rotate():
+            started.set()
+            if ledger._rotate_ledger(path, 1):
+                done.set()
+
+        writer = threading.Thread(target=rotate)
+        rename = os.rename
+
+        def race(src, dst):
+            rename(src, dst)
+            if not started.is_set():
+                writer.start()
+                self.assertTrue(started.wait(5))
+                self.assertFalse(done.wait(0.05))
+
+        with patch.object(os, "rename", race):
+            ledger._repair().repair(ledger, self.store)
+        writer.join(5)
+        self.assertTrue(done.is_set())
+        self.assertEqual(read(self.path), before)
 
     def test_repair_restarts_after_every_move(self):
         self.check_rotations(["split"] * 3 + ["single"] * 3, restart=True)
@@ -381,6 +432,14 @@ class TestRetention(unittest.TestCase):
             Path(f"{path}.archive-{number:016d}").touch()
         message = self.repair_error()
         self.assertIn("Restore missing numbered segments", message)
+        missing = f"{path}.archive-{2:016d}"
+        self.assertIn(f": >> {missing}", message)
+        with self.assertRaises(RuntimeError) as error:
+            self.fixture.cli("ledger-check", "--repair")
+        self.assertIn(f": >> {missing}", str(error.exception).splitlines())
+        Path(missing).touch()
+        self.fixture.cli("ledger-check", "--repair")
+        self.fixture.cli("ledger-check")
         self.assertNotIn("mv -n", message)
 
     def test_repair_number_limit(self):
@@ -392,11 +451,14 @@ class TestRetention(unittest.TestCase):
         Path(path + ".rollup").write_text(json.dumps({"version": 1, "through": str(through), "sources": {}}))
         first = f"{path}.archive-{1:016d}"
         Path(first).touch()
-        self.assertIn(f"{path}.archive-{through + 1}", self.repair_error())
+        self.assertIn("--repair", self.repair_error())
         Path(f"{path}.archive-{2:016d}").touch()
         message = self.repair_error()
         self.assertIn("16-digit archive numbers", message)
         self.assertNotIn("mv -n", message)
+        Path(f"{path}.archive-{2:016d}").unlink()
+        self.fixture.cli("ledger-check", "--repair")
+        self.assertTrue(Path(f"{path}.archive-{through + 1}").exists())
 
     def repair_error(self):
         with self.assertRaises(RuntimeError) as error:
@@ -419,26 +481,39 @@ class TestRetention(unittest.TestCase):
 
         for i, layout in enumerate(layouts):
             append(i, layout)
-        if restart or backup:
-            def commands():
-                return [line for line in self.repair_error().splitlines() if line.startswith("mv ")]
-            remaining = commands()
-            self.assertTrue(remaining)
-            if backup:
-                for name in list(self.path.parent.glob("ledger.jsonl*")):
-                    for suffix in (".bak", ".orig", "~"):
-                        shutil.copy2(name, str(name) + suffix)
-            while remaining:
-                self.assertLess(len(layouts), 30)
-                subprocess.run(shlex.split(remaining.pop(0)), check=True)
-                if write:
-                    append(len(layouts), "split")
-                    layouts.append("split")
-                if restart and remaining:
-                    remaining_now = commands()
-                    if not write:
-                        self.assertEqual(remaining_now, remaining)
-                    remaining = remaining_now
+        if backup:
+            for name in list(self.path.parent.glob("ledger.jsonl*")):
+                for suffix in (".bak", ".orig", "~"):
+                    shutil.copy2(name, str(name) + suffix)
+        if restart:
+            self.assertIn("--repair", self.repair_error())
+            if write:
+                append(len(layouts), "current")
+                layouts.append("current")
+            rename = os.rename
+            moved = []
+
+            def interrupt(src, dst):
+                for stream in (self.store.path, self.store.usage):
+                    with ledger._file_lock(stream + ".lock", blocking=False) as acquired:
+                        self.assertFalse(acquired)
+                rename(src, dst)
+                moved.append(dst)
+                raise InterruptedError
+
+            for _ in range(30):
+                with patch.object(os, "rename", interrupt):
+                    try:
+                        ledger._repair().repair(ledger, self.store)
+                    except InterruptedError:
+                        if write:
+                            append(len(layouts), "split")
+                            layouts.append("split")
+                    else:
+                        break
+            else:
+                self.fail("repair did not converge")
+            self.assertGreater(len(moved), 1)
             self.fixture.cli("ledger-check")
         else:
             self.follow_repair()
@@ -475,6 +550,65 @@ class TestRetention(unittest.TestCase):
         for name in names:
             self.assertIn(name, message)
 
+    def test_superset_keeps_unpublished_tail(self):
+        self.interrupt_publish()
+        path = Path(ledger._numbered_archives(self.store.usage)[0])
+        original = path.read_bytes()
+        extra = Path(self.store.usage).read_bytes().replace(b'"run_key":"3"', b'"run_key":"extra"')
+        path.write_bytes(original + extra)
+        for flags in ((), ("--repair",)):
+            with self.assertRaisesRegex(RuntimeError, f"first {len(original)} bytes"):
+                self.fixture.cli("ledger-check", *flags)
+            self.assertEqual(path.read_bytes(), original + extra)
+        path.write_bytes(extra)
+        self.fixture.cli("ledger-check", "--repair")
+        self.assertEqual(Path(f"{self.store.usage}.archive-{4:016d}").read_bytes(), extra)
+
+    def test_partial_published_copy_is_not_replayed(self):
+        self.seed(4)
+        stream = self.store.path
+        first, middle, last = map(Path, ledger._numbered_archives(stream))
+        rows = [first.read_bytes(), middle.read_bytes(), last.read_bytes()]
+        first.write_bytes(b"".join(rows))
+        middle.unlink()
+        last.unlink()
+        expected = read(self.path)
+        with patch.object(ledger, "_finish_rollup", side_effect=[None, InterruptedError]), self.assertRaises(InterruptedError):
+            ledger._retain(stream, 10**20)
+        for partial in (rows[0], b"".join(rows[:2]), b"".join(rows[1:])):
+            first.write_bytes(partial)
+            with self.assertRaisesRegex(RuntimeError, "already published"):
+                self.fixture.cli("ledger-check")
+            self.assertEqual(first.read_bytes(), partial)
+        self.fixture.cli("ledger-check", "--repair")
+        self.assertEqual(read(self.path), expected)
+
+    def test_backup_suffixes_are_ignored_with_retention_enabled(self):
+        self.seed(4)
+        self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: true}}\n")
+        for suffix in (".bak", ".orig", "~"):
+            for kind in ("archive", "rollup"):
+                Path(f"{self.store.path}.{kind}-0000000000000001{suffix}").touch()
+        self.assertNotIn("Invalid segment name", self.fixture.cli("ledger-check"))
+
+    def test_pending_copy_changes_during_verification(self):
+        self.interrupt_publish()
+        stream = self.store.usage
+        first = Path(ledger._numbered_archives(stream)[0])
+        os.utime(first, (2, 2))
+        verify = ledger._repair().matches_span
+
+        def race(*args):
+            result = verify(*args)
+            self.assertTrue(result)
+            with first.open("ab") as target:
+                target.write(b"new row\n")
+            return result
+
+        with patch.object(ledger._repair(), "matches_span", race), self.assertRaisesRegex(OSError, "changed during"):
+            ledger._retain(stream, None)
+        self.assertTrue(first.read_bytes().endswith(b"new row\n"))
+
     def test_pending_metadata_changes(self):
         self.interrupt_publish()
         expected = read(self.path)
@@ -497,7 +631,7 @@ class TestRetention(unittest.TestCase):
         message = str(error.exception)
         self.assertNotIn(unchanged, message)
         self.assertIn("changed pending source", message)
-        self.assertIn("mv -n", message)
+        self.assertIn("--repair", message)
         for name in (first, last):
             self.assertIn(name, message)
         self.assertEqual(ledger._numbered_archives(stream), [first, unchanged, last])
