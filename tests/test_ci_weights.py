@@ -30,6 +30,10 @@ class CITimings(unittest.TestCase):
             self.assertTrue(any('slow' in line for line in warnings))
             self.assertTrue(any('large' in line for line in warnings))
             self.assertTrue(all('python3 -I tools/performance.py --record-weights' in line for line in warnings))
+            weights.write_text('[]', encoding='utf-8')
+            self.assertEqual(performance.report_suite(tmp, 90, lambda _: None, lambda _: result), 0)
+            weights.unlink()
+            self.assertEqual(performance.report_suite(tmp, 90, lambda _: None, lambda _: result), 0)
 
     def test_refresh_is_atomic_when_run_has_missing_or_extra_tests(self):
         with tempfile.TemporaryDirectory() as tmp:

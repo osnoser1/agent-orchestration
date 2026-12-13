@@ -408,9 +408,14 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
         if missing > missing_weight_warning:
             out("warning: refresh weights with python3 -I tools/performance.py --record-weights")
     if "timings" in result:
-        weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
+        try:
+            weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            weights = {}
+        if not isinstance(weights, dict):
+            weights = {}
         for name, cpu_time in sorted(result["timings"].items()):
-            if name in weights and cpu_time > max(3 * weights[name], weights[name] + 10):
+            if type(weights.get(name)) in (int, float) and cpu_time > max(3 * weights[name], weights[name] + 10):
                 out(f"warning: {name} used {cpu_time:.2f} s CPU (weight {weights[name]:.2f} s); "
                     "investigate the test or refresh weights with python3 -I tools/performance.py --record-weights")
     out(f"CPU breakdown: {test_cpu:.2f} s in tests, {outside_cpu:.2f} s outside tests")
