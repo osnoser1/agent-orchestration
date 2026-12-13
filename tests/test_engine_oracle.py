@@ -7,10 +7,11 @@ import subprocess
 import sys
 import unittest
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests._engine_sandbox import sandbox_program
-from tests._isolation import isolate_module, protect_paths, run_cli, run_orch
+from tests._isolation import isolate_module, run_cli, run_orch
 
 
 setUpModule = isolate_module
@@ -64,7 +65,10 @@ class TestEngineOracle(unittest.TestCase):
         before = token.stat()
         alias = self.root / "alias"
         alias.symlink_to(config, target_is_directory=True)
-        with protect_paths(config), patch.dict(os.environ, ORCH_BIN=str(self.binary)):
+        # Simulate an account home that differs from the isolated child HOME.
+        account = SimpleNamespace(pw_dir=str(config.parent))
+        with (patch("pwd.getpwuid", return_value=account),
+              patch.dict(os.environ, ORCH_BIN=str(self.binary))):
             result = run_cli(self.script, "probe", str(alias), capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertIn("token", result.stderr)
