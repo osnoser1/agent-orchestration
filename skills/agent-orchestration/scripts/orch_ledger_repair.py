@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import ExitStack
 import glob
+import hashlib
 import os
 import re
 import shlex
@@ -83,15 +84,109 @@ def matches_span(path, index, suffix):
     raise OSError("invalid ledger rollup source")
 
 
+def _archive_fingerprint(paths):
+    """Renames preserve device, inode and size, even across a restart."""
+    digest = hashlib.sha256()
+    for path in paths:
+        stat = os.lstat(path)
+        digest.update(f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}\n".encode())
+    return [len(paths), digest.hexdigest()]
+
+
+def first_gap(index, names, newer):
+    """A completed prefix of reverse moves leaves holes but preserves the ordered files."""
+    start = int(index["through"]) + 1
+    for number, source in enumerate(newer, start):
+        if int(source[-16:]) == number:
+            continue
+        marker = index.get("repair")
+        if isinstance(marker, list) and len(marker) == 2 and isinstance(marker[0], int) and marker[0] > 0:
+            paths = names + newer
+            if marker == _archive_fingerprint(paths[:marker[0]]):
+                for n, name in enumerate(paths[marker[0]:], start + marker[0]):
+                    if int(name[-16:]) != n:
+                        return n
+                return None
+        return number
+    return None
+
+
+def layout_plan(path, names, index, archives, conflict, *, pending):
+    """Move the newest first so every interruption preserves the sorted sequence."""
+    reason = "changed pending source" if pending else "old-layout conflict"
+    message = (f"{reason}: {shlex.join(names)}. Stop writers, upgrade all clients, "
+               f"back up the ledger family outside the ledger folder and inspect with orch.py history --ledger {shlex.quote(names[0])}")
+    if any(name.startswith(path + ".rollup-") for name in names):
+        return conflict(message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup")
+    through = int(index["through"])
+    newer = [p for p in archives if int(p[-16:]) > through]
+    if through + len(names) + len(newer) >= 10**16:
+        return conflict(message + ". Restore the ledger family from a backup with space for 16-digit archive numbers")
+    for a, b in zip(names, names[1:]):
+        if not pending and int(b[-16:]) != int(a[-16:]) + 1:
+            return conflict.gap(message, path, int(a[-16:]) + 1)
+    missing = first_gap(index, names, newer)
+    if missing is not None:
+        return conflict.gap(message, path, missing)
+    edits = []
+    for number, source in enumerate(names + newer, through + 1):
+        target = f"{path}.archive-{number:016d}"
+        if source > target:
+            return conflict.gap(message, path, number)
+        if source != target:
+            edits.append((source, target))
+    return conflict(message, edits[::-1], order=names + newer)
+
+
+def _line_key(line):
+    return hashlib.sha256(line.removesuffix(b"\n").removesuffix(b"\r")).digest()
+
+
+def _check_published(ledger, path, moves):
+    index = ledger._rollup(path)
+    if not index:
+        return
+    published = path + ".rollup-" + index["through"]
+    if not os.path.exists(published):
+        published = next((src for src, dst in moves if dst == published), published)
+    with open(published, "rb") as data:
+        keys = {_line_key(line) for line in data}
+    for source, _ in moves:
+        if source == published:
+            continue
+        ledger._retention_stamp(source)
+        with open(source, "rb") as segment:
+            hits = [str(n) for n, line in enumerate(segment, 1) if _line_key(line) in keys]
+        if hits:
+            raise ledger._MixedLayout(
+                f"Rows already published in {shlex.quote(published)} match {shlex.quote(source)} lines {', '.join(hits)}. "
+                "Back up the ledger family outside its folder. For a wrong-generation restore, replace the file "
+                "from the same backup as its neighbours. Otherwise remove only the listed lines and keep all other rows.")
+
+
+def _apply_plans(ledger, plans):
+    for path, conflict in plans:
+        if not conflict.moves:
+            raise conflict
+        _check_published(ledger, path, conflict.moves)
+    for path, conflict in plans:
+        _move(ledger, path, conflict)
+
+
 def _move(ledger, path, conflict):
-    if not conflict.moves:
-        raise conflict
+    if conflict.order:
+        index = ledger._rollup(path)
+        index["repair"] = _archive_fingerprint(conflict.order)
+        ledger._replace_index(path, index)
     for source, target in conflict.moves:
         ledger._retention_stamp(source)
         if os.path.lexists(target):
             raise ValueError(f"Repair target {shlex.quote(target)} exists. Stop external edits and inspect both segments")
         os.rename(source, target)
         ledger._sync_directory(os.path.dirname(path))
+    if conflict.order:
+        del index["repair"]
+        ledger._replace_index(path, index)
 
 
 def repair(ledger, store):
@@ -101,15 +196,16 @@ def repair(ledger, store):
         for path in streams:
             stack.enter_context(ledger._file_lock(path + ".retention.lock"))
         stack.enter_context(store.both_locks())
+        _apply_plans(ledger, [(path, issue) for path in streams if (issue := segment_names(path, ledger._MixedLayout))])
+        plans = []
         for path in streams:
-            problems = segment_names(path, ledger._MixedLayout)
-            if problems:
-                _move(ledger, path, problems)
             try:
                 ledger._inspect_segments(path, os.path.dirname(path), repair=True)
             except ledger._MixedLayout as conflict:
-                _move(ledger, path, conflict)
-                ledger._inspect_segments(path, os.path.dirname(path), repair=True)
+                plans.append((path, conflict))
+        _apply_plans(ledger, plans)
+        for path, _ in plans:
+            ledger._inspect_segments(path, os.path.dirname(path), repair=True)
 
 
 def check_segments(ledger, store, cutoff, *, requested):

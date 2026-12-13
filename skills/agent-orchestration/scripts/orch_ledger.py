@@ -358,6 +358,12 @@ def _stage_index(path, index):
         os.fsync(target.fileno())
 
 
+def _replace_index(path, index):
+    _stage_index(path, index)
+    os.replace(path + ".rollup.pending", path + ".rollup")
+    _sync_directory(os.path.dirname(path))
+
+
 def _recover_rollup(path, folder, *, repair=False):
     tmp = Path(path + ".rollup.tmp")
     pending = Path(path + ".rollup.pending")
@@ -383,40 +389,22 @@ def _recover_rollup(path, folder, *, repair=False):
 
 
 class _MixedLayout(ValueError):
-    def __init__(self, message, moves=(), *, cleanup=False):
+    def __init__(self, message, moves=(), *, cleanup=False, order=(), action=None):
         super().__init__(message)
-        self.moves = moves
+        self.moves, self.order, self.action = moves, order, action
         self.repairable = bool(moves) or cleanup
 
-
-def _gap(message, path, number):
-    missing = shlex.quote(f"{path}.archive-{number:016d}")
-    return _MixedLayout(f"{message}. Restore missing numbered segments starting with {missing}. "
-                        f"If no backup contains it and you accept the lost rows, create an empty placeholder with\n: >> {missing}")
+    @classmethod
+    def gap(cls, message, path, number):
+        missing = shlex.quote(f"{path}.archive-{number:016d}")
+        return cls(f"{message}. Restore missing numbered segments from the same backup as the neighbouring files, "
+                   f"starting with {missing}. If no matching backup exists and you accept the lost rows, "
+                   f"create an empty placeholder with\n: >> {missing}",
+                   action=f"restore {missing} from the same backup or, only if accepting lost rows, run `: >> {missing}`")
 
 
 def _layout_repair(path, names, *, pending=False):
-    """Move the newest first so every interruption preserves the sorted sequence."""
-    reason = "changed pending source" if pending else "old-layout conflict"
-    message = (f"{reason}: {shlex.join(names)}. Stop writers, upgrade all clients, "
-               f"back up the ledger family outside the ledger folder and inspect with orch.py history --ledger {shlex.quote(names[0])}")
-    if any(name.startswith(path + ".rollup-") for name in names):
-        return _MixedLayout(message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup")
-    through = int(_rollup(path)["through"])
-    newer = [p for p in _numbered_archives(path) if int(p[-16:]) > through]
-    if through + len(names) + len(newer) >= 10**16:
-        return _MixedLayout(message + ". Restore the ledger family from a backup with space for 16-digit archive numbers")
-    for a, b in zip(names, names[1:]):
-        if not pending and int(b[-16:]) != int(a[-16:]) + 1:
-            return _gap(message, path, int(a[-16:]) + 1)
-    edits = []
-    for number, source in enumerate(names + newer, through + 1):
-        target = f"{path}.archive-{number:016d}"
-        if source > target:
-            return _gap(message, path, number)
-        if source != target:
-            edits.append((source, target))
-    return _MixedLayout(message, edits[::-1])
+    return _repair().layout_plan(path, names, _rollup(path), _numbered_archives(path), _MixedLayout, pending=pending)
 
 
 def _finish_rollup(path, folder, *, repair=False):
@@ -452,9 +440,10 @@ def _finish_rollup(path, folder, *, repair=False):
                            if p[-16:] <= index["through"] and p[len(path):] not in index["sources"])
             raise _layout_repair(path, sorted(changed), pending=True)
         _sync_directory(folder)
-        _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
-        os.replace(path + ".rollup.pending", path + ".rollup")
-        _sync_directory(folder)
+        compact = {"version": 1, "through": index["through"], "sources": {}}
+        if "repair" in index:
+            compact["repair"] = index["repair"]
+        _replace_index(path, compact)
 
 
 def _copy_segment(name, target):
@@ -517,8 +506,16 @@ def _inspect_segments(path, folder, *, repair=False):
     through = index["through"] if index else ""
     conflicts = [name for name in _numbered_rollups(path) if name[-16:] != through]
     if index:
-        conflicts.extend(p for p in _numbered_archives(path) if p[-16:] <= through)
+        archives = _numbered_archives(path)
+        conflicts.extend(p for p in archives if p[-16:] <= through)
         _retention_stamp(path + ".rollup-" + through)
+        if not conflicts:
+            missing = _repair().first_gap(index, [], archives)
+            if missing is not None:
+                raise _MixedLayout.gap("Ledger gap", path, missing)
+            if "repair" in index:
+                del index["repair"]
+                _replace_index(path, index)
     if conflicts:
         raise _layout_repair(path, sorted(conflicts))
     return through
@@ -539,7 +536,7 @@ def _retain_segments(path, cutoff):
             stamp = _retention_stamp(name)
             if suffix.startswith(".archive-"):
                 if int(suffix[-16:]) != expected:
-                    raise ValueError("restore missing numbered segments from the same backup")
+                    raise _MixedLayout.gap("Ledger gap", path, expected)
                 if stamp[3] > cutoff:
                     break
                 expected += 1

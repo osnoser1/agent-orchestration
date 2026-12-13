@@ -279,7 +279,8 @@ def ledger_check_cmd(core, a):
         if conflicts:
             print("\n".join(map(str, conflicts)))
             retry = _ledger_retry(core, a, path, repair=all(c.repairable for c in conflicts))
-            core._action(f"follow the advice above, then rerun {retry}")
+            action = next((c.action for c in conflicts if c.action), "follow the advice above")
+            core._action(f"{action}, then rerun {retry}")
             return 1
     except (OSError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else f"{exc}. Verify ledger access and backup integrity"

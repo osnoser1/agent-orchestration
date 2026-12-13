@@ -495,6 +495,8 @@ class TestRetention(unittest.TestCase):
 
             def interrupt(src, dst):
                 for stream in (self.store.path, self.store.usage):
+                    with ledger._file_lock(stream + ".retention.lock", blocking=False) as acquired:
+                        self.assertFalse(acquired)
                     with ledger._file_lock(stream + ".lock", blocking=False) as acquired:
                         self.assertFalse(acquired)
                 rename(src, dst)
