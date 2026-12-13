@@ -1,6 +1,13 @@
 {
   "workflows": [
     {
+      "steps": {
+        "ledger-retention": [
+          {"orch": ["ledger-check", "--ledger", "retention.jsonl", "--assets", "retention.yaml", "--now", "2099-01-01T00:00:00Z"], "response": "ok: no ledger gaps found", "line_counts": {"retention.jsonl.archive-0000000000000001": 0, "retention.jsonl.rollup-0000000000000001": 1}}
+        ]
+      }
+    },
+    {
       "git": true,
       "rebase": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "new_base": "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "new_head": "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "rebase_fix_head": "2fc18bc035d7bd7b396fd3bce39a4f3f90d3b843"},

@@ -1,0 +1,4 @@
+preferences:
+  ledger:
+    layout: split
+    retention_enabled: true
