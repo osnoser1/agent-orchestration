@@ -25,7 +25,7 @@ def usage(key):
 
 
 def read(path):
-    return b"".join(json.dumps([pos, record], separators=(",", ":")).encode() + b"\n"
+    return b"".join(json.dumps([pos, {k: v for k, v in record.items() if k != "idempotency_key"}], separators=(",", ":")).encode() + b"\n"
                     for pos, record in orch._ledger.backend(path).iter_entries(strict=True))
 
 
@@ -130,8 +130,10 @@ class TestStorage(unittest.TestCase):
         for backlog in (True, False):
             def ranked(path, backlog=backlog):
                 observed = {} if not backlog else None
-                return (list(history.ranking_rows(orch, path, backlog=backlog, usage=observed,
-                                                  usage_until=orch.get_now(NOW))), observed)
+                rows = history.ranking_rows(orch, path, backlog=backlog, usage=observed,
+                                            usage_until=orch.get_now(NOW))
+                return ([(pos, {k: v for k, v in record.items() if k != "idempotency_key"})
+                         for pos, record in rows], observed)
             self.assertEqual(ranked(single), ranked(self.path))
 
     def test_backend_shard_and_query_contract(self):
@@ -224,6 +226,33 @@ class TestStorage(unittest.TestCase):
             self.assertEqual(metrics.scanned, {})
             self.assertEqual({name for name, _, _ in metrics.samples}, {"ledger.jsonl.usage.jsonl.lock"})
             self.assertEqual(len(list(orch._ledger.backend(self.path).iter_entries())), 2)
+
+    def test_decision_writes_do_not_repeat_unkeyed_usage_preparation(self):
+        store_module = orch._sibling_module("orch_store")
+        with ledger.ledger_settings(layout="split", rotate_bytes=1, optimistic_attempts=3):
+            orch._append_ledger(self.path, row("seed"))
+            original = store_module._usage_batch
+            calls = []
+
+            def concurrent_decision(*args, **kwargs):
+                calls.append(1)
+                if len(calls) <= 2:
+                    orch._append_ledger(self.path, row(f"decision-{len(calls)}"))
+                return original(*args, **kwargs)
+
+            with patch.object(store_module, "_usage_batch", concurrent_decision):
+                orch._append_usage(self.path, iter([(usage("new"), False)]), 100, NOW)
+            self.assertEqual(len(calls), 1)
+
+    def test_usage_iterator_is_not_consumed_past_limit(self):
+        def entries():
+            yield usage("first"), False
+            yield usage("second"), False
+            raise AssertionError("read past the first over-limit entry")
+
+        with ledger.ledger_settings(layout="split"):
+            result = orch._append_usage(self.path, entries(), 1, NOW)
+        self.assertEqual(result, (1, 0, 0, 0, 0, True))
 
     def test_unrelated_appends_do_not_repeat_full_scans(self):
         capacity = orch._sibling_module("orch_capacity")

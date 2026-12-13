@@ -196,8 +196,8 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertEqual(amendment["resolves_added"], ["first-findings"])
         self.assertEqual(amendment["resolves_amended_at"], "2026-11-21T21:00:00+00:00")
         self.assertEqual({k: v for k, v in amendment.items() if k not in (
-            "resolves_added", "resolves_amended_at", "resolves",
-        )}, {k: v for k, v in original.items() if k != "resolves"})
+            "resolves_added", "resolves_amended_at", "resolves", "idempotency_key",
+        )}, {k: v for k, v in original.items() if k not in ("resolves", "idempotency_key")})
         self.assertEqual(self.review_rows()[-2], original)
         recorded = self.ledger.read_bytes()
         self.cli(*command[1:])

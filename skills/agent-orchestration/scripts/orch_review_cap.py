@@ -79,7 +79,8 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                                                    "--role", "reviewer", preserve=("selection", "expected", "assets", "ledger"))
                         return f'run {retry} --worker-run "$REVIEW_RUN_ID"'
                     if not decision.get("worker_run"):
-                        core._append_ledger(path, {**decision, "worker_run": run, "ts": now.isoformat(timespec="seconds")})
+                        core._append_ledger(path, {**{k: v for k, v in decision.items() if k != "idempotency_key"},
+                                                   "worker_run": run, "ts": now.isoformat(timespec="seconds")})
                 return None
         elif not decision and len(rounds) < options["max_rounds"]:
             return None

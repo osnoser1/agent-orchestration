@@ -59,7 +59,8 @@ class TestQualityEscalation(unittest.TestCase):
         if not os.path.exists(self.ledger):
             return []
         with open(self.ledger, encoding="utf-8") as fh:
-            return [json.loads(line) for line in fh if line.strip()]
+            return [{k: v for k, v in json.loads(line).items() if k not in ("host_id", "idempotency_key")}
+                    for line in fh if line.strip()]
 
     def seed(self, *entries):
         with open(self.ledger, "a", encoding="utf-8") as fh:
@@ -329,7 +330,8 @@ class TestQualityEscalation(unittest.TestCase):
             "action: at this phase boundary switch the orchestrator in place to codex/gpt-6-2-sol @ medium "
             "(references/harnesses.md, Switch model in place) and continue; re-review after the change",
         ])
-        self.assertEqual({k: v for k, v in self.rows()[-1].items() if k not in ("ts", "repo")}, {
+        self.assertEqual({k: v for k, v in self.rows()[-1].items()
+                          if k not in ("ts", "repo", "host_id", "idempotency_key")}, {
             "event": "escalate", "role": "orchestrator", "ref": "PR-7", "from": "antigravity:gemini-4-argon@high",
             "to": "codex:gpt-6-2-sol@medium", "cause": "status", "approved": True,
             "skill_version": orch._ledger.installed_skill_version(),
