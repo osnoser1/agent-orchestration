@@ -63,22 +63,18 @@ def cap_action(core, a, ref, repo, options, root=None, decision=None):
 
 
 def _filter_authors(core, a, path, assets, root, repo, ref, final, base, head):
-    author = core._implementation_receipt(path, repo, ref, core._repo_aliases(assets), base, head, legacy=core.ForgeItem.parse(ref) is None)
-    excluded = {author.get("model"), final.get("implementer")}
+    update = core._sibling_module("orch_cap_update")
+    authors, _ = update.authors(core, root, path, repo, ref, core._repo_aliases(assets), final, base, head)
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
                                            core._opt_str(a, "assets") or core.def_assets())
     offers = core._review_discovery(a)
     policy = core._project_options(root)
     options = core._review_options(assets, policy)
     required = options["cross_family_high_risk"] and a.risk == "high"
-    explicit = core._map(policy.get("Review-options")).get("cross_family_high_risk") is True
-    model = core.resolve_implementer(catalog, author.get("model", final["implementer"]))
-    if not model:
-        raise ValueError("restore the recorded implementer model in the catalog and rerun select")
-    family = model["family"]
     families = core._review_families(core._exposed_review_models(catalog, assets, offers))
-    same = core._sibling_module("orch_review_policy").same_family_allowed(required, options, explicit, families, family)
-    allowed = [offer for offer in offers if not any(model["id"] in excluded or (not same and model["family"] == family)
+    excluded, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
+    a.review_families = sorted(families)
+    allowed = [offer for offer in offers if not any(model["id"] in excluded or model["family"] in blocked
                for model in core._exposed_review_models(catalog, assets, [offer]))]
     if not allowed:
         retry = core._orch_command(a, "select", "--role", "reviewer", "--final-review", "--repo", repo,
@@ -101,10 +97,12 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
         if role == "reviewer" and decision.get("decision") == "final-review" and final.get("cap_decision") == "land":
             base, head = core._opt_str(a, "base"), core._opt_str(a, "head")
-            if (base and head and base != head and base != final["base"] and head != final["head"]
+            if (base and head and base != head and head != final["head"]
                     and core._review_commit(root, head) == head and core._review_commit(root, base) == base
                     and core._landing_preflight._landing_merge_base(core, root, base, head) == base
                     and (core._opt_str(a, "selection") or core._opt_str(a, "available"))):
+                if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
+                    return hold
                 if core._opt_str(a, "available"):
                     a.final_review = True
                     a.run_id = core._opt_str(a, "run_id") or "auto"
@@ -204,7 +202,8 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             return 3
         if not a.close_and_redesign and final.get("cap_decision") == "land" and a.head and a.head != final["head"]:
             base = a.base or final["base"]
-            core._action(updated_range_action(core, a, root, repo, ref, final, base, a.head))
+            hold = core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, a.head)
+            core._action(hold or updated_range_action(core, a, root, repo, ref, final, base, a.head))
             return 3
         if (a.close_and_redesign and decision.get("decision") != "close-and-redesign"
                 and (decision or options["on_cap"] != "ask")):
@@ -266,7 +265,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
         return
     if final.get("cap_decision") == "land":
         check_cap_rebase(core, command_args, row, final, rounds, repo_dir)
-        if not selected_review(core, path, aliases, row, final):
+        if not selected_review(core, path, aliases, row, final, repo_dir, command_args, assets, options):
             raise ValueError(updated_range_action(core, command_args, repo_dir, row["repo"], row["ref"],
                                                   final, row["base"], row["head"]))
     else:
@@ -302,15 +301,15 @@ def _reviewed_range(row):
     return row.get("base"), row.get("head")
 
 
-def selected_review(core, path, aliases, row, final):
+def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None):
     """Require a fresh selection and bound worker between the final and updated reviews."""
     if (row.get("model") == final.get("implementer") or row.get("result") != "clean"
             or row.get("dirty") is not False or row.get("delta_from") or core._has_range_diff(row)
             or not core._review_ranges._identified_review_run(core, row)):
         return False
-    author = core._implementation_receipt(path, row["repo"], row["ref"], aliases, *_reviewed_range(row),
-                                          legacy=core.ForgeItem.parse(row["ref"]) is None)
-    if (row.get("model") == author.get("model") or row.get("implementer") != author.get("model", final["implementer"])
+    update = core._sibling_module("orch_cap_update")
+    authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row))
+    if (row.get("model") in authors or row.get("implementer") != primary
             or row.get("run_id") in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
                                                              roles=("implementer", "orchestrator"))):
         return False
@@ -333,13 +332,22 @@ def selected_review(core, path, aliases, row, final):
         if (event == "select" and entry.get("worker_run") == row["run_id"]
                 and receipts.get(run) and receipts[run] == entry.get("requested")
                 and all(entry.get(k) == row.get(k) for k in ("provider", "model", "effort"))):
-            bound = True
-    return bound
+            bound = entry
+    if not bound:
+        return False
+    catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
+                                           core._opt_str(a, "assets") or core.def_assets())
+    if required is None:
+        required = options["cross_family_high_risk"] and bound.get("risk") == "high"
+        families = set(bound.get("review_families", ()))
+    else:
+        families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
+    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
+    reviewer = core.resolve_implementer(catalog, row["model"])
+    return reviewer and reviewer["id"] not in ids and reviewer["family"] not in blocked
 
 
 def updated_range_action(core, a, root, repo, ref, final, base, head, *, required=False):
-    if base == final["base"] or head == final["head"]:
-        return "run " + close_cap_command(core, a, ref, repo, root)
     ap = core._opt_str(a, "assets") or core.def_assets()
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     aliases = core._repo_aliases(core._assets_at(ap))
@@ -375,6 +383,8 @@ def updated_range_action(core, a, root, repo, ref, final, base, head, *, require
 def check_cap_rebase(core, a, row, final, rounds, root):
     ref, repo = row["ref"], row["repo"]
     base, head = _reviewed_range(row)
+    if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
+        raise ValueError(hold)
     if (base and head and base != final["base"] and head != final["head"] and base != head
             and not core._has_range_diff(row) and not row.get("delta_from") and row.get("dirty") is False
             and core._review_ranges._identified_review_run(core, row)
@@ -394,12 +404,13 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
         if (row.get("full_rebase") is not True or row.get("cap_decision") != "land"
                 or _reviewed_range(row) != (base, head)
                 or (row["ref"] if preflight.item else core._ledger_ref_key(row["ref"])) != policy.ref
-                or not selected_review(core, policy.ledger_path, policy.aliases, row, final)):
+                or not selected_review(core, policy.ledger_path, policy.aliases, row, final, preflight.repo_dir,
+                                       a, policy.assets, policy.options, required=policy.required)):
             continue
         catalog = core._range_diff_catalog(preflight.catalog_path, preflight.assets_path)
         author = core.resolve_implementer(catalog, row["implementer"])
         if not author:
-            raise ValueError("restore the recorded implementer model in the catalog and rerun land-check")
+            raise ValueError(f"restore model {row['implementer']!r} in the catalog and run orch.py check")
         families = core._review_families(core._exposed_review_models(catalog, policy.assets, core._review_discovery(a)))
         explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
         same = core._sibling_module("orch_review_policy").same_family_allowed(
@@ -434,6 +445,8 @@ def landing_recovery(core, a, preflight, policy, entries):
             return gate.hold("review-cap", f"hold landing; run {command} and restore a unique merge base"), None, None
     if base and head and (base, head) != _reviewed_range(final):
         try:
+            if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
+                return gate.hold("review-cap", f"hold landing; {hold}"), None, None
             verified = _accepted_update(core, a, preflight, policy, rounds, final, base, head)
             if verified:
                 a.base = base
@@ -441,7 +454,8 @@ def landing_recovery(core, a, preflight, policy, entries):
                 return None, None, verified
             action = updated_range_action(core, a, root, repo, policy.ref, final, base, head, required=policy.required)
         except (OSError, ValueError) as exc:
-            action = str(exc) if isinstance(exc, ValueError) else "restore ledger and catalog access, then rerun land-check"
+            action = (str(exc) if isinstance(exc, ValueError) else
+                      "restore ledger and catalog access, then run " + core._land_check_command(a))
         return gate.hold("review-cap", f"hold landing; {action}"), None, None
     return None, None, final
 

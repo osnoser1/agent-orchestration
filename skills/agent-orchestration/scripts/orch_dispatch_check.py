@@ -357,7 +357,7 @@ def dispatch_check_cmd(core, a):
         role = loaded[0]["role"] if loaded else a.role or "implementer"
         repo = loaded[0]["repo"] if loaded else None
         if loaded and (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
-            raise ValueError("rerun dispatch-check with the exact --base and --head printed by select")
+            raise ValueError("run " + receipts.retry_dispatch(core, a, loaded[0]))
         cap = core._sibling_module("orch_review_cap")
         if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, verifying=a.final_review):
             core._action(hold)

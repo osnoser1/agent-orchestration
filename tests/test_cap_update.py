@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import subprocess
 import unittest
 
 from tests._isolation import isolate_module
@@ -16,6 +17,19 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
+        self.git("checkout", "--detach", self.base)
+        self.long = self.checkout / "long.txt"
+        self.long.write_text("".join(f"line {i}\n" for i in range(20)))
+        (self.checkout / ".gitattributes").write_text("long.txt -merge\n")
+        self.git("add", "long.txt", ".gitattributes")
+        self.git("commit", "-m", "Require manual resolution")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("checkout", self.head, "--", "index.txt")
+        self.long.write_text(self.long.read_text().replace("line 0", "feature line"))
+        self.git("commit", "-am", "Feature")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
         self.scope()
         self.review_limit(1)
         self.record("initial", self.head, result="findings")
@@ -25,7 +39,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                  "--expected", "pool-b:engine-b@high", "--worker-run", "final")
         self.record("final", self.head)
 
-    def route(self):
+    def route(self, *, retry=False):
         action = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1]
         commands = [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")
                     if part.startswith("run orch.py ")]
@@ -37,6 +51,16 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("dispatch reviewer pool-b", self.cli(*select))
         observation = dict(run="run-api", provider="pool-b", model="engine-b", effort="high", service_tier="default")
         (self.root / dispatch[dispatch.index("--observed") + 1]).write_text(json.dumps(observation))
+        if retry:
+            wrong = dispatch.copy()
+            wrong[wrong.index("--base") + 1] = self.base
+            out = self.cli(*wrong, rc=1)
+            retry_dispatch = shlex.split(out.split("action: run orch.py ")[1])
+            self.assertEqual(retry_dispatch[retry_dispatch.index("--base") + 1], self.range[1])
+            unbound = self.cli(*review, rc=1)
+            self.assertIn("then run orch.py review-round", unbound)
+            self.assertEqual(shlex.split(unbound.split("action: run orch.py ")[1].split(", then run")[0]), retry_dispatch)
+            dispatch = retry_dispatch
         self.cli(*dispatch)
         (self.root / review[review.index("--from-report") + 1]).write_text("VERDICT: clean\n")
         self.assertIn("review complete", self.cli(*review))
@@ -45,6 +69,10 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertNotIn("exceed cap", decision)
         self.assertNotIn("chained merge", decision)
 
+    def test_retry_dispatch_uses_pinned_range(self):
+        self.merge_update(False, scope=False)
+        self.route(retry=True)
+
     def test_automatic_merge_and_moved_head(self):
         self.merge_update(False, scope=False)
         self.route()
@@ -52,9 +80,52 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.range[-1] = self.git("rev-parse", "HEAD")
         self.land(rc=3)
 
+    def manual_merge(self):
+        _, base, _, head = self.range
+        self.git("checkout", "--detach", base)
+        upstream = self.long.read_text() + "upstream line\n"
+        self.long.write_text(upstream)
+        self.git("commit", "-am", "Target update")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("checkout", "--detach", head)
+        with self.assertRaises(subprocess.CalledProcessError) as conflict:
+            self.git("merge", "--no-ff", "-m", "Merge target", tip)
+        self.assertEqual(conflict.exception.returncode, 1)
+        self.long.write_text(upstream.replace("line 0", "feature line"))
+        self.git("add", "long.txt")
+        self.git("commit", "--no-edit")
+        merged = self.git("rev-parse", "HEAD")
+        self.range = ["--base", tip, "--head", merged]
+        return tip, merged
+
+    def assert_redesign(self, path):
+        for out in (self.land(rc=3), self.cli("review-round", "--cap", "--repo-dir", str(self.checkout),
+                                              "--ref", self.ref, *self.range, rc=3)):
+            action = out.splitlines()[-1]
+            self.assertIn("PR patch changed after the cap", action)
+            self.assertIn(path, action)
+            self.assertNotIn("long.txt", action)
+            self.assertIn("--close-and-redesign", action)
+
+    def test_new_commit_then_merge(self):
+        (self.checkout / "new-feature.txt").write_text("extra work\n")
+        self.git("add", "new-feature.txt")
+        self.git("commit", "-m", "New work")
+        self.merge_update(False, old_head=self.git("rev-parse", "HEAD"))
+        self.assert_redesign("new-feature.txt")
+
+    def test_extra_file_inside_merge(self):
+        self.merge_update(False, evil=True)
+        self.assert_redesign("review-check.txt")
+
+    def test_conflict_changes_patch(self):
+        self.merge_update(True)
+        self.assert_redesign("index.txt")
+
     def test_two_manual_merges_and_wrong_ref(self):
-        _, base, first = self.merge_update(True)
-        _, _, second = self.merge_update(True, old_base=base, old_head=first, upstream="c-main")
+        base, first = self.manual_merge()
+        _, second = self.manual_merge()
         for merge in (first, second):
             self.assertTrue(self.git("show", "--remerge-diff", "--format=", merge))
         self.route()
@@ -65,8 +136,16 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.land(rc=3)
 
+    def test_partial_range_cannot_be_recorded_as_full(self):
+        base, first = self.manual_merge()
+        _, _, second = self.merge_update(False, old_base=base, old_head=first, scope=False)
+        before = self.ledger.read_text()
+        out = self.record("partial", second, base=first, rc=1)
+        self.assertIn("recover the full range with orch.py land-check", out)
+        self.assertEqual(self.ledger.read_text(), before)
+
     def test_partial_receipt_cannot_hide_ineligible_manual_review(self):
-        _, base, first = self.merge_update(True)
+        base, first = self.manual_merge()
         self.record("unselected", first, base=base, rc=1)
         _, tip, second = self.merge_update(False, old_base=base, old_head=first)
         before = self.ledger.read_text()
@@ -90,8 +169,31 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                 "--base", base, "--head", head, "--risk", "high", "--complexity", "hard",
                 "--implementer", "engine-b", "--available"]
         self.assertIn("independent reviewer", self.cli(*args, "pool-a:engine-a,pool-b:engine-b", rc=3))
-        out = self.cli(*args, "pool-a:engine-a,pool-b:engine-b,pool-a:engine-a-review")
-        self.assertIn("dispatch reviewer pool-a/engine-a-review", out)
+        offers = "pool-a:engine-a,pool-b:engine-b,pool-a:engine-a-review"
+        self.assertIn("independent reviewer", self.cli(*args, offers, rc=3))
+        self.assertIn("independent reviewer", self.cli(*args, "pool-a:engine-a-review", rc=3))
+
+    def test_intermediate_resolution_author_cannot_review_later_merge(self):
+        base, first = self.manual_merge()
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "orchestrator")
+        self.merge_update(False, old_base=base, old_head=first, scope=False)
+        self.assert_no_reviewer()
+
+    def assert_no_reviewer(self):
+        args = ["select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                *self.range, "--risk", "high", "--complexity", "hard", "--implementer", "engine-a",
+                "--available", "pool-a:engine-a,pool-b:engine-b,pool-a:engine-a-review"]
+        self.assertIn("independent reviewer", self.cli(*args, rc=3))
+
+    def test_ledger_author_invalidates_existing_review(self):
+        self.merge_update(False, scope=False)
+        self.route()
+        with self.ledger.open("a") as stream:
+            print(json.dumps(dict(event="complete", role="implementer", repo="example", ref=self.ref,
+                                  checkout_head=self.head, run_id="other", model="engine-b")), file=stream)
+        self.assert_no_reviewer()
+        self.land(rc=3)
 
     def test_selected_same_family_cannot_pass_when_policy_requires_cross_family(self):
         self.merge_update(False)

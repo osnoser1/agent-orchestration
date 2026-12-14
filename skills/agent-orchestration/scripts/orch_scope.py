@@ -58,9 +58,9 @@ def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTH
     return command + f' --author "${author}" --author-role "${author}_ROLE"'
 
 
-def _scope_receipts(core, path, repo, ref, aliases, legacy):
+def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implementation",)):
     for _, row in core._ledger.backend(path).iter_entries(strict=True):
-        if (row.get("event") == "implementation" and core._alias_repo(row.get("repo"), aliases) == repo
+        if (row.get("event") in events and core._repo_identity.matches_row(core, row, {repo}, aliases)
                 and (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref):
             yield {**row, "ref": ref} if legacy else row
 

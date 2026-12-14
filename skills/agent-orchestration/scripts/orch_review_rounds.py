@@ -411,12 +411,18 @@ def _load_selection(core, a):
         ap = core._opt_str(a, "assets") or core.def_assets()
         path = core._opt_str(a, "ledger") or core.def_ledger(ap)
         try:
-            _, bound = core._sibling_module("orch_selection_receipts").lookup(
+            receipts = core._sibling_module("orch_selection_receipts")
+            receipt, bound = receipts.lookup(
                 core, selection, core._assets_at(ap), path, core.get_now(a.now))
             if (not bound or bound["role"] != "reviewer" or a.run_id or a.reviewer
                     or bound["ref"] != core._ledger_ref_key(a.ref)
                     or (bound.get("base"), bound.get("head")) != (a.base, a.head)):
-                raise ValueError("use the printed dispatch-check, then review-round --selection without --run-id or --reviewer")
+                dispatch = receipts.retry_dispatch(core, a, receipt)
+                retry = core._orch_command(a, "review-round", "--repo-name", receipt["repo"], "--ref", receipt["ref"],
+                                           "--base", receipt.get("base") or a.base, "--head", receipt.get("head") or a.head,
+                                           "--selection=" + selection, "--from-report", a.from_report or selection + ".md",
+                                           "--evidence", selection, preserve=("repo_dir", "implementer", "assets", "catalog", "ledger"))
+                raise ValueError(f"run {dispatch}, then run {retry}")
             a.run_id = bound["worker_run"]
             a.reviewer = bound.get("effective") or bound["rung"]
         except (OSError, ValueError) as exc:

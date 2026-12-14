@@ -71,7 +71,7 @@ def record(core, a, gate, result, run_id, rubric):
         "score_breakdown": scores, "provisional": result["provisional"],
     }
     if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
-        row.update(base=a.base, head=a.head)
+        row.update(base=a.base, head=a.head, review_families=getattr(a, "review_families", []))
     if surface_rule := core._opt_str(a, "surface_rule"):
         row["surface_rule"] = surface_rule
     if not core._append_ledger(gate.path, row, ("run_id",), dedup_events=_SELECTION_EVENTS):
@@ -118,6 +118,14 @@ def lookup(core, selection, assets, path, now):
     if not bound and _stale(core, receipt, now, _ttl(core, assets)):
         raise ValueError("receipt expired or dated in the future; rerun select with a fresh --run-id")
     return receipt, bound
+
+
+def retry_dispatch(core, a, receipt):
+    selection = receipt["run_id"]
+    args = ("--final-review", "--base", receipt["base"], "--head", receipt["head"]) if receipt.get("base") else ()
+    return core._orch_command(a, "dispatch-check", *args, "--ref", receipt["ref"], "--selection=" + selection,
+                              "--observed", core._opt_str(a, "observed") or selection + ".json",
+                              preserve=("repo_dir", "assets", "catalog", "ledger"))
 
 
 def require_worker_run(core, run):
