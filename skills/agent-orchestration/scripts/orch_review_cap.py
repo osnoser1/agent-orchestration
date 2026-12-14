@@ -263,6 +263,7 @@ def _resume_regular_review(core, a, root, repo, ref, count, maximum):
 
 def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options):
     rounds, decision, final = history(core, path, row["repo"], row["ref"], assets)
+    record_patch(core, repo_dir, row, rounds)
     if not decision:
         if ordinary_rounds(rounds, options) >= options["max_rounds"]:
             ref = recorded_ref(rounds, decision, row["ref"])
@@ -307,11 +308,11 @@ def record_patch(core, root, row, earlier):
     if not base or not (patch := core._review_patch_id(root, base, row["head"])):
         return
     row["patch_id"] = patch[0].decode("ascii") + ":" + patch[1].hex()
-    prior = earlier[-1] if earlier else {}
+    prior = next((r for r in reversed(earlier) if not r.get("cap_decision")), {})
     if (prior.get("patch_id") and prior.get("base") and prior.get("head") and prior["base"] != base
             and prior["patch_id"] != row["patch_id"]
             and core._sibling_module("orch_cap_update")._matches_clean_update(core, root, prior, base, row["head"])):
-        row["patch_preserved"] = True
+        row["preserved_from"] = prior["patch_id"]
 
 
 def numbered_rounds(rows, options):
@@ -324,7 +325,7 @@ def numbered_rounds(rows, options):
             if not isinstance(patch, str) or not patch:
                 patch = None
             if (options.get("round_counting") == "review" or not previous or not patch
-                    or (patch != previous and not row.get("patch_preserved"))):
+                    or (patch != previous and row.get("preserved_from") != previous)):
                 count += 1
             previous = patch
         yield count, row

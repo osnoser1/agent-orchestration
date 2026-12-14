@@ -4,6 +4,7 @@ import json
 import unittest
 
 from tests._isolation import isolate_module
+from tests._orch_test_support import orch
 from tests.test_behaviour import behaviour
 from tests.test_land_receipts import ReceiptFixture
 
@@ -135,3 +136,40 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
     def test_invalid_counting_setting_names_the_key(self):
         (self.root / "pools.yaml").write_text("preferences: {review: {round_counting: sometimes}}\n")
         self.assertIn("review.round_counting", self.cli("check", rc=1))
+
+    def moving_target(self, choice):
+        path = self.checkout / "index.txt"
+        lines = [f"line {n}\n" for n in range(10)]
+        self.base = self.advance("".join(lines).rstrip())
+        heads = {}
+        for ref, edit in (("PR-7", "A"), ("example#7", "B")):
+            self.ref = ref
+            self.git("checkout", "-q", "--detach", self.base)
+            lines[5] = edit + "\n"
+            heads[edit] = self.advance("".join(lines).rstrip())
+            self.record(edit, heads[edit], "--finding-class", "security", result="findings")
+        self.git("checkout", "-q", "--detach", self.base)
+        path.write_text(path.read_text().replace("line 3", "updated context"))
+        self.git("commit", "-qam", "move target")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", heads[choice])
+        self.ref = "PR-7"
+        self.scope()
+        return self.record("rebased", self.git("rev-parse", "HEAD"), "--finding-class", "security",
+                           result="findings")
+
+    def test_alternating_ref_spellings_cannot_hide_reverted_patch(self):
+        out = self.moving_target("A")
+        self.assertIn("round: 3/3", out)
+        self.assertIn("review-round --cap", out)
+
+    def test_clean_rebase_uses_immediate_predecessor_across_ref_spellings(self):
+        out = self.moving_target("B")
+        self.assertIn("round: 2/3", out)
+        _, previous, current = self.patches()
+        self.assertNotEqual(previous, current)
+        rows = [row for row in map(json.loads, self.ledger.read_text().splitlines())
+                if row["event"] == "review-round"]
+        self.assertEqual(rows[-1]["preserved_from"], previous)
+        cap = orch._sibling_module("orch_review_cap")
+        self.assertEqual(cap.ordinary_rounds([rows[0], rows[-1]]), 2)

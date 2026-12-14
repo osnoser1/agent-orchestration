@@ -126,7 +126,8 @@ class HotPathCost(unittest.TestCase):
             pinned = {"ref": "capped-item", "repo": "example", "ts": performance.NOW, "base": "a" * 40, "head": "b" * 40}
             cap_rows = [
                 {**pinned, "event": "review-round", "run_id": "fix", "result": "clean",
-                 "patch_id": "c" * 40 + ":" + "d" * 64, "patch_preserved": True, "delta_from": "e" * 40},
+                 "patch_id": "c" * 40 + ":" + "d" * 64, "preserved_from": "a" * 40 + ":" + "b" * 64,
+                 "delta_from": "e" * 40},
                 {**pinned, "event": "review-cap", "decision": "final-review", "worker_run": "final"},
                 {**pinned, "event": "review-round", "run_id": "final", "result": "clean", "cap_decision": "land"},
                 {**pinned, "event": "review-round", "run_id": "rebased", "result": "clean", "cap_decision": "land",

@@ -233,7 +233,6 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
             if not previous:
-                core._sibling_module("orch_review_cap").record_patch(core, repo_dir, effective, earlier)
                 effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
                                                          ci_lines.append))
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
