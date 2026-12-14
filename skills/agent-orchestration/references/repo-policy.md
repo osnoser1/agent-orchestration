@@ -155,8 +155,9 @@ or times out. A process that detaches between snapshots can escape detection.
   apply forge preconditions where available, and exit zero on success.
   One-call landing requires live `status` with the write preconditions. Report `pending` or
   `merged` with the full source `head` and branch `base_ref`; include merged commit `sha` for
-  receipt status. Report `removed` with `reason` for a removed head, or `not admitted` when the
-  forge has no admission for the requested range. To transfer evidence from an issue, return
+  receipt status. Report `removed` with `reason` and a stable, unique `removal_id` for the
+  removal event, or `not admitted` when the forge has no admission for the requested range.
+  To transfer evidence from an issue, return
   `linked_issues` in `read` as an array of canonical forge-confirmed issue refs. Omit the field
   or return an empty array when the adapter has no verified links.
   When the same read supplies CI for `head`, include optional `draft` (boolean) and
@@ -182,9 +183,10 @@ or times out. A process that detaches between snapshots can escape detection.
   With a queue, `--operation merge` submits the reviewed head through `queue`. The target
   tip may advance while the review range, evidence and policy stay current. A configured
   `Merged-result check` still runs on a moved target. Keep merge-time gates on the forge.
-  One-call status reports `queued` or `merged` for the admitted reviewed head. After
-  removal, resolve the forge's reason and follow the printed retry command. Without a live
-  adapter, use the target's `Land` process to verify the receipt before admission.
+  One-call status confirms `queued` or `merged` against the reviewed range. After removal,
+  resolve the forge's reason and follow the printed retry command for that event. A later
+  removal produces a new hold. Without a live adapter, use the target's `Land` process
+  to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.

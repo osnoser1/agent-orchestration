@@ -249,6 +249,8 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
         module = core._sibling_module("orch_landing")
         if _one_call(a):
             request["one_call"] = True
+            if operation == "read" and (vars(a).get("_observed_landing") or (None,))[0] == "merged":
+                request["merged"] = True
         if operation == "status":
             request["admitted"] = current["decision"] == "queued"
             request["enqueued_at"] = current.get("enqueued_at")
@@ -369,7 +371,9 @@ def _prepare_landing(core, a, repo_dir):
     if not base:
         if one_call:
             remote = next(core._checkout_forge_remotes(repo_dir, item.repo), "origin")
-            a._landing_recovery = core.shlex.join(("git", "-C", repo_dir, "fetch", remote))
+            refs = ((current["base"], f"refs/pull/{item.item_id}/head")
+                    if a.adapter == "github" and vars(a).get("_observed_landing") else ())
+            a._landing_recovery = core.shlex.join(("git", "-C", repo_dir, "fetch", remote, *refs))
         raise ValueError("fetch both forge commits and ensure they have a unique merge base")
     if any(value is not None and value.lower() != live for value, live in
            ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):

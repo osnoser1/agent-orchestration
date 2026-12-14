@@ -208,7 +208,9 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     try:
         required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
         reason = "merge-queue"
-        queue = core._landing_preflight.queue_enabled(core, a, preflight, assets, target_policy)
+        queue = not vars(a).get("_observed_landing") and core._landing_preflight.queue_enabled(
+            core, a, preflight, assets, target_policy,
+        )
     except ValueError as exc:
         return gate.hold(reason, f"hold landing; {exc}")
     return _LandingPolicy(

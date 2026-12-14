@@ -24,6 +24,12 @@ def _status(head, **extra):
     return status
 
 
+def _removal(event_id, reason="failed_checks"):
+    return {"__typename": "RemovedFromMergeQueueEvent", "id": event_id,
+            "createdAt": "2026-01-03T00:00:00Z", "reason": reason,
+            "beforeCommit": {"oid": "b" * 40}}
+
+
 class Review844(_Base):
     def run_orch(self, *args):
         return run_cli(SKILL / "scripts/orch.py", *args, "--catalog", str(self.catalog),
@@ -98,6 +104,8 @@ else:
         adapter.chmod(0o700)
         self.set_forge(merge_queue=True, status={"status": "not admitted"})
         self.assertEqual(self.last(self.one_call(adapter=str(adapter))), "queued")
+        for path in self.ledger.parent.glob("*.landing-*.json"):
+            path.unlink()
         self.assertEqual(self.last(self.one_call(adapter=str(adapter))), "queued")
         state = json.loads(self.forge.read_text())
         state.update(head=self.base, status={"status": "merged", "head": self.base, "base_ref": "main"})
@@ -151,13 +159,73 @@ else:
         for path in set(self.ledger.parent.glob("*.landing-*.json")):
             path.unlink()
         state = json.loads(self.forge.read_text())
-        state["status"].update(mergeQueueEntry=None, timelineItems={
-            "nodes": [{"createdAt": "2026-01-03T00:00:00Z", "reason": "CI failed",
-                       "beforeCommit": {"oid": self.head}}]})
+        state["status"].update(mergeQueueEntry=None, timelineItems={"nodes": [_removal("R1")]})
         self.set_forge(**state)
         proc = self.one_call()
         self.assertEqual(self.enqueues(), 1, self.last(proc))
         self.assertTrue(self.last(proc).startswith("held: removed from the merge queue"), self.last(proc))
+
+    def test_github_reports_removal_with_a_merge_group_commit(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head))
+        self.assertEqual(self.last(self.one_call()), "queued")
+        state = json.loads(self.forge.read_text())
+        state["status"].update(mergeQueueEntry=None, timelineItems={"nodes": [_removal("R1")]})
+        self.set_forge(**state)
+        result = self.one_call()
+        self.assertTrue(self.last(result).startswith("held: removed from the merge queue: failed_checks"), self.last(result))
+        self.assertEqual(self.enqueues(), 1)
+
+    def test_github_ignores_removal_followed_by_a_head_update(self):
+        self.install_github_double()
+        for update in ("PullRequestCommit", "HeadRefForcePushedEvent"):
+            with self.subTest(update=update):
+                nodes = [{**_removal("R1"), "beforeCommit": None}, {"__typename": update}]
+                self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head, timelineItems={"nodes": nodes}))
+                self.assertEqual(self.last(self.one_call()), "queued")
+
+    def test_github_settles_reviewed_queued_or_merged_head_without_a_cache(self):
+        self.install_github_double()
+        self.issue_ledger()
+        for status, fields in (("queued", {"mergeQueueEntry": {"id": "E"}}),
+                               ("merged", {"closed": True, "merged": True})):
+            with self.subTest(status=status):
+                for path in self.ledger.parent.glob("*.landing-*.json"):
+                    path.unlink()
+                self.set_forge(pr_base=self.base, base=self.head if status == "merged" else self.base,
+                               queue={"id": "Q"}, status=_status(self.head, **fields))
+                result = self.one_call(ref=ISSUE)
+                self.assertEqual((result.returncode, self.last(result)), (0, status), self.last(result))
+        self.assertEqual(self.enqueues(), 0)
+
+    def test_github_does_not_settle_a_review_for_the_same_head_on_another_range(self):
+        self.install_github_double()
+        previous = self.git("rev-parse", "HEAD~2")
+        self.ledger.write_text(self.ledger.read_text().replace(self.base, previous))
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head, closed=True, merged=True))
+        result = self.one_call()
+        self.assertEqual(result.returncode, 3, self.last(result))
+        self.assertIn(f"held: merged head {self.head}", self.last(result))
+        self.assertEqual(self.enqueues(), 0)
+
+    def test_github_retry_does_not_acknowledge_a_later_removal(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head))
+        self.assertEqual(self.last(self.one_call()), "queued")
+        state = json.loads(self.forge.read_text())
+        state["status"].update(mergeQueueEntry=None, timelineItems={
+            "nodes": [{**_removal("R1"), "beforeCommit": None}]})
+        self.set_forge(**state)
+        held = self.one_call()
+        self.assertEqual(held.returncode, 3)
+        retry = shlex.split(self.recovery(held))[1:]
+        self.assertEqual(retry[retry.index("--retry-removed") + 1], "R1")
+        self.assertEqual(self.last(self.run_orch(*retry)), "queued")
+        state["status"].update(timelineItems={"nodes": [{**_removal("R2", "CI failed again"), "beforeCommit": None}]})
+        self.set_forge(**state)
+        check = self.run_orch(*retry)
+        self.assertIn("CI failed again", self.last(check))
+        self.assertEqual(self.enqueues(), 2)
 
     def test_f5_malformed_linked_issues_hold(self):
         adapter = self.root / "adapter2"
@@ -228,4 +296,4 @@ elif request["operation"] == "status":
 
 def load_tests(loader, tests, pattern):
     return unittest.TestSuite(Review844(name) for name in sorted(dir(Review844))
-                              if name.startswith(("test_f", "test_ok_")))
+                              if name.startswith(("test_f", "test_ok_", "test_github_")))

@@ -41,7 +41,8 @@ if args == rollup:
         sys.exit(1)
     print(json.dumps(response))
 elif args == ["repos/team/example/pulls/7"]:
-    print(json.dumps(dict(node_id="PR_7", number=7, state="open", draft=False,
+    merged = state.get("status", {}).get("merged", False)
+    print(json.dumps(dict(node_id="PR_7", number=7, state="closed" if merged else "open", draft=False, merged=merged,
                           base=dict(repo=dict(full_name="team/example"), sha=state["pr_base"], ref=state["base_ref"]),
                           head=dict(repo=dict(full_name="fork/example"), sha=state["head"]))))
 elif args == ["repos/team/example/git/ref/" + quote("heads/" + state["base_ref"], safe="/")]:
@@ -62,6 +63,15 @@ elif args[0] == "graphql":
         print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E", enqueuedAt="2026-01-02T00:00:00Z"))))))
     elif "timelineItems" in args[2] or "closingIssuesReferences" in args[2]:
         status = {"timelineItems": {"nodes": []}, **state["status"]}
+        if "closingIssuesReferences" in args[2]:
+            kinds = {"RemovedFromMergeQueueEvent": "REMOVED_FROM_MERGE_QUEUE_EVENT",
+                     "HeadRefForcePushedEvent": "HEAD_REF_FORCE_PUSHED_EVENT",
+                     "PullRequestCommit": "PULL_REQUEST_COMMIT"}
+            nodes = status["timelineItems"]["nodes"]
+            status["timelineItems"] = {"nodes": [
+                node for node in nodes
+                if node.get("__typename") not in kinds or kinds[node["__typename"]] in args[2]
+            ][-1:]}
         print(json.dumps(dict(data=dict(repository=dict(pullRequest=status)))))
     else:
         assert "branch=" + state["base_ref"] in args
@@ -204,14 +214,15 @@ else:
 
         state = json.loads(self.forge.read_text())
         state["status"].update(mergeQueueEntry=None, timelineItems={
-            "nodes": [{"createdAt": "2026-01-03T00:00:00Z", "reason": "CI failed"}],
+            "nodes": [{"__typename": "RemovedFromMergeQueueEvent", "id": "R1",
+                       "createdAt": "2026-01-03T00:00:00Z", "reason": "CI failed", "beforeCommit": {"oid": "b" * 40}}],
         })
         self.set_forge(**state)
         held = self.github_gate(*options, rc=3).splitlines()[-1]
         self.assertIn("held: removed from the merge queue: CI failed; action:", held)
         self.assertIn("--retry-removed", held)
         self.assertEqual(self.github_calls.read_text().count("enqueuePullRequest("), 1)
-        self.assertEqual(self.github_gate(*options, "--retry-removed").splitlines()[-1], "queued")
+        self.assertEqual(self.github_gate(*options, "--retry-removed", "R1").splitlines()[-1], "queued")
 
         state["status"].update(merged=True)
         self.set_forge(**state)

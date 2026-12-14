@@ -109,9 +109,14 @@ def github_landing(request, merge_method):
         canonical = f"{host.lower()}/{base_repo}"
         if f"{canonical}#{pull['number']}" != target:
             raise ValueError("use the canonical GitHub repository and pull number returned by the forge")
+        branch = base["ref"]
+        if operation == "read" and request.get("merged"):
+            if pull.get("merged") is not True:
+                raise ValueError("GitHub no longer reports the pull request as merged")
+            return {"repo": canonical, "target": target, "base": base["sha"],
+                    "base_ref": branch, "head": pull["head"]["sha"]}
         if pull["state"] != "open" or pull["draft"]:
             raise ValueError("make the pull request open and ready before landing")
-        branch = base["ref"]
         escaped_ref = quote("heads/" + branch, safe="/")
         ref = _gh(host, f"repos/{base_repo}/git/ref/{escaped_ref}")
         if ref["ref"] != "refs/heads/" + branch or ref["object"]["type"] != "commit":
@@ -154,7 +159,7 @@ def _graphql(host, query, **variables):
     return response["data"]
 
 
-def github_landing_state(target, *, retry_removed=False):
+def github_landing_state(target, *, retry_removed=None):
     """Read current admission and forge-confirmed closing references together."""
     match = _TARGET.fullmatch(target)
     if not match:
@@ -167,8 +172,8 @@ def github_landing_state(target, *, retry_removed=False):
             pullRequest(number:$number) {
               headRefOid baseRefName merged closed mergeQueueEntry { id }
               timelineItems(last:1, itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT,
-                                              BASE_REF_CHANGED_EVENT]) {
-                nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } }
+                                              BASE_REF_CHANGED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_COMMIT]) {
+                nodes { __typename ... on RemovedFromMergeQueueEvent { id reason } }
               }
               closingIssuesReferences(first:100, after:$cursor) {
                 nodes { number repository { nameWithOwner } }
@@ -190,15 +195,14 @@ def github_landing_state(target, *, retry_removed=False):
                 raise ValueError("GitHub supplied an invalid pull request head or target")
             if cursor is None:
                 first = snapshot
-            if status != "open":
+            if status == "closed":
                 return (*snapshot, ())
             if snapshot != first:
                 raise ValueError("PR range changed while reading linked issues")
             events = pull["timelineItems"]["nodes"]
-            if not retry_removed and events and "createdAt" in (event := events[-1]):
-                removed_head = (event.get("beforeCommit") or {}).get("oid")
-                if removed_head is None or removed_head == snapshot[0]:
-                    return (snapshot[0], snapshot[1], "removed", event.get("reason") or "GitHub supplied no reason")
+            if status == "open" and events and (event := events[-1]).get("__typename") == "RemovedFromMergeQueueEvent":
+                if not retry_removed or event.get("id") != retry_removed:
+                    return (snapshot[0], snapshot[1], "removed", event)
             links = pull["closingIssuesReferences"]
             issues.extend(f"{host}/{node['repository']['nameWithOwner']}#{node['number']}" for node in links["nodes"])
             if not links["pageInfo"]["hasNextPage"]:

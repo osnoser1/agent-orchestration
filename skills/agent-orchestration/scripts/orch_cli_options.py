@@ -320,7 +320,7 @@ def _escalation_and_landing_options(core, n, p):
         receipt.add_argument("--write-receipt", metavar="FILE", help="write the approved landing decision as JSON")
         receipt.add_argument("--receipt", metavar="FILE", help="validate a previous decision before --operation")
         p.add_argument("--operation", choices=("queue", "merge"), help="merge runs preflight and lands; --receipt uses a prior decision")
-        p.add_argument("--retry-removed", action="store_true", help=argparse.SUPPRESS)
+        p.add_argument("--retry-removed", nargs="?", const="", metavar="EVENT", help=argparse.SUPPRESS)
         p.add_argument("--status", action="store_true", help="read the queue outcome for --receipt without writing")
         p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
                        help=f"GitHub direct merge method (default: {core.DEFAULT_GITHUB_MERGE_METHOD})")

@@ -76,6 +76,7 @@ def _land_one_call(core, a):
     if not a.target and (item := core.ForgeItem.parse(a.ref)):
         a.target = item.ref
     a._landing_recovery = None
+    a._observed_landing = None
     manual = not (a.adapter or a.forge_state or a.clear_followup)
     output = io.StringIO()
     with redirect_stdout(output):
@@ -96,6 +97,11 @@ def _land_one_call(core, a):
     for line in lines:
         print(line)
     retry = vars(a).get("_landing_recovery")
+    if (observed := vars(a).get("_observed_landing")) and not detail.startswith("removed from the merge queue"):
+        status, head = observed
+        if not retry and a.head == head:
+            retry = core._review_fix_command(a, core._default_repo_dir(a.repo or "."), a.repo_name, a.target, a.base, head)
+        detail = f"{status} head {head} could not be confirmed against the reviewed range; {detail}"
     if manual:
         retry = core._land_check_command(a, omit=("operation", "target"))
         if result == 0:
@@ -130,6 +136,8 @@ def _check_landing(core, a):
     approval = _landing_review_approval(core, a, preflight, policy, evidence, cap_recovery)
     if isinstance(approval, int):
         return approval
+    if vars(a).get("_observed_landing"):
+        return core._sibling_module("orch_landing_once").confirm_reviewed_status(core, a, preflight, policy, approval)
     return _approved_landing(core, a, preflight, policy, evidence, approval, cap_recovery, cap_final)
 
 

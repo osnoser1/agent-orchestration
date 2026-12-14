@@ -41,28 +41,40 @@ def _read_admission(core, a):
 def _confirm_admission(core, a, status, head, branch, reviewed=None):
     admitted = reviewed or _read_admission(core, a)
     requested = core._opt_str(a, "head")
-    if (head, branch) == (admitted.get("head"), admitted.get("base_ref")) and (not requested or head == requested.lower()):
-        if reviewed:
-            _save_admission(core, a, reviewed)
-        raise _LandingSettled(status)
+    if not requested or head == requested.lower():
+        if (head, branch) == (admitted.get("head"), admitted.get("base_ref")):
+            if reviewed:
+                _save_admission(core, a, reviewed)
+            raise _LandingSettled(status)
+        if reviewed is None:
+            a._observed_landing = (status, head)
+            return
     root = core._default_repo_dir(a.repo or ".")
     a._landing_recovery = core._review_fix_command(a, root, a.repo_name, a.target, head=head)
     raise ValueError(f"{status} head {head} on {branch} does not match the admitted reviewed range")
 
 
 def _github_landing_state(core, a, *, reviewed=None):
-    head, branch, status, issues = core._sibling_module("orch_landing").github_landing_state(a.target, retry_removed=bool(vars(a).get("retry_removed")))
+    head, branch, status, issues = core._sibling_module("orch_landing").github_landing_state(
+        a.target, retry_removed=vars(a).get("retry_removed"),
+    )
     if status in ("queued", "merged"):
+        if reviewed is not None and issues != a._linked_issues:
+            raise ValueError("forge linked issues changed while checking the reviewed range")
         _confirm_admission(core, a, status, head, branch, reviewed)
     if status == "removed":
-        _removed_from_queue(core, a, issues)
+        _removed_from_queue(core, a, issues.get("reason") or "GitHub supplied no reason", issues.get("id"))
     if status == "closed":
         raise ValueError("the pull request is closed; reopen it before landing")
     return head, branch, issues
 
 
-def _removed_from_queue(core, a, reason):
-    a._landing_recovery = core._land_check_command(a, "--retry-removed", omit=("head", "base"))
+def _removed_from_queue(core, a, reason, event_id):
+    if isinstance(event_id, str) and event_id and event_id.isprintable() and not event_id.startswith("-"):
+        a._landing_recovery = core._land_check_command(a, "--retry-removed", event_id, omit=("head", "base"))
+    elif a.adapter != "github":
+        a._landing_recovery = '"${EDITOR:-vi}" ' + core.shlex.quote(a.adapter)
+        reason += "; make the adapter report a stable removal_id before retrying"
     raise ValueError("removed from the merge queue: " + reason)
 
 
@@ -83,14 +95,32 @@ def _adapter_admission(core, a, state, *, reviewed=None):
             root = core._default_repo_dir(a.repo or ".")
             a._landing_recovery = core._review_fix_command(a, root, a.repo_name, a.target, head=state["head"])
             raise ValueError(f"forge status head {head} on {branch} differs from the live PR range")
-        _confirm_admission(core, a, "queued" if status == "pending" else status, head, branch, reviewed)
+        return _confirm_admission(core, a, "queued" if status == "pending" else status, head, branch, reviewed)
     if status == "removed" and isinstance(result.get("reason"), str) and result["reason"].strip():
-        if vars(a).get("retry_removed"):
+        event_id = result.get("removal_id")
+        if event_id and event_id == vars(a).get("retry_removed"):
             return
-        _removed_from_queue(core, a, result["reason"])
+        _removed_from_queue(core, a, result["reason"], event_id)
     if status != "not admitted":
         a._landing_recovery = receipt_preflight(core, a)
         raise ValueError("check the adapter status operation for this target; it must report not admitted, pending, merged or removed")
+
+
+def confirm_reviewed_status(core, a, preflight, policy, approval):
+    current = preflight.prepared.state
+    rows = ([approval.qualifying.get("review", {})] if policy.required and approval.qualifying
+            else [] if policy.required else approval.ready)
+    if not any((row.get("base"), row.get("head")) == (a.base, a.head) for row in rows):
+        a._landing_recovery = core._review_fix_command(a, preflight.repo_dir, policy.repo, policy.ref, a.base, a.head)
+        return preflight.gate.hold("review-evidence", "hold landing; record a clean review for the observed range")
+    try:
+        if a.adapter == "github":
+            _github_landing_state(core, a, reviewed=current)
+        else:
+            _adapter_admission(core, a, current, reviewed=current)
+    except ValueError as exc:
+        return preflight.gate.hold("receipt-or-forge", f"hold landing; {exc}")
+    return preflight.gate.hold("receipt-or-forge", "hold landing; forge status changed while checking the reviewed range")
 
 
 def _execute_one_call(core, a, current, use_queue, attestation, gate):
