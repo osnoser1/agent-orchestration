@@ -114,8 +114,11 @@ scanner. Once an append starts, a missing finish reply never retries it.
 The Python engine is the default. Hybrid and TS can use an executable
 `orch-native` beside `orch.py` or an absolute native build supplied by the
 embedding caller. The helper must be a regular, executable host binary owned
-by the user or root with no group or other write access. The development
-fallback uses only the checkout's pinned Node for `query_ref`. Attempt lookups
+by the user or root with no group or other write access.
+Build it from `engine/` with `node tooling/native-build.ts native <path>`;
+place it beside `orch.py` as `orch-native`, or supply its absolute path to the
+embedding caller. The development fallback uses only the checkout's pinned Node
+for `query_ref`. Attempt lookups
 use native code or the scanner. Node never prepares an append. Installed
 writes still use the scanner because the integrated latency gate remains open.
 
