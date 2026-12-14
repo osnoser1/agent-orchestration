@@ -345,6 +345,25 @@ def check_cap_rebase(core, a, row, final, rounds, root):
     raise ValueError("run " + cap_command(core, a, ref, repo, root))
 
 
+def rejected_resolution(core, a, root, receipt, rounds, verified, retry_for_row):
+    """An equivalent patch cannot replace a rejected review of a manual resolution."""
+    target = _reviewed_range(receipt)
+    accepted = {_reviewed_range(row) for _, row in verified if cap_rebase_receipt(row)}
+    merges = core._sibling_module("orch_merge_review")
+    for row in reversed(rounds):
+        if target in accepted:
+            return None
+        if row.get("scope") != "merge-resolution" or not cap_rebase_receipt(row) or _reviewed_range(row) != target:
+            continue
+        if not core._review_row_shape(row) or not merges._remerge_empty(core, root, target[1]):
+            select = _select_final(core, a, root, row["repo"], row["ref"], "--base", target[0], "--head", target[1])
+            show = merges._remerge_show(core, root, target[1])
+            record = retry_for_row(row) or core._review_fix_command(a, root, row["repo"], row["ref"], *target)
+            return f"run {select}; review the merge resolution with {show}; record with {record}"
+        target = row.get("old_base"), row.get("old_head")
+    return None
+
+
 def landing_recovery(core, a, preflight, policy, entries):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
     if not decision and len(rounds) < policy.options["max_rounds"]:

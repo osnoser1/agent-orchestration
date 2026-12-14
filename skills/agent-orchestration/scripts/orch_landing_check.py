@@ -220,11 +220,11 @@ def _review_evidence_with_cap(core, a, preflight, policy):
         print(advisory)
     cap = core._sibling_module("orch_review_cap")
     stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, entries)
-    return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
+    return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery, final)), recovery, final
 
 
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
-                             cap_recovery=None) -> _LandingReviewEvidence | int:
+                             cap_recovery=None, cap_final=None) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
     repo, ref, options = policy.repo, policy.ref, policy.options
     available = core._review_discovery(a)
@@ -308,10 +308,14 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             classified = core._review_resolution_rows(rows, options, implementer_runs)
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
-                _, rebase_errors = core._checked_range_diffs(classified, repo_dir, model_catalog, author_for, options,
-                                                            allow_same_family=allow_same_family,
-                                                            implementer_runs=range_author_runs,
-                                                            retry_for_row=retry_for_row, command_args=a)
+                verified, rebase_errors = core._checked_range_diffs(
+                    classified, repo_dir, model_catalog, author_for, options, allow_same_family=allow_same_family,
+                    implementer_runs=range_author_runs, retry_for_row=retry_for_row, command_args=a,
+                )
+                if rebase_errors and cap_final and cap_final.get("scope") == "merge-resolution":
+                    cap = core._sibling_module("orch_review_cap")
+                    if retry := cap.rejected_resolution(core, a, repo_dir, cap_final, classified, verified, retry_for_row):
+                        return gate.hold("review-cap", f"hold landing; {retry}")
             reviews, head, inherited_findings = core._landing_review(
                 a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,

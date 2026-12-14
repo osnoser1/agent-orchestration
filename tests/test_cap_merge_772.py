@@ -111,7 +111,7 @@ class CapMerge(ReceiptFixture, unittest.TestCase):
         self.assertIn("--close-and-redesign",
                       self.record("conflicted", self.head, "--merge-from", "..".join(self.old), rc=1))
 
-    def test_conflict_with_unchanged_patch_still_needs_a_clean_resolution_review(self):
+    def merge_with_manual_resolution(self):
         self.git("checkout", "--detach", self.old[0])
         path = self.checkout / "long.txt"
         original = "".join(f"line {index}\n" for index in range(20))
@@ -139,12 +139,53 @@ class CapMerge(ReceiptFixture, unittest.TestCase):
         self.git("commit", "--no-edit")
         self.update(tip, self.git("rev-parse", "HEAD"))
         self.assertTrue(self.git("show", "--remerge-diff", "--format=", self.head))
+
+    def test_conflict_with_unchanged_patch_still_needs_a_clean_resolution_review(self):
+        self.merge_with_manual_resolution()
         self.assertIn("review the merge resolution", self.land(rc=3))
         merge_from = ("--merge-from", "..".join(self.old))
         self.assertIn("requires a clean result", self.record("findings", self.head, *merge_from, result="findings", rc=1))
         self.land(rc=3)
         self.record("reviewed-resolution", self.head, *merge_from)
         self.assertIn("land now", self.land())
+
+    def test_manual_resolution_requires_an_eligible_reviewer_with_either_chain_policy(self):
+        self.merge_with_manual_resolution()
+        source = "..".join(self.old)
+
+        def set_chaining(enabled):
+            options = {"cross_family_high_risk": True, "chain_automatic_merges": enabled}
+            self.policy.write_text(f"- Repo-name: example\n- Review-options: {json.dumps(options)}\n")
+
+        for run, reviewer in (("author", "engine-a"), ("same-family", "engine-a-review")):
+            set_chaining(False)
+            self.record(run, self.head, "--merge-from", source, reviewer=f"pool-a:{reviewer}@high")
+            for chaining in (False, True):
+                with self.subTest(reviewer=reviewer, chaining=chaining):
+                    set_chaining(chaining)
+                    action = self.land(rc=3)
+                    self.assertIn("select --final-review", action)
+                    self.assertIn(f"--base {self.base} --head {self.head}", action)
+                    self.assertIn("--merge-from " + source, action)
+        set_chaining(False)
+        self.record("eligible", self.head, "--merge-from", source)
+        self.assertIn("land now", self.land())
+        self.record("later", self.head, "--merge-from", source, reviewer="pool-a:engine-a-review@high")
+        self.assertIn("land now", self.land())
+        set_chaining(True)
+        self.assertIn("land now", self.land())
+
+    def test_later_automatic_merge_cannot_hide_an_unreviewed_resolution(self):
+        self.merge_with_manual_resolution()
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"cross_family_high_risk":true,'
+                               '"chain_automatic_merges":false}\n')
+        self.record("author", self.head, "--merge-from", "..".join(self.old), reviewer="pool-a:engine-a@high")
+        manual = self.base, self.head
+        self.update(*behaviour.fixture_automatic_merges(self.checkout, self.env, *manual, 1)[0])
+        self.record("second", self.head, "--merge-from", "..".join(manual))
+        action = self.land(rc=3)
+        self.assertIn(f"--base {manual[0]} --head {manual[1]}", action)
+        self.assertIn("--merge-from " + "..".join(self.old), action)
 
     def test_merge_with_extra_changes_requires_redesign(self):
         tip, _ = self.merge()
