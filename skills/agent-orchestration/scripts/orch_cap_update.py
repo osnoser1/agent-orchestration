@@ -23,23 +23,37 @@ def patch_hold(core, a, root, repo, ref, final, base, head):
     return "run " + close
 
 
-def authors(core, root, path, repo, ref, aliases, final, base, head):
-    rc, output = core._git(root, "--no-replace-objects", "rev-list", f"{base}..{head}", "--")
+def _commits(core, root, base, head):
+    rc, output = core._git(root, "--no-replace-objects", "rev-list", "--reverse", "--parents", f"{base}..{head}", "--")
     if rc:
         raise ValueError("restore the review history with " + core.shlex.join(("git", "-C", root, "fetch", "--all")))
-    commits = set(output.splitlines())
+    return {sha: parents for sha, *parents in map(str.split, output.splitlines())}
+
+
+def _verified_automatic_merge(core, root, merge, parents):
+    try:
+        return len(parents) == 2 and core._sibling_module("orch_merge_review")._remerge_empty(core, root, merge)
+    except ValueError:
+        return False
+
+
+def authors(core, root, path, repo, ref, aliases, final, base, head, *, a=None):
+    original = _commits(core, root, final["base"], final["head"])
+    current = _commits(core, root, base, head)
+    commits = original.keys() | current.keys()
     scope = core._sibling_module("orch_scope")
-    rows = scope._scope_receipts(core, path, repo, ref, aliases, core.ForgeItem.parse(ref) is None,
+    cap = core._sibling_module("orch_review_cap")
+    rows = scope._scope_receipts(core, path, repo, ref, aliases, legacy=False, ref_key=cap.cap_ref_key,
                                  events=("implementation", "review-round", "select", "complete", "self-review"))
     models = {final["implementer"]}
-    exact = []
+    scoped = {}
     for row in rows:
         event = row["event"]
         anchor = row.get("head") or row.get("checkout_head")
         if not isinstance(anchor, str) or anchor not in commits:
             continue
-        if event == "implementation" and (row.get("base"), anchor) == (base, head):
-            exact.append(row)
+        if event == "implementation" and row.get("model") and row.get("role") in ("implementer", "orchestrator"):
+            scoped.setdefault((row.get("base"), anchor), []).append(row)
         if event == "review-round":
             models.add(row.get("implementer"))
         elif event in ("implementation", "self-review") or core._entry_role(row) in ("implementer", "orchestrator"):
@@ -47,7 +61,14 @@ def authors(core, root, path, repo, ref, aliases, final, base, head):
             if effective := core._parse_pme(row.get("effective"), allow_slash=True):
                 models.add(effective[1])
     models.discard(None)
-    return models, scope._unique_scope_receipt(exact).get("model", final["implementer"])
+    for merge, parents in current.items():
+        if len(parents) < 2 or merge in original or (parents[1], merge) in scoped:
+            continue
+        if not _verified_automatic_merge(core, root, merge, parents):
+            command = scope._committed_scope_command(core, a, root, ref, parents[1], merge)
+            raise ValueError("run " + command)
+    author = scope._unique_scope_receipt(scoped.get((base, head), ()))
+    return models, author.get("model", final["implementer"])
 
 
 def exclusions(core, catalog, models, required, options, policy, families):

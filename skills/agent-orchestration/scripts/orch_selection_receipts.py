@@ -120,12 +120,39 @@ def lookup(core, selection, assets, path, now):
     return receipt, bound
 
 
+def retry_args(core, a, receipt, *fields):
+    args = []
+    for field in fields:
+        value = receipt.get(field) or core._opt_str(a, field)
+        if value is not None:
+            args.extend(("--" + field, value))
+    return args
+
+
 def retry_dispatch(core, a, receipt):
     selection = receipt["run_id"]
-    args = ("--final-review", "--base", receipt["base"], "--head", receipt["head"]) if receipt.get("base") else ()
-    return core._orch_command(a, "dispatch-check", *args, "--ref", receipt["ref"], "--selection=" + selection,
+    args = retry_args(core, a, receipt, "ref")
+    if receipt.get("base"):
+        args.extend(("--final-review", *retry_args(core, a, receipt, "base", "head")))
+    return core._orch_command(a, "dispatch-check", *args, "--selection=" + selection,
                               "--observed", core._opt_str(a, "observed") or selection + ".json",
                               preserve=("repo_dir", "assets", "catalog", "ledger"))
+
+
+def fresh_reviewer(core, a, receipt, bound):
+    implementer = core._opt_str(a, "implementer")
+    if not implementer and receipt["role"] == "implementer":
+        implementer = (bound or {}).get("model") or core._parse_pme(receipt["rung"], allow_slash=True)[1]
+    offers = core._opt_str(a, "available")
+    command = core._orch_command(
+        a, "select", "--role", "reviewer", "--run-id", "auto", "--repo", receipt["repo"],
+        *retry_args(core, a, {}, "ref", "base", "head"),
+        "--complexity", receipt.get("complexity") or "hard", "--risk", receipt.get("risk") or "high",
+        "--available", offers or "@available-models.txt", preserve=("repo_dir", "assets", "catalog", "ledger"),
+    )
+    setup = "" if offers else "save current provider:model offers in available-models.txt; "
+    author = shlex.quote(implementer) if implementer else '"$IMPLEMENTER"'
+    return f"{setup}run {command} --implementer {author}"
 
 
 def require_worker_run(core, run):

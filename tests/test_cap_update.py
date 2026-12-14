@@ -26,10 +26,15 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD")
         self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("checkout", self.head, "--", "index.txt")
+        self.git("commit", "-m", "Index change")
+        self.first_commit = self.git("rev-parse", "HEAD")
         self.long.write_text(self.long.read_text().replace("line 0", "feature line"))
         self.git("commit", "-am", "Feature")
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
+        self.pin_review()
+
+    def pin_review(self):
         self.scope()
         self.review_limit(1)
         self.record("initial", self.head, result="findings")
@@ -123,10 +128,49 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.merge_update(True)
         self.assert_redesign("index.txt")
 
+    def scope_merge(self, base, merge, *, author="pool-a:engine-a@high", ref=None):
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--head", merge, "--ref", ref or self.ref,
+                 "--author", author, "--author-role", "orchestrator")
+
+    def assert_missing_scope(self, base, merge):
+        command = (f'orch.py scope --repo {self.checkout} --base {base} --head {merge} --ref {self.ref}'
+                   f' --catalog {self.catalog} --author "$AUTHOR" --author-role "$AUTHOR_ROLE"')
+        action = self.land(rc=3).splitlines()[-1]
+        self.assertIn("run " + command, action)
+        self.assertNotIn("select --role reviewer", action)
+        common = ["--repo-dir", str(self.checkout), "--ref", self.ref, *self.range]
+        self.assertIn(command, self.cli("review-round", "--cap", *common, rc=3))
+        self.assertIn(command, self.cli("select", "--role", "reviewer", *common, "--risk", "high",
+                                       "--complexity", "hard", "--implementer", "engine-a",
+                                       "--available", "pool-b:engine-b", rc=3))
+        self.assertIn(command, self.record("unscoped", self.range[3], base=self.range[1], rc=1))
+        return shlex.split(action.split("run orch.py ", 1)[1])
+
+    def test_missing_final_merge_scope_blocks_even_a_bound_review(self):
+        base, merge = self.manual_merge()
+        retry = self.assert_missing_scope(base, merge)
+        values = {"$AUTHOR": "pool-a:engine-a@high", "$AUTHOR_ROLE": "orchestrator"}
+        self.cli(*(values.get(arg, arg) for arg in retry))
+        self.route()
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows
+                                       if row["event"] != "implementation" or row["head"] != merge))
+        self.assertIn(f"scope --repo {self.checkout} --base {base} --head {merge}", self.land(rc=3))
+
+    def test_missing_intermediate_merge_scope_blocks_automatic_successor(self):
+        base, first = self.manual_merge()
+        self.merge_update(False, old_base=base, old_head=first, scope=False)
+        self.scope_merge(base, first, ref="EX-8")
+        self.scope_merge(self.base, first)
+        self.assert_missing_scope(base, first)
+        self.scope_merge(base, first, author="pool-b:engine-b@high")
+        self.assert_no_reviewer()
+
     def test_two_manual_merges_and_wrong_ref(self):
         base, first = self.manual_merge()
-        _, second = self.manual_merge()
-        for merge in (first, second):
+        tip, second = self.manual_merge()
+        for parent, merge in ((base, first), (tip, second)):
+            self.scope_merge(parent, merge)
             self.assertTrue(self.git("show", "--remerge-diff", "--format=", merge))
         self.route()
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
@@ -146,6 +190,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
 
     def test_partial_receipt_cannot_hide_ineligible_manual_review(self):
         base, first = self.manual_merge()
+        self.scope_merge(base, first)
         self.record("unselected", first, base=base, rc=1)
         _, tip, second = self.merge_update(False, old_base=base, old_head=first)
         before = self.ledger.read_text()
@@ -173,12 +218,47 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("independent reviewer", self.cli(*args, offers, rc=3))
         self.assertIn("independent reviewer", self.cli(*args, "pool-a:engine-a-review", rc=3))
 
-    def test_intermediate_resolution_author_cannot_review_later_merge(self):
+    def intermediate_author(self, ref):
         base, first = self.manual_merge()
-        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
-                 "--author", "pool-b:engine-b@high", "--author-role", "orchestrator")
+        self.scope_merge(base, first, author="pool-b:engine-b@high", ref=ref)
         self.merge_update(False, old_base=base, old_head=first, scope=False)
         self.assert_no_reviewer()
+
+    def test_intermediate_resolution_author_cannot_review_later_merge(self):
+        self.intermediate_author(self.ref)
+
+    def test_short_pr_scope_excludes_author_on_canonical_ref(self):
+        self.git("remote", "add", "origin", "https://github.com/org/example.git")
+        self.ref = "github.com/org/example#781"
+        self.pin_review()
+        self.intermediate_author("PR-781")
+
+    def test_cleaned_scope_excludes_author_on_raw_pr_url(self):
+        self.ref = "https://github.com/Org/Example/pull/781"
+        self.pin_review()
+        self.intermediate_author(self.ref)
+
+    def test_rebase_keeps_subrange_author_even_when_commits_are_rewritten(self):
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.base, "--head", self.first_commit,
+                 "--ref", self.ref, "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.git("checkout", "--detach", self.base)
+        (self.checkout / "upstream").write_text("target update")
+        self.git("add", "upstream")
+        self.git("commit", "-m", "Target update")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("rebase", "--onto", tip, self.base, self.head)
+        rebased = self.git("rev-parse", "HEAD")
+        self.range = ["--base", tip, "--head", rebased]
+        self.assertNotIn(self.first_commit, self.git("rev-list", f"{tip}..{rebased}"))
+        self.assert_no_reviewer()
+        rows = self.ledger.read_text().splitlines(keepends=True)
+        receipt = next(line for line in rows if json.loads(line).get("head") == self.first_commit)
+        self.ledger.write_text("".join(line for line in rows if line != receipt))
+        self.route()
+        with self.ledger.open("a") as stream:
+            stream.write(receipt)
+        self.assertIn("select --role reviewer", self.land(rc=3))
 
     def assert_no_reviewer(self):
         args = ["select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,

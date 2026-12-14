@@ -62,9 +62,8 @@ def cap_action(core, a, ref, repo, options, root=None, decision=None):
     return f"run {next_command}"
 
 
-def _filter_authors(core, a, path, assets, root, repo, ref, final, base, head):
+def _filter_authors(core, a, assets, root, repo, ref, authors):
     update = core._sibling_module("orch_cap_update")
-    authors, _ = update.authors(core, root, path, repo, ref, core._repo_aliases(assets), final, base, head)
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
                                            core._opt_str(a, "assets") or core.def_assets())
     offers = core._review_discovery(a)
@@ -101,12 +100,17 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                     and core._review_commit(root, head) == head and core._review_commit(root, base) == base
                     and core._landing_preflight._landing_merge_base(core, root, base, head) == base
                     and (core._opt_str(a, "selection") or core._opt_str(a, "available"))):
-                if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
+                update = core._sibling_module("orch_cap_update")
+                if hold := update.patch_hold(core, a, root, repo, ref, final, base, head):
                     return hold
+                try:
+                    authors, _ = update.authors(core, root, path, repo, ref, core._repo_aliases(assets), final, base, head, a=a)
+                except ValueError as exc:
+                    return str(exc)
                 if core._opt_str(a, "available"):
                     a.final_review = True
                     a.run_id = core._opt_str(a, "run_id") or "auto"
-                    return _filter_authors(core, a, path, assets, root, repo, ref, final, base, head)
+                    return _filter_authors(core, a, assets, root, repo, ref, authors)
                 return None
         if final_flag:
             if (role == "reviewer" and decision.get("decision") == "final-review" and not final
@@ -308,7 +312,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
             or not core._review_ranges._identified_review_run(core, row)):
         return False
     update = core._sibling_module("orch_cap_update")
-    authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row))
+    authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row), a=a)
     if (row.get("model") in authors or row.get("implementer") != primary
             or row.get("run_id") in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
                                                              roles=("implementer", "orchestrator"))):
@@ -351,8 +355,10 @@ def updated_range_action(core, a, root, repo, ref, final, base, head, *, require
     ap = core._opt_str(a, "assets") or core.def_assets()
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     aliases = core._repo_aliases(core._assets_at(ap))
-    author = core._implementation_receipt(path, repo, ref, aliases, base, head, legacy=core.ForgeItem.parse(ref) is None)
-    implementer = author.get("model", final["implementer"])
+    try:
+        _, implementer = core._sibling_module("orch_cap_update").authors(core, root, path, repo, ref, aliases, final, base, head, a=a)
+    except ValueError as exc:
+        return str(exc)
     prefix = "review-" + head
     used = {row.get("run_id") for _, row in core._sibling_module("orch_selection_history").ranking_rows(core, path)
             if row.get("event") in ("select-receipt", "dispatch-check", "select")}

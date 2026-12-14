@@ -456,9 +456,11 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     base = base.lower() if base else base
     reviewed = ((chain["review_base"], chain["review_head"])
                 if chain and "review_run" in chain else (base, head))
-    author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy)
-    if not author and (source := vars(a).get("cap_source")):
-        author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy)
+    source = vars(a).get("cap_source")
+    ref_key = core._sibling_module("orch_review_cap").cap_ref_key if source else None
+    author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy, ref_key=ref_key)
+    if not author and source:
+        author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy, ref_key=ref_key)
     author_family = core._receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required:
