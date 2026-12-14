@@ -2,6 +2,10 @@ name: Native engine
 on:
   merge_group:
   pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
 
 permissions:
   contents: read
@@ -17,6 +21,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, macos-15]
+        event: ["${{ github.event_name }}"]
+        exclude:
+          - os: macos-15
+            event: merge_group
+          - os: ubuntu-22.04
+            event: schedule
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
