@@ -90,9 +90,13 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
         if saw:
             return None, (earliest_dt, needs), meet, notes, reasons
     pick = _pick_reviewer(core=core, meet=ranked, anyc=anyc, impl_model=impl_model, floor=floor)
-    if not pick:
+    if not pick and reasons.get("self_excluded"):
         policy = core._sibling_module("orch_review_policy")
-        candidates = [c["model"] for c in anyc]
+        eligible, _, _ = core._candidate_offers(
+            catalog=catalog, assets=assets, available=avail, now=now, floor=0, floors=floors,
+            fail_on_low=fail_on_low, pick_top=True, task_floor=floor,
+        )
+        candidates = [row["model"] for row, *_ in eligible]
         invalid = dict.fromkeys(m["id"] for m in [impl_model, *candidates] if not core.review_family(m))
         reasons["identity_notes"] = [f"warning: set a non-empty family for {mid} in the catalog and rerun select"
                                      for mid in invalid]
@@ -189,7 +193,9 @@ def _eval_select_reviewer(
         pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
         lines.extend(core._note_lines([
             note for note in notes if note.startswith(pacing_prefix)
-            or (core._FULL and (": unreadable groups;" in note or ": unreadable policy;" in note))
+            or (core._FULL and (": unreadable groups;" in note or ": unreadable policy;" in note
+                                or ": not independent of the implementer" in note
+                                or ": coordinator, cannot review" in note))
         ]))
         target = None
         if not pick[2]:
@@ -307,7 +313,7 @@ def _eval_select_reviewer(
         "kind": "stop",
         "lines": lines,
         "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
-                   if reasons["exhausted"] or reasons.get("self_exhausted")
+                   if reasons["exhausted"] or reasons.get("self_excluded")
                    else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
         "candidate": None,
         "provider": None,

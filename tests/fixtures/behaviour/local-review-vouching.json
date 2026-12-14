@@ -34,7 +34,7 @@
         "--catalog",
         "catalog.yaml"
       ],
-      "response": "warning: only the user vouches; if engine-y is a different model from every family-a entry, add review_distinct: true to it in catalog.local.yaml\naction: no tier match: ask the user",
+      "response": "warning: only the user vouches; if engine-y is a different model from every family-a entry, add review_distinct: true to it in catalog.local.yaml\naction: no independent reviewer available; rerun select --role reviewer with a different model in --available",
       "rc": 2
     },
     {
@@ -67,7 +67,7 @@
     {
       "action": "select",
       "model": "engine-y",
-      "response": "warning: only the user vouches; if engine-y is a different model from every family-a entry, add review_distinct: true to it in catalog.local.yaml\naction: no tier match: ask the user"
+      "response": "warning: only the user vouches; if engine-y is a different model from every family-a entry, add review_distinct: true to it in catalog.local.yaml\naction: no independent reviewer available; rerun select --role reviewer with a different model in --available"
     },
     {
       "action": "select",

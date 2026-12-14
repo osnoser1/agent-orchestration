@@ -259,11 +259,12 @@ class _EligibleOffer(NamedTuple):
     blocked_efforts: set
 
 
-def _count_exhaustion(core, reasons, model, review_author):
-    if review_author and model and not core._sibling_module("orch_review_policy").independent(review_author, model):
-        reasons["self_exhausted"] = True
-    else:
-        reasons["exhausted"] += 1
+def _gated_reason(core, provider):
+    if core.unreadable_groups(provider):
+        return "unreadable groups; run check --assets <path> to repair"
+    if not isinstance(provider.get("policy", "normal"), str):
+        return "unreadable policy; run check --assets <path> to repair"
+    return "pay-per-use/avoid, skipped"
 
 
 def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid, ppu_ask, fail_on_low,
@@ -274,21 +275,22 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
 
     m, ambiguous, suffix_match = core._resolve_offer_model(resolve, mid, p)
+    if review_author and m and not core._sibling_module("orch_review_policy").independent(review_author, m):
+        reasons["self_excluded"] = True
+        if core._FULL:
+            notes.append(f"{pair}: " + ("coordinator, cannot review" if m.get("coordinator") is True
+                                        else "not independent of the implementer"))
+        return None
     policy = core.model_policy(p, mid, m, avoid=avoid)
     if p.get("pay_per_use") or policy == "avoid":
-        if core.unreadable_groups(p):
-            reason = "unreadable groups; run check --assets <path> to repair"
-        elif not isinstance(p.get("policy", "normal"), str):
-            reason = "unreadable policy; run check --assets <path> to repair"
-        else:
-            reason = "pay-per-use/avoid, skipped"
+        reason = _gated_reason(core, p)
         notes.append(f"{pair}: {reason}")
         reasons["gated"] += 1
         reasons["askable"] += bool(p.get("pay_per_use") and policy != "avoid" and ppu_ask)
         return None
     if prov_st == "exhausted":
         notes.append(f"{pair}: provider exhausted")
-        _count_exhaustion(core, reasons, m, review_author)
+        reasons["exhausted"] += 1
         return None
 
     g = core.model_group(p, mid, m)
@@ -299,7 +301,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
             notes.append(f"{pair}: previous exhaustion in group {gname} expired -> treating as {st}")
         if st == "exhausted":
             notes.append(f"{pair}: group {gname} exhausted")
-            _count_exhaustion(core, reasons, m, review_author)
+            reasons["exhausted"] += 1
             return None
         lock = core.model_lock(g, mid, m, now)
         if lock and lock[1]:
@@ -307,7 +309,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         elif lock:
             reason = core._sibling_module("orch_capacity").capacity_lock_note(core, g, mid, m, now, lock[0])
             notes.append(f"{pair}: {reason}")
-            _count_exhaustion(core, reasons, m, review_author)
+            reasons["exhausted"] += 1
             return None
         if fail_on_low and st == "low":
             notes.append(f"{pair}: group {gname} low (blocked by pre-flight threshold)")

@@ -151,6 +151,13 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
         self.install(dict(self.reviewer, id="engine-a-mini", review_distinct=False))
         self.assertNotIn("add review_distinct", self.select("engine-a", "engine-a-mini", rc=2))
 
+    def test_vouching_cannot_unlock_a_paid_reviewer(self):
+        self.install(dict(self.reviewer, review_distinct=False))
+        self.assets.write_text("preferences: {pay_per_use: ask}\nproviders: [{id: pool-a, pay_per_use: true}]\n")
+        output = self.select("engine-a", "engine-x", rc=2)
+        self.assertIn("no independent reviewer available", output)
+        self.assertNotIn("add review_distinct", output)
+
     def test_provenance_changes_digests_only(self):
         from tests._orch_test_support import orch
 

@@ -371,18 +371,18 @@ class TestSelectActionLine(unittest.TestCase):
             CLAUDE_LOW_API, "claude:claude-opus-5-5", 3,
             "action: rerun select without --fail-on-low and dispatch its reviewer "
             "(hold only if the user asked to preserve this pool)",
-            complexity="hard", risk="medium", implementer="claude-opus-5-5", fail_on_low=True,
+            complexity="hard", risk="medium", implementer="claude-sonnet-5-5", fail_on_low=True,
         )
 
     def test_no_reviewer_gated_splits_by_cause(self):
         self.sel(
             "version: 1\npreferences:\n  pay_per_use: ask\nproviders:\n  - id: api\n    pay_per_use: true\n",
             "api:claude-opus-5-5", 3, self.ASK_LINE,
-            complexity="hard", risk="medium", implementer="claude-opus-5-5",
+            complexity="hard", risk="medium", implementer="claude-sonnet-5-5",
         )
         self.sel(
             CLAUDE_LOW_API, "api:claude-opus-5-5", 3, self.NONE_LINE,
-            complexity="hard", risk="medium", implementer="claude-opus-5-5",
+            complexity="hard", risk="medium", implementer="claude-sonnet-5-5",
         )
 
     def test_no_reviewer_no_tier_match(self):
