@@ -70,6 +70,8 @@ def record(core, a, gate, result, run_id, rubric):
         "provider_instance": core._pool_id(gate.assets, candidate["provider"]),
         "score_breakdown": scores, "provisional": result["provisional"],
     }
+    if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
+        row.update(base=a.base, head=a.head, review_families=getattr(a, "review_families", []))
     if surface_rule := core._opt_str(a, "surface_rule"):
         row["surface_rule"] = surface_rule
     if not core._append_ledger(gate.path, row, ("run_id",), dedup_events=_SELECTION_EVENTS):
@@ -79,7 +81,9 @@ def record(core, a, gate, result, run_id, rubric):
     command = f"orch.py dispatch-check --selection{separator}{shlex.quote(run_id)}"
     if core._opt_bool(a, "final_review"):
         command = core._orch_command(a, "dispatch-check", "--final-review", "--ref", a.ref,
-                                     "--selection=" + run_id, preserve=("repo_dir", "assets", "catalog", "ledger"))
+                                     "--selection=" + run_id, preserve=("repo_dir", "assets", "catalog", "ledger", "base", "head"))
+        if row.get("base") and run_id.removeprefix("review-" + row["head"] + "-").isdecimal():
+            return f"{action}; bind its run with {command} --observed {shlex.quote(run_id + '.json')}"
         return f'{action}; bind its run with {command} --observed "$DISPATCH_OBSERVATION"'
     return f"{action}; bind its run with {command} ..."
 
@@ -114,6 +118,41 @@ def lookup(core, selection, assets, path, now):
     if not bound and _stale(core, receipt, now, _ttl(core, assets)):
         raise ValueError("receipt expired or dated in the future; rerun select with a fresh --run-id")
     return receipt, bound
+
+
+def retry_args(core, a, receipt, *fields):
+    args = []
+    for field in fields:
+        value = receipt.get(field) or core._opt_str(a, field)
+        if value is not None:
+            args.extend(("--" + field, value))
+    return args
+
+
+def retry_dispatch(core, a, receipt):
+    selection = receipt["run_id"]
+    args = retry_args(core, a, receipt, "ref")
+    if receipt.get("base"):
+        args.extend(("--final-review", *retry_args(core, a, receipt, "base", "head")))
+    return core._orch_command(a, "dispatch-check", *args, "--selection=" + selection,
+                              "--observed", core._opt_str(a, "observed") or selection + ".json",
+                              preserve=("repo_dir", "assets", "catalog", "ledger"))
+
+
+def fresh_reviewer(core, a, receipt, bound):
+    implementer = core._opt_str(a, "implementer")
+    if not implementer and receipt["role"] == "implementer":
+        implementer = (bound or {}).get("model") or core._parse_pme(receipt["rung"], allow_slash=True)[1]
+    offers = core._opt_str(a, "available")
+    command = core._orch_command(
+        a, "select", "--role", "reviewer", "--run-id", "auto", "--repo", receipt["repo"],
+        *retry_args(core, a, {}, "ref", "base", "head"),
+        "--complexity", receipt.get("complexity") or "hard", "--risk", receipt.get("risk") or "high",
+        "--available", offers or "@available-models.txt", preserve=("repo_dir", "assets", "catalog", "ledger"),
+    )
+    setup = "" if offers else "save current provider:model offers in available-models.txt; "
+    author = shlex.quote(implementer) if implementer else '"$IMPLEMENTER"'
+    return f"{setup}run {command} --implementer {author}"
 
 
 def require_worker_run(core, run):

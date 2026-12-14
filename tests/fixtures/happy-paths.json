@@ -1,7 +1,23 @@
 {
   "workflows": [
     {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "automatic_merges": [["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "117c66c7a1b54f057446a677f04082d23e40d96f"]],
       "steps": {
+        "land-post-cap-merge": [
+          {"orch": ["select", "--final-review", "--run-id", "update-selection", "--repo", "checkout", "--repo-dir", "checkout", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "117c66c7a1b54f057446a677f04082d23e40d96f", "--role", "reviewer", "--complexity", "hard", "--risk", "medium", "--implementer", "engine-a", "--available", "pool-a:engine-a,pool-b:engine-b", "--ref", "EX-780", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "cap-merge.jsonl"], "response": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --final-review --ref EX-780 --selection=update-selection --repo-dir checkout --assets pools.yaml --catalog catalog.yaml --ledger cap-merge.jsonl --base d1f145d111fa0b17cefcc45cb49a87dbeb262825 --head 117c66c7a1b54f057446a677f04082d23e40d96f --observed \"$DISPATCH_OBSERVATION\"", "fetched_tip": "d1f145d111fa0b17cefcc45cb49a87dbeb262825"},
+          {"orch": ["dispatch-check", "--final-review", "--selection", "update-selection", "--repo-dir", "checkout", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "117c66c7a1b54f057446a677f04082d23e40d96f", "--harness", "t3", "--observed", "dispatch-observation.json", "--ref", "EX-780", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "cap-merge.jsonl"], "response": "action: none; dispatch verified"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "117c66c7a1b54f057446a677f04082d23e40d96f", "--selection", "update-selection", "--from-report", "rebase-fix-report.txt", "--implementer", "engine-a", "--evidence", "tests:passed", "--ref", "EX-780", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "cap-merge.jsonl"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo", "checkout", "--risk", "medium", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "117c66c7a1b54f057446a677f04082d23e40d96f", "--ref", "EX-780", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "cap-merge.jsonl"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
+      "steps": {
+        "ledger-repair": [
+          {"orch": ["ledger-check", "--repair", "--ledger", "repair.jsonl", "--assets", "retention.yaml", "--now", "2099-01-01T00:00:00Z"], "response": "ok: no ledger gaps found", "line_counts": {"repair.jsonl.archive-0000000000000001": 0, "repair.jsonl.archive-0000000000000002": 1}}
+        ],
         "ledger-retention": [
           {"orch": ["ledger-check", "--ledger", "retention.jsonl", "--assets", "retention.yaml", "--now", "2099-01-01T00:00:00Z"], "response": "ok: no ledger gaps found", "line_counts": {"retention.jsonl.archive-0000000000000001": 0, "retention.jsonl.rollup-0000000000000001": 1}}
         ]

@@ -54,6 +54,8 @@ def _selection_options(core, n, p):
         p.add_argument("--surface-rule", choices=core.SURFACE_RULES, metavar="RULE",
                        help=argparse.SUPPRESS if n == "log" else "from surface")
     if n in ("select", "dispatch-check"):
+        p.add_argument("--base", help=argparse.SUPPRESS)
+        p.add_argument("--head", help=argparse.SUPPRESS)
         p.add_argument("--final-review", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--repo-dir", metavar="DIR", help=argparse.SUPPRESS)
     if n == "dispatch-check":
@@ -317,6 +319,7 @@ def _escalation_and_landing_options(core, n, p):
         receipt.add_argument("--write-receipt", metavar="FILE", help="write the approved landing decision as JSON")
         receipt.add_argument("--receipt", metavar="FILE", help="validate a previous decision before --operation")
         p.add_argument("--operation", choices=("queue", "merge"), help="forge operation requiring a current receipt")
+        p.add_argument("--status", action="store_true", help="read the queue outcome for --receipt without writing")
         p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
                        help=f"GitHub direct merge method (default: {core.DEFAULT_GITHUB_MERGE_METHOD})")
         p.add_argument("--ledger", help=argparse.SUPPRESS)
@@ -447,6 +450,7 @@ def _plan_and_snapshot_options(core, n, p):
 
 def _review_command_options(core, n, p):
     if n == "review-round":
+        p.add_argument("--selection", help=argparse.SUPPRESS)
         p.add_argument("--repo", "--repo-name", dest="repo", metavar="NAME", help="canonical repo name")
         p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
         p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
@@ -500,6 +504,7 @@ def _ledger_and_policy_options(core, n, p):
     if n == "ledger-check":
         p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
         p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
+        p.add_argument("--repair", action="store_true", help="repair ledger segment names and verified partial copies under lock")
         p.add_argument("--migrate", action="store_true", help="rewrite mapped repo aliases in the entire ledger")
     if n == "backlog":
         p.add_argument("--repo", required=True, metavar="NAME", help="repository name or alias")

@@ -27,7 +27,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 9
+_SUMMARY_FORMAT = 10
 BACKLOG_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _BACKLOG_BYTES = tuple(f'"{event}"'.encode("ascii") for event in BACKLOG_EVENTS)
@@ -66,7 +66,7 @@ def _is_ranking_event(event):
 def _compact(core, row):
     if not isinstance(row, dict) or not _is_ranking_event(event := row.get("event")):
         return None
-    if event == "capacity-success":
+    if event == "capacity-success" or (event == "select" and row.get("base") and row.get("role") == "reviewer"):
         return row
     fields = _FIELDS[event]
     if fields is None:

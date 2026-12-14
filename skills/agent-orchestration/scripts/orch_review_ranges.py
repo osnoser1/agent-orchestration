@@ -523,10 +523,8 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
                 pass
             else:
                 if source == last_range and merge_review._merge_update(core, repo_dir, source, merge_range):
-                    runs = core._review_deltas._pending_delta_findings(core, repo_dir, earlier, source, options, {})
                     raise ValueError(merge_review._merge_chain_review_action(
                         core, a, repo_dir, repo, ref, source, merge_range, (base, head), earlier, rebase_author,
-                        resolves=runs,
                     ))
         try:
             author = rebase_author(last_range, (base, head), earlier, merge=merge)

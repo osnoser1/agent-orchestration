@@ -28,6 +28,8 @@ Run `orch.py check` to validate the settings.
 
 **Backups and moves.** Keep `<ledger>.order` and both streams together, including each stream’s numbered archives, `.rollup` index and `.rollup-*` data files. Rollups and indexes use owner-only permissions (0600).
 
+**Repair.** By default, `ledger-check` reports conflicting archives without renaming them. Back up the ledger family outside its folder, then follow the `action:` line. Run `ledger-check --repair` when offered. It recomputes the moves under both stream locks and removes verified partial copies. Use the printed placeholder only if the segment is unavailable from backup and you accept losing its rows. *Done when* the check exits 0 and `orch.py history` shows the surviving rows once in append order.
+
 ## Friction and the retro loop
 
 Reach this section when a child reports obstacles, a delegation or child fails (`SKILL.md` Step 6), the owner corrects you, a batch closes, or issues labelled `retro` arrive.
@@ -107,7 +109,7 @@ The first final completion, clean implementation review, stall, or idle gap clos
 
 Read the per-stratum lines for counts and coverage. A recorded attempt has a completion. Review or stall evidence can supply a derived outcome. Worker run identities link tokens, and coverage requires counts for every linked turn. Advisories count recorded and derived outcomes with missing selector fields.
 
-Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks and full reviews that verify a rebase after the review cap. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
+Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks and full reviews that verify a target merge or rebase after the review cap. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
 
 ## Filing retrospective findings upstream
 

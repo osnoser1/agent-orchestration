@@ -205,8 +205,8 @@ def _verify_review_merge_chain(core, repo_dir, old, current, command_args, revie
     return prefix_heads
 
 
-def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author, *, resolves=()):
-    if rebase_author is None:
+def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author):
+    if rebase_author is None or merge_range != target:
         full = core._review_fix_command(a, repo_dir, repo, ref, *target)
         return core._sibling_module("orch_review_plan").Advice(f"review the full range {target[0]}..{target[1]} with {full}", full)
     base, sha = merge_range
@@ -222,10 +222,6 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, sha, None, merge=True)
     action = f"review the merge resolution with {show}; {scope}record with {command}"
     steps = [core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--")), command]
-    if merge_range != target:
-        delta = core._review_fix_command(a, repo_dir, repo, ref, base, target[1], delta=sha, resolves=resolves)
-        action += f'; then review the delta {sha}..{target[1]} and record with {delta}'
-        steps.append(delta)
     return core._sibling_module("orch_review_plan").Advice(action, *((scope_command,) if scope_command else steps), replan=bool(scope_command))
 
 
@@ -340,12 +336,9 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
         raise core._review_ranges._missing_source_review(core, a, repo_dir, target, options)
     if last_base != target[0]:
         raise ValueError(_stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full))
-    if leading != old[1]:
-        runs = core._review_deltas._pending_delta_findings(
-            core, repo_dir, bound, old, options, rebase_errors, end=leading,
-        )
-        delta = core._review_fix_command(a, repo_dir, repo, ref, old[0], leading, delta=old[1], resolves=runs)
-        raise ValueError(core._sibling_module("orch_review_plan").Advice(f"review the delta {old[1]}..{leading} and record with {delta}; then rerun land-check", delta))
+    if leading != old[1] or trailing:
+        raise ValueError(core._sibling_module("orch_review_plan").full_advice(
+            core, a, repo_dir, repo, ref, *target, f"review the merge and fixes together with {full}"))
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
     resolutions = {(row["base"], row["head"]): row for row in clean if row.get("scope") == "merge-resolution"}
     for index in range(len(merges) - 1, -1, -1):
@@ -357,7 +350,6 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     if not merges:
         return (), {}
     earlier = [(n, row) for n, row in bound if n not in rebase_errors]
-    runs = core._review_deltas._pending_delta_findings(core, repo_dir, earlier, old, options, {})
     for merge_range in merges:
         try:
             automatic = _remerge_empty(core, repo_dir, merge_range[1])
@@ -365,11 +357,7 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
             raise _full_merge_review_error(core, a, repo_dir, repo, ref, target, exc, landing=True) from exc
         if not automatic:
             # A later merge can only be evaluated after this resolution is reviewed.
-            follow = target if trailing and merge_range == merges[-1] else merge_range
             raise ValueError(_merge_chain_review_action(
-                core, a, repo_dir, repo, ref, old, merge_range, follow, earlier, rebase_author, resolves=runs))
-    if trailing:
-        raise ValueError(_merge_chain_review_action(
-            core, a, repo_dir, repo, ref, old, merges[-1], target, earlier, rebase_author, resolves=runs))
+                core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author))
     return (old, *merges), {"review_base": old[0], "review_head": old[1], "review_run": source.get("run_id"),
                             "merges": [sha for _, sha in merges]}

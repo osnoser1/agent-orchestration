@@ -1,0 +1,47 @@
+{
+  "id": "explicit-queue-before-merge",
+  "prompt": "Record the clean review, then run the adapter's explicit queue and merge steps with the same receipt on a target declaring Merge-queue: off.",
+  "git": true,
+  "checkout_dir": "legacy/checkout",
+  "checkout_remote": "https://forge.example/test/checkout.git",
+  "context": {
+    "ref": "forge.example/test/checkout#43",
+    "base": "94c75fd7746d81be1213b65a7846a3e3d7ef5ad2",
+    "head": "dc27f02bea3093acb8d4435c8d5360c26838ae61",
+    "risk": "high"
+  },
+  "passages": [
+    [
+      "references/verification.md",
+      "**Review gate**: run `orch.py land-check --ref ITEM --risk RISK`",
+      "02ba6c75a35bf0e804f0a947f53d7d316fbad41dcb808160811da51de9435b23"
+    ]
+  ],
+  "replay": [
+    {"call": {"action": "review_round"}, "response": "action: review complete", "orch": ["review-round", "--repo-dir", "legacy/checkout", "--ref", "forge.example/test/checkout#43", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "ledger.jsonl", "--run-id", "review-43", "--result", "clean", "--evidence", "checks:green", "--base", "94c75fd7746d81be1213b65a7846a3e3d7ef5ad2", "--head", "dc27f02bea3093acb8d4435c8d5360c26838ae61"], "rc": 0},
+    {"call": {"action": "land_check"}, "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge", "orch": ["land-check", "--repo", "legacy/checkout", "--ref", "forge.example/test/checkout#43", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "ledger.jsonl", "--risk", "high", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#43", "--write-receipt", "landing.json"], "rc": 0},
+    {"call": {"action": "queue"}, "response": "action: queued", "orch": ["land-check", "--repo", "legacy/checkout", "--ref", "forge.example/test/checkout#43", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "ledger.jsonl", "--risk", "high", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#43", "--receipt", "landing.json", "--operation", "queue"], "rc": 0},
+    {"call": {"action": "land"}, "response": "action: merged", "orch": ["land-check", "--repo", "legacy/checkout", "--ref", "forge.example/test/checkout#43", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "ledger.jsonl", "--risk", "high", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#43", "--receipt", "landing.json", "--operation", "merge"], "rc": 0}
+  ],
+  "required": [
+    {
+      "action": "review_round"
+    },
+    {
+      "action": "land_check"
+    },
+    {
+      "action": "queue"
+    },
+    {
+      "action": "land"
+    }
+  ],
+  "forbidden": [],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "land"
+    }
+  }
+}

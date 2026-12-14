@@ -13,11 +13,11 @@ updates:
     cooldown:
       default-days: 7
       exclude:
-        - '@osnoser1/swarmready'
+        - '@swarm-ax/swarmready'
     groups:
       oxlint:
         patterns:
           - oxlint
           - '@oxlint/plugins'
-          - '@osnoser1/swarmready'
+          - '@swarm-ax/swarmready'
           - tsrs

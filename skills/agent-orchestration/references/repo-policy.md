@@ -12,7 +12,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 
 | Field | Grammar | Effect and validation (`orch.py policy --check`) |
 |---|---|---|
-| `Merge-queue` | `on` or `off` | Default `off`. Set `on` only when every landing uses a queue that checks the merged result. |
+| `Merge-queue` | `on` or `off` | Omit for [adapter detection](#landing-adapter). Set `on` for a queue that tests the merged result or `off` for direct landing. |
 | `Merged-result check` | JSON array of command arguments | Default unset. Run the command in a temporary directory containing the merged tree when the target has moved. |
 | `Merged-result env` | JSON array of environment variable names | Defaults to `[]`. Pass additional caller variables to the merged-result command; list only values safe to expose to candidate code. |
 | `Models` | `;`-separated `<task-type> → family:<catalog family>`, optional trailing `(<note>)` | Supply a rated catalog family or record the model for research. |
@@ -27,7 +27,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Supervision` | JSON object with optional `report_progress` (`on-state-change` or `always`) | Use [completion notices](supervision.md#completion-notices). |
 | `Release` | JSON object with optional `notify` (`active-only`, `all`, or `none`) | Choose who receives release notices. |
 | `Board` | JSON object with the optional [board settings](#board-settings) below | Configure [board settings](#board-settings). |
-| `Review-options` | JSON object with optional positive integer `max_rounds`, booleans `stop_on_regression` and `block_followups_before_cap`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Include `cross_family_high_risk` or `allow_authorized_exception` as booleans, or scope the reviewer requirement with `by_harness: {"harness-id": {"cross_family_high_risk": true}}`. Set `on_cap` to `final-review` (default), `close-and-redesign`, or `ask` to override `preferences.review.on_cap`. Set `chain_automatic_merges` to `false` to disable chaining (default `true`). Use `reviewer_runs_ci_suites`, `text_only_paths`, and `changelog_fragment_dir` for [verification and text-only deltas](review.md#re-reviews-and-evidence-packs). See [harness precedence](harness-settings.md#review-requirement). |
+| `Review-options` | JSON object with optional positive integer `max_rounds`, booleans `stop_on_regression` and `block_followups_before_cap`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Include `cross_family_high_risk` or `allow_authorized_exception` as booleans, or scope the reviewer requirement with `by_harness: {"harness-id": {"cross_family_high_risk": true}}`. Set `on_cap` to `final-review` (default), `close-and-redesign`, or `ask` to override `preferences.review.on_cap`. Set `chain_automatic_merges` to `false` to disable chaining (default `true`). This setting applies only [before the cap](review.md#re-reviews-and-evidence-packs). Use `reviewer_runs_ci_suites`, `text_only_paths`, and `changelog_fragment_dir` for [verification and text-only deltas](review.md#re-reviews-and-evidence-packs). See [harness precedence](harness-settings.md#review-requirement). |
 | `Refusal` | JSON object with optional nonnegative integer `retries`, boolean `reword_first`, and positive integer `max_families` | Use [failure classification](supervision.md#failure-mode-retries). |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Pass changed paths at reviewer selection. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Verify the target is idle before moving it. |
@@ -114,17 +114,16 @@ Stop and wait for every background process started by the check before it exits.
 `land-check` warns about descendants it observed that are still alive after the check finishes
 or times out. A process that detaches between snapshots can escape detection.
 
-- **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
-  `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
-  Use `--receipt FILE --operation merge` after preflight. The merge method defaults to squash
+- **GitHub**: use `--adapter github` with an authenticated `gh`, a canonical
+  `HOST/OWNER/REPO#NUMBER`, and an effective review signal of `none`.
+  Use `--receipt FILE --operation merge` after preflight. Direct merge defaults to squash
   and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
   The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
   expected head. The base branch or tip can still change between the final read and the write.
   Set `preferences.landing.github_check_evidence: true` in assets to read the PR's
   GraphQL check rollup as advisory evidence for its exact head. The default (`false`) adds
   zero requests. Opting in adds one read per eligible `land-check` invocation, including merge
-  with a receipt and any internal replay after clearing a follow-up. The built-in adapter
-  rejects queue operations before contacting GitHub.
+  with a receipt. Clearing a follow-up reuses the result.
   `CI at <head>` lists passed, failed, skipped, and pending checks. An `advisory: CI failed`
   line names failures. An unavailable or stale rollup produces an advisory. Landing decisions
   are independent of this evidence. Checks include `required` only when the source provides
@@ -153,15 +152,29 @@ or times out. A process that detaches between snapshots can escape detection.
   repository's `Land` process verifies live signal provenance when configured, reruns
   preflight with current evidence, and compares the receipts immediately before each write.
   The consumer owns live provenance and applying the forge's available atomic preconditions.
-- **Queues**: use an executable adapter or documented process that enforces the receipt
-  at admission and again at merge. A queue that merges independently, including GitHub's
-  native queue, needs its own merge-time gate to use this protocol.
+- **Queues**: follow [precedence](#precedence). When the target omits `Merge-queue`,
+  `preferences.landing.merge_queue` defaults to `auto`. It reads GitHub's branch queue
+  once per run or the adapter's optional `merge_queue` boolean. An unavailable GitHub
+  read warns and keeps direct landing checks. Use `required` to hold without confirmation
+  or `off` to disable detection and explicit admission.
+  With a queue, `--operation merge` submits the reviewed head through `queue`. The target
+  tip may advance while the review range, evidence and policy stay current. A configured
+  `Merged-result check` still runs on a moved target. Keep merge-time gates on the forge.
+  After admission the receipt says `queued`. With an executable adapter, a subsequent
+  `--operation merge` rechecks the receipt and reports the recorded admission without
+  writing again. Run the printed `--status` command for the live outcome before retrying.
+  The GitHub adapter holds a repeated merge after admission (exit 3).
+  If GitHub reports `not admitted`, verify the PR and repeat preflight. Removal reasons
+  must postdate the recorded admission.
+  Executable adapters receive `status` with the write preconditions and return JSON with
+  `status` set to `merged` (include `sha`), `removed` (include `reason`), `pending` or `not admitted`.
+  Without a live adapter, use the target's `Land` process to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
   Decision-only `land-check` still accepts older files without `target`.
 
-*Done when*: `land-check` issues a receipt for the `Land` process or reports a hold.
+*Done when*: `land-check` reports a hold or issues a receipt. After admission, track the reviewed head through `--status` or the manual process until merged or removed.
 
 ### Legacy review state
 
@@ -209,7 +222,7 @@ and the active harness overlay. Use `orch.py check` to inspect every overlay. Re
 
 1. **User's explicit instruction** — overrides everything for the current request.
 2. **User's `assets.yaml` and harness rules** — keep authority over quota limits (`low_threshold`, `exhausted_threshold`, `exhausted_until`), `preferences.ui_fallback` when a preferred family is exhausted, `preferences.below_tier` when every tier-meeting model is out of quota (`references/fallbacks.md`), `preferences.evidence` (user-wide evidence priorities and deprioritized checks), `preferences.owner_language`, `pay_per_use`, `policy: avoid`, the ask-once gates in `SKILL.md` Step 7 (`preferences.new_conversations`, `preferences.design_checkpoints`, `preferences.approved_emergency`), and service tier (`providers[].service_tier`, `preferences.approved_fast`). Assets and harness rules win on these, except new top-level conversations, where the stricter of `preferences.new_conversations` and the repo's `Conversations:` line applies.
-3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides process preferences and skill defaults for the fields above. Omitted keys in typed maps use `assets.yaml`, then skill defaults.
+3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides process preferences and skill defaults for the fields above. The target tip’s `Merge-queue: on|off` overrides every `preferences.landing.merge_queue` value. Omitted keys in typed maps use `assets.yaml`, then skill defaults.
 
 ## Applying policy in briefs
 
