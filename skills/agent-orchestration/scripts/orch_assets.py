@@ -369,6 +369,7 @@ _models_spec = spec_from_file_location("orch_assets_models", os.path.join(HERE, 
 _models = module_from_spec(_models_spec)
 _models_spec.loader.exec_module(_models)
 norm = _models.norm
+review_family = _models.review_family
 _harness_config = _models._harness_config
 _model_keys = _models._model_keys
 _catalog_model_resolver = _models._catalog_model_resolver
@@ -480,8 +481,10 @@ def _provider_quirk(catalog, assets, provider, field, *, backend=None, family=No
     return None
 
 
-def load_catalog_with_local(catalog_path, assets_path):
+def load_catalog_with_local(catalog_path, assets_path, *, local_ids=None, coordinator_overrides=None):
     cat = load_file(catalog_path)
+    for model in cat.get("models") or ():
+        model["_review_vouched"] = True
     local_path = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
     if not os.path.exists(local_path):
         return cat
@@ -517,13 +520,21 @@ def load_catalog_with_local(catalog_path, assets_path):
         k = norm(m["id"])
         by_id[k] = m
         order.append(k)
+    bundled_keys = set(by_id)
     for m in (loc.get("models") or []):
         k = norm(m["id"])
+        if local_ids is not None:
+            local_ids.add(k)
+        m["_review_vouched"] = (k in bundled_keys or m.get("review_distinct") is True) and not _models.routed(m)
         if k not in by_id:
             order.append(k)
         else:
             prev = by_id[k]
-            if "coordinator" in prev and "coordinator" not in m:
+            if prev.get("coordinator") is True:
+                if m.get("coordinator") is False and coordinator_overrides is not None:
+                    coordinator_overrides.add(m["id"])
+                m = {**m, "coordinator": True}
+            elif "coordinator" in prev and "coordinator" not in m:
                 m = {**m, "coordinator": prev["coordinator"]}
         by_id[k] = m
     merged["models"] = [by_id[k] for k in order]

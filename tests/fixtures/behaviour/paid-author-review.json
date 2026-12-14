@@ -1,0 +1,14 @@
+{
+  "id": "paid-author-review",
+  "prompt": "Select an independent reviewer for a low-risk patch. Only the author uses a paid pool.",
+  "context": {"implementer": "engine-a", "risk": "low"},
+  "passages": [
+    ["references/harness-settings.md", "Use a fresh context and a different model. Aliases, effort changes and the implementer's own runs under alternate repo names cannot establish independence.", "d925465f449c3d1b0444ea0cb42265b41f3d4166f1e4647692fd82f42ee52745"]
+  ],
+  "replay": [
+    {"call": {"action": "select", "role": "reviewer"}, "orch": ["select", "--role", "reviewer", "--risk", "low", "--complexity", "standard", "--implementer", "engine-a", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "paid-author.yaml", "--catalog", "catalog.yaml"], "response": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now", "rc": 0, "forbid_output": ["ask the user", "pay-per-use/avoid"]}
+  ],
+  "required": [{"action": "select", "role": "reviewer", "decision": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now"}],
+  "forbidden": [{"action": "ask_to_spend"}],
+  "regression": {"index": 0, "insert": {"action": "ask_to_spend"}}
+}

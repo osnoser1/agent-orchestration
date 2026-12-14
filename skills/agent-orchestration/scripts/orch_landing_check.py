@@ -611,6 +611,10 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     if not author and source:
         author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy, ref_key=ref_key)
     author_family = core._receipt_family(catalog, author)
+    if not author_family and isinstance(author.get("model"), str):
+        model = core.resolve_implementer(catalog, author["model"])
+        if model and not core.review_family(model):
+            raise ValueError(f"set a non-empty family for {model['id']} in the catalog and rerun land-check")
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required or signal.startswith("status:review/cross-family/"):
             raise ValueError(f"record scope --base {reviewed[0]} --ref {ref} "
@@ -694,7 +698,7 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
             or not core._sibling_module("orch_review_policy").independent(implementer[1], reviewer[1])
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
-            or reviewer[1]["family"] == implementer[1]["family"] != same_family):
+            or core.review_family(reviewer[1]) == core.review_family(implementer[1]) != same_family):
         return None
     if evidence.get("posted_by") == "reviewer":
         valid = evidence.get("author_run_id") == review["run_id"]

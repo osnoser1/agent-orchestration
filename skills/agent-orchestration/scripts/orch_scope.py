@@ -103,11 +103,13 @@ def _scope_author(core, a, root, base, head):
     model = core.resolve_implementer(catalog, effective[1]) if effective else None
     if not model or not repo or not a.ref or not a.author_role or not head:
         raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
+    if not core.review_family(model):
+        raise ValueError(f"set a non-empty family for {model['id']} in the catalog and rerun scope")
     ref = core._review_checkout_ref(root, a.ref)
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
            "role": a.author_role, "provider": effective[0], "model": model["id"],
-           "effort": effective[2], "family": model["family"]}
+           "effort": effective[2], "family": core.review_family(model)}
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         previous = _implementation_receipt(core, path, repo, ref, aliases, base, head)

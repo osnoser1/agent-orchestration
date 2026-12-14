@@ -17,11 +17,30 @@ def _harness_config():
     return module
 
 
+def review_family(model):
+    value = (model or {}).get("family")
+    return (value.strip().casefold() or None) if isinstance(value, str) else None
+
+
+def _aliases(model):
+    aliases = model.get("aliases")
+    return aliases if isinstance(aliases, list) else ()
+
+
+def review_spellings(model):
+    return (model.get("id"), *_aliases(model))
+
+
+def routed(model):
+    return any(":" in raw or "/" in raw or re.match(r"^[a-z][a-z0-9-]*\.[a-z]", raw.strip().casefold())
+               for raw in (*review_spellings(model), model.get("name")) if isinstance(raw, str))
+
+
 def _model_keys(mid, model_obj=None):
     """Normalised spellings of a model: the given id plus the catalog id, name, and aliases."""
     keys = {norm(mid)}
     if isinstance(model_obj, dict):
-        for k in [model_obj.get("id"), model_obj.get("name")] + list(model_obj.get("aliases") or []):
+        for k in (*review_spellings(model_obj), model_obj.get("name")):
             if k:
                 keys.add(norm(k))
     return keys
@@ -251,7 +270,7 @@ def _catalog_name_map(catalog):
         by_norm[norm(mid)] = mid
         if m.get("name"):
             by_norm[norm(m["name"])] = mid
-        for alias in (m.get("aliases") or []):
+        for alias in _aliases(m):
             if alias:
                 by_norm[norm(alias)] = mid
     return by_norm

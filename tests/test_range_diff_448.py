@@ -15,25 +15,25 @@ class SameFamilyRangeDiff(receipts.ReceiptFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         catalog = self.root / "range-catalog.yaml"
-        catalog.write_text(self.catalog.read_text() + "  - id: engine-b-review\n    family: family-b\n")
+        catalog.write_text(self.catalog.read_text() + "  - id: engine-w\n    family: family-b\n")
         self.catalog = catalog
 
     def test_single_family_accepts_independent_range_diff(self):
         self.policy.write_text("- Repo-name: example\n")
         self.scope()
-        self.review("approved", "pool-a", "engine-a-review")
+        self.review("approved", "pool-a", "engine-z")
         self.rebase(record_author=False)
         self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "implementer")
         available = ("--available", "pool-a:engine-a")
-        self.record("--implementer", "engine-a", "--reviewer", "pool-a:engine-a-review@high")
+        self.record("--implementer", "engine-a", "--reviewer", "pool-a:engine-z@high")
         self.assertIn("review receipt: same-family", self.land(*available, risk="low"))
 
     def test_strict_policy_holds_same_family_range_diff_with_cross_family_command(self):
         self.scope()
         self.review("approved", "pool-b", "engine-b")
         self.rebase()
-        self.record("--reviewer", "pool-b:engine-b-review@high")
+        self.record("--reviewer", "pool-b:engine-w@high")
         out = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3)
         self.assertIn("cross-family", out)
         self.assertIn("orch.py review-round", out)
@@ -45,7 +45,7 @@ class SameFamilyRangeDiff(receipts.ReceiptFixture, unittest.TestCase):
         self.scope()
         self.review("approved", "pool-b", "engine-b")
         self.rebase()
-        out = self.record("--reviewer", "pool-b:engine-b-review@high", "--available",
+        out = self.record("--reviewer", "pool-b:engine-w@high", "--available",
                           "pool-a:engine-a,pool-b:engine-b", rc=1)
         self.assertIn("cross-family", out)
         self.assertIn("--catalog", out)
@@ -64,7 +64,7 @@ class SameFamilyRangeDiff(receipts.ReceiptFixture, unittest.TestCase):
 
     def test_nonqualifying_prior_review_preserves_explicit_paths(self):
         self.scope()
-        self.review("same-family", "pool-a", "engine-a-review")
+        self.review("same-family", "pool-a", "engine-z")
         self.rebase()
         assets = self.env["AGENT_ORCHESTRATION_ASSETS"]
         out = self.record("--available", "pool-a:engine-a,pool-b:engine-b",

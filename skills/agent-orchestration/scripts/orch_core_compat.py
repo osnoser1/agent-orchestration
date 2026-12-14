@@ -423,6 +423,7 @@ _EXPORTS = (
         'POOL_ID',
         'VALID_FOLLOWUP_KINDS',
         'norm',
+        'review_family',
         'def_assets',
         '_preference',
         '_invalid_preference_namespaces',
@@ -534,10 +535,10 @@ _EXPORTS = (
     ("_dispatch_reviewer_module", "orch_dispatch_reviewer", (
         'reviewer_tier',
         '_reviewer_why',
+    ), (
         '_reviewer_action_suffix',
         '_review_families',
         '_review_need_label',
-    ), (
         '_reviewer_lines',
         'print_reviewer',
         'choose_reviewer',
