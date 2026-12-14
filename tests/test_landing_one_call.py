@@ -274,7 +274,7 @@ elif request["operation"] == "status":
         self.install_github_double()
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         self.ledger.write_text("".join(json.dumps(r) + "\n" for r in rows if r.get("event") != "review-round"))
-        self.review("same", "pool-c", "engine-a-review")
+        self.review("same", "pool-c", "engine-z")
         self.issue_ledger()
         self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head))
         self.assertEqual(self.one_call(ref=ISSUE).returncode, 3)
