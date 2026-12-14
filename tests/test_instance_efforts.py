@@ -81,8 +81,10 @@ class InstanceEffortsTests(unittest.TestCase):
         available = ['pool-a:engine-a']
         with_max = {'providers': [{'id': 'pool-a', 'efforts': ['HIGH', 'MAX']}]}
         without_max = {'providers': [{'id': 'pool-a', 'efforts': ['high']}]}
-        self.assertEqual(orch_escalation._emergency_higher(orch, catalog, with_max, available, now, 60), 'pool-a:engine-a@max')
-        self.assertIsNone(orch_escalation._emergency_higher(orch, catalog, without_max, available, now, 60))
+        current = ('pool-a', 'engine-a', 'high')
+        self.assertEqual(orch_escalation._emergency_higher(orch, catalog, with_max, available, now, current, 50),
+                         ('pool-a:engine-a@max', 'engine-a@max'))
+        self.assertIsNone(orch_escalation._emergency_higher(orch, catalog, without_max, available, now, current, 50))
 
     def test_orchestrator_ladder_excludes_unoffered_rungs(self):
         self.assets.write_text("preferences: {orchestrator: {ladder: [pool-a:engine-a@high, pool-a:engine-a@medium]}}\nproviders: [{id: pool-a, efforts: [low, medium]}]\n")
