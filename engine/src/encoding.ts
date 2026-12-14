@@ -7,8 +7,6 @@ function encode(page: EnvelopeV1): string {
   return JSON.stringify(page) + "\n";
 }
 
-// The Python board producer supplies the snapshot signature. This encoder owns
-// the byte boundary and the offset of the next unconsumed row.
 export function encodePage(page: EnvelopeV1, signature: string, offset: number): string {
   const plans: unknown = page.data.plans;
   if (
@@ -50,7 +48,7 @@ export function encodePage(page: EnvelopeV1, signature: string, offset: number):
   }
   const end = offset + rows.length;
   const more = end < plans.length;
-  result.truncated = more || rows.some(omitted);
+  result.truncated = page.truncated || more || rows.some(omitted);
   result.next_cursor = more ? "p" + String(end) + "-" + signature : null;
   return encode(result);
 }

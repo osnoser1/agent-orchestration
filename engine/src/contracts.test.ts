@@ -4,6 +4,7 @@ import test from "node:test";
 import events from "../contracts/events-v1.json" with { type: "json" };
 import wire from "../contracts/wire-v1.json" with { type: "json" };
 import { decodeEnvelopeV1, envelopeByteBudget, isEventV1, isRpcResponse } from "./contracts.ts";
+import { encodePage } from "./encoding.ts";
 import { pythonJson, type Json } from "./parity/json.ts";
 
 function isJson(value: unknown): value is Json {
@@ -39,6 +40,16 @@ void test("schema-1 board page preserves UTF-8, data and its cursor", () => {
     () => decodeEnvelopeV1(wire.page_stdout.replace("next_cursor", "nextCursor")),
     TypeError,
   );
+});
+
+void test("the final board page preserves metadata truncation without a cursor", () => {
+  const page = decodeEnvelopeV1(wire.page_stdout);
+  page.next_cursor = null;
+  for (const truncated of [true, false]) {
+    page.truncated = truncated;
+    const result = decodeEnvelopeV1(encodePage(page, "0123456789abcdef", 0));
+    assert.deepEqual(result, page);
+  }
 });
 
 void test("dispatcher fixtures cover plain, structured, error, batch and notification replies", () => {

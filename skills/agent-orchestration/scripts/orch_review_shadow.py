@@ -1,5 +1,6 @@
 """Private review projection. Never used for admission or landing."""
 
+from contextlib import suppress
 import json
 from pathlib import Path
 import signal
@@ -39,22 +40,35 @@ def entry(core, assets, native_entry):
     return [root / "node_modules/.bin/node", root / "src/cli.ts"]
 
 
+def check_exit(child):
+    status = child.wait()
+    if status:
+        raise subprocess.CalledProcessError(128 - status if status < 0 else status, child.args)
+
+
+def send(child, line, *, final=False):
+    try:
+        child.stdin.write(line)
+        if final:
+            child.stdin.close()
+    except BrokenPipeError as exc:
+        check_exit(child)
+        raise ValueError("review subscriber closed its input early") from exc
+
+
 def stream(child, events):
     count = 0
     for event in events:
         line = json.dumps(event, separators=(",", ":")).encode() + b"\n"
         if len(line) > 16384:
             raise ValueError("review record exceeds 16384 bytes")
-        child.stdin.write(line)
+        send(child, line)
         count += 1
-    child.stdin.write(json.dumps({"end": count}).encode() + b"\n")
-    child.stdin.close()
+    send(child, json.dumps({"end": count}).encode() + b"\n", final=True)
     output = child.stdout.read(1025)
     if len(output) > 1024:
         raise ValueError("oversized review summary")
-    status = child.wait()
-    if status:
-        raise subprocess.CalledProcessError(128 - status if status < 0 else status, child.args)
+    check_exit(child)
     return json.loads(output), count
 
 
@@ -77,6 +91,8 @@ def run_child(child, events):
             signal.signal(number, previous)
         if child.poll() is None:
             child.kill()
+        with suppress(BrokenPipeError):
+            child.stdin.close()
 
 
 def summary(core, assets, policy, legacy=False, native_entry=None):

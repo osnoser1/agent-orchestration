@@ -47,10 +47,10 @@ class BridgeChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.ledger = self.root / "ledger.jsonl"
         self.calls = self.root / "calls"
-        self.env = {"HOME": temp.name, "PATH": temp.name + os.pathsep + os.environ["PATH"], "LANG": "C.UTF-8"}
+        self.env = {"HOME": str(self.root), "PATH": str(self.root) + os.pathsep + os.environ["PATH"], "LANG": "C.UTF-8"}
         shim = self.root / "python3"
         shim.write_text('#!/bin/sh\necho "$1" >> calls\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
         shim.chmod(0o700)

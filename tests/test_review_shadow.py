@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -152,6 +153,38 @@ class Shadow(TestCase):
             child.stdin.write.assert_not_called()
             child.kill.assert_called_once()
 
+    def test_early_exit_reports_status_on_write_or_close(self):
+        adapter = orch._sibling_module("orch_review_shadow")
+        for status, size in ((7, 1), (-signal.SIGTERM, 16000)):
+            with self.subTest(status=status), subprocess.Popen(
+                [sys.executable, "-I", "-c", "import signal; signal.pause()"] if status < 0
+                else [sys.executable, "-I", "-c", "raise SystemExit(7)"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1024,
+            ) as child:
+                if status < 0:
+                    child.terminate()
+                self.assertEqual(child.wait(timeout=5), status)
+                with self.assertRaises(subprocess.CalledProcessError) as failed:
+                    adapter.run_child(child, [{"run_id": "r" * size}])
+                self.assertEqual(failed.exception.returncode, 7 if status == 7 else 143)
+                self.assertTrue(child.stdin.closed)
+
+    def test_buffered_teardown_preserves_producer_error_or_cancellation(self):
+        adapter = orch._sibling_module("orch_review_shadow")
+
+        def interrupted(error):
+            yield self.row
+            raise error
+
+        for error in (ValueError("malformed record"), SystemExit(143)):
+            with self.subTest(error=error):
+                with self.assertRaises(type(error)) as raised, subprocess.Popen(
+                    [sys.executable, "-I", "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+                ) as child:
+                    child.wait(timeout=5)
+                    adapter.run_child(child, interrupted(error))
+                self.assertIs(raised.exception, error)
+
     def test_paired_margin_and_interleaving(self):
         for delay, fails in ((2, False), (2.01, True)):
             calls = []
@@ -193,24 +226,39 @@ class ShadowIsolation(ReceiptFixture, TestCase):
 
 class ReadOnlyLedger(TestCase):
     def test_sandboxed_subscriber(self):
+        from tests._engine_sandbox import sandbox_program
         from tests.test_engine_oracle import sandbox_works
 
-        if not orch._check_module.source_available() or not sandbox_works():
+        program = sandbox_program()
+        if not program or not sandbox_works() or not orch._check_module.source_available():
+            if sys.platform == "linux" and os.environ.get("AO_REQUIRE_ENGINE_SANDBOX") == "1":
+                self.fail("run scripts/worktree-setup.sh, install bubblewrap and enable user namespaces")
             self.skipTest("requires the prepared checkout and engine sandbox")
+        native = None
+        if binary := os.environ.get("ORCH_BIN"):
+            native = shutil.which(binary)
+            self.assertIsNotNone(native, f"ORCH_BIN is not executable: {binary}")
         root = Path.home()
         ledger = root / "ledger.jsonl"
         data = b'{"event":"review-round","run_id":"r","ref":"R","repo":"app","result":"clean"}\n'
         ledger.write_bytes(data)
         policy = SimpleNamespace(ledger_path=ledger, repo="app", aliases={}, trusted_names={"app"}, ref="R")
-        sandbox = (["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--"]
-                   if sys.platform == "linux" else ["sandbox-exec", "-p", "(version 1)(allow default)(deny file-write*)"])
+        sandbox = ([program, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--"]
+                   if sys.platform == "linux" else [program, "-p", "(version 1)(allow default)(deny file-write*)"])
         spawn = subprocess.Popen
 
         def sandboxed(command, **kwargs):
             return spawn([*sandbox, *command], **kwargs)
 
-        with (patch.dict(os.environ, AO_ENGINE="hybrid", AO_NATIVE="0"),
-              patch.object(subprocess, "Popen", side_effect=sandboxed) as child):
-            self.assertEqual(orch.command_dispatcher()._shadow(QUERY, {}, policy)["clean"], 1)
-        child.assert_called_once()
-        self.assertEqual(ledger.read_bytes(), data)
+        for mode in (("0", "1") if native else ("0",)):
+            with (self.subTest(native=mode), patch.dict(os.environ, AO_ENGINE="hybrid", AO_NATIVE=mode),
+                  patch.object(subprocess, "Popen", side_effect=sandboxed) as child):
+                result = orch.command_dispatcher()._shadow(QUERY, {}, policy, native_entry=native)
+                child.assert_called_once()
+                command = child.call_args.args[0]
+                if mode == "1":
+                    self.assertEqual(command, [native])
+                else:
+                    self.assertEqual([Path(arg).name for arg in command], ["node", "cli.ts"])
+                self.assertEqual(result["clean"], 1)
+                self.assertEqual(ledger.read_bytes(), data)

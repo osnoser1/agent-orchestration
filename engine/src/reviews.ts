@@ -26,7 +26,6 @@ function valid(value: unknown): value is ReviewRoundRecorded {
   );
 }
 
-// The adapter has already collapsed updates in first-seen order for one ref.
 export function replay(
   source: string,
   offset: number,
