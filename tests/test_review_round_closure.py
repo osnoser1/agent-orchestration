@@ -169,6 +169,43 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
         self.assertIn("review findings: follow-ups", self.land(risk="low", rc=3))
 
+    def test_clean_followups_obey_pre_cap_policy(self):
+        self.scope()
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        out = self.record("clean-followups", self.head, "--finding-class", "follow-up")
+        self.assertIn("action: fix the findings and re-review the delta", out)
+        self.assertIn("review findings: clean-followups", self.land(risk="low", rc=3))
+        self.policy.write_text('- Repo-name: example\n')
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_resolution_source_cannot_resolve_redesign_finding(self):
+        source = {"result": "findings", "finding_classes": {"follow-up": 1}}
+        target = {"result": "findings", "finding_classes": {"security": 1}}
+        options = {"max_rounds": 1, "stop_on_regression": True, "after_cap_blocking": ["security"]}
+        issue = orch._review_rounds._resolution_issue(orch, source, target, 1, options)
+        self.assertEqual(issue, "outcome redesign requires a clean independent review")
+
+    def test_land_does_not_suggest_amending_disallowed_source(self):
+        previous = self.head
+        self.record("original", previous, result="findings")
+        current = self.advance("Fix the finding")
+        self.record("review", current, "--delta-from", previous, "--finding-class", "follow-up", result="findings")
+        hold = self.land(rc=3)
+        self.assertIn("--resolves original", hold)
+        self.assertNotIn("amend with", hold)
+
+    def test_resolution_rejection_names_each_reason(self):
+        self.record("original", self.head, "--finding-class", "security", result="findings")
+        for policy, kind, expected in ((True, "follow-up", (True, False)), (False, "other", (False, True)),
+                                       (True, "other", (True, True))):
+            with self.subTest(policy=policy, kind=kind):
+                self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": '
+                                       + str(policy).lower() + '}\n')
+                out = self.record("attempt", self.head, "--finding-class", kind, "--resolves", "original",
+                                  result="findings", rc=1)
+                self.assertEqual("block_followups_before_cap is enabled" in out, expected[0])
+                self.assertEqual("remaining findings: other" in out, expected[1])
+                self.assertIn("record this report with orch.py review-round", out)
     def review_rows(self):
         return [row for line in self.ledger.read_text().splitlines()
                 if (row := json.loads(line)).get("event") == "review-round"]
