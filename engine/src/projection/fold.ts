@@ -1,7 +1,7 @@
 import { Buffer, isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 
 import { pythonRegex } from "../parity/regex.ts";
 import { schema } from "./schema.ts";
@@ -106,7 +106,9 @@ function text(value: unknown) {
   return typeof value === "string" ? value : null;
 }
 
-function inserts(db: DatabaseSync) {
+export function inserts(
+  db: DatabaseSync,
+): Record<"decision" | "usage" | "identity" | "segment", StatementSync> {
   return {
     decision: db.prepare("INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
     usage: db.prepare("INSERT INTO usage_run_keys VALUES(?,?,?,?)"),
@@ -115,12 +117,12 @@ function inserts(db: DatabaseSync) {
   };
 }
 
-function indexLine(
+export function indexLine(
   sql: ReturnType<typeof inserts>,
   source: Source,
-  { line, start, end }: { line: number; start: number; end: number },
+  { line, start, end, offset = 0 }: { line: number; start: number; end: number; offset?: number },
   hash: typeof digest,
-) {
+): number {
   const bytes = source.bytes.subarray(start, end);
   if (!isUtf8(bytes)) throw new ScannerRequired("Invalid UTF-8");
   const payload = bytes.toString("utf8");
@@ -128,10 +130,10 @@ function indexLine(
   if (!row) return 0;
   const id = source.id;
   const identity = text(row.idempotency_key);
-  if (identity !== null) sql.identity.run(identity, id, start);
+  if (identity !== null) sql.identity.run(identity, id, offset + start);
   if (row.event === "usage") {
     const key = text(row.run_key);
-    if (key !== null) sql.usage.run(hash(key), id, start, end - start);
+    if (key !== null) sql.usage.run(hash(key), id, offset + start, end - start);
     return 1;
   }
   if (row.event === "quota-sample") return 0;
@@ -141,7 +143,7 @@ function indexLine(
   sql.decision.run(
     id,
     line,
-    start,
+    offset + start,
     end - start,
     ref,
     cleanRef(ref),

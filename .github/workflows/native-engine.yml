@@ -10,6 +10,9 @@ on:
       - "skills/agent-orchestration/scripts/orch_review_shadow.py"
       - "tests/test_review_shadow.py"
       - "tests/test_projection_vectors.py"
+      - "tests/test_projection_recovery.py"
+      - "tests/_projection_process.py"
+      - "tests/_projection_sync.c"
       - "tests/fixtures/projection/**"
 
 permissions:
@@ -52,6 +55,9 @@ jobs:
             'skills/agent-orchestration/scripts/orch_review_shadow.py' \
             'tests/test_review_shadow.py' \
             'tests/test_projection_vectors.py' \
+            'tests/test_projection_recovery.py' \
+            'tests/_projection_process.py' \
+            'tests/_projection_sync.c' \
             'tests/fixtures/projection/'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"
@@ -84,8 +90,9 @@ jobs:
           "$RUNNER_TEMP/native-tools/bin/pip" install ziglang==0.16.0
           cd "$RUNNER_TEMP/native-tools"
           ln -s "$PWD/$(find lib -path '*/ziglang/zig' -type f)" "$PWD/bin/zig"
-          apt-get download bubblewrap
+          apt-get download bubblewrap strace
           dpkg-deb -x bubblewrap_*.deb "$PWD"
+          dpkg-deb -x strace_*.deb "$PWD"
           printf '%s\n' "$PWD/bin" "$PWD/usr/bin" >> "$GITHUB_PATH"
       - name: Install pinned cross-target runtime packs
         if: steps.changes.outputs.run_suite != 'false' && runner.os == 'Linux'
@@ -101,6 +108,7 @@ jobs:
           trap 'rm -rf -- "$scratch"' EXIT
           export HOME="$scratch"
           (cd engine && scriptc coverage tooling/projection-parity.ts --node-islands off --fail-on divergences)
+          (cd engine && scriptc coverage src/index-store/entry.ts --node-islands off --fail-on divergences)
           (cd engine && node tooling/native-build.ts native "$scratch/orch")
           printf '{"event":"probe"}' | "$scratch/orch" hook probe
           if printf '[]' | "$scratch/orch" hook probe; then
@@ -109,7 +117,7 @@ jobs:
           fi
           python3 -I engine/tooling/bridge_checks.py "$scratch/orch"
           python3 -m unittest -v tests.test_engine_oracle tests.test_review_shadow
-          PROJECTION_NATIVE=1 python3 -m unittest -v tests.test_projection_vectors
+          PROJECTION_NATIVE=1 python3 -m unittest -v tests.test_projection_vectors tests.test_projection_recovery
           ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_review_shadow.ReadOnlyLedger \
             tests.test_command_api.TestCommandApi.test_hook_probe
       - name: Cross-build and verify the other five POSIX targets
