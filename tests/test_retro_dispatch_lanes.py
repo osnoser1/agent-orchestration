@@ -43,6 +43,17 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 self.assertIn(f"lane {lane}", self.cli(*args, "--paths", path))
         self.assertIn("run `make verify-retro` on the final revision", self.cli(*args, "--paths", "docs/guide.md"))
 
+    def test_auto_activating_class_raises_only_live_paths(self):
+        args = self.policy({"default": "direct", ".husky/admin": "owner-decision"})
+        policy = self.root / "AGENTS.md"
+        policy.write_text(policy.read_text() + "- High risk: class:auto-activating\n")
+        for path, lane in ((".github/workflows/ci-test.yml", "reviewed-pr"), (".husky/test_hook", "reviewed-pr"),
+                           (".claude/hooks/test_guard.py", "reviewed-pr"), ("lefthook-test.yml", "reviewed-pr"),
+                           (".codex/docs/usage.md", "direct"), (".pi/tests/helper.ts", "direct"),
+                           (".husky/admin", "owner-decision")):
+            with self.subTest(path=path):
+                self.assertIn(f"lane {lane}", self.cli(*args, "--paths", path))
+
     def test_glob_matching_is_case_sensitive(self):
         args = self.policy({"default": "owner-decision", "src/**": "direct"})
         self.assertIn("lane direct", self.cli(*args, "--paths", "src/file.py"))

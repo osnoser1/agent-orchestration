@@ -4,37 +4,16 @@ def reviewer_tier(tier, risk):
     return tier if risk != "high" else "T" + str(min(4, int(tier[1]) + 1))
 
 
-def _higher_review_effort(core, candidate, impl_effort):
-    rank = core.EFFORT_ORDER[impl_effort]
-    for effort, score in core._rated_efforts(candidate["model"], candidate["blocked_efforts"]):
-        if core.EFFORT_ORDER.get(effort, -1) > rank and score >= candidate["score"]:
-            return {**candidate, "effort": effort, "score": score}
-    return None
-
-
-def _pick_reviewer(core, meet, anyc, impl_model, floor, impl_effort=None):
+def _pick_reviewer(core, meet, anyc, impl_model, floor):
     """Return `(stage, candidate, below_tier)` for the first usable reviewer, or None.
 
     Try all reviewers meeting the floor first. Below the floor, take the best score
     from a different family if available, then from the implementer's family.
     """
-    fam, mid = impl_model["family"], impl_model["id"]
-    diff = lambda c: c["model"]["family"] != fam
-    same_fam = lambda c: c["model"]["family"] == fam and c["model"]["id"] != mid
-    same_model = lambda c: c["model"]["id"] == mid
-    order = (
-        (1, meet, diff),
-        (2, meet, same_fam),
-        (3, meet, same_model),
-        (4, anyc, diff),
-        (5, anyc, lambda c: c["model"]["family"] == fam),
-    )
-    for stage, pool, pred in order:
-        if stage == 3 and impl_effort in core.EFFORT_ORDER:
-            hit = next((higher for c in pool if pred(c) and (higher := _higher_review_effort(core, c, impl_effort))), None)
-            if hit is not None:
-                return stage, hit, hit["score"] < floor
-        hit = next((c for c in pool if pred(c)), None)
+    independent = core._sibling_module("orch_review_policy").independent
+    for stage, pool, same in ((1, meet, False), (2, meet, True), (4, anyc, False), (5, anyc, True)):
+        hit = next((c for c in pool if (c["model"]["family"] == impl_model["family"]) == same
+                    and independent(impl_model, c["model"])), None)
         if hit is not None:
             return stage, hit, hit["score"] < floor
     return None
@@ -46,7 +25,6 @@ def _reviewer_why(rt, pick, impl_model, floor, native_review=False):
         return None
     reasons = {
         2: f"no different-family candidate meets {rt}; using a different model with fresh context",
-        3: f"no other model meets {rt}; using the implementer's model in a fresh conversation",
         4: f"no candidate meets {rt}; using the best different-family score",
         5: f"no candidate meets {rt} and no different-family candidate is usable; using the best same-family score",
     }
@@ -59,10 +37,8 @@ def _reviewer_lines(core, rt, pick, impl_model, floor, always=False, native_revi
     labels = {
         1: "different family",
         2: "same family, different model, fresh context",
-        3: "same model, fresh conversation",
         4: "different family, below tier",
-        5: ("same model, fresh conversation, below tier" if c["model"]["id"] == impl_model["id"]
-            else "same family, different model, fresh context, below tier"),
+        5: "same family, different model, fresh context, below tier",
     }
     lines = []
     if core._FULL:
@@ -90,31 +66,31 @@ def _reviewer_action_suffix(pick, impl_model, native_review):
 
 
 def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, risk, below_tier_mode,
-                    impl_below_tier=False, impl_effort=None, *, complexity=None):
+                    impl_below_tier=False, *, complexity=None):
     """Return `(pick, wait, meet, notes, reasons)` from the reviewer candidate scans."""
     floor = floors[rt]
     ctx = core.RankingContext(catalog, assets, now, role="reviewer", complexity=complexity, risk=risk)
     meet = []
     ranked, _, _ = core.rank_candidates(
-        avail, ctx, floor=floor, floors=floors, task_tier=rt, fail_on_low=fail_on_low, discovery=meet,
+        avail, ctx, floor=floor, floors=floors, task_tier=rt, fail_on_low=fail_on_low, discovery=meet, review_author=impl_model,
     )
     anyc, notes, reasons = core.rank_candidates(
         avail, ctx, floor=0, floors=floors, fail_on_low=fail_on_low,
-        pick_top=True, task_floor=floor, task_tier=rt, order="score",
+        pick_top=True, task_floor=floor, task_tier=rt, order="score", review_author=impl_model,
     )
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
         pick = _pick_reviewer(
-            core=core, meet=ranked, anyc=(), impl_model=impl_model, floor=floor, impl_effort=impl_effort,
+            core=core, meet=ranked, anyc=(), impl_model=impl_model, floor=floor,
         )
         if pick:
             return pick, None, meet, notes, reasons
         saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(
-            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floor, now=now,
+            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floor, now=now, review_author=impl_model,
         )
         if saw:
             return None, (earliest_dt, needs), meet, notes, reasons
     return _pick_reviewer(
-        core=core, meet=ranked, anyc=anyc, impl_model=impl_model, floor=floor, impl_effort=impl_effort,
+        core=core, meet=ranked, anyc=anyc, impl_model=impl_model, floor=floor,
     ), None, meet, notes, reasons
 
 
@@ -152,9 +128,14 @@ def _review_need_label(need, models, available=()):
     return need
 
 
-def _review_implementer_effort(core, impl_id, baseline):
-    stated = impl_id.rpartition("@")[2].strip().lower()
-    return stated if stated in core.EFFORT_ORDER else baseline[0] if baseline else None
+def _reviewer_reset(core, catalog, assets, avail, rt, floor, now, author):
+    for tier, minimum in ((rt, floor), ("any", 0)):
+        saw, earliest, needs, _ = core.exhausted_tier_candidates(
+            catalog=catalog, assets=assets, available=avail, tier=tier, floor=minimum, now=now, review_author=author,
+        )
+        if saw:
+            return (earliest, needs, f"{rt} reviewers") if tier == rt else (earliest, "any", "reviewers")
+    return None
 
 
 def _eval_select_reviewer(
@@ -189,7 +170,6 @@ def _eval_select_reviewer(
     _, emerg = core._emergency_access(catalog, assets, m, impl_provider, now)
     emerg = core._sibling_module("orch_dispatch_candidates")._instance_blocked(core, core._provider_config(assets, impl_provider), emerg)
     impl_baseline = core.best_effort(m, floors[tier], emerg)
-    impl_effort = _review_implementer_effort(core, impl_id, impl_baseline)
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}" if exposed is None or m in exposed
            else "implementer: previous implementation")
@@ -197,7 +177,7 @@ def _eval_select_reviewer(
     pick, wait, meet, notes, reasons = choose_reviewer(
         core=core, catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=m,
         fail_on_low=fail_on_low, risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=impl_baseline is None,
-        impl_effort=impl_effort, complexity=a.complexity,
+        complexity=a.complexity,
     )
     if pick:
         pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
@@ -292,16 +272,9 @@ def _eval_select_reviewer(
             "provisional": False,
             "resume_iso": None,
         }
-    if reasons["exhausted"] > 0:
-        saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(
-            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floors[rt], now=now,
-        )
-        label = f"{rt} reviewers"
-        if not saw:
-            _, earliest_dt, _, _ = core.exhausted_tier_candidates(
-                catalog=catalog, assets=assets, available=avail, tier="any", floor=0, now=now,
-            )
-            needs, label = "any", "reviewers"
+    reset = reasons["exhausted"] and _reviewer_reset(core, catalog, assets, avail, rt, floors[rt], now, m)
+    if reset:
+        earliest_dt, needs, label = reset
         resume_iso, sched_line = core._schedule_resume_line(label, earliest_dt)
         if sched_line:
             lines.append(sched_line)
@@ -326,7 +299,9 @@ def _eval_select_reviewer(
         "rc": 2,
         "kind": "stop",
         "lines": lines,
-        "action": core._stop_action_text(rc=2, resume_iso=None, notes=notes),
+        "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
+                   if reasons["exhausted"] or reasons.get("self_exhausted")
+                   else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
         "candidate": None,
         "provider": None,
         "reviewer_stage": None,

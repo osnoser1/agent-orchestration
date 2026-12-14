@@ -24,7 +24,7 @@ class ContainedReviewEligibility(ReceiptFixture, unittest.TestCase):
     def check_reviewer(self, reviewed, *flags):
         self.record("first", self.head)
         self.finding()
-        self.record("ineligible", reviewed, *flags, reviewer="pool-c:engine-a@high")
+        self.record("ineligible", reviewed, *flags, reviewer="pool-c:engine-a-review@high")
         self.assertIn("review findings: late on", self.land(rc=3))
         self.record("eligible", reviewed, *flags)
         self.assertIn("action: land now", self.land())
@@ -53,7 +53,7 @@ class ContainedReviewEligibility(ReceiptFixture, unittest.TestCase):
         self.record("first", self.head)
         self.finding()
         self.record("verified", self.head, "--delta-from", self.parent, "--resolves", "late",
-                    reviewer="pool-c:engine-a@high")
+                    reviewer="pool-c:engine-a-review@high")
         self.assertIn("action: land now", self.land(risk="low"))
 
     def rebase_finding(self, *, before, extend=False, equivalent=False):

@@ -29,7 +29,7 @@ class InstanceEffortsTests(unittest.TestCase):
         self.assets.write_text('providers: [{id: pool-a, policy: spend-first, efforts: [LOW, Medium, high]}, {id: pool-b}]\n')
         for role in ('implementer', 'reviewer'):
             with self.subTest(role=role):
-                result = self.cli('select', '--role', role, *(['--implementer', 'other-model'] if role == 'reviewer' else []), '--complexity', 'hard', '--risk', 'medium', '--available', 'pool-a:engine-a,pool-b:other-model')
+                result = self.cli('select', '--role', role, *(['--implementer', 'engine-a'] if role == 'reviewer' else []), '--complexity', 'hard', '--risk', 'medium', '--available', 'pool-a:engine-a,pool-b:other-model')
                 self.assertIn('pool-b/other-model @ high', result.stdout)
                 self.assertNotIn('pool-a/engine-a @ xhigh', result.stdout)
 
@@ -70,7 +70,7 @@ class InstanceEffortsTests(unittest.TestCase):
     def test_reviewer_implementer_baseline_respects_instance(self):
         self.catalog.write_text(self.catalog.read_text().replace('high: 45', 'high: 65'))
         self.assets.write_text('providers: [{id: pool-a, efforts: [low, medium]}, {id: pool-b}]\n')
-        result = self.cli('select', '--role', 'reviewer', '--implementer', 'pool-a:engine-a', '--complexity', 'hard', '--risk', 'medium', '--available', 'pool-b:engine-a')
+        result = self.cli('select', '--role', 'reviewer', '--implementer', 'pool-a:other-model', '--complexity', 'hard', '--risk', 'medium', '--available', 'pool-b:engine-a')
         self.assertIn('pool-b/engine-a @ high', result.stdout)
         self.assertNotIn('@ xhigh', result.stdout)
 

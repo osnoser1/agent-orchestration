@@ -171,6 +171,7 @@ def check(core, a):
             break
     root = core._default_repo_dir()
     policy = core._load_repo_policy(root, check_fs=False)
+    core._sibling_module("orch_review_policy").warn_inactive(core, core._asset_view(loaded_assets), policy["parsed"])
     if core._policy_module.report_retro_cap_config(core, a, root, policy, warn_exemption=True):
         return 1
     items = []

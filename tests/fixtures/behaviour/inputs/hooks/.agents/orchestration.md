@@ -1,0 +1,3 @@
+- Repo-name: hooks
+- High risk: class:auto-activating
+- Review-options: {"cross_family_high_risk": true}

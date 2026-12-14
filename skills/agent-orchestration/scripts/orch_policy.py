@@ -393,6 +393,7 @@ def policy_cmd(core, a):
     print(f"policy: {res['source_rel']}")
     fields = res["fields"]
     parsed = res["parsed"]
+    core._sibling_module("orch_review_policy").warn_inactive(core, core._asset_view(core._read_assets(ap)), parsed)
     for key, raw_val in fields.items():
         val = parsed.get(key)
         if key == "Models" and val:

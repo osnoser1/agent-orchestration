@@ -145,8 +145,7 @@ else:
         assets.write_text(content)
         return assets
 
-    def review_attestation(self):
-        signal = "status:independent"
+    def review_attestation(self, signal="status:independent"):
         self.set_base_policy(self.base_policy() + f"- Review-signal: {signal}\n")
         self.adopt_policy_tip()
         for role, pool, model in (("implementer", "pool-a", "engine-a"), ("reviewer", "pool-b", "engine-b")):

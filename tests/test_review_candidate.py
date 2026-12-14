@@ -270,7 +270,7 @@ class CandidateReceipts(ReceiptFixture, unittest.TestCase):
     def test_binding_preserves_family_and_implementation_checks(self):
         self.git("reset", "--soft", self.base)
         tree = self.git("write-tree")
-        self.record("same", tree, reviewer="pool-c:engine-a@high")
+        self.record("same", tree, reviewer="pool-c:engine-a-review@high")
         self.git("commit", "-m", "head")
         self.assertIn("scope", self.land(rc=3))
         self.scope()

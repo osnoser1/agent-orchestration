@@ -612,7 +612,7 @@ class TestRetroSelectionRules(unittest.TestCase):
     # ---------- C6: a degraded high-risk review queues a cross-family re-review ----------
     def review(self, available, risk="high", **kw):
         return _run(orch.select, _sel(self.assets, available, role="reviewer", complexity="hard", risk=risk,
-                                      implementer="claudeAgent:claude-opus-5-5", full=False, **kw))
+                                      implementer="claudeAgent:claude-sonnet-5-5", full=False, **kw))
 
     def test_high_risk_single_family_review_uses_fresh_context_without_followup(self):
         for options in ({"ref": "PR-X"}, {}):
@@ -624,7 +624,7 @@ class TestRetroSelectionRules(unittest.TestCase):
 
     def test_defer_refuses_when_single_family_reviewer_is_usable(self):
         args = dict(ref="PR-X", role="reviewer", complexity="hard", risk="high", coordination=None,
-                    available="claudeAgent:claude-opus-5-5", implementer="claudeAgent:claude-opus-5-5",
+                    available="claudeAgent:claude-opus-5-5", implementer="claudeAgent:claude-sonnet-5-5",
                     ui=False, prefer_family=None, below_tier=None, user_hold=False, needs=None,
                     after=None, on_recovery=False, pool_busy=None, pool_cap=2,
                     catalog=CATALOG_PATH, assets=self.assets, now="2026-11-20T21:00:00Z", full=False)
