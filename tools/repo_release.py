@@ -10,12 +10,12 @@ import sys
 import tempfile
 import time
 from .repo_checks import run_checks
-from .repo_common import CHANGELOG_PATH, Report, VERSIONS_PATH, capped, load_repo_tool, sh
+from .repo_common import CHANGELOG_PATH, REPO_ROOT, Report, VERSIONS_PATH, capped, load_repo_tool, sh
 from .repo_golden import GOLDEN_DIR
 from .repo_markdown import load_orch
 from .repo_versions import (
-    RELEASE_CUT, SEMVER, changed_paths, check_versions, commit_parents, find_version, git_files, git_output, is_ancestor,
-    mechanical_release, release_base_compatible, release_cut, release_plan,
+    BUMP_LEVELS, RELEASE_CUT, SEMVER, changed_paths, check_versions, commit_parents, find_version, git_files,
+    git_output, is_ancestor, mechanical_release, parse_fragment, release_base_compatible, release_cut, release_plan,
 )
 
 
@@ -23,7 +23,6 @@ from .repo_versions import (
 DEFAULT_RELEASE_PERF_RUNS = 3
 DEFAULT_RELEASE_WAIT = 900
 RELEASE_NETWORK_TIMEOUT = 60
-RELEASE_RESUME = "python3 tools/repo.py release --publish"
 ACTIVE_RELEASE_KEY = "orchestration.activeRelease"
 QUEUE_QUERY = """
 query($owner:String!, $name:String!, $branch:String!) {
@@ -35,9 +34,9 @@ query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {
       id state headRefOid headRefName baseRefName isCrossRepository
-      mergeStateStatus mergeCommit { oid } mergeQueueEntry { id }
+      mergeStateStatus mergeCommit { oid } mergeQueueEntry { id enqueuedAt }
       timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-        nodes { ... on RemovedFromMergeQueueEvent { reason } }
+        nodes { ... on RemovedFromMergeQueueEvent { reason createdAt } }
       }
     }
   }
@@ -45,10 +44,14 @@ query($owner:String!, $name:String!, $number:Int!) {
 """
 QUEUE_ENQUEUE = """
 mutation($id:ID!, $head:GitObjectID!) {
-  enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { mergeQueueEntry { id } }
+  enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { mergeQueueEntry { id enqueuedAt } }
 }
 """
 GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
+
+
+class SavedQueueReleaseError(ValueError):
+    """The saved attempt requires inspection or an explicit reset."""
 
 
 def peeled_sha(ls_remote_out):
@@ -245,7 +248,8 @@ def publish_release_commit(root, run, state):
             if run(["git", "merge-base", "--is-ancestor", head, sha], root)[0] or not mechanical_release(
                 root, head, changed_paths(root, head, sha, run), run, sha
             ):
-                raise ValueError(f"origin/{target} differs from the planned release; reconcile that branch")
+                error = SavedQueueReleaseError if state.get("queue") else ValueError
+                raise error(f"origin/{target} differs from the planned release; reconcile that branch")
             return sha
     with tempfile.TemporaryDirectory(prefix="ao-release-") as folder:
         checkout = os.path.join(folder, "checkout")
@@ -305,18 +309,24 @@ def release_pr_status(root, run, state, active):
     owner, name = state["repo"].split("/")
     match = re.fullmatch(rf"https://github\.com/{re.escape(state['repo'])}/pull/([1-9]\d*)", active["url"], re.I)
     if not match:
-        raise ValueError("release PR URL does not belong to the target GitHub repository")
+        raise SavedQueueReleaseError("release PR URL does not belong to the target GitHub repository")
     data = release_graphql(root, run, QUEUE_PR_QUERY, owner=owner, name=name, number=int(match[1]))
     pr = data["repository"]["pullRequest"]
+    if pr is None:
+        raise SavedQueueReleaseError(f"GitHub cannot find the saved release PR {active['url']}")
     if (pr["headRefOid"], pr["headRefName"], pr["baseRefName"], pr["isCrossRepository"]) != (
         active["sha"], active["target"], state["branch"], False
     ):
-        raise ValueError("release PR head or target changed; reconcile the PR before publishing")
+        raise SavedQueueReleaseError("release PR head or target changed; inspect the PR before resetting the saved attempt")
     return pr
 
 
 def save_queue_release(root, run, active):
     git_output(root, run, "config", "--local", "--replace-all", ACTIVE_RELEASE_KEY, json.dumps(active))
+
+
+def clear_queue_release(root, run):
+    git_output(root, run, "config", "--local", "--unset-all", ACTIVE_RELEASE_KEY)
 
 
 def read_queue_release(root, run, state):
@@ -325,9 +335,17 @@ def read_queue_release(root, run, state):
         return None
     if rc:
         raise ValueError("cannot read the saved release in local Git configuration")
-    active = json.loads(text)
-    if (active["repo"], active["branch"]) != (state["repo"], state["branch"]):
-        raise ValueError("saved release targets a different repository or default branch")
+    try:
+        active = json.loads(text)
+        identity = active["repo"], active["branch"]
+        if not active.get("version") or not (active.get("cut") or active.get("merged")):
+            raise ValueError("missing release version or commit")
+        if active.get("url") and not (active.get("sha") and active.get("target")):
+            raise ValueError("missing release PR head or branch")
+    except (ValueError, TypeError, KeyError) as exc:
+        raise SavedQueueReleaseError("saved release is incomplete or unreadable") from exc
+    if identity != (state["repo"], state["branch"]):
+        raise SavedQueueReleaseError("saved release targets a different repository or default branch")
     return active
 
 
@@ -357,45 +375,57 @@ def start_queue_release(root, run, state, base):
 
 def resume_queue_pr(root, run, state, active):
     cut = active["cut"]
-    plan = release_plan(root, cut, run)
-    if not plan or plan[0] != active["version"] or active["target"] != "release/v" + plan[0]:
-        raise ValueError("saved release does not match the mechanical release at its cut")
+    try:
+        plan = release_plan(root, cut, run)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise SavedQueueReleaseError(f"cannot verify the saved release cut: {exc}") from exc
+    if not plan or plan[0] != active["version"] or active.get("target") != "release/v" + plan[0]:
+        raise SavedQueueReleaseError("saved release does not match the mechanical release at its cut")
     state.update(head=cut, plan=plan, target=active["target"], tag="v" + plan[0])
     sha = publish_release_commit(root, run, state)
     if release_cut(root, run, sha) != cut or commit_parents(root, run, sha) != [cut]:
-        raise ValueError("release branch is missing its verified Release-Cut trailer")
+        raise SavedQueueReleaseError("release branch is missing its verified Release-Cut trailer")
     active.update(sha=sha, url=open_release_pr(root, run, state))
     save_queue_release(root, run, active)
 
 
 def enqueue_ready_release(root, run, pr, url):
     status = pr["mergeStateStatus"]
-    if status not in {"CLEAN", "HAS_HOOKS", "BEHIND"}:
-        return False
+    if status not in {"CLEAN", "HAS_HOOKS", "BEHIND", "UNSTABLE"}:
+        return None
     rc, checks = run(["gh", "pr", "checks", url, "--required", "--json", "bucket"], root)
     if rc == 8:
-        return False
+        return None
     if rc:
         if not checks.strip().startswith(("no checks reported on", "no required checks reported on")):
             raise ValueError(f"cannot read required checks for {url}: {checks.strip()}")
         if status == "BEHIND":
-            return False
+            return None
     if not rc and any(check["bucket"] not in {"pass", "skipping"} for check in json.loads(checks)):
-        return False
+        return None
     result = release_graphql(root, run, QUEUE_ENQUEUE, id=pr["id"], head=pr["headRefOid"])
-    if not result["enqueuePullRequest"]["mergeQueueEntry"]["id"]:
+    entry = result["enqueuePullRequest"]["mergeQueueEntry"]
+    if not entry or not entry.get("id") or not entry.get("enqueuedAt"):
         raise ValueError("GitHub did not confirm release queue admission")
-    return True
+    return entry["enqueuedAt"]
 
 
-def queue_release_needs_recut(root, run, pr, active, base):
-    removed = pr["timelineItems"]["nodes"]
+def release_queue_removal(pr, active):
+    """Read only a removal that followed this attempt's GitHub admission."""
+    events = pr["timelineItems"]["nodes"]
+    enqueued_at = active.get("enqueued_at")
+    if events and enqueued_at and events[-1]["createdAt"] > enqueued_at:
+        return (events[-1]["reason"] or "unknown").upper()
+    return None
+
+
+def queue_release_needs_recut(root, run, pr, active, base, reason):
     if active["cut"] == base or not is_ancestor(root, run, active["cut"], base):
         return False
-    reason = removed[-1]["reason"].upper() if removed and removed[-1]["reason"] else ""
+    reason = reason or ""
     if "CONFLICT" in reason or reason.startswith("BASE_") or pr["mergeStateStatus"] == "DIRTY":
         return True
-    if reason != "FAILED_CHECKS":
+    if reason != "FAILED_CHECKS" and pr["state"] != "CLOSED":
         return False
     _, _, fragments = release_plan(root, active["cut"], run)
     return not release_base_compatible(root, run, active["cut"], base, fragments)
@@ -411,77 +441,144 @@ def retire_queue_release(root, run, active, pr):
         git_output(root, run, "push", "--no-follow-tags", f"--force-with-lease={target}:{active['sha']}", "origin", f":{target}")
 
 
-def finish_queue_release(root, run, state, version, sha, base, out, full):
+def deferred_release_fragments(root, run, sha):
+    parents = commit_parents(root, run, sha)
+    cut = release_cut(root, run, parents[1] if len(parents) == 2 else sha)
+    if not cut:
+        return ""
+    added = git_files(root, run, sha, "changes").keys() - git_files(root, run, cut, "changes").keys()
+    if not added:
+        return ""
+    bumps = [parse_fragment(path, git_output(root, run, "show", f"{sha}:{path}"))[0] for path in sorted(added)]
+    return f"; {len(added)} fragment(s) landed ahead (max bump: {max(bumps, key=BUMP_LEVELS.index)})"
+
+
+def publish_landed_release(root, run, state, version, sha, base):
     if not is_ancestor(root, run, sha, base) or pending_release_commit(root, sha, run) != (sha, version):
         raise ValueError("GitHub's merge commit does not verify as the release on the default branch")
-    state["tag"] = "v" + version
-    steps = release_tag_steps(root, run, state, sha, allow_published=True) or []
+    steps = release_tag_steps(root, run, {**state, "tag": "v" + version}, sha, allow_published=True) or []
     for argv in steps:
         release_step(root, run, argv)
-    git_output(root, run, "config", "--local", "--unset-all", ACTIVE_RELEASE_KEY)
+    return bool(steps)
+
+
+def finish_queue_release(root, run, state, version, sha, base, out, full, *, active=None, obsolete_pr=None):
+    publish_landed_release(root, run, state, version, sha, base)
+    action = f"update to origin/{state['branch']} before starting another release"
+    if obsolete_pr and obsolete_pr["mergeQueueEntry"]:
+        action = f"rerun {state['resume']} after {active['url']} leaves the queue"
+    elif active:
+        if obsolete_pr:
+            retire_queue_release(root, run, active, obsolete_pr)
+        clear_queue_release(root, run)
     for line in release_notice_lines(root, full):
         out(line)
-    out(f"ok: released v{version}; action: update to origin/{state['branch']} before starting another release")
+    carried = deferred_release_fragments(root, run, sha)
+    out(f"ok: released v{version}{carried}; action: {action}")
     return 0
+
+
+def competing_release(root, run, active, base):
+    cut = active["cut"]
+    if base == cut:
+        return None
+    latest = pending_release_commit(root, base, run)
+    return latest if latest and cut != latest[0] and is_ancestor(root, run, cut, latest[0]) else None
+
+
+def queue_admission_status(root, run, pr, active, reason):
+    entry = pr["mergeQueueEntry"]
+    if entry:
+        timestamp = entry["enqueuedAt"]
+        if timestamp != active.get("enqueued_at"):
+            active["enqueued_at"] = timestamp
+            save_queue_release(root, run, active)
+        return "queued"
+    if reason:
+        if reason != "FAILED_CHECKS" or active.get("retried"):
+            raise SavedQueueReleaseError(
+                f"release PR {active['url']} was removed from the merge queue ({reason.lower()}); inspect its merge-group checks"
+            )
+        active.pop("enqueued_at")
+        active["retried"] = True
+        save_queue_release(root, run, active)
+    if active.get("enqueued_at"):
+        return "awaiting queue status"
+    if timestamp := enqueue_ready_release(root, run, pr, active["url"]):
+        active["enqueued_at"] = timestamp
+        save_queue_release(root, run, active)
+        return "queued"
+    return "waiting for required checks or queue admission"
 
 
 def queued_release(root, run, state, wait_seconds, out, full):
     deadline = time.monotonic() + wait_seconds
     base = fetch_release_base(root, run, state["branch"])
     active = read_queue_release(root, run, state)
-    if not active:
-        committed = pending_release_commit(root, base, run)
-        if committed and (not is_ancestor(root, run, committed[0], state["head"]) or release_tag_steps(
-            root, run, {**state, "tag": "v" + committed[1]}, committed[0], allow_published=True
-        )):
-            save_queue_release(root, run, {"repo": state["repo"], "branch": state["branch"],
-                                          "merged": committed[0], "version": committed[1]})
-            return finish_queue_release(root, run, state, committed[1], committed[0], base, out, full)
-        active = start_queue_release(root, run, state, base)
-    if "merged" in active:
-        return finish_queue_release(root, run, state, active["version"], active["merged"], base, out, full)
-
-    recut = False
+    replaced = False
     while True:
+        if not active:
+            committed = pending_release_commit(root, base, run)
+            if committed and (
+                (not replaced and not is_ancestor(root, run, committed[0], state["head"]))
+                or release_tag_steps(root, run, {**state, "tag": "v" + committed[1]}, committed[0], allow_published=True)
+            ):
+                sha, version = committed
+                return finish_queue_release(root, run, state, version, sha, base, out, full)
+            active = start_queue_release(root, run, state, base)
+        if "merged" in active:
+            return finish_queue_release(root, run, state, active["version"], active["merged"], base, out, full, active=active)
+
         if "url" not in active:
+            if winner := competing_release(root, run, active, base):
+                sha, version = winner
+                return finish_queue_release(root, run, state, version, sha, base, out, full, active=active)
             resume_queue_pr(root, run, state, active)
         pr = release_pr_status(root, run, state, active)
         url = active["url"]
         if pr["state"] == "MERGED":
             base = fetch_release_base(root, run, state["branch"])
-            return finish_queue_release(root, run, state, active["version"], pr["mergeCommit"]["oid"], base, out, full)
-        status = "queued"
-        if not pr["mergeQueueEntry"]:
-            removed = pr["timelineItems"]["nodes"]
-            if active.get("recut") or removed or pr["mergeStateStatus"] == "DIRTY":
-                base = fetch_release_base(root, run, state["branch"])
-                if active.get("recut") or queue_release_needs_recut(root, run, pr, active, base):
-                    if recut and time.monotonic() >= deadline:
-                        out(f"ok: release PR {url} needs a new cut; action: rerun {RELEASE_RESUME} to resume")
-                        return 0
-                    active["recut"] = True
-                    save_queue_release(root, run, active)
-                    retire_queue_release(root, run, active, pr)
-                    active = start_queue_release(root, run, state, base)
-                    recut = True
-                    continue
-            if removed:
-                reason = removed[-1]["reason"] or "unknown"
-                raise ValueError(f"release PR {url} was removed from the merge queue ({reason}); inspect its merge-group checks")
-            if pr["state"] != "OPEN":
-                raise ValueError(f"release PR {url} is {pr['state'].lower()}; reconcile it before publishing")
-            status = "waiting for required checks or queue admission"
-            if active.get("enqueued"):
-                status = "awaiting queue status"
-            elif enqueue_ready_release(root, run, pr, url):
-                active["enqueued"] = True
-                save_queue_release(root, run, active)
-                status = "queued"
+            return finish_queue_release(
+                root, run, state, active["version"], pr["mergeCommit"]["oid"], base, out, full, active=active
+            )
+
+        reason = release_queue_removal(pr, active) if not pr["mergeQueueEntry"] else None
+        closed = pr["state"] == "CLOSED"
+        reconsider = active.get("recut") or reason or closed or pr["mergeStateStatus"] == "DIRTY"
+        if reconsider and not pr["mergeQueueEntry"]:
+            base = fetch_release_base(root, run, state["branch"])
+        if winner := competing_release(root, run, active, base):
+            sha, version = winner
+            return finish_queue_release(root, run, state, version, sha, base, out, full, active=active, obsolete_pr=pr)
+        recut = reconsider and not pr["mergeQueueEntry"] and (
+            active.get("recut") or queue_release_needs_recut(root, run, pr, active, base, reason)
+        )
+        if recut or closed:
+            if replaced and time.monotonic() >= deadline:
+                out(f"ok: release PR {url} needs replacement; action: rerun {state['resume']} to resume")
+                return 0
+            active = replace_queue_release(root, run, active, pr, recut=recut)
+            replaced = True
+            continue
+
+        status = queue_admission_status(root, run, pr, active, reason)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            out(f"ok: release PR {url} ({status}); action: rerun {RELEASE_RESUME} to resume")
+            out(f"ok: release PR {url} ({status}); action: rerun {state['resume']} to resume")
             return 0
         time.sleep(min(10, remaining))
+
+
+def replace_queue_release(root, run, active, pr, *, recut):
+    if recut:
+        active["recut"] = True
+        save_queue_release(root, run, active)
+        retire_queue_release(root, run, active, pr)
+        clear_queue_release(root, run)
+        return None
+    active = {key: active[key] for key in ("repo", "branch", "version", "cut", "target")}
+    save_queue_release(root, run, active)
+    return active
 
 
 def release_notice_lines(root, full):
@@ -520,29 +617,75 @@ def release_performance_lines(root, state, run, perf_runs):
         return [f"{title} (unavailable): {str(exc).splitlines()[0]}"]
 
 
+def queue_resume_command(root, wait_seconds):
+    args = ["python3", "tools/repo.py", "release", "--publish"]
+    if wait_seconds != DEFAULT_RELEASE_WAIT:
+        args.extend(("--wait-seconds", str(wait_seconds)))
+    if os.path.abspath(root) != os.path.abspath(REPO_ROOT):
+        args.extend(("--root", os.path.abspath(root)))
+    return shlex.join(args)
+
+
+def publish_default_release_before_reset(root, run, state, out):
+    try:
+        base = fetch_release_base(root, run, state["branch"])
+        if committed := pending_release_commit(root, base, run):
+            sha, version = committed
+            if publish_landed_release(root, run, state, version, sha, base):
+                return f"; released v{version}{deferred_release_fragments(root, run, sha)}"
+    except (OSError, ValueError) as exc:
+        out(f"error: release: could not publish the latest merged release: {exc}")
+    return ""
+
+
+def publish_queued_release(root, run, state, wait_seconds, out, full):
+    resume = state["resume"]
+    published = ""
+    try:
+        git_dir = git_output(root, run, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        with load_orch()._file_lock(Path(git_dir, "orchestration-release.lock"), blocking=False) as acquired:
+            if acquired:
+                try:
+                    return queued_release(root, run, state, wait_seconds, out, full)
+                except SavedQueueReleaseError:
+                    published = publish_default_release_before_reset(root, run, state, out)
+                    raise
+        out(f"ok: release publication already running in this clone; action: rerun {resume} to resume after it exits")
+        return 0
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        out(f"error: release: {exc}")
+        action = state.get("action", "fix the cause above")
+        if isinstance(exc, SavedQueueReleaseError):
+            git = git_reset_command(root)
+            action = f"resolve the issue above, run {git}"
+        out(f"error: 1 problem(s){published}; action: {action}, then rerun {resume}")
+        return 1
+
+
+def git_reset_command(root):
+    args = ["git"]
+    if os.path.abspath(root) != os.getcwd():
+        args.extend(("-C", os.path.abspath(root)))
+    args.extend(("config", "--local", "--unset-all", ACTIVE_RELEASE_KEY))
+    return shlex.join(args)
+
+
 def cmd_release(root, publish, run=run_release_command, check_fn=run_checks, out=print, full=False, *,
                 perf_runs=DEFAULT_RELEASE_PERF_RUNS, wait_seconds=DEFAULT_RELEASE_WAIT):
     state = release_state(root, run, check_fn, publish=publish)
+    resume = queue_resume_command(root, wait_seconds)
+    state["resume"] = resume
     for line in capped(["error: release: " + p for p in state["problems"]], full):
         out(line)
     if state["problems"]:
         action = state.get("action", "fix the problems above")
-        out(f"error: {len(state['problems'])} problem(s); action: {action}, then rerun python3 tools/repo.py release")
+        retry = resume if publish else "python3 tools/repo.py release"
+        out(f"error: {len(state['problems'])} problem(s); action: {action}, then rerun {retry}")
         return 1
     for line in state["notes"]:
         out("note: " + line)
     if state.get("queue"):
-        try:
-            git_dir = git_output(root, run, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-            with load_orch()._file_lock(Path(git_dir, "orchestration-release.lock"), blocking=False) as acquired:
-                if acquired:
-                    return queued_release(root, run, state, wait_seconds, out, full)
-            out(f"ok: release publication already running in this clone; action: rerun {RELEASE_RESUME} to resume after it exits")
-            return 0
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            out(f"error: release: {exc}")
-            out(f"error: 1 problem(s); action: fix the cause above, then rerun {RELEASE_RESUME} to resume")
-            return 1
+        return publish_queued_release(root, run, state, wait_seconds, out, full)
     version, steps = state["version"], state["steps"]
     out(f"{'publishing' if publish else 'dry run (pass --publish to run)'} release v{version}:")
     if state["plan"]:
