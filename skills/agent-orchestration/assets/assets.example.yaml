@@ -100,12 +100,15 @@ preferences:
     retention_days: 90  # minimum age of closed segments in days (positive integer)
     rotate_bytes: 2097152  # 0 disables rotation of the main stream
     usage_rotate_bytes: 33554432  # 0 disables rotation of the usage stream
-    # Index settings may differ per process. Hybrid/TS and a trusted native entry are required.
+    # Index settings may differ per process. Indexing needs hybrid/TS and a trusted native entry
+    # (a checkout with its pinned Node also works).
     index: true  # enable eligible reads; AO_LEDGER_INDEX=0 rolls back to scanning
     index_timeout_ms: 5000  # admission timeout in milliseconds (positive integer)
     index_retry_min_us: 50  # minimum retry delay in microseconds (positive integer, <= max)
     index_retry_max_us: 500  # maximum retry delay in microseconds (positive integer, >= min)
     index_rebuild_attempts: 2  # rebuild attempts (positive integer)
+
+    # Other ledger settings.
     optimistic_attempts: 2  # positive number of attempts before scanning under both locks
     repo_aliases: {}  # old worktree basename -> canonical repo; aliases resolve transitively
     daily_min_ratio: 0.5  # compare with yesterday at the same local time; 0 disables

@@ -69,7 +69,7 @@ jobs:
           fi
       - name: Fetch mixed-process test base
         if: steps.changes.outputs.run_suite != 'false'
-        run: git fetch --no-tags --depth=1 origin 84bf832b1691a8b70328ddc67e1972a7232c2dac
+        run: git cat-file -e 84bf832b1691a8b70328ddc67e1972a7232c2dac || git fetch --no-tags --depth=1 origin 84bf832b1691a8b70328ddc67e1972a7232c2dac
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.changes.outputs.run_suite != 'false'
         with:
