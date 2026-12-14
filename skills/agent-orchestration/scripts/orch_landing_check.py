@@ -76,7 +76,7 @@ def _land_one_call(core, a):
     forge = core._sibling_module("orch_landing_once")
     if not a.target and (item := core.ForgeItem.parse(a.ref)):
         a.target = item.ref
-    flags = ("--retry-removed",) if getattr(a, "retry_removed", False) else ()
+    flags = ("--retry-removed",) if vars(a).get("retry_removed") else ()
     retry = core._land_check_command(a, *flags)
     a._landing_recovery = None
     output = io.StringIO()
@@ -107,7 +107,7 @@ def _land_one_call(core, a):
         detail, retry = detail.split("; rerun with ", 1)
     elif detail.startswith("use the PR ref") and a.target:
         retry = core._land_check_command(a, "--ref", a.target, omit=("ref",))
-    retry = getattr(a, "_landing_recovery", None) or retry
+    retry = vars(a).get("_landing_recovery") or retry
     detail = " ".join(detail.split()).replace("; action:", ", action:")
     print(f"held: {detail}; action: {retry}")
     return 3
@@ -418,7 +418,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     rebase_errors = {}
     chain = {}
     try:
-        if keys := getattr(a, "_landing_ref_keys", None):
+        if keys := vars(a).get("_landing_ref_keys"):
             pr_key, ref_key = keys
             key = partial(ref_key, core)
         read_rows = partial(_landing_rows, core, a, policy, strict, key=key, pr_key=pr_key if pr_key is not ref_key else None,
@@ -607,7 +607,7 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
                 if chain and "review_run" in chain else (base, head))
     source = vars(a).get("cap_source")
     ref_key = None if legacy else _github_receipt_key(core, ref)
-    if keys := getattr(a, "_landing_ref_keys", None):
+    if keys := vars(a).get("_landing_ref_keys"):
         ref_key = keys[1] if reviewed == (base, head) else keys[0]
     if source:
         ref_key = core._sibling_module("orch_review_cap").cap_ref_key

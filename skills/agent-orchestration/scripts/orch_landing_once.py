@@ -9,7 +9,7 @@ class _LandingSettled(Exception):
 
 def _github_landing_state(core, a):
     admission = None
-    if not getattr(a, "retry_removed", False):
+    if not vars(a).get("retry_removed"):
         try:
             cached = core._read_json(a._admission_path)
             if isinstance(cached, dict) and isinstance(cached.get("enqueued_at"), str):
@@ -37,7 +37,7 @@ def _adapter_admission(core, a, state):
     if status in ("pending", "merged"):
         raise _LandingSettled("queued" if status == "pending" else status)
     if status == "removed" and isinstance(result.get("reason"), str) and result["reason"].strip():
-        if getattr(a, "retry_removed", False):
+        if vars(a).get("retry_removed"):
             return
         _removed_from_queue(core, a, result["reason"])
     if status != "not admitted":

@@ -287,7 +287,8 @@ def _validate_adapter(a, repo_dir):
 
 
 def _one_call(a):
-    return getattr(a, "operation", None) == "merge" and not (a.receipt or a.write_receipt)
+    options = vars(a)
+    return options.get("operation") == "merge" and not (options.get("receipt") or options.get("write_receipt"))
 
 
 def _read_landing_range(core, a, repo_dir, one_call):
