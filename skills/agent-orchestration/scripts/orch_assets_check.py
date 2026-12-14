@@ -429,6 +429,7 @@ def _process_preference_errors(core, assets):
         ("workspace.pr_commands", core._preference(assets, "workspace.pr_commands", {}),
          core._workspace_pr_commands, "map of forge hosts to PR command argv"),
         ("landing.github_check_evidence", core._preference(assets, "landing.github_check_evidence"), core._BOOL, "boolean"),
+        ("landing.merge_queue", core._preference(assets, "landing.merge_queue"), ("auto", "off", "required").__contains__, "auto, off or required"),
         ("review.max_rounds", core._preference(assets, "review.max_rounds"), core._POSITIVE_INT, "positive integer"),
         ("review.on_cap", core._preference(assets, "review.on_cap"),
          core._sibling_module("orch_review_cap").valid_policy, "final-review, close-and-redesign, or ask"),

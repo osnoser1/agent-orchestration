@@ -146,9 +146,14 @@ class ForgeRange(TypedDict):
     head: str
 
 
-class LandingDecision(TypedDict):
+class _QueueDecision(TypedDict, total=False):
+    queue: bool
+    enqueued_at: str
+
+
+class LandingDecision(_QueueDecision):
     version: Literal[1]
-    decision: Literal["land"]
+    decision: Literal["land", "queued"]
     repo: str
     target: str
     base_tip: str
