@@ -1,6 +1,6 @@
 # Improvement loop and retrospectives
 
-Use the local decision ledger to turn orchestration friction observed during retrospectives into upstream fixes on `osnoser1/agent-orchestration`. Route all skill changes upstream and pull them back via `npx skills update` rather than patching installed copies inside consumer repositories.
+Use the local decision ledger to turn orchestration friction observed during retrospectives into upstream fixes on `swarm-ax/agent-orchestration`. Route all skill changes upstream and pull them back via `npx skills update` rather than patching installed copies inside consumer repositories.
 
 ## Decision ledger (`scripts/orch.py log`)
 
@@ -132,7 +132,7 @@ Summarize relevant ledger evidence in the draft using the issue template's priva
 
 Answer the template's **Generality** question with the rule for other provider and subscription mixes. Use placeholders for accounts and plans.
 
-When filing an upstream finding, propose an enforceable fix (an `orch.py check` rule, a test, CI, or a pinned rule in `osnoser1/agent-orchestration`) before a wording change.
+When filing an upstream finding, propose an enforceable fix (an `orch.py check` rule, a test, CI, or a pinned rule in `swarm-ax/agent-orchestration`) before a wording change.
 
 ## Keeping installs current
 

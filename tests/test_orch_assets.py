@@ -249,7 +249,7 @@ class TestCheckExtensions(unittest.TestCase):
                         "version": 3,
                         "skills": {
                             "agent-orchestration": {
-                                "source": "osnoser1/agent-orchestration",
+                                "source": "swarm-ax/agent-orchestration",
                                 "updatedAt": "2026-11-01T12:00:00Z",
                             }
                         },
@@ -271,7 +271,7 @@ class TestCheckExtensions(unittest.TestCase):
                         "version": 3,
                         "skills": {
                             "agent-orchestration": {
-                                "source": "osnoser1/agent-orchestration",
+                                "source": "swarm-ax/agent-orchestration",
                                 "updatedAt": "2026-11-19T12:00:00Z",
                             }
                         },
