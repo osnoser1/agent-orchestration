@@ -1,6 +1,34 @@
 """Validate the catalog and assets used by the check command."""
 
+from importlib.util import module_from_spec, spec_from_file_location
+import os
 import shlex
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+_spec = spec_from_file_location("orch_assets_check_diagnostics", os.path.join(HERE, "orch_assets_check_diagnostics.py"))
+_diagnostics = module_from_spec(_spec)
+_spec.loader.exec_module(_diagnostics)
+_print_check_errors = _diagnostics._print_check_errors
+_retro_setting_key = _diagnostics._retro_setting_key
+_retro_asset_path = _diagnostics._retro_asset_path
+_misplaced_retro_setting = _diagnostics._misplaced_retro_setting
+_ambiguous_retro_key = _diagnostics._ambiguous_retro_key
+_contains_retro_setting = _diagnostics._contains_retro_setting
+_diagnostic_subtree = _diagnostics._diagnostic_subtree
+_overlay_key_kind = _diagnostics._overlay_key_kind
+_nested_overlay_contains_retro = _diagnostics._nested_overlay_contains_retro
+_overlay_contains_key = _diagnostics._overlay_contains_key
+_discarded_overlay_key = _diagnostics._discarded_overlay_key
+_unrelated_split_key = _diagnostics._unrelated_split_key
+_retro_asset_structure = _diagnostics._retro_asset_structure
+_preference_repair_matches = _diagnostics._preference_repair_matches
+_unknown_preference_repairs = _diagnostics._unknown_preference_repairs
+_report_unknown_preferences = _diagnostics._report_unknown_preferences
+report_retro_cap_preferences = _diagnostics.report_retro_cap_preferences
+_invalid_retro_values = _diagnostics._invalid_retro_values
+_report_retro_preferences = _diagnostics._report_retro_preferences
+
 
 
 def _catalog_quirk_errors(core, c, errs):
@@ -113,31 +141,6 @@ def _approval_issues(core, c, loaded_assets, errs):
     return unlisted_approvals, unknown_windows
 
 
-from importlib.util import module_from_spec, spec_from_file_location
-from pathlib import Path
-
-_spec = spec_from_file_location("orch_assets_check_diagnostics", Path(__file__).with_name("orch_assets_check_diagnostics.py"))
-_diagnostics = module_from_spec(_spec)
-_spec.loader.exec_module(_diagnostics)
-_print_check_errors = _diagnostics._print_check_errors
-_retro_setting_key = _diagnostics._retro_setting_key
-_retro_asset_path = _diagnostics._retro_asset_path
-_misplaced_retro_setting = _diagnostics._misplaced_retro_setting
-_ambiguous_retro_key = _diagnostics._ambiguous_retro_key
-_contains_retro_setting = _diagnostics._contains_retro_setting
-_diagnostic_subtree = _diagnostics._diagnostic_subtree
-_overlay_key_kind = _diagnostics._overlay_key_kind
-_nested_overlay_contains_retro = _diagnostics._nested_overlay_contains_retro
-_overlay_contains_key = _diagnostics._overlay_contains_key
-_discarded_overlay_key = _diagnostics._discarded_overlay_key
-_unrelated_split_key = _diagnostics._unrelated_split_key
-_retro_asset_structure = _diagnostics._retro_asset_structure
-_preference_repair_matches = _diagnostics._preference_repair_matches
-_unknown_preference_repairs = _diagnostics._unknown_preference_repairs
-_report_unknown_preferences = _diagnostics._report_unknown_preferences
-report_retro_cap_preferences = _diagnostics.report_retro_cap_preferences
-_invalid_retro_values = _diagnostics._invalid_retro_values
-_report_retro_preferences = _diagnostics._report_retro_preferences
 
 
 def _preference_errors(core, c, loaded_assets, errs):
