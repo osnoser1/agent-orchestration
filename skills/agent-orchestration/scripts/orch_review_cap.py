@@ -307,8 +307,8 @@ def record_patch(core, root, row, earlier):
     if not base or not (patch := core._review_patch_id(root, base, row["head"])):
         return
     row["patch_id"] = patch[0].decode("ascii") + ":" + patch[1].hex()
-    prior = next((r for r in reversed(earlier) if r.get("patch_id")), None)
-    if (prior and prior.get("base") and prior.get("head") and prior["base"] != base
+    prior = earlier[-1] if earlier else {}
+    if (prior.get("patch_id") and prior.get("base") and prior.get("head") and prior["base"] != base
             and prior["patch_id"] != row["patch_id"]
             and core._sibling_module("orch_cap_update")._matches_clean_update(core, root, prior, base, row["head"])):
         row["patch_preserved"] = True
@@ -316,17 +316,17 @@ def record_patch(core, root, row, earlier):
 
 def numbered_rounds(rows, options):
     """Keep every receipt in ledger order, independently of its cap contribution."""
-    seen = set()
+    previous = None
     count = 0
     for row in rows:
-        patch = row.get("patch_id")
         if not row.get("cap_decision"):
-            if options.get("round_counting") == "review" or not isinstance(patch, str) or not patch:
+            patch = row.get("patch_id")
+            if not isinstance(patch, str) or not patch:
+                patch = None
+            if (options.get("round_counting") == "review" or not previous or not patch
+                    or (patch != previous and not row.get("patch_preserved"))):
                 count += 1
-            elif patch not in seen:
-                if not row.get("patch_preserved") and (row.get("scope") != "range-diff" or row.get("delta_from")):
-                    count += 1
-                seen.add(patch)
+            previous = patch
         yield count, row
 
 

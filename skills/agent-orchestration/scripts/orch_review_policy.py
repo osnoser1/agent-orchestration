@@ -73,8 +73,6 @@ def _review_outcome(core, record, rounds, options):
     result = record.get("result")
     if result == "clean":
         return "nonblocking" if record.get("finding_classes") else "clean"
-    if result == "regression" and record.get("scope") == "merge-resolution":
-        result = "findings"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
     at_cap = record.get("_cap_round", rounds) >= options["max_rounds"]

@@ -45,23 +45,65 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
         self.record("start", self.head)
         base, fixed = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
         rebased = self.git("rev-parse", fixed + "^")
-        self.assertIn("round: 1/3", self.record("rebased", rebased, base=base))
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--head", rebased, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "implementer")
+        self.assertIn("round: 1/3", self.record("rebased", rebased, "--rebase-from", self.head, base=base))
         self.assertIn("round: 2/3", self.record("fix", fixed, "--delta-from", rebased, base=base))
         first, second, third = self.patches()
         self.assertEqual(first, second)
         self.assertNotEqual(second, third)
 
-    def test_range_diff_alone_and_new_work_after_rebase(self):
+    def test_changed_range_diffs_reach_cap_and_full_repeat_is_free(self):
         self.scope()
         self.record("start", self.head)
-        base, rebased = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head, separate_fix=False)
+        old = f"{self.base}..{self.head}"
+        for i in (1, 2):
+            base, _ = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head,
+                                                separate_fix=False, suffix=str(i))
+            (self.checkout / "index.txt").write_text(f"after\nattempt {i}\n")
+            self.git("commit", "-qam", f"attempt {i}", "--amend")
+            head = self.git("rev-parse", "HEAD")
+            self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                     "--author", "pool-a:engine-a@high", "--author-role", "implementer")
+            out = self.record(f"comparison-{i}", head, "--rebase-from", old, "--finding-class", "security",
+                              result="findings", base=base)
+            self.assertIn(f"round: {i + 1}/3", out)
+            if i == 1:
+                self.assertIn("round: 2/3", self.record("repeat", head, base=base))
+        self.assertIn("review-round --cap", out)
+        self.assertIn("review-round --cap", self.record("extra", head, base=base, rc=1))
+
+    def test_reverting_a_fix_consumes_another_round(self):
+        self.scope()
+        original = (self.checkout / "index.txt").read_text().rstrip("\n")
+        for i, content in enumerate((None, "fix attempt B", original), 1):
+            head = self.head if content is None else self.advance(content)
+            out = self.record(f"attempt-{i}", head, "--finding-class", "security", result="findings")
+            self.assertIn(f"round: {i}/3", out)
+        self.assertEqual(self.patches()[0], self.patches()[2])
+        self.assertIn("review-round --cap", out)
+        self.assertIn("review-round --cap", self.record("extra", self.advance("fix attempt B"), rc=1))
+
+    def check_merge_regression(self, mode):
+        self.policy.write_text(f'- Repo-name: example\n- Review-options: {{"round_counting": "{mode}"}}\n')
+        self.scope()
+        self.record("original", self.head)
+        base, head = behaviour.fixture_merge(self.checkout, self.env, self.base, self.head)
+        self.range = ["--base", base, "--head", head]
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "implementer")
-        out = self.record("comparison", rebased, "--rebase-from", self.head, base=base)
-        self.assertIn("round: 1/3", out)
-        self.assertIn("round: 1/3", self.record("repeat", rebased, base=base))
-        self.base = base
-        self.assertIn("round: 2/3", self.record("new", self.advance("new fix"), "--delta-from", rebased))
+        source = ("--merge-from", f"{self.base}..{self.head}")
+        out = self.record("resolution", head, *source, "--finding-class", "follow-up",
+                          base=base, result="regression")
+        self.record("reroll", head, *source, base=base)
+        self.assertIn("stop-and-redesign", out)
+        self.assertIn("hold landing", self.land(risk="low", rc=3))
+
+    def test_merge_regression_blocks_in_patch_mode(self):
+        self.check_merge_regression("patch")
+
+    def test_merge_regression_blocks_in_review_mode(self):
+        self.check_merge_regression("review")
 
     def test_legacy_rows_count_and_repeated_evidence_does_not_trigger_cap(self):
         self.scope()

@@ -368,9 +368,10 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_full_review_with_follow_ups_at_cap_supersedes_predecessor_findings(self):
-        self.review_limit(4)
+        self.review_limit(5)
         original = self.head
         self.record("original", original)
+        self.record("repeat", original)
         current = self.advance("Update the index")
         self.record("delta", current, "--delta-from", original)
         self.record("late", original, "--finding-class", "security", result="findings")
@@ -378,7 +379,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
         self.policy.write_text('- Repo-name: example\n- Review-options: {"round_counting": "review"}\n')
         self.assertIn("action: land now", self.land())
-        self.review_limit(5)
+        self.review_limit(6)
         self.record("later", original, "--finding-class", "security", result="findings")
         self.assertIn(f"review findings: later on {self.base}..{original}", self.land(rc=3))
 
@@ -629,7 +630,6 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.record()
         self.record()
         self.assertIn("action: land now", self.land())
-
 
     def test_range_diff_cannot_resolve_findings_on_the_new_range(self):
         self.scope()
