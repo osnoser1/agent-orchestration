@@ -326,6 +326,69 @@ class DispatchCheckTests(unittest.TestCase):
         self.check(expected, want=3)
         self.assertEqual(self.rows()[-1]["result"], "mismatch")
 
+    def test_escalation_requires_an_explicit_emergency_route_and_binds_the_grant_context(self):
+        catalog = self.root / "catalog.yaml"
+        catalog.write_text(
+            "emergency_efforts: [high]\nmodels:\n"
+            "  - {id: engine-a, name: Engine A, family: example, rating: rated, cost: normal, scores: {medium: 55, high: 65}}\n")
+        grant = "preferences:\n  approved_emergency: [{target: engine-a@high, when: {role: [implementer]}}]\n"
+        self.assets.write_text(grant)
+        args = ("escalate", "--role", "implementer", "--ref", "item-a", "--cause", "rework",
+                "--complexity", "hard", "--risk", "high", "--current", "pool-a:engine-a@medium",
+                "--available", "pool-a:engine-a", "--catalog", catalog)
+        observation = ("--catalog", catalog, "--provider", "pool-a", "--model", "engine-a",
+                       "--effort", "high", "--service-tier", "default")
+        self.assertIn("dispatch-check: mismatch (approved_emergency)",
+                      self.check("pool-a:engine-a@high", *observation, want=3))
+        action = self.cli(*args, want=3).splitlines()[-1]
+        self.assertIn("--approved --to pool-a:engine-a@high", action)
+        self.assertIn("dispatch-check --selection", action)
+        approved = (*args, "--approved", "--to", "pool-a:engine-a@high")
+        self.assets.unlink()
+        self.assertIn("activate the user-approved preferences.approved_emergency grant for engine-a@high",
+                      self.cli(*approved, want=3))
+        self.assertEqual([row["event"] for row in self.rows()], ["dispatch-check"])
+        self.assets.write_text(grant)
+        out = self.cli(*approved)
+        selection = shlex.split(out.rsplit("dispatch-check ", 1)[-1])[1]
+        self.assertIn("dispatch-check: ok",
+                      self.cli("dispatch-check", "--ref", "item-a", "--selection", selection,
+                               "--worker-run", "next-turn", *observation))
+        self.assertIn("--approved --to pool-a:engine-a@high",
+                      self.cli("escalate", "--role", "orchestrator", "--ref", "coordination",
+                               "--cause", "findings", "--findings", "9", "--coordination", "2",
+                               "--current", "pool-a:engine-a@medium", "--available", "pool-a:engine-a",
+                               "--catalog", catalog, want=3))
+
+    def test_orchestrator_emergency_fallback_respects_exact_ladder_rungs(self):
+        catalog = self.root / "catalog.yaml"
+        catalog.write_text(
+            "models:\n"
+            "  - {id: engine-a, name: Engine A, family: example, rating: rated, cost: normal, scores: {high: 62}}\n"
+            "  - {id: engine-em, name: Engine Emergency, family: example, rating: rated, cost: emergency,"
+            " scores: {medium: 60, high: 68}}\n")
+        args = ("escalate", "--role", "orchestrator", "--ref", "coord-14", "--coordination", "2",
+                "--current", "pool-a:engine-a@high", "--available", "pool-a:engine-a,pool-a:engine-em",
+                "--catalog", catalog, "--ledger", self.ledger, "--repo-name", "demo")
+        for ladder in ("['pool-a:engine-a@high']",
+                       "['pool-a:engine-a@high', 'pool-a:engine-em@medium']",
+                       "['pool-a:engine-a@high', 'pool-a:engine-em@high']"):
+            self.assets.write_text(
+                f"providers: [{{id: pool-a}}]\npreferences: {{orchestrator: {{ladder: {ladder}}}}}\n")
+            for cause, flags, keep_code, keep_action in (
+                ("status", (), 2, "no non-emergency escalation; keep pool-a/engine-a @ high"),
+                ("findings", ("--findings", "9"), 0, "no same-provider rung above pool-a/engine-a @ high"),
+            ):
+                with self.subTest(ladder=ladder, cause=cause):
+                    on_ladder = "engine-em@high" in ladder
+                    out = self.cli(*args, "--cause", cause, *flags, want=3 if on_ladder else keep_code)
+                    self.assertIn("--approved --to pool-a:engine-em@high" if on_ladder else keep_action, out)
+
+        catalog.write_text(catalog.read_text().replace("cost: emergency,", "cost: emergency, coordinator: true,"))
+        self.assets.write_text("providers: [{id: pool-a}]\npreferences: {approved_emergency: [engine-em]}\n")
+        self.assertIn("coordinator mode excluded",
+                      self.cli(*args, "--cause", "status", "--approved", "--to", "pool-a:engine-em@high", want=1))
+
     def test_t3_launch_reports_options_and_names_the_run_to_interrupt(self):
         raw = {"threadId": "thread-a", "projectId": "project-a", "runId": "run-a",
                "modelSelection": {"instanceId": "pool-a", "model": MODEL,

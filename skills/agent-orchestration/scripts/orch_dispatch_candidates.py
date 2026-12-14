@@ -267,7 +267,8 @@ def _count_exhaustion(core, reasons, model, review_author):
 
 
 def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid, ppu_ask, fail_on_low,
-                    exclude_coordinator, exclude_family, notes, reasons, review_author):
+                    exclude_coordinator, exclude_family, notes, reasons, *, review_author=None,
+                    emergency="approved", allow_unrated=False):
     p, prov_st, prov_expired = core.provider_state(assets, prov, now)
     if prov_expired:
         notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
@@ -329,7 +330,8 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         notes.append(f"{pair}: {reason}")
         reasons["tier"] += 1
         return None
-    allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
+    allowed, emerg = (True, set()) if emergency == "include" else core._emergency_access(
+        catalog, assets, m, prov, now, allow_approved=emergency == "approved")
     if not allowed:
         notes.append(f"{pair}: emergency, skipped")
         reasons["gated"] += 1
@@ -339,7 +341,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         notes.append(f"{pair}: coordinator mode excluded: adds a second coordinator under yours")
         reasons["tier"] += 1
         return None
-    if m.get("rating") == "unrated":
+    if m.get("rating") == "unrated" and not allow_unrated:
         notes.append(f"{pair}: unrated -> research once (references/research-unrated.md)")
         reasons["tier"] += 1
         return None
@@ -365,6 +367,7 @@ def _candidate_offers(
     exclude_coordinator=False,
     fixed_effort=None,
     review_author=None,
+    emergency="approved",
 ):
     resolve = core._catalog_model_resolver(catalog)
     avoid = core._assets.model_avoid_match(assets, resolve)
@@ -380,6 +383,7 @@ def _candidate_offers(
             core=core, assets=assets, catalog=catalog, resolve=resolve, avoid=avoid, now=now, pair=pair, prov=prov, mid=mid,
             ppu_ask=ppu_ask, fail_on_low=fail_on_low, exclude_coordinator=exclude_coordinator,
             exclude_family=exclude_family, notes=notes, reasons=reasons, review_author=review_author,
+            emergency=emergency,
         )
         if offer is None:
             continue
@@ -387,7 +391,8 @@ def _candidate_offers(
         if (fixed_effort is None and "efforts" in offer.pool and task_floor is not None and floor < task_floor
                 and best_effort(core, m, task_floor, offer.blocked_efforts, max_effort=max_effort) is None
                 and best_effort(core, m, task_floor,
-                                core._emergency_access(catalog, assets, m, prov, now)[1],
+                                core._emergency_access(catalog, assets, m, prov, now,
+                                                       allow_approved=emergency == "approved")[1],
                                 max_effort=max_effort) is not None):
             notes.append(f"{pair}: no offered effort reaches {task_floor}")
             reasons["tier"] += 1

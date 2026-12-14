@@ -390,8 +390,8 @@ class GoldenOutput(unittest.TestCase):
 class EscalateNeverStepsDown(unittest.TestCase):
     """Every catalog rung as --current, every role: a target scores strictly higher (or, from an unscored rung, is the same
     model at a higher rated effort), a reviewer never lands on the implementer's model, the orchestrator stays on its provider
-    without approval, a target logs exactly one escalate row, and an ask (exit 2/3) logs nothing. On `--cause findings` a
-    scored orchestrator rung either climbs its own provider or continues (exit 0, nothing logged)."""
+    without approval, a target logs one escalate row and its selection receipt, and an ask (exit 2/3) logs nothing. On `--cause findings` a
+    scored orchestrator rung climbs its own provider, asks about an emergency rung there, or continues."""
 
     def test_every_catalog_rung(self):
         catalog = orch.load_file(CATALOG)
@@ -439,11 +439,11 @@ class EscalateNeverStepsDown(unittest.TestCase):
                     rows = []
                     if os.path.exists(ledger):
                         with open(ledger, encoding="utf-8") as fh:
-                            rows = [l for l in fh if l.strip()]
+                            rows = [json.loads(line)["event"] for line in fh if line.strip()]
                         os.remove(ledger)  # a fresh ledger per case, so the cap never interferes
                     cont = "\naction: no same-provider rung above " in "\n" + text
-                    if len(rows) != (1 if rc == 0 and not cont else 0):
-                        problems.append("%s: rc %s logged %d row(s)" % (case, rc, len(rows)))
+                    if rows != (["select-receipt", "escalate"] if rc == 0 and not cont else []):
+                        problems.append("%s: rc %s logged %s" % (case, rc, rows))
                     # Finding 2 invariant: an auto orchestrator with a higher same-provider tier-meeting rung (<= high) must climb it
                     if role == "orchestrator" and cur_sc is not None:
                         same_up = any(
@@ -454,7 +454,8 @@ class EscalateNeverStepsDown(unittest.TestCase):
                         if same_up and (rc != 0 or cont):
                             problems.append("%s: dropped higher same-provider orchestrator rung (rc %s)" % (case, rc))
                     if rc != 0:
-                        if rc not in (2, 3) or (findings and cur_sc is not None):
+                        own_emergency = "\naction: ask the user once (only emergency models or efforts are higher: codex:" in "\n" + text
+                        if rc not in (2, 3) or (findings and cur_sc is not None and not (rc == 3 and own_emergency)):
                             problems.append("%s: rc %s\n%s" % (case, rc, text))
                         continue
                     if cont:

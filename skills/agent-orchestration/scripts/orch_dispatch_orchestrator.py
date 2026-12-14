@@ -51,7 +51,8 @@ def classify_cmd(core, a):
     return 0
 
 
-def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False, ctx=None):
+def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False, ctx=None,
+                          emergency="approved"):
     """Filter explicit `provider:model@effort` ladder entries with the shared offer filter and effort/floor checks."""
     resolve = core._catalog_model_resolver(catalog)
     ctx = ctx or core.RankingContext(catalog, assets, now, role="orchestrator")
@@ -59,6 +60,7 @@ def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, f
     usable, cnotes, _ = core.rank_candidates(
         avail, ctx, floor=0, floors=floors, task_tier=tier,
         fail_on_low=fail_on_low, pick_top=True, max_effort=max_effort, exclude_coordinator=True, order="discovery",
+        emergency=emergency,
     )
     by_pair = {c["pair"]: c for c in usable}
     reason_by_pair = {}

@@ -59,8 +59,13 @@ class TestQualityEscalation(unittest.TestCase):
         if not os.path.exists(self.ledger):
             return []
         with open(self.ledger, encoding="utf-8") as fh:
-            return [{k: v for k, v in json.loads(line).items() if k not in ("host_id", "idempotency_key")}
-                    for line in fh if line.strip()]
+            rows = (json.loads(line) for line in fh if line.strip())
+            return [{k: v for k, v in row.items() if k not in ("host_id", "idempotency_key")}
+                    for row in rows if row["event"] != "select-receipt"]
+
+    def assert_switch_action(self, action, prefix):
+        self.assertTrue(action.startswith(prefix + " (references/harnesses.md, Switch model in place); verify with "), action)
+        self.assertIn("orch.py dispatch-check --selection ", action)
 
     def seed(self, *entries):
         with open(self.ledger, "a", encoding="utf-8") as fh:
@@ -93,11 +98,10 @@ class TestQualityEscalation(unittest.TestCase):
     def test_effort_step_first_logs_the_row_with_its_cause(self):
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,claude:claude-opus-5-5")
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines, [
+        self.assertEqual(lines[:-1], [
             "escalate: implementer codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high (cause rework; escalation 1 of 2)",
-            "action: switch the implementer in place to codex/gpt-6-2-sol @ high (references/harnesses.md, Switch model in place) "
-            "and continue; re-review after the change",
         ])
+        self.assert_switch_action(lines[-1], "action: switch the implementer in place to codex/gpt-6-2-sol @ high")
         self.assertEqual(self.rows(), [{
             "ts": "2026-11-20T21:00:00+00:00", "event": "escalate", "repo": "demo-app", "role": "implementer", "ref": "PR-7",
             "from": "codex:gpt-6-2-sol@medium", "to": "codex:gpt-6-2-sol@high", "cause": "rework",
@@ -144,8 +148,7 @@ class TestQualityEscalation(unittest.TestCase):
         # no same-provider model scores higher than sol@xhigh (55.74): workers cross providers without asking
         rc2, lines2 = self.esc("codex:gpt-6-2-sol@xhigh", "codex:gpt-6-2-sol,codex:gpt-6-1-terra,antigravity:gemini-4-neon", ref="PR-8")
         self.assertEqual(rc2, 0, lines2)
-        self.assertEqual(lines2[-1], "action: switch the implementer in place to antigravity/gemini-4-neon @ high "
-                                     "(references/harnesses.md, Switch model in place) and continue; re-review after the change")
+        self.assert_switch_action(lines2[-1], "action: switch the implementer in place to antigravity/gemini-4-neon @ high")
         self.assertEqual(self.rows()[-1]["to"], "antigravity:gemini-4-neon@high")
 
     def test_model_step_when_the_current_model_is_no_longer_usable(self):
@@ -159,7 +162,7 @@ class TestQualityEscalation(unittest.TestCase):
     def test_never_steps_down_and_reports_when_no_higher_rung_exists(self):
         rc, lines = self.esc("antigravity:gemini-4-neon@xhigh", "antigravity:gemini-4-neon,claude:claude-opus-5-5,codex:gpt-6-2-sol")
         self.assertEqual(rc, 2, lines)
-        self.assertTrue(lines[-1].startswith("action: no higher rung; close or park the PR"), lines)
+        self.assertEqual(lines[-1], "action: no non-emergency escalation; keep antigravity/gemini-4-neon @ xhigh")
         self.assertEqual(self.rows(), [])
         for current, avail in (("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,claude:claude-haiku-5-5,codex:gpt-6-luna"),
                                ("claude:claude-sonnet-5-5@high", "claude:claude-sonnet-5-5,codex:gpt-6-1-terra,antigravity:gemini-4-neon")):
@@ -179,9 +182,20 @@ class TestQualityEscalation(unittest.TestCase):
             self.assertTrue(lines[-1].startswith("action: ask the user once (only emergency models or efforts are higher: "), lines)
             self.assertIn("rerun this escalate with --approved --to ", lines[-1])
             asks.append(lines[-1])
-        self.assertTrue(asks[0].endswith("higher: claude:claude-opus-5-5@max); once approved, rerun this escalate with --approved --to claude:claude-opus-5-5@max"), asks)
-        self.assertIn("--approved --to codex:gpt-6-2-astra@<effort>", asks[1])
+        self.assertIn("active grant for claude-opus-5-5@max, rerun this escalate with --approved --to claude:claude-opus-5-5@max", asks[0])
+        self.assertIn("--approved --to 'codex:gpt-6-2-astra@<effort>'", asks[1])
         self.assertEqual(self.rows(), [])
+
+    def test_escalate_prefers_the_non_emergency_rung_even_with_a_live_grant(self):
+        assets = self.prefs("  approved_emergency: [gpt-6-2-sol@max]\n")
+        current, available = "codex:gpt-6-2-sol@xhigh", "codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5"
+        options = dict(assets=assets, complexity="frontier", risk="medium", dry_run=True)
+        rc, lines = self.esc(current, available, **options)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("-> claudeAgent/claude-opus-5-5 @ xhigh", lines[0])
+        rc, lines = self.esc(current, available, approved=True, to="codex:gpt-6-2-sol@max", **options)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("-> codex/gpt-6-2-sol @ max", lines[0])
 
     def test_reviewer_never_lands_on_the_implementer_model(self):
         rc, lines = self.esc("claude:claude-sonnet-5-5@xhigh", "claude:claude-sonnet-5-5,claude:claude-opus-5-5,antigravity:gemini-4-neon",
@@ -270,12 +284,11 @@ class TestQualityEscalation(unittest.TestCase):
         avail = "antigravity:gemini-4-argon,antigravity:gemini-4-neon,claudeAgent:claude-opus-5-5"
         rc, lines = self.esc("antigravity:gemini-4-argon@high", avail, role="orchestrator", cause="status", complexity="hard")
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines, [
+        self.assertEqual(lines[:-1], [
             "note: ignored for --role orchestrator: --complexity",
             "escalate: orchestrator antigravity/gemini-4-argon @ high -> antigravity/gemini-4-neon @ medium (cause status; escalation 1 of 2)",
-            "action: switch the orchestrator in place to antigravity/gemini-4-neon @ medium (references/harnesses.md, Switch model in place) "
-            "and continue; re-review after the change",
         ])
+        self.assert_switch_action(lines[-1], "action: switch the orchestrator in place to antigravity/gemini-4-neon @ medium")
         self.assertEqual(self.rows()[-1]["role"], "orchestrator")
 
     def test_orchestrator_provider_switch_asks_and_logs_nothing(self):
@@ -325,11 +338,10 @@ class TestQualityEscalation(unittest.TestCase):
         avail = "antigravity:gemini-4-argon,codex:gpt-6-2-sol"
         rc, lines = self.esc("antigravity:gemini-4-argon@high", avail, role="orchestrator", cause="status", approved=True, to="codex:gpt-6-2-sol@medium")
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines, [
+        self.assertEqual(lines[:-1], [
             "escalate: orchestrator antigravity/gemini-4-argon @ high -> codex/gpt-6-2-sol @ medium (cause status; escalation 1 of 2; approved)",
-            "action: at this phase boundary switch the orchestrator in place to codex/gpt-6-2-sol @ medium "
-            "(references/harnesses.md, Switch model in place) and continue; re-review after the change",
         ])
+        self.assert_switch_action(lines[-1], "action: at this phase boundary switch the orchestrator in place to codex/gpt-6-2-sol @ medium")
         self.assertEqual({k: v for k, v in self.rows()[-1].items()
                           if k not in ("ts", "repo", "host_id", "idempotency_key")}, {
             "event": "escalate", "role": "orchestrator", "ref": "PR-7", "from": "antigravity:gemini-4-argon@high",
@@ -443,7 +455,7 @@ class TestEscalationCli(_OrchCliFixture):
     def assert_no_emergency_ask(self, providers):
         self.write_assets(providers=providers)
         out = self.esc("claude:claude-opus-5-5@xhigh", "claude:claude-opus-5-5", want=2)
-        self.assertIn("no higher rung", out)
+        self.assertIn("no non-emergency escalation; keep", out)
 
     def test_emergency_ask_skips_an_exhausted_pool(self):
         self.assert_no_emergency_ask("providers:\n  - id: claude\n    status: exhausted\n"
@@ -469,7 +481,7 @@ class TestEscalationCli(_OrchCliFixture):
     def test_explicit_ladder_never_lowers_the_current_models_effort(self):
         self.write_assets("  orchestrator:\n    tiers: {2: T1}\n    ladder: ['codex:gpt-6-1-terra@none']\n")
         out = self.esc("codex:gpt-6-1-terra@low", "codex:gpt-6-1-terra", role="orchestrator", want=2)
-        self.assertIn("no higher rung", out)
+        self.assertIn("no non-emergency escalation; keep", out)
 
     def test_explicit_ladder_asks_before_crossing_providers(self):
         self.write_assets("  orchestrator:\n    ladder: ['antigravity:gemini-4-neon@high']\n")
