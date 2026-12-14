@@ -2,6 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -382,9 +383,13 @@ class TestRecovery(unittest.TestCase):
                 os.killpg(pgid, 0)
             except ProcessLookupError:
                 return
+            except PermissionError:
+                # macOS reports EPERM while the last group member is an exiting zombie.
+                pass
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                os.killpg(pgid, signal.SIGKILL)
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(pgid, signal.SIGKILL)
                 self.fail(f"Orphaned helper group {pgid} still alive five seconds after EOF")
             time.sleep(min(0.01, remaining))
 
