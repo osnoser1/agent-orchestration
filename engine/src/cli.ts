@@ -3,6 +3,8 @@ import { readSync } from "node:fs";
 import process from "node:process";
 
 import { dispatch } from "./dispatcher.ts";
+import { contractStream } from "./encoding.ts";
+import { reviewStream } from "./reviews.ts";
 
 const hookUsage = "usage: python3 -S orch.py hook probe < event.json";
 const probeLimit = 16_384;
@@ -31,6 +33,22 @@ function main(): number | undefined {
   if (process.platform === "win32") {
     console.error("Windows is not supported; supported platforms are Linux and macOS");
     return 2;
+  }
+  if (process.argv.length === 2 && process.env.AO_INTERNAL_STREAM === "contracts") {
+    try {
+      process.stdout.write(contractStream());
+      return 0;
+    } catch {
+      return 1;
+    }
+  }
+  if (process.argv.length === 2 && process.env.AO_INTERNAL_STREAM === "reviews") {
+    try {
+      console.log(JSON.stringify(reviewStream()));
+      return 0;
+    } catch {
+      return 1;
+    }
   }
   if (process.argv[2] !== "hook") {
     return dispatch(process.argv.slice(2));

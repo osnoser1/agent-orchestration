@@ -50,7 +50,7 @@ Both development entries require the checkout and Python on PATH for proxies.
 
 The synthetic board page marked `encoder_only` tests framing. The process
 tests compare a separate live board response with Python. Event v1 fixtures
-exercise decoding and encoding only. Python still owns all ledger writes.
+exercise decoding in the process tests. Python still owns all ledger writes.
 
 Run `pnpm check:native` to check entry-point coverage. The gate rejects Node
 divergences and every compiler error, including errors in unreached code.
@@ -72,3 +72,33 @@ unsupported. CI builds, smoke-tests and discards the executables.
 The Linux native CI job sets `AO_REQUIRE_ENGINE_SANDBOX=1` to fail the isolation
 proof if Bubblewrap cannot run. With the variable unset, the sandbox-specific
 Python tests skip on hosts where the sandbox is unavailable.
+
+## Private hybrid diagnostic
+
+All public commands entered through `orch.py` stay in Python. Only the
+in-process dispatcher diagnostic `_shadow(["_review_summary"], assets, policy)`
+can select the TS review fold. It takes the caller's loaded assets and trusted
+review scope. There is no CLI or RPC registration. A mixed RPC batch always
+runs in order on one Python bridge. No planner, cap or landing decision reads
+the projection.
+
+The default engine is Python. Empty `AO_ENGINE` and `AO_NATIVE` inherit the
+assets settings. Either `AO_ENGINE=python` or `preferences.runtime.engine: python`
+forces Python, including when `AO_ENGINE=hybrid` conflicts with that pin.
+Otherwise the environment selects `hybrid` or `ts` ahead of assets. Both use
+the same private stream. Native execution defaults to enabled when the caller
+supplies a verified development build. Either `AO_NATIVE=0` or
+`preferences.runtime.native: false` selects Node source instead.
+A missing development runtime or invalid configuration gives one warning
+and uses Python before execution. A started child is never retried.
+
+Python reads canonical ledger entries, validates review shapes and coalesces
+updates by ref and run. Each private JSON line is at most 16,384 bytes.
+Only the run ID and result cross the pipe with the event name. This stream
+is separate from Event v1. EOF must follow a matching end count. The output
+contains four aggregate counts. Each read starts a fresh projection.
+
+Run `python3 tools/repo.py perf` at the repository root for interleaved
+Python and hybrid timings. The median margin defaults to 2 ms
+(`--hybrid-margin-ms`). The hook floor still applies. The explicit proxy
+and standalone TS fold timings include startup and are informational.

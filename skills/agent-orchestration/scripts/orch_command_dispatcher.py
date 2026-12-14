@@ -8,8 +8,11 @@ import threading
 
 # Existing operations can touch local state through caches, receipts or telemetry.
 # Only commands with an explicitly read-only path belong in this allowlist.
-_READ_ONLY = frozenset(("severity", "classify", "surface", "history", "plan-check", "backlog"))
-TS_QUERIES = frozenset()
+_REVIEW_SUMMARY = "_review_summary"
+_READ_ONLY = frozenset(("severity", "classify", "surface", "history", "plan-check", "backlog", "_review_summary"))
+TS_QUERIES = frozenset({_REVIEW_SUMMARY})
+if not TS_QUERIES <= _READ_ONLY:
+    raise ValueError("TypeScript routes must be read-only")
 _EXECUTION_LOCK = threading.RLock()
 
 
@@ -34,6 +37,13 @@ class CommandDispatcher:
         self.parse = parse
         self.run = run
         self.commands = commands
+
+    def _shadow(self, argv, assets, policy, *, legacy=False, native_entry=None):
+        """Private diagnostics have no parser registration or RPC method."""
+        if len(argv) != 1 or argv[0] not in TS_QUERIES:
+            return None
+        adapter = self.core._sibling_module("orch_review_shadow")
+        return adapter.summary(self.core, assets, policy, legacy, native_entry)
 
     def _capture(self, args):
         output, errors = io.StringIO(), io.StringIO()

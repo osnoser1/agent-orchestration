@@ -67,21 +67,23 @@ def source_available():
     modules = engine / "node_modules"
     node = modules / ".bin/node"
     package = modules / "node"
-    if not (engine / "src/cli.ts").is_file() or not node.is_file() or not os.access(node, os.X_OK):
+    sources = ("cli.ts", "dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts")
+    if not node.is_file() or not os.access(node, os.X_OK) or not all((engine / "src" / name).is_file() for name in sources):
         return False
     try:
         if not node.samefile(package / "bin/node"):
             return False
         metadata = json.loads((package / "package.json").read_text(encoding="utf-8"))
         version = metadata["version"]
+        pin = (engine.parent / ".nvmrc").read_text(encoding="utf-8").strip()
         parts = version.split(".") if isinstance(version, str) else []
-        return (metadata["name"] == "node" and len(parts) == 3
+        return (metadata["name"] == "node" and version == pin and len(parts) == 3
                 and all(part.isdecimal() for part in parts) and int(parts[0]) >= 26)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
 
-def _check_runtime(core, assets):
+def runtime_settings(core, assets):
     errors = []
     engines = ("python", "hybrid", "ts")
     absent = object()
@@ -98,26 +100,36 @@ def _check_runtime(core, assets):
     if native_override not in (None, "", "0", "1"):
         errors.append("unset AO_NATIVE or use 0 or 1")
     if errors:
-        return 1, "; ".join(errors) + " and rerun orch.py check"
+        return "python", False, "; ".join(errors) + " and rerun orch.py check", None, None
     pin = None if engine is absent else engine
     requested = "python" if "python" in (pin, override) else override or pin or "python"
+    enabled = native is not False and native_override != "0"
+    return requested, enabled, None, pin, native if native is not absent else None
+
+
+def _check_runtime(core, assets):
+    requested, _, error, pin, native = runtime_settings(core, assets)
+    if error:
+        return 1, error, None
+    override, native_override = os.environ.get("AO_ENGINE"), os.environ.get("AO_NATIVE")
     conflicts = []
     if pin and override and pin != override:
         conflicts.append(f"AO_ENGINE={override} conflicts with preferences.runtime.engine={pin}, "
                          f"using {requested}. Run unset AO_ENGINE in the exporting harness")
-    if native is not absent and native_override and native != (native_override == "1"):
+    if native is not None and native_override and native != (native_override == "1"):
         conflicts.append(f"AO_NATIVE={native_override} conflicts with preferences.runtime.native={str(native).lower()}, "
                          "using native=false. Run unset AO_NATIVE in the exporting harness")
     if conflicts:
-        return 0, ". ".join(conflicts)
-    if requested == "python":
-        return 0, None
-    if not source_available():
-        print("note: Node 26+ or TypeScript source unavailable, using Python. "
-              "Run scripts/worktree-setup.sh in a development checkout to enable the requested engine")
-    elif requested == "ts":
-        print("note: Node source hooks can exceed the latency budget. Use AO_ENGINE=python only on the hook command")
-    return 0, None
+        return 0, ". ".join(conflicts), None
+    if requested != "python" and not source_available():
+        return 0, None, SOURCE_NOTE
+    if requested == "ts":
+        return 0, None, "note: Node source hooks can exceed the latency budget. Use AO_ENGINE=python only on the hook command"
+    return 0, None, None
+
+
+SOURCE_NOTE = ("note: Node 26 or TypeScript source unavailable, using Python. "
+               "Run scripts/worktree-setup.sh in a development checkout to enable the requested engine")
 
 
 def check(core, a):
@@ -141,7 +153,7 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
-    invalid, runtime_action = _check_runtime(core, loaded_assets)
+    invalid, runtime_action, runtime_note = _check_runtime(core, loaded_assets)
     if invalid:
         core._action(runtime_action)
         return 1
@@ -188,10 +200,16 @@ def check(core, a):
         else:
             core._action(repair)
         return 1
+    return _success(core, fast_defaults, no_assets, runtime_action, runtime_note)
+
+
+def _success(core, fast_defaults, no_assets, runtime_action, runtime_note):
+    if not fast_defaults:
+        print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
+    if runtime_note:
+        print(runtime_note)
     if fast_defaults:
         core._print_tier_actions(fast_defaults, then=runtime_action)
-    else:
-        print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
-        if runtime_action:
-            core._action(runtime_action)
+    elif runtime_action:
+        core._action(runtime_action)
     return 0
