@@ -1,16 +1,7 @@
 name: TypeScript
 on:
+  merge_group:
   pull_request:
-    paths:
-      - ".claude/settings.json"
-      - ".codex/config.toml"
-      - ".github/workflows/typescript.yml"
-      - ".nvmrc"
-      - "engine/**"
-      - "tools/added-comments/**"
-      - "scripts/worktree-setup.sh"
-      - "tests/fixtures/behaviour/command-guard.json"
-      - "tests/fixtures/behaviour/test-timing.json"
   push:
     branches: [main]
     paths:

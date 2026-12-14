@@ -1,5 +1,6 @@
 name: validate
 on:
+  merge_group:
   push:
     branches: [main]
   pull_request:
@@ -85,10 +86,13 @@ jobs:
       - name: Check repo rules (PRs also require a fragment for guarded changes)
         env:
           BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           # push runs skip the PR fragment rule: main only changes through PRs, which are checked here
           if [ -n "$BASE_REF" ]; then
             python3 -I tools/repo.py check --base "origin/$BASE_REF"
+          elif [ -n "$MERGE_GROUP_BASE" ]; then
+            python3 -I tools/repo.py check --base "$MERGE_GROUP_BASE"
           else
             python3 -I tools/repo.py check
           fi

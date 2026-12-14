@@ -1,9 +1,7 @@
 name: Native engine
 on:
+  merge_group:
   pull_request:
-    paths:
-      - ".github/workflows/native-engine.yml"
-      - "engine/**"
   push:
     branches: [main]
     paths:
