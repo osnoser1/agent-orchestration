@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import { openProjection } from "../projection/sqlite.ts";
 import { boot } from "./boot.ts";
+import { revision } from "./cursor.ts";
 import { needsBuild } from "./generation.ts";
-import { busy, deadline, retry, transaction } from "./locks.ts";
+import { busy, deadline, locked, retry, transaction } from "./locks.ts";
 import { manifest } from "./wire.ts";
 
 void test("boot identity separates sysctl variants and fails closed", () => {
@@ -59,8 +59,8 @@ void test("only numeric corruption codes justify replacement", () => {
   );
 });
 void test("rolled back writes cannot mask the original failure", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "recovery-"));
-  const db = openProjection(join(root, "test"));
+  const root = mkdtempSync(tmpdir() + "/recovery-");
+  const db = openProjection(root + "/test");
   t.after(() => {
     db.close();
     rmSync(root, { recursive: true, force: true });
@@ -87,4 +87,21 @@ void test("manifest accepts only canonical suffixes", () => {
   assert.throws(() => manifest([{ ...file, other: 1 }]));
   for (const suffix of ["../x", "/a", ".usage.jsonl.lock", ".archive-1", ".order\n"])
     assert.throws(() => manifest([{ ...file, suffix }]));
+});
+
+void test("admission timeout does not diagnose lock damage", () => {
+  assert.throws(() => locked("unused", { timeout: 5000, min: 50, max: 500, end: 0 }, () => true), {
+    message: "Index timeout",
+  });
+});
+void test("revision is independent of object keys and stream interleaving", () => {
+  const file = { suffix: "", dev: "1", ino: "2", size: 3, stamp: "4:5" };
+  const usage = { ...file, suffix: ".usage.jsonl" };
+  const order = { ...file, suffix: ".order" };
+  const archive = { ...file, suffix: ".archive-0000000000000001" };
+  const mixed = [order, archive, usage, { stamp: "4:5", size: 3, dev: "1", suffix: "", ino: "2" }];
+  const ordered = [archive, file, usage, order];
+  assert.equal(JSON.stringify(manifest(mixed)), JSON.stringify(ordered));
+  assert.equal(revision(mixed), revision(ordered));
+  assert.notEqual(revision([file, archive, usage, order]), revision(ordered));
 });

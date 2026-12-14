@@ -17,6 +17,7 @@ import {
 } from "./cursor.ts";
 import { open, retry, transaction, type Deadline } from "./locks.ts";
 
+export class SnapshotChanged extends Error {}
 export type Session = {
   ledger: string;
   path: string;
@@ -113,7 +114,13 @@ export function update(
     () => {
       if (initial) db.exec(schema);
       const order = orderState(db, s, files, initial);
-      stats = reconcile(db, s.ledger, files, initial);
+      try {
+        stats = reconcile(db, s.ledger, files, initial);
+      } catch (error) {
+        if (phase === "validate" && error instanceof Rebuild)
+          throw new SnapshotChanged("Source changed during build");
+        throw error;
+      }
       s.phase(phase === "prepare" ? "replay" : initial ? "staged" : phase);
       for (const file of files) verify(s.ledger, file);
       db.prepare("INSERT OR REPLACE INTO meta VALUES(1,1,?,?,?,?,?,?,?,?,?,?)").run(

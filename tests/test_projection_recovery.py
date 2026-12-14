@@ -11,6 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
+import time
 import unittest
 
 from unittest.mock import patch
@@ -112,6 +113,52 @@ class TestRecovery(unittest.TestCase):
         usage = self.hit(query=dict(kind="usage", keys=["x", "a", "a"], identities=["u", "z"]))
         self.assertEqual((usage["total"], usage["recorded"], usage["identities"]), (1, ["a"], ["u"]))
         self.assertEqual(usage["bytes"], 0)
+
+    def test_ordered_split_candidates_and_digest_collision(self):
+        self.driver.mode = b"S"
+        store = self.driver.store
+        with store.both_locks():
+            mode = store._switch_locked(b"S")
+            store._write(store.path, [
+                dict(event="select", ref="a", repo="r", trace_id="t"),
+                dict(event="complete", ref="a", repo="s", role="reviewer"),
+                dict(event="note", ref="b", repo="r", trace_id="t"),
+                dict(event="complete", ref="a", repo="r"),
+            ], mode, 0, False)
+            store._write(store.usage, [dict(event="usage", run_key="first", idempotency_key="u")], mode, 0, False)
+            store._write(store.usage, [dict(event="usage", run_key="last", idempotency_key="v")], mode, 1, False)
+        decisions = list(store.iter_decisions())
+        for query, matches in [
+            (dict(kind="raw", ref="a"), lambda row: row["ref"] == "a"),
+            (dict(kind="attempt", ref="a", role="implementer"),
+             lambda row: row["ref"] == "a" and store.ledger._entry_role(row) == "implementer"
+             and row["event"] in ("select", "complete")),
+            (dict(kind="repo", ref="a", repo="r"), lambda row: (row["ref"], row["repo"]) == ("a", "r")),
+            (dict(kind="trace", trace="t"), lambda row: row.get("trace_id") == "t"),
+            (dict(kind="event", event="complete"), lambda row: row["event"] == "complete"),
+        ]:
+            with self.subTest(query=query):
+                actual = []
+                for candidate in self.hit(query=query)["rows"]:
+                    row = json.loads(base64.b64decode(candidate["bytes"]))
+                    self.assertGreater(row.pop("_ledger_order"), 0)
+                    actual.append((candidate["position"], row))
+                self.assertEqual(actual, [(pos, row) for pos, row in decisions if matches(row)])
+        inject = """
+        import { openProjection, digest } from "./engine/src/projection/sqlite.ts"
+        const db = openProjection(process.argv[1])
+        db.prepare("INSERT INTO usage_run_keys SELECT ?,segment,byte_start,byte_len FROM usage_run_keys").run(digest("absent"))
+        db.close()
+        """
+        before = self.current()
+        subprocess.run([NODE, "-e", inject, before], cwd=ROOT, check=True)
+        keys = ["last", "absent", "first", "last"]
+        result = self.hit(query=dict(kind="usage", keys=keys, identities=["v", "missing", "u"]))
+        usage = [r["run_key"] for _, r in store.iter_entries(strict=True) if r["event"] == "usage"]
+        self.assertEqual(self.current(), before)
+        self.assertEqual(result["recorded"], [key for key in dict.fromkeys(keys) if key in usage])
+        self.assertEqual(result["total"], len(usage))
+        self.assertEqual(result["identities"], ["v", "u"])
 
     def test_unterminated_and_replacement(self):
         self.hit("old", True)
@@ -328,6 +375,61 @@ class TestRecovery(unittest.TestCase):
         self.driver.cache.chmod(0o700)
         self.assertTrue(self.hit("one")["found"])
 
+    def wait_for_orphan(self, pgid):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.fail(f"Orphaned helper group {pgid} still alive five seconds after EOF")
+            time.sleep(min(0.01, remaining))
+
+    def test_interrupted_lock_initialization(self):
+        script = """
+        import { openProjection } from "./engine/src/projection/sqlite.ts"
+        process.umask(0o077)
+        const db = openProjection(process.argv[1])
+        db.exec("BEGIN IMMEDIATE")
+        process.kill(process.pid,"SIGKILL")
+        """
+        lock = Path(str(self.path)+".rebuild.lock.sqlite")
+        crash = subprocess.run([NODE, "-e", script, lock], cwd=ROOT, timeout=10)
+        self.assertEqual(crash.returncode, -signal.SIGKILL)
+        inode = lock.stat().st_ino
+        self.assertGreater(lock.stat().st_size, 0)
+        self.hit("one", True)
+        self.assertEqual(lock.stat().st_ino, inode)
+        damage = """
+        import { openProjection } from "./engine/src/projection/sqlite.ts"
+        const db = openProjection(process.argv[1])
+        if(db.prepare("PRAGMA user_version").get().user_version !== 1) throw new Error("missing version")
+        db.exec("DROP TABLE guard")
+        db.close()
+        """
+        subprocess.run([NODE, "-e", damage, lock], cwd=ROOT, check=True)
+        self.current().unlink()
+        self.assertEqual(self.driver.run("one")["backend"], "scanner")
+        self.assertIn("permanent lock", self.driver.warning)
+
+    def test_validate_overflow_retries_outside_locks(self):
+        builder = Driver(self.path, self.fixture, TEST_PHASE="staged")
+        calls = []
+
+        def grow(name, proc):
+            if name != "staged":
+                return
+            calls.append(name)
+            if len(calls) <= 2:
+                self.driver.scan("x"*65536+str(len(calls)), True)
+
+        builder.phase = grow
+        result = builder.run("x"*65536+"2")
+        self.assertEqual((result["backend"], result["found"]), ("sqlite", True), builder.warning)
+        self.assertEqual((len(calls), builder.failures, builder.friction), (3, 0, []))
+
     def test_crash_matrix(self):
         phases = ("elected", "setup", "staged", "commit", "built", "checkpoint", "integrity", "closed",
                   "validate", "before", "after", "reserved", "appended", "replay", "committed", "finish")
@@ -341,9 +443,15 @@ class TestRecovery(unittest.TestCase):
                     if phase in ("reserved", "appended", "replay", "committed", "finish"):
                         self.hit()
                     self.driver.scan("seed", True)
-                    result = subprocess.run([sys.executable, "-c", CRASH, self.path, phase, target,
-                                             json.dumps(list(map(str, self.fixture)))],
-                                            start_new_session=True, timeout=20, cwd=ROOT)
+                    command = [sys.executable, "-c", CRASH, self.path, phase, target, json.dumps(list(map(str, self.fixture)))]
+                    with subprocess.Popen(command, start_new_session=True, cwd=ROOT) as result:
+                        try:
+                            result.wait(timeout=20)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(result.pid, signal.SIGKILL)
+                            raise
+                    if target == "parent":
+                        self.wait_for_orphan(result.pid)
                     self.assertEqual(result.returncode, 72 if target == "helper" else -signal.SIGKILL)
                     published = pointer(self.driver.cache) is not None
                     self.assertEqual(published, phase in ("after", "reserved", "appended", "replay", "committed", "finish"))
@@ -369,10 +477,37 @@ class TestRecovery(unittest.TestCase):
         self.assertEqual(len(list(self.driver.store.iter_entries(strict=True))), 1+min(count, 32))
         self.integrity()
 
+    def darwin_syncs(self):
+        libraries = []
+        for name, flags in (("trace", []), ("witness", ["-DWITNESS"])):
+            output = self.root / (name+".dylib")
+            subprocess.run(["cc", "-dynamiclib", *flags, ROOT / "tests/_projection_sync.c", "-o", output], check=True)
+            libraries.append(str(output))
+        log = self.root / "calls"
+        witness = self.root / "ledger.witness"
+        self.driver.env.update(DYLD_INSERT_LIBRARIES=":".join(libraries),
+                               SYNC_LOG=str(log), SYNC_WITNESS=str(witness))
+        for i in range(3):
+            self.assertFalse(self.hit("sync"+str(i), True)["found"])
+            self.assertIsNone(self.driver.warning)
+        self.assertTrue(log.is_file(), "DYLD interposition produced no native sync trace")
+        observed = {}
+        for line in log.read_text().splitlines():
+            pid, operation, path = line.split(" ", 2)
+            self.assertNotIn(".sqlite", Path(path).name, line)
+            if Path(path) == witness:
+                observed.setdefault(pid, set()).add(operation)
+        self.assertEqual(len(observed), 3, "Each helper must record its own witness")
+        for operations in observed.values():
+            self.assertEqual(operations, {"fsync", "fdatasync", "fsync_nocancel", "fullsync", "fullsync_nocancel"})
+
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX tracing")
     def test_sole_connection_syncs(self):
         self.hit("seed", True)
-        if sys.platform == "linux" and not shutil.which("strace"):
+        if sys.platform == "darwin":
+            self.darwin_syncs()
+            return
+        if not shutil.which("strace"):
             if NATIVE:
                 self.fail("Native recovery requires strace on Linux")
             self.skipTest("strace unavailable")
@@ -392,15 +527,6 @@ for i in range(3):
         raise AssertionError(driver.warning)
 """
             command = [sys.executable, "-c", code, self.path, json.dumps(list(map(str, self.cmd))), kind]
-            if sys.platform == "darwin":
-                trace = subprocess.run(["/usr/bin/dtruss", "-f", "-t", "fsync", *command],
-                                       cwd=ROOT, capture_output=True, text=True)
-                if trace.returncode and ("privileges" in trace.stderr or "not permitted" in trace.stderr):
-                    self.skipTest("DTrace permission unavailable")
-                self.assertEqual(trace.returncode, 0, trace.stderr)
-                self.assertIn("fsync(", trace.stderr)
-                counts.append(trace.stderr.count("fsync(")-1)
-                continue
             subprocess.run(["strace", "-ff", "-yy", "-e", "trace=fsync,fdatasync", "-o", prefix, *command],
                            cwd=ROOT, check=True)
             calls = [line for p in self.root.glob(kind+".*") for line in p.read_text().splitlines()

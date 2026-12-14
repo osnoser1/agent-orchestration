@@ -32,6 +32,10 @@ class Fallback(Exception):
     pass
 
 
+class SnapshotChanged(Fallback):
+    pass
+
+
 class Rebuild(Fallback):
     pass
 
@@ -151,6 +155,8 @@ class Wire:
             self.driver.phase(reply["name"], self.process)
             self.send("resume")
             reply = self.receive()
+        if reply["op"] == "retry":
+            raise SnapshotChanged(reply)
         if reply["op"] == "rebuild":
             raise Rebuild(reply)
         if reply["op"] != op:
@@ -350,7 +356,7 @@ class Driver:
             return self.scan(key, write)
         timeout = self.settings["timeout"]
         self.end = end = time.monotonic() + timeout/1000
-        for attempt in range(self.rebuild_attempts+1):
+        while time.monotonic() < end:
             try:
                 current = pointer(self.cache)
                 self.remaining = dict(self.settings, timeout=max(1, int((end-time.monotonic())*1000)))
@@ -359,9 +365,11 @@ class Driver:
                         return self.indexed(current, key, write, query)
                     except Rebuild:
                         pass
-                if attempt >= self.rebuild_attempts or time.monotonic() >= end:
+                if time.monotonic() >= end:
                     break
                 self.build(current)
+            except SnapshotChanged:
+                continue
             except Rebuild:
                 self.failures += 1
                 if self.failures >= self.rebuild_attempts:

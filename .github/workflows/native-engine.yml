@@ -12,6 +12,7 @@ on:
       - "tests/test_projection_vectors.py"
       - "tests/test_projection_recovery.py"
       - "tests/_projection_process.py"
+      - "tests/_projection_sync.c"
       - "tests/fixtures/projection/**"
 
 permissions:
@@ -56,6 +57,7 @@ jobs:
             'tests/test_projection_vectors.py' \
             'tests/test_projection_recovery.py' \
             'tests/_projection_process.py' \
+            'tests/_projection_sync.c' \
             'tests/fixtures/projection/'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"

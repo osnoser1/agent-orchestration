@@ -1,4 +1,4 @@
-import { lstatSync, existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 
 import { sqliteCode, openProjection } from "../projection/sqlite.ts";
@@ -19,10 +19,11 @@ export function busy(error: unknown): boolean {
   const code = sqliteCode(error);
   return code === 5 || code === 6;
 }
+class IndexTimeout extends Error {}
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 export function retry<T>(limit: Deadline, operation: () => T): T {
   for (;;) {
-    if (performance.now() >= limit.end) throw new Error("Index timeout");
+    if (performance.now() >= limit.end) throw new IndexTimeout("Index timeout");
     try {
       return operation();
     } catch (error) {
@@ -69,20 +70,19 @@ export function transaction(
   }
 }
 function acquire(path: string, limit: Deadline, election: boolean) {
-  const initialized = existsSync(path) && lstatSync(path).size > 0;
   const db = open(path);
   try {
     const begin = () => db.exec("BEGIN IMMEDIATE");
     if (election) begin();
     else retry(limit, begin);
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='guard'").get()) {
-      if (initialized) throw new Error("Missing permanent lock row");
+    const version = db.prepare("PRAGMA user_version").get()?.user_version;
+    if (version === 0 && !db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) {
       db.exec(
-        "CREATE TABLE guard(id INTEGER PRIMARY KEY CHECK(id=1)); INSERT OR IGNORE INTO guard VALUES(1); COMMIT",
+        "CREATE TABLE guard(id INTEGER PRIMARY KEY CHECK(id=1)); INSERT OR IGNORE INTO guard VALUES(1); PRAGMA user_version=1; COMMIT",
       );
       if (election) begin();
       else retry(limit, begin);
-    }
+    } else if (version !== 1) throw new Error("Invalid permanent lock schema");
     const rows = db.prepare("SELECT id FROM guard").all();
     if (rows.length !== 1 || rows[0]?.id !== 1) throw new Error("Invalid permanent lock");
     return db;
@@ -96,7 +96,7 @@ export function locked<T>(path: string, limit: Deadline, operation: () => T, ele
   try {
     db = election ? acquire(path, limit, true) : retry(limit, () => acquire(path, limit, false));
   } catch (error) {
-    if (busy(error)) throw error;
+    if (busy(error) || error instanceof IndexTimeout) throw error;
     throw new Error(
       "Cannot acquire " + path.slice(path.lastIndexOf("/") + 1) + ". Check permanent lock database",
     );

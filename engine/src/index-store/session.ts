@@ -5,7 +5,14 @@ import { sqliteCode } from "../projection/sqlite.ts";
 import { boot, type Boot } from "./boot.ts";
 import { candidates } from "./candidates.ts";
 import { Rebuild, revision } from "./cursor.ts";
-import { build, database, needsBuild, update, type Session } from "./generation.ts";
+import {
+  SnapshotChanged,
+  build,
+  database,
+  needsBuild,
+  update,
+  type Session,
+} from "./generation.ts";
 import { deadline, locked, streams, busy } from "./locks.ts";
 import { Disconnected, channel, fields, manifest, type Channel } from "./wire.ts";
 
@@ -64,7 +71,7 @@ function settings(input: unknown) {
 function report(io: Channel, error: unknown) {
   if (error instanceof Disconnected) return;
   io.send({
-    op: needsBuild(error) ? "rebuild" : "scan",
+    op: error instanceof SnapshotChanged ? "retry" : needsBuild(error) ? "rebuild" : "scan",
     busy: busy(error),
     code: sqliteCode(error) ?? 0,
     reason: String(error).slice(0, 180),

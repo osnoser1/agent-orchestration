@@ -9,8 +9,18 @@ export type Stats = { rows: number; bytes: number; total: number };
 export class Rebuild extends Error {}
 export type FileStamp = { suffix: string; dev: string; ino: string; size: number; stamp: string };
 export type Manifest = FileStamp[];
+function streamRank(suffix: string) {
+  return suffix === ".order" ? 2 : suffix.startsWith(".usage.jsonl") ? 1 : 0;
+}
+export function canonical(files: Manifest): Manifest {
+  return files
+    .map(({ suffix, dev, ino, size, stamp }) => ({ suffix, dev, ino, size, stamp }))
+    .sort((a, b) => streamRank(a.suffix) - streamRank(b.suffix));
+}
 export function revision(files: Manifest): string {
-  return createHash("sha256").update(JSON.stringify(files)).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify(canonical(files)))
+    .digest("hex");
 }
 export function verify(ledger: string, file: FileStamp, fd?: number): void {
   const s =

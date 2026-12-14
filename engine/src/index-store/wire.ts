@@ -4,7 +4,7 @@ import { readSync, writeSync } from "node:fs";
 import { pythonRegex } from "../parity/regex.ts";
 import { isEntry, type Entry } from "../projection/fold.ts";
 import { frames, assemble } from "../projection/frames.ts";
-import type { FileStamp } from "./cursor.ts";
+import { canonical, type FileStamp } from "./cursor.ts";
 
 export class Disconnected extends Error {}
 let pending = Buffer.alloc(0);
@@ -50,7 +50,7 @@ export function manifest(value: unknown): FileStamp[] {
     new Set(value.map((f) => f.suffix)).size !== value.length
   )
     throw new Error("Invalid manifest");
-  return value;
+  return canonical(value);
 }
 export function channel(id: string): Channel {
   let turn = 0;
