@@ -232,6 +232,8 @@ class TestCrossFamilyReviewFixes(unittest.TestCase):
 
     # Finding 3: --approved --to emergency effort order (max < ultra) and provider:model pair check
     def test_f3_approved_to_emergency_order_and_pair_offer(self):
+        with open(self.assets, "a", encoding="utf-8") as stream:
+            stream.write("preferences: {approved_emergency: [claude-fable-5-2]}\n")
         rc, lines = self.esc("claude:claude-fable-5-2@max", "claude:claude-fable-5-2", approved=True, to="claude:claude-fable-5-2@ultra")
         self.assertEqual(rc, 0, lines)
         rc, lines = self.esc("claude:claude-fable-5-2@ultra", "claude:claude-fable-5-2", approved=True, to="claude:claude-fable-5-2@max")

@@ -430,7 +430,7 @@ def _review_cap_action(core, a, assets, ref, path, entries):
     return repo, True, cap.cap_action(core, a, ref, repo, options, checkout, decision.get("decision"))
 
 
-def _approved_target(core, a, inputs, assets, catalog, now, fix):
+def _approved_target(core, inputs, assets, catalog, now, fix, grant_notes):
     cur, to, m_cur, m_to, impl, cur_sc, avail, resolve = (
         inputs.cur, inputs.to, inputs.m_cur, inputs.m_to, inputs.impl, inputs.cur_sc, inputs.avail, inputs.resolve,
     )
@@ -465,6 +465,8 @@ def _approved_target(core, a, inputs, assets, catalog, now, fix):
         unrestricted = _escalation_offer(core, catalog, assets, now, to_offer, resolve, avoid, [], emergency="include")
         if unrestricted and to[2] not in unrestricted.blocked_efforts:
             grant = m_to["id"] if m_to.get("cost") == "emergency" else f"{m_to['id']}@{to[2]}"
+            for note in core._capped(grant_notes):
+                print(note)
             core._action(f"activate the user-approved preferences.approved_emergency grant for {grant}; "
                          "rerun escalate with the same --approved --to, then verify with dispatch-check --selection using the printed ID")
             return 3
@@ -514,7 +516,7 @@ def escalate_cmd(core, a):
     assets = core._ranking_context(
         catalog, assets, now, role=role, complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"), notes=grant_notes,
     ).assets
-    target = _approved_target(core, a, inputs, assets, catalog, now, fix)
+    target = _approved_target(core, inputs, assets, catalog, now, fix, grant_notes)
     if isinstance(target, int):
         return target
     review_repo, capped, cap_action = _review_cap_action(core, a, assets, ref, ledger_path, entries)

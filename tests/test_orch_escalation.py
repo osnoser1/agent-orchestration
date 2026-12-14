@@ -186,6 +186,17 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertIn("--approved --to 'codex:gpt-6-2-astra@<effort>'", asks[1])
         self.assertEqual(self.rows(), [])
 
+    def test_escalate_prefers_the_non_emergency_rung_even_with_a_live_grant(self):
+        assets = self.prefs("  approved_emergency: [gpt-6-2-sol@max]\n")
+        current, available = "codex:gpt-6-2-sol@xhigh", "codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5"
+        options = dict(assets=assets, complexity="frontier", risk="medium", dry_run=True)
+        rc, lines = self.esc(current, available, **options)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("-> claudeAgent/claude-opus-5-5 @ xhigh", lines[0])
+        rc, lines = self.esc(current, available, approved=True, to="codex:gpt-6-2-sol@max", **options)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("-> codex/gpt-6-2-sol @ max", lines[0])
+
     def test_reviewer_never_lands_on_the_implementer_model(self):
         rc, lines = self.esc("claude:claude-sonnet-5-5@xhigh", "claude:claude-sonnet-5-5,claude:claude-opus-5-5,antigravity:gemini-4-neon",
                              role="reviewer", implementer="claude:claude-opus-5-5")

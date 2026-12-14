@@ -283,8 +283,8 @@ def _escalation_and_landing_options(core, n, p):
         p.add_argument("--implementer", metavar="P:M", help="reviewer: the implementing model (never escalated to)")
         p.add_argument("--dry-run", action="store_true", help="print the decision without logging it")
         p.add_argument("--run-id", metavar="ID", help="selection receipt ID (default: auto)")
-        p.add_argument("--approved", action="store_true", help="the user approved an ask: log the switch to --to")
-        p.add_argument("--to", metavar="P:M@E", help="with --approved: the approved rung")
+        p.add_argument("--approved", action="store_true", help=argparse.SUPPRESS)
+        p.add_argument("--to", metavar="P:M@E", help="use with --approved after the user approves the rung")
         p.add_argument("--ledger")
     if n == "scope":
         p.add_argument("--base", required=True, help="git ref to diff against (the merge-base with the selected head is used)")

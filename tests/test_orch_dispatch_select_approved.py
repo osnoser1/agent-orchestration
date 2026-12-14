@@ -157,17 +157,6 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("dispatch reviewer codex/gpt-6-2-sol @ max", out)
 
-    def test_escalate_approved_effort_dispatches_without_asking(self):
-        args = ("--current", self.SOL + "@xhigh", "--cause", "rework", "--ref", "PR-1", "--dry-run")
-        rc, out = self.selection("frontier", *args, command="escalate")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("claudeAgent/claude-opus-5-5 @ xhigh", out)
-        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max"]
-        rc, out = self.selection("frontier", *args, command="escalate")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("-> codex/gpt-6-2-sol @ max", out)
-        self.assertNotIn("ask the user once", out)
-
     def test_conditional_emergency_grant_in_select_and_escalate(self):
         self.config["providers"][0]["manual_reset"] = True
         target = "gpt-6-2-sol@max"
@@ -176,7 +165,8 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         ]
         for command, args, selected in (
             ("select", (), "dispatch codex/gpt-6-2-sol @ max"),
-            ("escalate", ("--role", "implementer", "--current", self.SOL + "@xhigh", "--cause", "rework", "--ref", "PR-1", "--dry-run"),
+            ("escalate", ("--role", "implementer", "--current", self.SOL + "@xhigh", "--cause", "rework",
+                          "--ref", "PR-1", "--dry-run", "--approved", "--to", self.SOL + "@max"),
              "-> codex/gpt-6-2-sol @ max"),
         ):
             base = ("--available", f"{self.SOL},{self.OPUS}", *args)
@@ -187,6 +177,8 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
                 with self.subTest(command=command, complexity=complexity, risk=risk):
                     rc, out = self.cli(command, *base, "--complexity", complexity, "--risk", risk)
                     if reason:
+                        if command == "escalate":
+                            self.assertEqual(rc, 3, out)
                         self.assertIn(f"note: grant for {target} skipped: {reason}", out)
                         self.assertNotIn(selected, out)
                     else:
