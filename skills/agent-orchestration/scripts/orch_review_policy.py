@@ -85,7 +85,26 @@ def _review_outcome(core, record, rounds, options):
     return "redesign" if at_cap else "continue"
 
 
-def _identity_keys(model):
+def _identity_key(leaf):
+    normalized = re.sub(r"[.\s_-]+", "-", leaf.strip())
+    return re.sub(r"(?:-(?:latest|20\d\d-?\d\d-?\d\d))+$", "", normalized)
+
+
+def _identity_leaf(name, known):
+    """Prefer a known model over guessing which side of a bare colon is the model."""
+    leaf = re.sub(r"-v\d+(?=:\d+$)", "", name.rsplit("/", 1)[-1])
+    model, sep, rest = leaf.partition(":")
+    if not sep or "/" in name:
+        return model
+    candidate = rest.partition(":")[0]
+    first, second = _identity_key(model), _identity_key(candidate)
+    provider_route = "-" not in first and "-" in second and re.search(r"[a-z]", second)
+    if first not in known and (second in known or provider_route):
+        return candidate
+    return model
+
+
+def _identity_keys(model, known=()):
     """Compare resolved catalog entries conservatively, even across vendor catalogs."""
     if model.get("coordinator") is True:
         return set()
@@ -96,10 +115,7 @@ def _identity_keys(model):
         name = re.sub(r"\s*@\s*\S+$", "", raw.strip().casefold())
         if re.search(r"[+,;&|@]|\s+(?:and|with)\s+", name):
             return set()
-        route = re.sub(r"(?::(?:latest|free))+$", "", name)
-        leaf = re.split("[:/]", route)[-1].strip()
-        normalized = re.sub(r"[.\s_-]+", "-", leaf)
-        key = re.sub(r"(?:-(?:latest|20\d\d-?\d\d-?\d\d))+$", "", normalized)
+        key = _identity_key(_identity_leaf(name, known))
         if not key:
             return set()
         keys.add(key)
@@ -110,7 +126,9 @@ def independent(author, reviewer):
     if not author or not reviewer:
         return False
     left, right = _identity_keys(author), _identity_keys(reviewer)
-    return bool(left and right and left.isdisjoint(right))
+    if not left or not right or not left.isdisjoint(right):
+        return False
+    return _identity_keys(author, right).isdisjoint(right) and _identity_keys(reviewer, left).isdisjoint(left)
 
 
 def auto_activating(policy):

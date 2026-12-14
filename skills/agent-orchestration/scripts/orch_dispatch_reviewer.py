@@ -72,11 +72,11 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
     ctx = core.RankingContext(catalog, assets, now, role="reviewer", complexity=complexity, risk=risk)
     meet = []
     ranked, _, _ = core.rank_candidates(
-        avail, ctx, floor=floor, floors=floors, task_tier=rt, fail_on_low=fail_on_low, discovery=meet,
+        avail, ctx, floor=floor, floors=floors, task_tier=rt, fail_on_low=fail_on_low, discovery=meet, review_author=impl_model,
     )
     anyc, notes, reasons = core.rank_candidates(
         avail, ctx, floor=0, floors=floors, fail_on_low=fail_on_low,
-        pick_top=True, task_floor=floor, task_tier=rt, order="score",
+        pick_top=True, task_floor=floor, task_tier=rt, order="score", review_author=impl_model,
     )
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
         pick = _pick_reviewer(
@@ -300,7 +300,8 @@ def _eval_select_reviewer(
         "kind": "stop",
         "lines": lines,
         "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
-                   if reasons["exhausted"] else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
+                   if reasons["exhausted"] or reasons.get("self_exhausted")
+                   else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
         "candidate": None,
         "provider": None,
         "reviewer_stage": None,

@@ -185,6 +185,11 @@ class Identity(ReceiptFixture, unittest.TestCase):
         content = self.catalog.read_text()
         self.catalog = self.root / "catalog.yaml"
         for mid, name in (("engine-a:latest", "Snapshot"), ("openrouter/engine-a:free", "Route"),
+                          ("openrouter/engine-a:thinking", "Thinking"), ("openrouter/engine-a:beta", "Beta"),
+                          ("engine-a:nitro", "Nitro"), ("engine-a:exacto", "Exacto"),
+                          ("engine-a:2026-01-14", "Date"), ("engine-a:free-latest", "Free"),
+                          ("engine-a:free:latest", "Chained"), ("engine-a:custom-v2", "Custom"),
+                          ("engine-a-v1:0", "Revision"), ("provider:engine-a:custom", "Tagged"),
                           ("engine-a-2026-01-14-latest", "Latest"), ("engine_a", "Underscore"),
                           ("engine a", "Space"), ("engine-other", "Engine A")):
             with self.subTest(mid=mid):
@@ -193,6 +198,47 @@ class Identity(ReceiptFixture, unittest.TestCase):
                 output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
                                   "--implementer", "engine-a", "--available", f"pool-b:{mid}", rc=2)
                 self.assertNotIn("dispatch reviewer", output)
+
+    def test_tags_do_not_identify_the_model_or_replace_provider_prefixes(self):
+        policy = orch._sibling_module("orch_review_policy")
+        author = {"id": "openrouter/claude-opus-5-5:thinking", "family": "one"}
+        reviewer = {"id": "openrouter/gpt-6-2-sol:thinking", "family": "two"}
+        self.assertTrue(policy.independent(author, reviewer))
+        self.assertTrue(policy.independent({"id": "codex:gpt-6.3-astra"}, {"id": "codex:gpt-6.2-sol"}))
+        self.assertFalse(policy.independent({"id": "codex:gpt-6.3-astra"}, {"id": "other:gpt-6-3-astra"}))
+        for route, mid in (("codex:gpt-6.3-astra", "gpt-6-3-astra"),
+                           ("pi:google-ai-ultra/gemini-4-neon", "gemini-4-neon")):
+            with self.subTest(route=route):
+                model = {"id": mid}
+                self.assertEqual(orch.resolve_implementer({"models": [model]}, route), model)
+                self.assertFalse(policy.independent(model, {"id": route}))
+                self.assertTrue(policy.independent(reviewer, {"id": route}))
+
+    def test_tagged_self_review_cannot_be_recorded_or_used_for_landing(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.scope()
+        self.review("old", "pool-b", "engine-b")
+        mid = "openrouter/engine-a:thinking"
+        content = self.catalog.read_text().replace("id: engine-b", f'id: "{mid}"')
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
+        self.assertIn("different model", self.record("new", self.head, reviewer=f"pool-b:{mid}@high", rc=1))
+        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
+        rows[-1]["model"] = mid
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("independent", self.land(risk="low", rc=3))
+
+    def test_exhausted_self_does_not_hide_paid_peer(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("preferences: {pay_per_use: ask}\nproviders:\n  - id: pool-a\n    status: exhausted\n"
+                          "    exhausted_until: 2026-11-21T23:00:00+00:00\n  - id: pool-b\n    pay_per_use: true\n")
+        for risk in ("low", "high"):
+            with self.subTest(risk=risk):
+                output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", risk,
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-a,pool-b:engine-b",
+                                  "--ref", self.ref, "--now", "2026-11-20T21:00:00Z", rc=3)
+                self.assertIn("action: ask the user once", output)
+                self.assertNotIn("followups", assets.read_text())
 
     def test_exhausted_self_offer_never_schedules_review(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])

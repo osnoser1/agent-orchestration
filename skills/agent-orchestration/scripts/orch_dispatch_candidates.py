@@ -259,7 +259,15 @@ class _EligibleOffer(NamedTuple):
     blocked_efforts: set
 
 
-def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid, ppu_ask, fail_on_low, exclude_coordinator, exclude_family, notes, reasons):
+def _count_exhaustion(core, reasons, model, review_author):
+    if review_author and model and not core._sibling_module("orch_review_policy").independent(review_author, model):
+        reasons["self_exhausted"] = True
+    else:
+        reasons["exhausted"] += 1
+
+
+def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid, ppu_ask, fail_on_low,
+                    exclude_coordinator, exclude_family, notes, reasons, review_author):
     p, prov_st, prov_expired = core.provider_state(assets, prov, now)
     if prov_expired:
         notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
@@ -279,7 +287,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         return None
     if prov_st == "exhausted":
         notes.append(f"{pair}: provider exhausted")
-        reasons["exhausted"] += 1
+        _count_exhaustion(core, reasons, m, review_author)
         return None
 
     g = core.model_group(p, mid, m)
@@ -290,7 +298,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
             notes.append(f"{pair}: previous exhaustion in group {gname} expired -> treating as {st}")
         if st == "exhausted":
             notes.append(f"{pair}: group {gname} exhausted")
-            reasons["exhausted"] += 1
+            _count_exhaustion(core, reasons, m, review_author)
             return None
         lock = core.model_lock(g, mid, m, now)
         if lock and lock[1]:
@@ -298,7 +306,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         elif lock:
             reason = core._sibling_module("orch_capacity").capacity_lock_note(core, g, mid, m, now, lock[0])
             notes.append(f"{pair}: {reason}")
-            reasons["exhausted"] += 1
+            _count_exhaustion(core, reasons, m, review_author)
             return None
         if fail_on_low and st == "low":
             notes.append(f"{pair}: group {gname} low (blocked by pre-flight threshold)")
@@ -356,6 +364,7 @@ def _candidate_offers(
     max_effort=None,
     exclude_coordinator=False,
     fixed_effort=None,
+    review_author=None,
 ):
     resolve = core._catalog_model_resolver(catalog)
     avoid = core._assets.model_avoid_match(assets, resolve)
@@ -370,7 +379,7 @@ def _candidate_offers(
         offer = _eligible_offer(
             core=core, assets=assets, catalog=catalog, resolve=resolve, avoid=avoid, now=now, pair=pair, prov=prov, mid=mid,
             ppu_ask=ppu_ask, fail_on_low=fail_on_low, exclude_coordinator=exclude_coordinator,
-            exclude_family=exclude_family, notes=notes, reasons=reasons,
+            exclude_family=exclude_family, notes=notes, reasons=reasons, review_author=review_author,
         )
         if offer is None:
             continue
