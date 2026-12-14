@@ -78,7 +78,7 @@ def _harness_issues(core, loaded_assets, errs):
     if not harness_errors:
         for harness in core._map(loaded_assets.get("harnesses")):
             scoped = core._harness_config().effective_assets(loaded_assets, harness)
-            for path in core._invalid_preference_namespaces(scoped):
+            for path in (key for key in core._invalid_preference_namespaces(scoped) if key != "models"):
                 errs.append(f"assets harnesses.{harness}.preferences.{path}: must be a map")
             overlay = core._map(core._map(loaded_assets.get("harnesses")).get(harness))
             overlay_errors = _process_preference_errors(core, overlay)
@@ -196,13 +196,8 @@ def _preference_errors(core, c, loaded_assets, errs):
         errs.append(
             f"assets preferences: low_threshold ({lt}) must not exceed exhausted_threshold ({et})"
         )
-    for path in core._invalid_preference_namespaces(loaded_assets):
+    for path in (key for key in core._invalid_preference_namespaces(loaded_assets) if key != "models"):
         errs.append(f"assets preferences.{path}: must be a map")
-    entries = core._preference(loaded_assets, "models.avoid", [])
-    if not isinstance(entries, list) or any(
-        not isinstance(entry, str) or not entry.strip() or not entry.isprintable() for entry in entries
-    ):
-        errs.append("assets preferences.models.avoid: expected a list of non-empty strings")
     errs.extend(_process_preference_errors(core, loaded_assets))
 
 
@@ -401,8 +396,11 @@ def model_policy_notes(core, catalog, assets, path):
                    f"correct it to a catalog id or alias in {path} if unintended")
 
     def keys(group):
-        return {model["id"] if model else core.norm(raw)
-                for raw in core._assets.group_model_names(group) for model, _ in [resolve(raw)]}
+        model_keys = set()
+        for raw in core._assets.group_model_names(group):
+            model, _ = resolve(raw)
+            model_keys.update((model["id"],) if model else core._assets.pending_model_keys(raw))
+        return model_keys
 
     for provider in assets.get("providers") or []:
         groups = [g for g in (provider.get("groups") or []) if isinstance(g, dict) and not core._is_lock_carrier(g)]

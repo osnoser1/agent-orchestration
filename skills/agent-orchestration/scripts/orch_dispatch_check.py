@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sys
 
 
@@ -82,7 +81,7 @@ def _dispatch_model_resolver(core, catalog):
         model, ambiguous = resolve(mid, allow_prefixes=allow_prefixes)
         if model or ambiguous:
             return model, ambiguous
-        base = re.sub(r"-(?:20[0-9]{6}|20[0-9]{2}-[0-9]{2}-[0-9]{2})$", "", mid)
+        base = core._assets.model_snapshot_base(mid)
         return resolve(base, allow_prefixes=allow_prefixes) if base != mid else (None, False)
 
     return resolve_snapshot
@@ -181,6 +180,7 @@ def _effort_edit(core, *, assets, ap, resolve, expected, reported, mismatches):
 def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None, receipt=None):
     if harness and harness != core._CURRENT_HARNESS:
         assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
+    core._assets.require_model_preferences(assets, ap)
     mode = core._preference(assets, "dispatch.verify", "check")
     if mode == "off" and not core._assets.model_avoid_entries(assets):
         return _dispatch_off(core, a, assets, harness, receipt, worker, run)

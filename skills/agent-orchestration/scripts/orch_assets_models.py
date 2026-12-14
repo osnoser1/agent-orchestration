@@ -27,6 +27,25 @@ def _model_keys(mid, model_obj=None):
     return keys
 
 
+def model_spellings(raw, separators=":/"):
+    raw = raw.strip()
+    head = raw.split(maxsplit=1)[0] if raw else ""
+    last_slash = head.rfind("/")
+    yield raw
+    for i, char in enumerate(head):
+        if char in separators and (char != ":" or last_slash < 0 or i < last_slash):
+            yield raw[i + 1:]
+
+
+def model_snapshot_base(raw):
+    return re.sub(r"-(?:20[0-9]{6}|20[0-9]{2}-[0-9]{2}-[0-9]{2})$", "", raw)
+
+
+def pending_model_keys(raw):
+    return {key for spelling in model_spellings(raw, "/")
+            for model in (spelling, model_snapshot_base(spelling)) if (key := norm(model))}
+
+
 def _catalog_model_resolver(catalog):
     """Resolve each spelling from longest to shortest, returning the model and whether the match was ambiguous."""
     exact = {m["id"]: m for m in (catalog or {}).get("models") or [] if m.get("id")}
@@ -36,10 +55,7 @@ def _catalog_model_resolver(catalog):
             spellings.setdefault(key, {})[mid] = model
 
     def resolve(raw, *, allow_prefixes=True):
-        raw = raw.strip()
-        head = raw.split(maxsplit=1)[0] if raw else ""
-        suffixes = (raw[i + 1:] for i, ch in enumerate(head) if ch in ":/") if allow_prefixes else ()
-        for spelling in (raw, *suffixes):
+        for spelling in model_spellings(raw) if allow_prefixes else (raw.strip(),):
             if spelling in exact:
                 return exact[spelling], False
             matches = spellings.get(norm(spelling))

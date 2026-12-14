@@ -195,6 +195,14 @@ class UnprobedPolicyTest(unittest.TestCase):
         self.assertIn("group 'Gemini Models' policy changed from normal to avoid", result.stdout)
         self.assertIn("policy-only group 'Gemini Models'", result.stdout)
 
+    def test_probe_notice_names_source_when_invalid_policy_is_treated_as_avoid(self):
+        notices = []
+        orch._probe_module._notice_policy_change(
+            orch, str(self.assets), "example", lambda text, **_: notices.append(text),
+            "sampled", "normal", "avoid", [{"name": "invalid-override", "policy": None}],
+        )
+        self.assertIn("policy-only group 'invalid-override'", notices[0])
+
     def test_check_ignores_policyless_carrier_and_flags_duplicate_names(self):
         self.setup_assets(policy="avoid")
         with self.assets.open("a") as stream:

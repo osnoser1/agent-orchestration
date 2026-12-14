@@ -409,7 +409,7 @@ def _notice_policy_change(core, ap, pid, emit, name, old, new, sources):
         return
     cause = ", ".join(dict.fromkeys(
         f"{'policy-only group' if core._assets.policy_only_group(g) else 'group'} {g.get('name')!r}"
-        for g in sources if g["policy"] == new
+        for g in sources if core._harness_config().restrictive_policy([g["policy"]]) == new
     ))
     emit(f"warning: {pid} group {name!r} policy changed from {old} to {new} after merging overlapping {cause}; "
          f"to revert, set providers[{pid}].groups[{name!r}].policy: {old} in {ap} "

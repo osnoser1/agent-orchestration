@@ -295,6 +295,7 @@ def exhaust(core, a):
 
     ap = core._opt_str(a, "assets") or core.def_assets()
     assets = core._assets_at(ap)
+    core._assets.require_model_preferences(assets, ap)
     if not core._opt_str(a, "run_id"):
         limit = core._board_options(assets, {})["thread_id_max_chars"]
         thread = core._harness_thread_id(limit)

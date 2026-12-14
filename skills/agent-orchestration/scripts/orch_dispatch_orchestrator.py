@@ -337,11 +337,15 @@ def _phase_effort(core, catalog, assets, oprefs, phase, cur, now):
     prov, mid, eff = cur
     m = core._rung_model(catalog, mid)
     here = core._offer_ref(prov, mid, eff)
+    pool = core._provider_config(assets, prov)
+    avoid = core._assets.model_avoid_match(assets, core._catalog_model_resolver(catalog))
+    if core.model_policy(pool, mid, m, avoid=avoid) == "avoid":
+        return f"note: {here} is excluded by policy", None
     if oprefs["phase_effort"] != "on":
         return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None
     allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
     emerg = core._sibling_module("orch_dispatch_candidates")._instance_blocked(
-        core, core._provider_config(assets, prov), emerg,
+        core, pool, emerg,
     )
     rated = core._rated_efforts(m, emerg, max_effort=oprefs["max_effort"]) if allowed else []
     rank, cur_sc = core.EFFORT_ORDER.get(eff, 99), core._rung_score(m, eff)
