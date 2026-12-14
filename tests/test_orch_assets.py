@@ -599,6 +599,7 @@ class TestCheckAvailable(unittest.TestCase):
             rc, out = self._check(tmp)
         self.assertEqual(rc, 0)
         self.assertIn("1 local entry excluded from same-family review", out)
+        self.assertIn("or run orch.py check --available <provider:model,...>", out)
         self.assertNotIn("add review_distinct", out)
         self.assertEqual(out.splitlines()[-1], "ok: catalog and assets valid")
 

@@ -199,19 +199,21 @@ def vouching_notes(author, candidates):
                        f"{review_family(model)} entry, add review_distinct: true to it in catalog.local.yaml")
 
 
-def warn_vouching(models, local_ids, offered):
+def warn_vouching(models, local_ids, offered, available_given=False):
     local = [m for m in models if _models.norm(m["id"]) in local_ids]
     excluded = sum(not m["_review_vouched"] for m in local)
     if excluded:
         noun = "entry" if excluded == 1 else "entries"
+        hint = "" if available_given else " or run orch.py check --available <provider:model,...>"
         print(f"warning: {excluded} local {noun} excluded from same-family review; only the user vouches. "
-              "Use a different family or run orch.py check --available <provider:model,...>")
+              f"Use a different family{hint}")
     seen = set()
     for model in local:
         mid = model["id"]
         if "review_distinct" in model:
             if not isinstance(model["review_distinct"], bool):
-                print(f"warning: only the user vouches; remove non-boolean review_distinct from {mid} in catalog.local.yaml")
+                print(f"warning: only the user vouches; non-boolean review_distinct for {mid}: "
+                      "set it to lowercase true or false in catalog.local.yaml")
             if _models.routed(model):
                 print(f"warning: only the user vouches; review_distinct ignored for routed ID or alias of {mid}; "
                       "remove it from catalog.local.yaml")
@@ -224,7 +226,7 @@ def warn_vouching(models, local_ids, offered):
             if pair not in seen and contained(model, other):
                 seen.add(pair)
                 print(f"warning: only the user vouches; {mid} and {other['id']} have overlapping IDs or aliases. "
-                      "Choose another reviewer")
+                      "For review, rerun select --role reviewer with a different model in --available")
     if excluded and offered:
         families = {}
         for model in offered:

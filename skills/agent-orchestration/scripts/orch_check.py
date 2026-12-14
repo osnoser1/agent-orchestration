@@ -182,7 +182,7 @@ def check(core, a):
     if local_ids:
         offers = [pair.strip() for pair in avail_str.split(",")] if avail_str else None
         offered = core._exposed_review_models(c, loaded_assets, offers)
-        core._sibling_module("orch_review_policy").warn_vouching(c["models"], local_ids, offered)
+        core._sibling_module("orch_review_policy").warn_vouching(c["models"], local_ids, offered, available_given=bool(offers))
     items += check_install_staleness(core, now, lockfile_override=core._opt_str(a, "lockfile"))
     for line in _check_note_lines(core, items):
         print(line)
