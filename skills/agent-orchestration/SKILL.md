@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.10+ (stdlib only).
 metadata:
-  version: "0.90.1"
+  version: "0.91.0"
 ---
 
 # Agent orchestration

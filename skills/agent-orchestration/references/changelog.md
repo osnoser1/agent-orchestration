@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.91.0
+
+- Add a global per-model avoid list for selection, quota fallback, and dispatch verification. Report policy-only group overlaps and policy changes during quota probes.
+- Run `ledger-check --repair` to repair archive names under both stream locks. Ledger checks now flag partially published data and explain how to handle missing archives.
+- Allow a fresh full review after the review cap when upstream edits only change surrounding context. Recognize equivalent PR references and let reviewers selected without a pinned range record the range they reviewed.
+- Reuse GitHub review evidence after an organization rename within the same ledger repository and PR number.
+
 ## 0.90.1
 
 - Require one fresh full review when a target merge or rebase preserves the PR patch after the review cap. Route changed patches to redesign with the affected paths. Follow the printed commands to bind the reviewer and verify the updated head without spending a fix round.
