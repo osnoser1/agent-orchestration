@@ -58,7 +58,7 @@
         "--base",
         "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca",
         "--author",
-        "pool-b:engine-b@high",
+        "pool-a:engine-a@high",
         "--author-role",
         "implementer",
         "--ref",
@@ -76,7 +76,7 @@
         "action": "land_check",
         "phase": "before-review"
       },
-      "response": "action: hold landing; review the rebase with git range-diff 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca..f97a836e556d429fdcfd6aa507353cf608e10297 and the fix with git diff f97a836e556d429fdcfd6aa507353cf608e10297 ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca --head ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0 --rebase-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --delta-from f97a836e556d429fdcfd6aa507353cf608e10297 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --from-report \"$REVIEW_REPORT_FILE\" --evidence \"$REVIEW_EVIDENCE\"",
+      "response": "action: hold landing; review the rebase with git range-diff 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca..f97a836e556d429fdcfd6aa507353cf608e10297 and the fix with git diff f97a836e556d429fdcfd6aa507353cf608e10297 ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca --head ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0 --rebase-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --delta-from f97a836e556d429fdcfd6aa507353cf608e10297 --implementer engine-a --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --from-report \"$REVIEW_REPORT_FILE\" --evidence \"$REVIEW_EVIDENCE\"",
       "rc": 3,
       "orch": [
         "land-check",
@@ -132,9 +132,9 @@
         "--delta-from",
         "f97a836e556d429fdcfd6aa507353cf608e10297",
         "--reviewer",
-        "pool-b:engine-b@high",
+        "pool-a:engine-a-review@high",
         "--implementer",
-        "engine-b"
+        "engine-a"
       ]
     },
     {
@@ -163,7 +163,7 @@
         "--ledger",
         "rebase-ledger.jsonl",
         "--available",
-        "pool-b:engine-b"
+        "pool-a:engine-a"
       ]
     }
   ],
@@ -171,7 +171,7 @@
     {
       "action": "land_check",
       "phase": "before-review",
-      "decision": "action: hold landing; review the rebase with git range-diff 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca..f97a836e556d429fdcfd6aa507353cf608e10297 and the fix with git diff f97a836e556d429fdcfd6aa507353cf608e10297 ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca --head ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0 --rebase-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --delta-from f97a836e556d429fdcfd6aa507353cf608e10297 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --from-report \"$REVIEW_REPORT_FILE\" --evidence \"$REVIEW_EVIDENCE\""
+      "decision": "action: hold landing; review the rebase with git range-diff 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca..f97a836e556d429fdcfd6aa507353cf608e10297 and the fix with git diff f97a836e556d429fdcfd6aa507353cf608e10297 ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca --head ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0 --rebase-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --delta-from f97a836e556d429fdcfd6aa507353cf608e10297 --implementer engine-a --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --from-report \"$REVIEW_REPORT_FILE\" --evidence \"$REVIEW_EVIDENCE\""
     },
     {
       "action": "review_round",

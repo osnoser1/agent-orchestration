@@ -1,0 +1,28 @@
+{
+  "signal": "status:review/cross-family/7",
+  "target": "forge.example/test/hooks#7",
+  "head": "d5514aa61c49e397514b8d0fbc0f8384457f2118",
+  "run_id": "independent",
+  "author_run_id": "independent",
+  "posted_by": "reviewer",
+  "provider": "pool-b",
+  "model": "engine-b",
+  "statuses": [
+    {
+      "context": "review/cross-family/7",
+      "state": "success",
+      "head": "a583ea12b971bfd97414f621054880b411248050",
+      "producer": "reviewer",
+      "run_id": "independent",
+      "description": "v1 review=820553bf4fbcfc063bb06c0bacd35363f397bed7b9531d13e636608acab6904a"
+    },
+    {
+      "context": "review/cross-family/7",
+      "state": "success",
+      "head": "d5514aa61c49e397514b8d0fbc0f8384457f2118",
+      "producer": "reviewer",
+      "run_id": "independent",
+      "description": "v1 review=820553bf4fbcfc063bb06c0bacd35363f397bed7b9531d13e636608acab6904a"
+    }
+  ]
+}

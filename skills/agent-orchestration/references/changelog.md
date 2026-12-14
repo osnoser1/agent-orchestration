@@ -1,5 +1,15 @@
 # Orchestrator changelog
 
+## 0.92.0
+
+- Honor an explicit Python rollback or native opt-out in either assets or the environment. Report conflicts at the end of check, inherit settings for empty variables and verify the development runtime without starting Node.
+- Add a private read-only review summary for hybrid engine comparisons. Keep all public commands and review decisions on their existing paths.
+- Require a distinct reviewer model across aliases and fallback routes. Use another model in a fresh context when policy permits a same-family review.
+- Opt into automatic high-risk classification for CI and hooks with `High risk: class:auto-activating`. Upgrade all installations before configuring the optional cross-family status verifier. Publication remains disabled.
+- Restore standard spacing and move the assets diagnostics loader to the module header.
+- Start Python directly from the TypeScript entry, preserve the environment, forward repeated cancellation signals and report dispatcher startup failures over JSON-RPC.
+- Reject overflowing request IDs before executing single commands. Report runtime fallback and hook latency as notes so configuration checks can finish.
+
 ## 0.91.1
 
 - Match vendor-qualified reviewer models to their catalog identities when validating a post-cap review.

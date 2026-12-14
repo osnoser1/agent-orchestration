@@ -336,7 +336,7 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
     rt = core.reviewer_tier(tier, a.risk)
     pick, wait, *_ = core.choose_reviewer(
         catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=impl["model"], fail_on_low=bool(a.fail_on_low),
-        risk=a.risk, below_tier_mode=below_tier_mode, complexity=a.complexity, impl_effort=impl["effort"],
+        risk=a.risk, below_tier_mode=below_tier_mode, complexity=a.complexity,
     )
     if pick:
         lines.extend(core._reviewer_lines(rt=rt, pick=pick, impl_model=impl["model"], floor=floors[rt], native_review=native_review))

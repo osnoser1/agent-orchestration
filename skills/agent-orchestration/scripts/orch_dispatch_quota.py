@@ -267,7 +267,7 @@ def _short_reset_target(core, catalog, assets, avail, meet, pick, tier, floor, n
             continue
         if ui and not core._model_matches_need(m=model, need="ui-ux-review"):
             continue
-        if implementer and model["id"] == implementer["id"] != pick["model"]["id"]:
+        if implementer and not core._sibling_module("orch_review_policy").independent(implementer, model):
             continue
         p, st, _ = provider_state(core, assets, c["provider"], now)
         g = core.model_group(p, model["id"], model)

@@ -339,10 +339,8 @@ def _retro_dispatch_retry(core, a, *, needs_owner):
             if needs_owner else f"rerun {command}")
 
 
-def _retro_risk_paths(policy):
-    rules = policy.get("High risk", [])
-    return ([rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "glob"],
-            {rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "source"})
+def _retro_risk_paths(core, policy):
+    return core._sibling_module("orch_landing_policy").risk_path_matcher(core, policy)
 
 
 def _retro_classify_paths(core, policy, assets, paths, subtrees):
@@ -360,18 +358,16 @@ def _retro_classify_paths(core, policy, assets, paths, subtrees):
     patterns = [(glob, core._glob_re(glob), lane) for glob, lane in globs_by_lane]
     subtree_patterns = [pattern for glob, pattern, _ in patterns
                         if glob.endswith(("/", "**")) or not re.search(r"[*?[]", glob)]
-    globs, sources = _retro_risk_paths(policy)
-    risk_patterns = [core._glob_re(glob) for glob in globs]
+    risk = _retro_risk_paths(core, policy)
     overlaps = core._landing_check._gitlink_is_high_risk
     lanes = []
     for path in paths:
         matches = [lane for _, pattern, lane in patterns if pattern.fullmatch(path)]
-        high_risk = path in sources or any(pattern.fullmatch(path) for pattern in risk_patterns)
+        high_risk = risk and risk(path, path in subtrees)
         if path in subtrees:
             matches.extend(lane for glob, _, lane in patterns if overlaps(core, path, (glob,), ()))
             if not any(pattern.fullmatch(path + "/") for pattern in subtree_patterns):
                 matches.append(default)
-            high_risk = high_risk or overlaps(core, path, globs, sources)
         lane = max(matches, key=rank, default=default)
         lanes.append(max((lane, "reviewed-pr"), key=rank) if high_risk else lane)
     return max(lanes, key=rank, default=default)
@@ -402,7 +398,7 @@ def _retro_lane(core, a, policy, assets):
             print("error: ambiguous Files section in the Markdown issue body")
             core._action(f"identify the finding's paths and rerun {command} --paths <path...>")
             return None
-        if not paths and (policy["Retro lanes"].keys() - {"default"} or any(_retro_risk_paths(policy))):
+        if not paths and (policy["Retro lanes"].keys() - {"default"} or _retro_risk_paths(core, policy)):
             core._action(f"identify the finding's paths and rerun {command} --paths <path...> (empty for a pathless finding)")
             return None
 

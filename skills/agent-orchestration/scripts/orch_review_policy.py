@@ -1,5 +1,7 @@
 """Review outcome and options."""
 
+import re
+
 DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
@@ -81,3 +83,78 @@ def _review_outcome(core, record, rounds, options):
                           and set(counts).issubset(REVIEW_NONBLOCKING_CLASSES)):
                 return "nonblocking"
     return "redesign" if at_cap else "continue"
+
+
+def _identity_key(leaf):
+    normalized = re.sub(r"[.\s_-]+", "-", leaf.strip())
+    return re.sub(r"(?:-(?:latest|20\d\d-?\d\d-?\d\d))+$", "", normalized)
+
+
+def _identity_leaf(name, known):
+    """Prefer a known model over guessing which side of a bare colon is the model."""
+    leaf = re.sub(r"-v\d+(?=:\d+$)", "", name.rsplit("/", 1)[-1])
+    model, sep, rest = leaf.partition(":")
+    if not sep or "/" in name:
+        return model
+    candidate = rest.partition(":")[0]
+    first, second = _identity_key(model), _identity_key(candidate)
+    provider_route = "-" not in first and "-" in second and re.search(r"[a-z]", second)
+    if first not in known and (second in known or provider_route):
+        return candidate
+    return model
+
+
+def _identity_keys(model, known=()):
+    """Compare resolved catalog entries conservatively, even across vendor catalogs."""
+    if model.get("coordinator") is True:
+        return set()
+    keys = set()
+    for raw in (model["id"], model.get("name"), *(model.get("aliases") or ())):
+        if not raw:
+            continue
+        name = re.sub(r"\s*@\s*\S+$", "", raw.strip().casefold())
+        if re.search(r"[+,;&|@]|\s+(?:and|with)\s+", name):
+            return set()
+        key = _identity_key(_identity_leaf(name, known))
+        if not key:
+            return set()
+        keys.add(key)
+    return keys
+
+
+def independent(author, reviewer):
+    if not author or not reviewer:
+        return False
+    left, right = _identity_keys(author), _identity_keys(reviewer)
+    if not left or not right or not left.isdisjoint(right):
+        return False
+    return _identity_keys(author, right).isdisjoint(right) and _identity_keys(reviewer, left).isdisjoint(left)
+
+
+def auto_activating(policy):
+    return {"kind": "class", "value": "auto-activating"} in policy.get("High risk", ())
+
+
+def warn_inactive(core, assets, policy):
+    if not auto_activating(policy):
+        return
+    options = _review_options(core, assets, policy)
+    if not options["cross_family_high_risk"]:
+        harness = getattr(assets, "harness", None)
+        scope = f".by_harness.{harness}" if harness and options["scoped_cross_family_requirement"] is False else ""
+        print('warning: class:auto-activating needs review.cross_family_high_risk; '
+              f'set "cross_family_high_risk": true in Review-options{scope}')
+
+
+def disqualified_runs(core, rows, catalog):
+    """Historical rounds cannot resolve findings through an alias or undeclared fallback."""
+    for row in rows:
+        if not isinstance(row.get("implementer"), str) or not isinstance(row.get("model"), str):
+            continue
+        models = catalog()
+        author = core.resolve_implementer(models, row["implementer"])
+        reviewer = core.resolve_implementer(models, row["model"])
+        if (not independent(author, reviewer) or
+                (author["family"] == reviewer["family"] and row.get("relation") != "same-family")):
+            if isinstance(row.get("run_id"), str):
+                yield row["run_id"]

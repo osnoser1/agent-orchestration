@@ -313,7 +313,7 @@ class TestBelowTierStaging(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = orch.select(
-                    self._sel_args(assets_path, "codex:gpt-6-2-sol", implementer="gpt-6-2-sol", ref="rev-none")
+                    self._sel_args(assets_path, "codex:gpt-6-2-sol", implementer="gpt-6-1-terra", ref="rev-none")
                 )
             self.assertEqual(rc, 0)
             self.assertNotIn("NO REVIEWER", buf.getvalue())

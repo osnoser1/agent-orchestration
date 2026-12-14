@@ -129,13 +129,18 @@ def fixture_git(cwd, env, *argv):
     ).stdout.strip()
 
 
-def fixture_checkout(cwd, env):
+def fixture_checkout(cwd, env, *, hook_change=False):
     fixture_git(cwd, env, "init", "--quiet", "--object-format=sha1", "--template=")
     (cwd / "index.txt").write_text("before\n", encoding="utf-8")
     fixture_git(cwd, env, "add", ".")
     fixture_git(cwd, env, "commit", "--quiet", "-m", "base")
     base = fixture_git(cwd, env, "rev-parse", "HEAD")
-    (cwd / "index.txt").write_text("after\n", encoding="utf-8")
+    if hook_change:
+        (cwd / ".githooks").mkdir()
+        (cwd / ".githooks/pre-commit").write_text("exit 0\n", encoding="utf-8")
+        fixture_git(cwd, env, "add", ".githooks")
+    else:
+        (cwd / "index.txt").write_text("after\n", encoding="utf-8")
     fixture_git(cwd, env, "commit", "--quiet", "-am", "head")
     return base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
@@ -266,7 +271,7 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             env["PATH"] = str(cwd / case["fixture_bin"]) + os.pathsep + env["PATH"]
         if case.get("git"):
             checkout_dir = cwd / case.get("checkout_dir", "checkout")
-            base, head = fixture_checkout(checkout_dir, env)
+            base, head = fixture_checkout(checkout_dir, env, hook_change=case.get("hook_change", False))
             if (base, head) != (case["context"]["base"], case["context"]["head"]):
                 raise ValueError("fixture commit IDs do not match")
             if text_head := case.get("text_only_head"):

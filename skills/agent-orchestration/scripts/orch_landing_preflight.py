@@ -355,7 +355,8 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
                 decision["decision"] = "queued"
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
-            live = _landing_forge_call(core, a, "read", attestation=adapter_attestation)
+            status = adapter_attestation and adapter_attestation.get("signal", "").startswith("status:review/cross-family/")
+            live = _landing_forge_call(core, a, "read", attestation=None if status else adapter_attestation)
             if not _same_forge_range(live, current) or live.get("merge_queue") != current.get("merge_queue"):
                 raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
             if saved["decision"] == "queued":

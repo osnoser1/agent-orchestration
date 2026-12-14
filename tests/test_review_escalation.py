@@ -14,7 +14,7 @@ class ReviewEscalationTests(RetroWorkspace):
         for n in range(1, 4):
             rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-70", "--run-id", f"r{n}",
                                 "--finding-class", "security", "--finding-class", "follow-up=10",
-                                "--head", "a" * 40, "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "gpt-6-2-sol")
+                                "--head", "a" * 40, "--reviewer", "pool-a:gpt-6-1-terra@high", "--implementer", "gpt-6-2-sol")
             self.assertEqual(rc, 0, out)
             if n < 3:
                 self.assertNotIn("orch.py escalate", out)
@@ -32,7 +32,7 @@ class ReviewEscalationTests(RetroWorkspace):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-74", "--run-id", "r2",
                             "--finding-class", "security", "--head", "a" * 40,
-                            "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "gpt-6-2-sol")
+                            "--reviewer", "pool-a:gpt-6-1-terra@high", "--implementer", "gpt-6-2-sol")
         self.assertEqual(rc, 0, out)
         self.assertIn("--current pool-a:gpt-6-2-sol@medium --cause findings --findings 3", out)
 
@@ -41,7 +41,7 @@ class ReviewEscalationTests(RetroWorkspace):
         for n in range(1, 3):
             rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-71", "--run-id", f"r{n}",
                                 "--finding-class", "data-loss", "--head", "a" * 40,
-                                "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "gpt-6-2-sol")
+                                "--reviewer", "pool-a:gpt-6-1-terra@high", "--implementer", "gpt-6-2-sol")
             self.assertEqual(rc, 0, out)
             self.assertEqual("--findings 2" in out, n == 2)
         rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-72", "--run-id", "r1",
@@ -76,7 +76,7 @@ class ReviewEscalationTests(RetroWorkspace):
                      finding_classes={'security': count})
                 for repo, run, count in [('other', 'foreign', 3), ('old-app', 'same', 1), ('app', 'same', 1)]]
         self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in rows))
-        identity = ('--head', 'a' * 40, '--reviewer', 'pool-a:gpt-6-2-sol@high', '--implementer', 'gpt-6-2-sol')
+        identity = ('--head', 'a' * 40, '--reviewer', 'pool-a:gpt-6-1-terra@high', '--implementer', 'gpt-6-2-sol')
         rc, out = self.orch('review-round', '--repo', 'app', '--ref', 'PR-7', '--run-id', 'next',
                             '--finding-class', 'security', *identity)
         self.assertEqual(rc, 0, out)
@@ -103,7 +103,7 @@ class ReviewEscalationTests(RetroWorkspace):
                      finding_classes={'security': 3}),
                 dict(event='escalate', repo='app', ref='PR-7', role='implementer', cause='findings')]
         self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in rows))
-        identity = ('--head', 'a' * 40, '--reviewer', 'pool-a:gpt-6-2-sol@high', '--implementer', 'gpt-6-2-sol')
+        identity = ('--head', 'a' * 40, '--reviewer', 'pool-a:gpt-6-1-terra@high', '--implementer', 'gpt-6-2-sol')
         rc, out = self.orch('review-round', '--repo', 'app', '--ref', 'PR-7', '--run-id', 'clean',
                             '--result', 'clean', *identity)
         self.assertEqual(rc, 0, out)
@@ -130,7 +130,7 @@ class ReviewEscalationTests(RetroWorkspace):
         self.assertIn('findings below threshold: 2 < 3', self.orch(*args, cwd=checkout)[1])
         rc, out = self.orch('review-round', '--repo', 'app', '--ref', 'PR-9', '--run-id', 'latest',
                             '--finding-class', 'security', '--head', 'a' * 40,
-                            '--reviewer', 'pool-a:gpt-6-2-sol@high', '--implementer', 'gpt-6-2-sol')
+                            '--reviewer', 'pool-a:gpt-6-1-terra@high', '--implementer', 'gpt-6-2-sol')
         self.assertEqual(rc, 0, out)
         self.assertIn('--cause findings --findings 3', out)
 
@@ -176,7 +176,7 @@ class ReviewEscalationTests(RetroWorkspace):
                    finding_classes={'security': 3})
         self.ledger.write_text(json.dumps(row) + '\n')
         rc, out = self.orch('review-round', '--repo', 'app', '--ref', 'PR-8', '--run-id', 'clean',
-                            '--result', 'clean', '--head', 'a' * 40, '--reviewer', 'pool-a:gpt-6-2-sol@high',
+                            '--result', 'clean', '--head', 'a' * 40, '--reviewer', 'pool-a:gpt-6-1-terra@high',
                             '--implementer', 'gpt-6-2-sol')
         self.assertEqual(rc, 0, out)
         self.assertNotIn('orch.py escalate', out)

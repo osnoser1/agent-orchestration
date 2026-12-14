@@ -1,0 +1,7 @@
+{
+  "repo": "forge.example/test/hooks",
+  "target": "forge.example/test/hooks#7",
+  "head": "d5514aa61c49e397514b8d0fbc0f8384457f2118",
+  "base": "a583ea12b971bfd97414f621054880b411248050",
+  "base_ref": "main"
+}

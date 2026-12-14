@@ -1,0 +1,6 @@
+{"ref":"org/repo#7","event":"custom","status":"one"}
+{"ref":"org/repo#7","repo":"old","event":"select","role":"legacy","ts":"1900"}
+{"ref":"org/repo#7","repo":"other","event":"complete","aliases":{"other":"new"}}
+{"ref":"a!b","event":"note","text":"quote\" and \\ and \u2603"}
+{"ref":"org/repo#7","event":"custom","status":"two"}
+{"event":"usage","run_key":"first","idempotency_key":"usage"}

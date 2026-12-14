@@ -71,19 +71,18 @@ class HarnessReview(unittest.TestCase):
         return self.cli("land-check", "--repo", str(self.checkout), "--ref", "EX-7", "--risk", "high",
                         "--base", self.base, "--head", self.head, *discovery, *extra, harness=harness, rc=rc)
 
-    def select(self, available, implementer):
+    def select(self, available, implementer, rc=0):
         return self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "high",
-                        "--ref", "EX-7", "--implementer", implementer, "--available", available, "--full")
+                        "--ref", "EX-7", "--implementer", implementer, "--available", available, "--full", rc=rc)
 
-    def test_single_family_prefers_another_model_then_higher_effort(self):
+    def test_single_family_requires_another_model_even_at_higher_effort(self):
         different = self.select(self.NATIVE, "local:work-alias@medium")
-        same = self.select("local:work-alias", "local:work-alias@medium")
+        same = self.select("local:work-alias", "local:work-alias@medium", rc=2)
         self.assertIn("dispatch reviewer peer/peer-alias @ high", different)
-        self.assertIn("dispatch reviewer local/work-alias @ high", same)
-        for output in (different, same):
-            self.assertIn("use a fresh review context", output)
-            for hidden in ("family-b", "engine-b", "degraded", "followup"):
-                self.assertNotIn(hidden, output)
+        self.assertNotIn("dispatch reviewer", same)
+        self.assertIn("use a fresh review context", different)
+        for hidden in ("family-b", "engine-b", "degraded", "followup"):
+            self.assertNotIn(hidden, different)
         self.assertFalse(self.assets.exists())
 
     def test_historical_implementer_names_stay_out_of_selection_output(self):

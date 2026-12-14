@@ -1,0 +1,7 @@
+{"ref":"org/repo#7","repo":"old","event":"select","ts":"2099","idempotency_key":"decision"}
+{"ref":"org/repo#7","repo":"old","event":"complete","status":"prior"}
+
+malformed
+{"ref":" /legacy/a b/ ","event":"note","text":"café"}
+{"event":"usage","run_key":"first","idempotency_key":"usage"}
+{"ref":"org/repo#7","event":"custom","status":"one"}

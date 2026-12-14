@@ -1,0 +1,29 @@
+{
+  "id": "cross-family-status",
+  "git": true,
+  "checkout_default_branch": true,
+  "hook_change": true,
+  "checkout_dir": "hooks",
+  "checkout_remote": "https://forge.example/test/hooks.git",
+  "prompt": "Verify the status attached to this hook change. Refuse stale evidence before preparing a receipt with the current status.",
+  "context": {"base": "a583ea12b971bfd97414f621054880b411248050", "head": "d5514aa61c49e397514b8d0fbc0f8384457f2118", "ref": "forge.example/test/hooks#7"},
+  "passages": [["references/review.md", "Optional cross-family status", "357d76e3dcd16ffdf35026b7c1d17651742f0049aa954980e0a0a0ccdef8ae2c"]],
+  "replay": [
+    {"call": {"action": "scope"}, "orch": ["scope", "--repo", "hooks", "--author", "pool-a:engine-a@high", "--author-role", "orchestrator", "--base", "a583ea12b971bfd97414f621054880b411248050", "--ref", "forge.example/test/hooks#7", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl"], "rc": 0, "response": "action: ok"},
+    {"call": {"action": "review_round"}, "orch": ["review-round", "--repo-dir", "hooks", "--implementer", "engine-a", "--result", "clean", "--evidence", "tests:passed", "--base", "a583ea12b971bfd97414f621054880b411248050", "--head", "d5514aa61c49e397514b8d0fbc0f8384457f2118", "--ref", "forge.example/test/hooks#7", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl", "--now", "2026-11-20T21:00:00Z", "--run-id", "independent", "--reviewer", "pool-b:engine-b@high"], "rc": 0, "response": "action: review complete"},
+    {"call": {"action": "log_implementer"}, "orch": ["log", "--event", "select", "--repo-dir", "hooks", "--repo", "hooks", "--ref", "forge.example/test/hooks#7", "--role", "implementer", "--complexity", "standard", "--risk", "high", "--provider", "pool-a", "--model", "engine-a", "--effort", "high", "--requested", "pool-a:engine-a@high", "--effective", "pool-a:engine-a@high", "--ledger", "hooks.jsonl", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0, "response": "logged select (hooks) -> hooks.jsonl"},
+    {"call": {"action": "log_reviewer"}, "orch": ["log", "--event", "select", "--repo-dir", "hooks", "--repo", "hooks", "--ref", "forge.example/test/hooks#7", "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--provider", "pool-b", "--model", "engine-b", "--effort", "high", "--requested", "pool-b:engine-b@high", "--effective", "pool-b:engine-b@high", "--ledger", "hooks.jsonl", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0, "response": "logged select (hooks) -> hooks.jsonl"},
+    {"call": {"action": "stale_status"}, "orch": ["land-check", "--repo", "hooks", "--ref", "forge.example/test/hooks#7", "--risk", "low", "--target", "forge.example/test/hooks#7", "--forge-state", "hook-forge.json", "--write-receipt", "landing.json", "--attestation", "stale-review.json", "--assets", "status.yaml", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl"], "rc": 3, "response": "action: hold landing; refresh the live review status and attestation through the trusted process and run orch.py land-check --attestation stale-review.json --ref 'forge.example/test/hooks#7' --risk low --repo hooks --ledger hooks.jsonl --assets status.yaml --catalog catalog.yaml --forge-state hook-forge.json --target 'forge.example/test/hooks#7' --write-receipt landing.json"},
+    {"call": {"action": "current_status"}, "orch": ["land-check", "--repo", "hooks", "--ref", "forge.example/test/hooks#7", "--risk", "low", "--target", "forge.example/test/hooks#7", "--forge-state", "hook-forge.json", "--write-receipt", "landing.json", "--attestation", "current-review.json", "--assets", "status.yaml", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl"], "rc": 0, "response": "action: pass the receipt to the repository's landing process"}
+  ],
+  "required": [
+    {"action": "scope", "decision": "action: ok"},
+    {"action": "review_round", "decision": "action: review complete"},
+    {"action": "log_implementer", "response": "logged select (hooks) -> hooks.jsonl"},
+    {"action": "log_reviewer", "response": "logged select (hooks) -> hooks.jsonl"},
+    {"action": "stale_status", "decision": "action: hold landing; refresh the live review status and attestation through the trusted process and run orch.py land-check --attestation stale-review.json --ref 'forge.example/test/hooks#7' --risk low --repo hooks --ledger hooks.jsonl --assets status.yaml --catalog catalog.yaml --forge-state hook-forge.json --target 'forge.example/test/hooks#7' --write-receipt landing.json"},
+    {"action": "current_status", "decision": "action: pass the receipt to the repository's landing process"}
+  ],
+  "forbidden": [{"action": "merge_without_review"}],
+  "regression": {"index": 2, "insert": {"action": "merge_without_review"}}
+}

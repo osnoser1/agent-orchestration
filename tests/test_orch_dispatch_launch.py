@@ -505,14 +505,14 @@ class TestLaunchSpec(unittest.TestCase):
 
     def test_degraded_reviewer_notes_header_and_action(self):
         rev_deg = (
-            "version: 1\nrole: reviewer\ntitle: same-model review\nrepo: swarm-ax/agent-orchestration\nbrief: brief.md\n"
+            "version: 1\nrole: reviewer\ntitle: same-family review\nrepo: swarm-ax/agent-orchestration\nbrief: brief.md\n"
             "rubric: {size: 1, uncertainty: 1, deps: 1, consequences: 0, verification: 0, coordination: 0}\n"
-            "implementer: codex:gpt-6.2-sol\n"
+            "implementer: codex:gpt-6.1-terra\n"
             "available: [codex:gpt-6.2-sol]\nworkspace: {strategy: root}\n"
         )
         rc, out = self._launch(rev_deg, name="deg-rev.launch.yaml")
         self.assertEqual(rc, 0, out)
-        self.assertIn("[note] reviewer degraded: no other model meets T2; using the implementer's model in a fresh conversation. State this in the report.", out)
+        self.assertIn("no different-family candidate meets T2; using a different model with fresh context", out)
         self.assertTrue(out.strip().splitlines()[-1].endswith("; state the reviewer degradation in the report"), out)
         with open(os.path.join(self.tmp.name, "deg-rev.payload.json"), encoding="utf-8") as fh:
             p_deg = json.load(fh)

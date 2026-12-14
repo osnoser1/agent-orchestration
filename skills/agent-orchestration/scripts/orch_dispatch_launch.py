@@ -572,11 +572,10 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
         _, emerg = core._emergency_access(catalog, assets, rev_impl, impl_provider, now)
         emerg = core._sibling_module("orch_dispatch_candidates")._instance_blocked(core, core._provider_config(assets, impl_provider), emerg)
         impl_baseline = core.best_effort(rev_impl, floors[tier], emerg)
-        impl_effort = core._review_implementer_effort(parsed["implementer"], impl_baseline)
         rev_pick, _, meet, notes, _ = core.choose_reviewer(
             catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rev_rt, now=now, impl_model=rev_impl,
             fail_on_low=False, risk=risk, below_tier_mode=core._preference(assets, "below_tier") or "stage",
-            impl_below_tier=impl_baseline is None, impl_effort=impl_effort, complexity=complexity,
+            impl_below_tier=impl_baseline is None, complexity=complexity,
         )
         known = exposed is None or rev_impl in exposed
         impl_arg = parsed["implementer"] if exposed is None else rev_impl["id"] if known else "<implementing-model>"

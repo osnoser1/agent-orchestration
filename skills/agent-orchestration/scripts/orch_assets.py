@@ -84,11 +84,13 @@ VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5, "ultra": 6}
 _is_int = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
 
+
 def _load_assets_yaml():
     spec = spec_from_file_location("orch_assets_yaml", os.path.join(HERE, "orch_assets_yaml.py"))
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
 
 _yaml = _load_assets_yaml()
 load_yaml = _yaml.parse_assets_yaml
@@ -97,9 +99,11 @@ _split = _yaml._split
 _split_kv = _yaml._split_kv
 _unquote_key = _yaml._unquote_key
 
+
 def load_file(path):
     with open(path, encoding="utf-8") as f:
         return load_yaml(f.read())
+
 
 def def_assets():
     return os.environ.get("AGENT_ORCHESTRATION_ASSETS") or os.path.expanduser(

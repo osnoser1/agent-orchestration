@@ -432,8 +432,7 @@ class TestAuditBlocking(unittest.TestCase):
             self.assertNotIn("not offered", out)
             self.assertIn("[provisional] preferred ui-ux-review exhausted", out)
 
-    # B2: high-risk stage reviewer must use a tier-meeting same-model review before waiting
-    def test_b2_stage_high_risk_reviewer_prefers_tier_meeting_same_model_over_waiting(self):
+    def test_b2_stage_high_risk_reviewer_waits_for_an_independent_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             ap = os.path.join(tmp, "assets.yaml")
             _write(
@@ -445,12 +444,10 @@ class TestAuditBlocking(unittest.TestCase):
             )
             avail = "antigravity:gemini-4-neon,claude:claude-opus-5-5,codex:gpt-6-2-sol"
             rc, out = _run(orch.select, _sel(ap, avail, implementer="gemini-4-neon", ref="rev-high-1"))
-            self.assertEqual(rc, 0, out)
-            self.assertIn("same model, fresh conversation): antigravity / gemini-4-neon", out)
-            self.assertNotIn("NO REVIEWER", out)
-            self.assertEqual(orch.load_file(ap).get("followups") or [],
-                             [{"kind": "preferred-review", "ref": "rev-high-1", "needs": "!google/T4",
-                  "recorded_at": "2026-11-20T21:00:00+00:00"}])
+            self.assertEqual(rc, 4, out)
+            self.assertIn("NO REVIEWER", out)
+            self.assertEqual(orch.load_file(ap)["followups"][0]["kind"], "resume")
+
 
     # B3: group-scoped needs only when every exhausted target sits in ONE (provider, group)
     def test_b3_needs_stays_tier_wide_when_targets_span_two_groups_of_one_provider(self):
