@@ -100,6 +100,7 @@ jobs:
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
           export HOME="$scratch"
+          (cd engine && scriptc coverage tooling/projection-parity.ts --node-islands off --fail-on divergences)
           (cd engine && node tooling/native-build.ts native "$scratch/orch")
           printf '{"event":"probe"}' | "$scratch/orch" hook probe
           if printf '[]' | "$scratch/orch" hook probe; then

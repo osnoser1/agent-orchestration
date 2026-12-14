@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { isEntry, ScannerRequired, type Source } from "../src/projection/fold.ts";
+import { cleanRef, isEntry, ScannerRequired, type Source } from "../src/projection/fold.ts";
 import { frames, assemble } from "../src/projection/frames.ts";
 import { points, refresh } from "../src/projection/queries.ts";
 import { digest, openProjection, sqliteCode } from "../src/projection/sqlite.ts";
@@ -18,6 +18,7 @@ type Input = {
   keys: string[];
   identities: string[];
   collision: boolean;
+  hasOrderFile?: boolean;
 };
 
 function strings(value: unknown): value is string[] {
@@ -36,7 +37,8 @@ function isSource(value: unknown): value is Input["sources"][number] {
 function request(value: unknown): value is Input {
   return (
     isEntry(value) &&
-    Object.keys(value).length === 8 &&
+    Object.keys(value).length === (value.hasOrderFile === undefined ? 8 : 9) &&
+    (value.hasOrderFile === undefined || typeof value.hasOrderFile === "boolean") &&
     Array.isArray(value.sources) &&
     value.sources.every(isSource) &&
     Array.isArray(value.refs) &&
@@ -105,7 +107,10 @@ function project(db: DatabaseSync, input: Input) {
       generation: "g",
       revision: "r",
       boot: { kind: "test", value: "1" },
-      order: null,
+      order:
+        input.hasOrderFile === true
+          ? { mode: null, identity: "order", offset: 0, anchor: "" }
+          : null,
       sources,
     },
     input.collision ? () => digest("collision") : digest,
@@ -145,6 +150,28 @@ function run(input: Input) {
     rmSync(root, { recursive: true, force: true });
   }
 }
-const input: unknown = JSON.parse(readFileSync(0, "utf8"));
-if (!request(input)) throw new Error("Invalid fixture request");
-console.log(JSON.stringify(run(input)));
+
+function longRefs() {
+  const size = 1024 * 1024;
+  const cases = [
+    ["a" + "-".repeat(size) + "b", "a" + "-".repeat(63)],
+    ["a" + " ".repeat(size) + "b", "a-b"],
+    ["/a" + "/".repeat(size) + "b", "b"],
+    ["/a" + "\\".repeat(size) + "b", "a-b"],
+  ] as const;
+  return cases.map(([ref, expected]) => {
+    const start = performance.now();
+    const result = cleanRef(ref);
+    const elapsed = performance.now() - start;
+    if (result !== expected) throw new Error("Incorrect long reference");
+    return elapsed;
+  });
+}
+
+if (process.argv.includes("--long-refs")) {
+  console.log(JSON.stringify(longRefs()));
+} else {
+  const input: unknown = JSON.parse(readFileSync(0, "utf8"));
+  if (!request(input)) throw new Error("Invalid fixture request");
+  console.log(JSON.stringify(run(input)));
+}

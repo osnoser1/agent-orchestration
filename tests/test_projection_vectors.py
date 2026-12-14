@@ -37,14 +37,19 @@ def snapshot(path):
 def sources(path):
     for stream, name in (("decision", path), ("usage", path + ".usage.jsonl")):
         for source in [*ledger._ledger_archives(name), name]:
+            if not Path(source).exists():
+                continue
             yield dict(stream=stream, data=base64.b64encode(Path(source).read_bytes()).decode())
+
+
+def oracle(binary):
+    return [binary] if binary else [NODE, ROOT / "engine/tooling/projection-parity.ts"]
 
 
 def project(path, refs, collision=False, *, binary=None):
     request = dict(sources=list(sources(path)) if path else [], refs=refs, raw=RAW, role="implementer", repo="new",
-                   keys=KEYS, identities=IDENTITIES, collision=collision)
-    command = [binary] if binary else [NODE, ROOT / "engine/tooling/projection-parity.ts"]
-    result = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True, check=True)
+                   keys=KEYS, identities=IDENTITIES, collision=collision, hasOrderFile=bool(path and Path(path + ".order").exists()))
+    result = subprocess.run(oracle(binary), input=json.dumps(request), text=True, capture_output=True, check=True)
     return json.loads(result.stdout)
 
 
@@ -66,6 +71,27 @@ class TestProjection(unittest.TestCase):
         self.path = str(Path(self.enterContext(TemporaryDirectory())) / "ledger")
         snapshot(self.path)
         self.store = ledger.backend(self.path)
+
+    def test_long_internal_runs(self):
+        result = subprocess.run([*oracle(self.binary), "--long-refs"], text=True, capture_output=True, check=True, timeout=10)
+        timings = json.loads(result.stdout)
+        self.assertEqual(len(timings), 4)
+        self.assertLess(max(timings), 100)
+
+    def test_attempt_order_prefix(self):
+        path = self.path + ".attempts"
+        Path(path).write_bytes((FIXTURE / "attempts.jsonl").read_bytes())
+        store = ledger.backend(path)
+        for sidecar in ("", ".order", ".usage.jsonl"):
+            with self.subTest(sidecar=sidecar):
+                if sidecar:
+                    Path(path + sidecar).touch()
+                result = project(path, ["org-repo#7"], binary=self.binary)
+                self.assertEqual(result["attempts"], [row for _, row in store.iter_entries(strict=True)])
+                self.assertEqual(result["decisions"], [row for _, row in store.iter_decisions()])
+                self.assertEqual(result["refs"][0], [[pos, row] for pos, row in store.query_ref("org-repo#7")])
+                if sidecar:
+                    Path(path + sidecar).unlink()
 
     def test_empty_snapshot(self):
         result = project(None, [None, RAW], binary=self.binary)

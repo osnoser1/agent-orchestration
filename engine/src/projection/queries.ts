@@ -1,9 +1,11 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
+import { pythonRegex } from "../parity/regex.ts";
 import { decode, rebuild, ScannerRequired, type Snapshot, type View, type Entry } from "./fold.ts";
 import { count, digest } from "./sqlite.ts";
 
+const orderPrefix = pythonRegex('^\\{"_ledger_order":\\d{1,20},');
 const columns = "SELECT segment,line,byte_start,byte_len FROM decisions WHERE ";
 export const points = {
   ref: columns + "ref_key IS ?",
@@ -37,20 +39,23 @@ export type Projection = Revision & {
   hasIdentity: (key: string) => Revision & { found: boolean };
 };
 
-function slice(view: View, row: Row) {
+function slice(view: View, row: Row, orderedAttempt = false) {
   const segment = count(row.segment);
   const source = view.segments.get(segment);
   const start = count(row.byte_start);
   const end = count(start + count(row.byte_len));
   if (!source || end > source.bytes.length) throw new ScannerRequired("Invalid canonical range");
   const bytes = source.bytes.subarray(start, end);
-  const entry = decode(bytes.toString());
+  const payload = bytes.toString();
+  const entry = decode(orderedAttempt ? payload.replace(orderPrefix, "{") : payload);
   if (!entry) throw new ScannerRequired("Missing canonical row");
   return { segment, start, bytes, entry, base: source.base };
 }
 
 export function refresh(db: DatabaseSync, snapshot: Snapshot, hash = digest): Projection {
   const view = rebuild(db, snapshot, hash);
+  const ordered =
+    snapshot.order !== null || snapshot.sources.some((source) => source.stream === "usage");
   const { generation, revision } = view;
   const meta = db.prepare(points.meta);
   const usage = db.prepare(points.usage);
@@ -61,14 +66,14 @@ export function refresh(db: DatabaseSync, snapshot: Snapshot, hash = digest): Pr
       throw new ScannerRequired("Stale projection");
     return count(row.usage_count);
   }
-  function decisions(sql: string, params: (string | null)[]) {
+  function decisions(sql: string, params: (string | null)[], attempt = false) {
     current();
     const rows = db
       .prepare(sql)
       .all(...params)
       .map((row) => {
-        const { segment, start, bytes, entry, base } = slice(view, row);
-        delete entry._ledger_order;
+        const { segment, start, bytes, entry, base } = slice(view, row, attempt && ordered);
+        if (!attempt) delete entry._ledger_order;
         return {
           position: count(base + count(row.line)),
           segment,
@@ -116,7 +121,7 @@ export function refresh(db: DatabaseSync, snapshot: Snapshot, hash = digest): Pr
     usageKeys,
     queryRef: (key: string | null) => decisions(points.ref, [key]),
     attempt: (ref: string, role: string, repo: string) => ({
-      ...decisions(points.attempt, [ref, role]),
+      ...decisions(points.attempt, [ref, role], true),
       repo,
     }),
     hasIdentity: (key: string) => {
