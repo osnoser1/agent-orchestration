@@ -46,13 +46,23 @@ class QueuePolicy(LandingAdapterFixture, unittest.TestCase):
     def test_required_needs_queue_evidence(self):
         self.preference("required")
         self.set_base_policy(self.base_policy())
-        self.prepare(rc=3)
+        self.assertIn("--adapter", self.prepare(rc=3))
         self.assertFalse(self.receipt.exists())
 
     def test_detected_queue_still_runs_mandatory_check(self):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["python3", "-c", "raise SystemExit(1)"]\n')
         self.set_forge(merge_queue=True)
         self.assertIn("target moved", self.prepare(rc=3))
+
+    def test_explicit_queue_then_merge_with_queue_policy_off(self):
+        self.set_base_policy(self.base_policy() + "- Merge-queue: off\n")
+        self.adopt_policy_tip()
+        self.assertIn("--operation queue or merge", self.prepare())
+        saved = self.receipt.read_bytes()
+        self.assertIn("action: queued", self.execute("queue"))
+        self.assertEqual(self.receipt.read_bytes(), saved)
+        self.assertIn("action: merged", self.execute("merge"))
+        self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "merge"])
 
     def test_explicit_queue_then_merge_is_read_only(self):
         self.set_base_policy(self.base_policy() + "- Merge-queue: on\n")
@@ -63,6 +73,8 @@ class QueuePolicy(LandingAdapterFixture, unittest.TestCase):
         out = self.execute("merge")
         self.assertIn("queued", out)
         self.assertIn("orch.py land-check --status", out)
+        self.set_base_policy(self.base_policy())
+        self.assertIn("orch.py land-check --status", self.execute("merge"))
         self.assertEqual(self.receipt.read_bytes(), saved)
         self.assertEqual([op for op in self.operations() if op != "read"], ["queue"])
 

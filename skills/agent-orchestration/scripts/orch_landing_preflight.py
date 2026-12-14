@@ -607,9 +607,9 @@ def queue_enabled(core, a, preflight, assets, policy):
     else:
         enabled = mode != "off" and _detected_queue(core, a, preflight)
         if mode == "required" and not enabled:
-            raise ValueError("confirm the target queue with the adapter or set preferences.landing.merge_queue to auto")
+            raise ValueError("confirm the queue with --adapter and --target or set preferences.landing.merge_queue to auto")
     if (core._opt_str(a, "operation") == "queue" and not enabled
-            and (a.adapter == "github" or declared == "off" or mode == "off")):
+            and (a.adapter == "github" or mode == "off")):
         raise ValueError("queue disabled or unavailable; rerun land-check with --operation merge")
     return enabled
 
@@ -628,7 +628,7 @@ def _detected_queue(core, a, preflight):
         if cache[key] is None:
             retry = core._land_check_command(preflight.replay, "--write-receipt", a.write_receipt or a.receipt,
                                              omit=("write_receipt", "receipt", "operation"))
-            print(f"warning: GitHub queue detection unavailable; applying direct landing checks. Retry detection with {retry}")
+            print(f"warning: GitHub queue detection unavailable. Retry detection with {retry}")
     return cache[key] is True
 
 
@@ -680,9 +680,9 @@ def queue_status(core, a):
 
 def manual_queue(core, ref, head, policy):
     item = core.ForgeItem.parse(ref)
-    print(f"enqueue: use the repository Land process for {ref} at {head} after it rechecks the receipt")
-    if policy.get("Land"):
-        print("Land: " + " ".join(policy["Land"].split()))
+    print(f"enqueue: use the repository Land process for {ref} at {head}")
+    land = policy.get("Land") or "add - Land: <command> to the target policy before admission"
+    print("Land: " + " ".join(land.split()))
     if item and item.repo.startswith("github.com/") and item.item_id.isdecimal() and item.repo.count("/") == 2:
         host, owner, name = item.repo.split("/")
         query = ("query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { "

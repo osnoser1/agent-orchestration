@@ -2,22 +2,32 @@
 """Fake forge used by the landing behaviour replays."""
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 
 
 def commit(revision):
-    return subprocess.check_output(["git", "-C", "checkout", "rev-parse", revision], text=True).strip()
+    return subprocess.check_output(["git", "-C", checkout, "rev-parse", revision], text=True).strip()
 
 
 request = json.load(sys.stdin)
-assert request["target"] in ("forge.example/test/checkout#41", "forge.example/test/checkout#42")
+assert request["target"] in ("forge.example/test/checkout#41", "forge.example/test/checkout#42", "forge.example/test/checkout#43")
+legacy = request["target"].endswith("#43")
+checkout = "legacy/checkout" if legacy else "checkout"
 queue = request["target"].endswith("#42")
 state = dict(repo="forge.example/test/checkout", target=request["target"], merge_queue=queue, base_ref="main",
              base=commit("HEAD^"), head=commit("HEAD"))
+if legacy:
+    del state["merge_queue"]
 if request["operation"] == "read":
     print(json.dumps(state))
 else:
-    assert request == dict(operation="queue" if queue else "merge", target=state["target"], repo=state["repo"],
+    expected = "queue" if queue else "merge"
+    if legacy:
+        marker = Path("admitted")
+        expected = "merge" if marker.exists() else "queue"
+        marker.touch()
+    assert request == dict(operation=expected, target=state["target"], repo=state["repo"],
                            expected_base=state["base"], expected_base_ref=state["base_ref"],
                            expected_head=state["head"])

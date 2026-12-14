@@ -109,6 +109,7 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                 "--forge-state", str(self.forge), "--write-receipt", str(self.receipt))
         out = self.cli("land-check", *args)
         self.assertIn("enqueue:", out)
+        self.assertIn("- Land: <command>", out)
         self.assertIn("status:", out)
         self.assertIn(self.head, out)
         self.assertFalse(self.calls.exists())

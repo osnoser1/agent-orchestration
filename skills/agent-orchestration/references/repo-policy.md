@@ -163,10 +163,11 @@ or times out. A process that detaches between snapshots can escape detection.
   After admission the receipt says `queued`. With an executable adapter, a subsequent
   `--operation merge` rechecks the receipt and reports the recorded admission without
   writing again. Run the printed `--status` command for the live outcome before retrying.
+  The GitHub adapter holds a repeated merge after admission (exit 3).
   If GitHub reports `not admitted`, verify the PR and repeat preflight. Removal reasons
   must postdate the recorded admission.
   Executable adapters receive `status` with the write preconditions and return JSON with
-  `status` set to `merged` (include `sha`), `removed` (include `reason`) or `pending`.
+  `status` set to `merged` (include `sha`), `removed` (include `reason`), `pending` or `not admitted`.
   Without a live adapter, use the target's `Land` process to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
