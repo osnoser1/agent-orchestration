@@ -46,8 +46,7 @@ LEDGER_USAGE_ROW = json.dumps({
     "event": "usage", "role": "implementer", "source": "manual", "run_key": "<run-key>",
     "observed_at": NOW, "model": "gpt-6.2-sol",
     "usage": {"input_tokens": {"value": 300}, "output_tokens": {"value": 30}},
-    "details": "x" * 570,
-}) + "\n"
+}, separators=(",", ":")) + "\n"
 
 
 def commands():

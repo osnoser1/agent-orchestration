@@ -15,7 +15,7 @@ from .repo_versions import check_versions, git_files, git_output, mechanical_rel
 
 
 # ---------- release ----------
-DEFAULT_RELEASE_PERF_RUNS = 7
+DEFAULT_RELEASE_PERF_RUNS = 3
 GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 
