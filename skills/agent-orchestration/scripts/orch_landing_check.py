@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from functools import partial
 from typing import NamedTuple, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -231,21 +233,19 @@ def _review_evidence_with_cap(core, a, preflight, policy):
 
 def _github_receipt_key(core, ref):
     """Match GitHub owner changes within a ledger repo, including historical slugs."""
-    item = core.ForgeItem.parse(ref) if ref else None
-    if not item or not item.repo.startswith("github.com/"):
+    item = core.ForgeItem.parse(ref.lower()) if ref else None
+    if (not item or not item.repo.startswith("github.com/") or item.repo.count("/") != 2
+            or not re.fullmatch(r"[1-9][0-9]*", item.item_id)):
         return None
-    name = item.repo.rsplit("/", 1)[-1]
-    cap = core._sibling_module("orch_review_cap")
+    name = re.escape(item.repo.rsplit("/", 1)[-1])
+    pattern = re.compile(rf"github\.com(?:/[a-z0-9_.-]+/|-[a-z0-9_.-]+-){name}#{item.item_id}", re.ASCII | re.I)
 
     def key(core, label):
-        if isinstance(label, str):
-            repo = label.partition("#")[0]
-            if ((repo.startswith("github.com/") and repo.endswith("/" + name))
-                    or ("/" not in repo and repo.startswith("github.com-") and repo.endswith("-" + name))):
-                return cap.cap_ref_key(core, label)
+        if isinstance(label, str) and pattern.fullmatch(label):
+            return item.ref
         return None
 
-    return key
+    return key if key(core, ref) else None
 
 
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
@@ -271,7 +271,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
     author_receipts = None
     ref_key = _github_receipt_key(core, ref) if preflight.item else None
-    key = (lambda label: ref_key(core, label)) if ref_key else None
+    key = partial(ref_key, core) if ref_key else None
 
     def author_for(base, head):
         nonlocal author_receipts
@@ -324,9 +324,15 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         all_rows = read_rows(policy.names, hold_only=True)
         implementer_runs, range_author_runs = set(), set()
         if all_rows:
-            implementer_runs = core._review_author_runs(policy.ledger_path, ref, policy.names, policy.aliases, key=key, strict=strict)
+            author_key = key
+            if vars(a).get("cap_source"):
+                author_key = partial(core._sibling_module("orch_review_cap").cap_ref_key, core)
+
+            implementer_runs = core._review_author_runs(
+                policy.ledger_path, ref, policy.names, policy.aliases, key=author_key, strict=strict,
+            )
             range_author_runs = implementer_runs | core._review_author_runs(
-                policy.ledger_path, ref, policy.names, policy.aliases, key=key, strict=strict, roles=("orchestrator",),
+                policy.ledger_path, ref, policy.names, policy.aliases, key=author_key, strict=strict, roles=("orchestrator",),
             )
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):

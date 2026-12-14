@@ -274,7 +274,8 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
                                                   final, row["base"], row["head"]))
     else:
         check_result(core, command_args, row, decision, final, repo_dir, retry)
-    if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True):
+    if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True,
+                                                 key=lambda label: cap_ref_key(core, label)):
         command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
         raise ValueError(f"run {command} and record the independent reviewer run")
 
@@ -315,6 +316,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row), a=a)
     if (row.get("model") in authors or row.get("implementer") != primary
             or row.get("run_id") in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
+                                                             key=lambda label: cap_ref_key(core, label),
                                                              roles=("implementer", "orchestrator"))):
         return False
     receipts = {}
