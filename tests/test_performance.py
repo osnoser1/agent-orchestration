@@ -82,12 +82,12 @@ class ReleasePerformance(unittest.TestCase):
     def timing(entry, *_args, **_kwargs):
         return float(entry.read_text(encoding="utf-8"))
 
-    def test_planned_release_prints_measured_delta_on_request(self):
+    def test_planned_release_prints_measured_delta_at_default_sample_count(self):
         self.state["previous_release"] = ("v1.0.0", self.git("rev-parse", "v1.0.0"))
-        lines, samples = self.dry_run("--perf-runs", "7", timing=self.timing)
+        lines, samples = self.dry_run(timing=self.timing)
         self.assertIn("| `--help` | 10.0 ms | 12.0 ms | +2.0 ms (+20.0%) |", lines)
         self.assertIn("Performance delta vs v1.0.0", lines)
-        self.assertEqual(samples, 16)
+        self.assertEqual(samples, 8)
 
     def test_committed_release_compares_candidate_to_tag_on_its_parent(self):
         self.state["candidate_commit"] = self.candidate
@@ -101,10 +101,10 @@ class ReleasePerformance(unittest.TestCase):
         lines, _ = self.dry_run("--perf-runs", "1", timing=ValueError("fixture measurement failed"))
         self.assertIn("Performance delta vs v1.0.0 (unavailable): fixture measurement failed", lines)
 
-    def test_release_skips_performance_measurement_by_default(self):
+    def test_release_can_skip_performance_measurement(self):
         self.state["previous_release"] = ("v1.0.0", self.git("rev-parse", "v1.0.0"))
         with patch.object(performance, "measure_against") as measure:
-            lines, _ = self.dry_run()
+            lines, _ = self.dry_run("--perf-runs", "0")
         measure.assert_not_called()
         self.assertFalse(any(line.startswith("Performance delta") for line in lines), lines)
 
