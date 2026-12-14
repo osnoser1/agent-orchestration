@@ -111,6 +111,7 @@ def classify_unmet_preference(core, catalog, assets, available, need, floor, now
     if not need or not available:
         return "not-offered", None
     resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     offered_exhausted = False
     times = []
 
@@ -129,7 +130,7 @@ def classify_unmet_preference(core, catalog, assets, available, need, floor, now
             continue
         if best_effort(core, m, floor, _instance_blocked(core, p, emerg)) is None:
             continue
-        if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
+        if p.get("pay_per_use") or core.model_policy(p, mid, m, avoid=avoid) == "avoid":
             continue
         g = core.model_group(p, mid, m)
         st = core.group_state(g, now)[0] if g is not None else prov_st
@@ -168,6 +169,7 @@ def exhausted_tier_candidates(
     if not available:
         return False, None, tier, []
     resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     pref_fam = prefer_family.strip().lower() if prefer_family else None
     ex_cands = []
 
@@ -181,7 +183,7 @@ def exhausted_tier_candidates(
         be = best_effort(core, m, floor, _instance_blocked(core, p, emerg), max_effort=max_effort)
         if be is None:
             continue
-        if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
+        if p.get("pay_per_use") or core.model_policy(p, mid, m, avoid=avoid) == "avoid":
             continue
         g = core.model_group(p, mid, m)
         gst = core.group_state(g, now)[0] if g is not None else "ok"
@@ -192,7 +194,7 @@ def exhausted_tier_candidates(
         reset_dt = core._cand_reset_dt(p=p, prov_st=prov_st, g=g, mid=mid, m=m, now=now, allow_cadence=True)
         reset_ts = reset_dt.timestamp() if reset_dt else float("inf")
 
-        policy = core.model_policy(p, mid, m)
+        policy = core.model_policy(p, mid, m, avoid=avoid)
         pol_rank = core.POLICY.get(policy, 2)
         ui_rank = (0 if "ui-ux-review" in (m.get("strengths") or []) else 1) if ui_primary else 0
         fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam, emerg=_instance_blocked(core, p, {"max", "ultra"})) else 1) if pref_fam else 0
@@ -254,14 +256,14 @@ class _EligibleOffer(NamedTuple):
     blocked_efforts: set
 
 
-def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_ask, fail_on_low, exclude_coordinator, exclude_family, notes, reasons):
+def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid, ppu_ask, fail_on_low, exclude_coordinator, exclude_family, notes, reasons):
     p, prov_st, prov_expired = core.provider_state(assets, prov, now)
     if prov_expired:
         notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
 
     m, ambiguous, suffix_match = core._resolve_offer_model(resolve, mid, p)
-    # Filter provider and quota-group gates BEFORE catalog/unrated checks.
-    if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
+    policy = core.model_policy(p, mid, m, avoid=avoid)
+    if p.get("pay_per_use") or policy == "avoid":
         if core.unreadable_groups(p):
             reason = "unreadable groups; run check --assets <path> to repair"
         elif not isinstance(p.get("policy", "normal"), str):
@@ -270,7 +272,7 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
             reason = "pay-per-use/avoid, skipped"
         notes.append(f"{pair}: {reason}")
         reasons["gated"] += 1
-        reasons["askable"] += bool(p.get("pay_per_use") and core.model_policy(p, mid, m) != "avoid" and ppu_ask)
+        reasons["askable"] += bool(p.get("pay_per_use") and policy != "avoid" and ppu_ask)
         return None
     if prov_st == "exhausted":
         notes.append(f"{pair}: provider exhausted")
@@ -353,6 +355,7 @@ def _candidate_offers(
     fixed_effort=None,
 ):
     resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     out, notes = [], []
     reasons = {"exhausted": 0, "threshold": 0, "gated": 0, "askable": 0, "tier": 0}
     ppu_ask = core._preference(assets, "pay_per_use") == "ask"
@@ -362,7 +365,7 @@ def _candidate_offers(
     for pair in available:
         prov, _, mid = pair.partition(":")
         offer = _eligible_offer(
-            core=core, assets=assets, catalog=catalog, resolve=resolve, now=now, pair=pair, prov=prov, mid=mid,
+            core=core, assets=assets, catalog=catalog, resolve=resolve, avoid=avoid, now=now, pair=pair, prov=prov, mid=mid,
             ppu_ask=ppu_ask, fail_on_low=fail_on_low, exclude_coordinator=exclude_coordinator,
             exclude_family=exclude_family, notes=notes, reasons=reasons,
         )
@@ -400,7 +403,7 @@ def _candidate_offers(
             reasons["tier"] += 1
             continue
 
-        policy = core.model_policy(offer.pool, mid, m, offer.group)
+        policy = core.model_policy(offer.pool, mid, m, offer.group, avoid=avoid)
         pace, pace_missing = core._quota_pace(offer.pool, offer.group, now)
         pace_penalty = pace is not None and eff_floor >= t3_floor and policy in ("normal", "preserve")
         pace_note = pace if pace_penalty and offer.status != "low" else None

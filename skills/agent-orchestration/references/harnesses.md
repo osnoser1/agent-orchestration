@@ -79,7 +79,7 @@ For a model switch or resume of an existing thread, add `--resumed` and pass the
 
 For a harness without settings metadata, read the worker's active settings where available and pass the observed fields as flags (see `dispatch-check --help`). Leave unavailable fields absent. Under `pay_per_use: ask`, pass `--pay-per-use-approved` only with the owner's approval for that selection.
 
-Follow the final `action:`. The check uses the current spend approvals, records a redacted ledger row, and reports `ok`, `mismatch` (exit 3), or `unverified`. On a fresh dispatch mismatch, [confirm the worker stopped and clear its assignment](supervision.md#confirm-stop-before-replacement) before replacing it. On `unverified`, list the missing fields in the report. Set `preferences.dispatch.verify: off` to disable the check.
+Follow the final `action:`. The check uses the current spend approvals, records a redacted ledger row, and reports `ok`, `mismatch` (exit 3), or `unverified`. On a fresh dispatch mismatch, [confirm the worker stopped and clear its assignment](supervision.md#confirm-stop-before-replacement) before replacing it. On `unverified`, list the missing fields in the report. Set `preferences.dispatch.verify: off` to skip settings and spend verification. The check still enforces a configured [global model avoid list](assets-updates.md).
 
 *Done when*: the dispatch is verified, the mismatch action is applied, or the report records the verification gap.
 

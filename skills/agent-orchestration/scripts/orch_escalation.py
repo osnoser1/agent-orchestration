@@ -86,11 +86,12 @@ def _emergency_higher(core, catalog, assets, avail, now, cur_sc, exclude_model=N
     """`provider:model@effort` of an offered model in a usable pool that beats `cur_sc` only at an emergency effort, or of an
     emergency model (`@<effort>` when unrated); None when there is none."""
     resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     for pair in avail:
         prov, _, mid = pair.partition(":")
         p, st, _ = core.provider_state(assets, prov, now)
         m, _, _ = core._resolve_offer_model(resolve, mid, p)
-        if not m or st == "exhausted" or p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid" or (exclude_model and m["id"] == exclude_model["id"]):
+        if not m or st == "exhausted" or p.get("pay_per_use") or core.model_policy(p, mid, m, avoid=avoid) == "avoid" or (exclude_model and m["id"] == exclude_model["id"]):
             continue
         g = core.model_group(p, mid, m)
         if g is not None and (core.group_state(g, now)[0] == "exhausted" or core._locked(g, mid, m, now)):

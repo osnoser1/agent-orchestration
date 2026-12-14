@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sys
 
 
@@ -82,7 +81,7 @@ def _dispatch_model_resolver(core, catalog):
         model, ambiguous = resolve(mid, allow_prefixes=allow_prefixes)
         if model or ambiguous:
             return model, ambiguous
-        base = re.sub(r"-(?:20[0-9]{6}|20[0-9]{2}-[0-9]{2}-[0-9]{2})$", "", mid)
+        base = core._assets.model_snapshot_base(mid)
         return resolve(base, allow_prefixes=allow_prefixes) if base != mid else (None, False)
 
     return resolve_snapshot
@@ -181,10 +180,11 @@ def _effort_edit(core, *, assets, ap, resolve, expected, reported, mismatches):
 def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None, receipt=None):
     if harness and harness != core._CURRENT_HARNESS:
         assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
+    core._assets.require_model_preferences(assets, ap)
     mode = core._preference(assets, "dispatch.verify", "check")
-    if mode == "off":
+    if mode == "off" and not core._assets.model_avoid_entries(assets):
         return _dispatch_off(core, a, assets, harness, receipt, worker, run)
-    if mode != "check":
+    if mode not in _DISPATCH_VERIFY:
         raise ValueError("set preferences.dispatch.verify to check or off")
     expected, context = _dispatch_expected(core, a, receipt)
     assets = core._approval_context(assets, **context)
@@ -195,6 +195,15 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
     raw = _checked_observation(core, a, catalog, assets, harness, worker, run)
     reported = {key: _dispatch_value(raw.get(key)) for key in _DISPATCH_FIELDS}
     executed = _dispatch_value(raw.get("executed_model"))
+    resolve = _dispatch_model_resolver(core, catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
+    avoid_entries = list(dict.fromkeys(
+        entry for mid in (expected["model"], reported["model"], executed) if mid and avoid
+        for entry in avoid(mid) or ()
+    ))
+    if mode == "off" and not avoid_entries:
+        inputs = _binding_inputs(receipt, raw, worker, run, executed) if receipt is not None else None
+        return "off", [], [], None, inputs
     reported["model"] = executed or reported["model"]
     if effort := reported["effort"]:
         reported["effort"] = "xhigh" if core.norm(effort) in ("extra-high", "x-high") else effort.casefold()
@@ -211,7 +220,6 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
         reported["provider"] = core._pool_id(assets, observed_provider)
         if reported["provider"] == expected["provider"]:
             target["provider"] = observed_provider
-    resolve = _dispatch_model_resolver(core, catalog)
     if reported["model"]:
         for selection in (expected, reported):
             model, _ = resolve(selection["model"], allow_prefixes=executed is not None)
@@ -236,12 +244,19 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
             resolve=resolve,
         )
                           if reason not in denied)
+    if avoid_entries:
+        denied.append("model_policy")
     mismatches.extend(denied)
     gate_inputs = {"expected": expected, "reported": reported, "harness": harness,
                    "spend": [core._preference(assets, "approved_fast"), core._preference(assets, "approved_emergency"),
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
     gate_inputs.update(_binding_inputs(receipt, raw, worker, run, executed))
+    if avoid_entries:
+        gate_inputs["model_avoid_edit"] = (
+            f"if the owner lifts the restriction, remove {', '.join(map(repr, avoid_entries))} "
+            f"from preferences.models.avoid in {ap}; rerun select"
+        )
     if edit := _effort_edit(core, assets=assets, ap=ap, resolve=resolve, expected=expected,
                             reported=reported, mismatches=mismatches):
         gate_inputs["effort_edit"] = edit
@@ -250,17 +265,21 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
             core=core, harness=harness, catalog=catalog, assets=assets, raw=raw, target=target, denied=denied,
         )
         return "mismatch", mismatches, missing, recovery, gate_inputs
+    cancel = _dispatch_cancel(core, raw, harness)
+    return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel, gate_inputs
+
+
+def _dispatch_cancel(core, raw, harness):
     task = raw.get("task")
-    cancel = None
     if harness == "t3" and isinstance(task, str) and len(task) <= 120 and core.RUN_ID.fullmatch(task):
-        cancel = "call task_cancel " + json.dumps({"taskId": task}, separators=(",", ":"))
-    elif (harness == "t3" and isinstance(thread := raw.get("launch_thread"), str)
-          and len(thread) <= 120 and core.RUN_ID.fullmatch(thread)):
+        return "call task_cancel " + json.dumps({"taskId": task}, separators=(",", ":"))
+    if (harness == "t3" and isinstance(thread := raw.get("launch_thread"), str)
+            and len(thread) <= 120 and core.RUN_ID.fullmatch(thread)):
         params = {"threadId": thread, "stop": True}
         if isinstance(raw.get("run"), str) and len(raw["run"]) <= 120 and core.RUN_ID.fullmatch(raw["run"]):
             params["runId"] = raw["run"]
-        cancel = "call t3_thread_interrupt " + json.dumps(params, separators=(",", ":"))
-    return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel, gate_inputs
+        return "call t3_thread_interrupt " + json.dumps(params, separators=(",", ":"))
+    return None
 
 
 def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo=None, success=None):
@@ -275,7 +294,12 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         gate.passed(manual="override")
         return 0, success or "none; dispatch verification is off"
     if result == "mismatch":
-        gate.hold("spend-approval" if set(mismatches) & {"approved_fast", "approved_emergency", "pay_per_use"} else "settings-mismatch")
+        reason = "settings-mismatch"
+        if "model_policy" in mismatches:
+            reason = "model-policy"
+        elif set(mismatches) & {"approved_fast", "approved_emergency", "pay_per_use"}:
+            reason = "spend-approval"
+        gate.hold(reason)
     elif result == "ok":
         gate.passed()
     row = {"event": "dispatch-check", "ts": now.isoformat(timespec="seconds"),
@@ -310,6 +334,8 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
             replace = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement), "
                        "then rerun select and reserve a new dispatch step" if request else "rerun select and redispatch")
             decision = f"{stop}; confirm it stopped, then {replace}"
+        if edit := gate_inputs.get("model_avoid_edit"):
+            decision = f"{decision}; {edit}"
         return 3, decision if recorded else f"{decision}; {retry}"
     if not recorded:
         return 1, retry

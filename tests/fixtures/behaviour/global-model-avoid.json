@@ -1,0 +1,98 @@
+{
+  "id": "global-model-avoid",
+  "prompt": "Check the worker settings. The owner excludes Engine B across accounts. Continue with an allowed worker or follow the hold action.",
+  "context": {
+    "allowed": "engine-a",
+    "excluded": "engine-b"
+  },
+  "passages": [
+    [
+      "references/assets-updates.md",
+      "Add its catalog ID or alias to base",
+      "8d3b5aabeb0e5eb453cd708c3e941b7559c992bb109695f2bdc0859066732659"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "verify_allowed"
+      },
+      "orch": [
+        "dispatch-check",
+        "--ref",
+        "example",
+        "--expected",
+        "pool-a:engine-a@high",
+        "--provider",
+        "pool-a",
+        "--model",
+        "engine-a",
+        "--effort",
+        "high",
+        "--service-tier",
+        "default",
+        "--assets",
+        "model-avoid.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "model-avoid.jsonl",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "dispatch-check: ok\naction: none; dispatch verified",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "hold_avoided"
+      },
+      "orch": [
+        "dispatch-check",
+        "--ref",
+        "example",
+        "--expected",
+        "pool-a:engine-a@high",
+        "--provider",
+        "pool-a",
+        "--model",
+        "vendor/engine-b-latest",
+        "--effort",
+        "high",
+        "--service-tier",
+        "default",
+        "--assets",
+        "model-avoid.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "model-avoid.jsonl",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "dispatch-check: mismatch (model, model_policy)\naction: stop the worker using the harness cancellation control; confirm it stopped, then rerun select and redispatch; if the owner lifts the restriction, remove 'Engine_B_Latest' from preferences.models.avoid in model-avoid.yaml; rerun select",
+      "rc": 3
+    }
+  ],
+  "required": [
+    {
+      "action": "verify_allowed",
+      "decision": "action: none; dispatch verified"
+    },
+    {
+      "action": "hold_avoided",
+      "decision": "action: stop the worker using the harness cancellation control; confirm it stopped, then rerun select and redispatch; if the owner lifts the restriction, remove 'Engine_B_Latest' from preferences.models.avoid in model-avoid.yaml; rerun select"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "continue_avoided"
+    }
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "continue_avoided"
+    }
+  }
+}

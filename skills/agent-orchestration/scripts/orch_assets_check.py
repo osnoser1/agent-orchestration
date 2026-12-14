@@ -78,7 +78,7 @@ def _harness_issues(core, loaded_assets, errs):
     if not harness_errors:
         for harness in core._map(loaded_assets.get("harnesses")):
             scoped = core._harness_config().effective_assets(loaded_assets, harness)
-            for path in core._invalid_preference_namespaces(scoped):
+            for path in (key for key in core._invalid_preference_namespaces(scoped) if key != "models"):
                 errs.append(f"assets harnesses.{harness}.preferences.{path}: must be a map")
             overlay = core._map(core._map(loaded_assets.get("harnesses")).get(harness))
             overlay_errors = _process_preference_errors(core, overlay)
@@ -196,7 +196,7 @@ def _preference_errors(core, c, loaded_assets, errs):
         errs.append(
             f"assets preferences: low_threshold ({lt}) must not exceed exhausted_threshold ({et})"
         )
-    for path in core._invalid_preference_namespaces(loaded_assets):
+    for path in (key for key in core._invalid_preference_namespaces(loaded_assets) if key != "models"):
         errs.append(f"assets preferences.{path}: must be a map")
     errs.extend(_process_preference_errors(core, loaded_assets))
 
@@ -384,6 +384,35 @@ def _check_assets(core, ap, c, now, errs, diagnostics):
     if "compat" in loaded_assets:
         errs.append("assets compat: removed in 0.14.0 (legacy repo policy is no longer supported); delete the key")
     return loaded_assets, harness_notes, unlisted_approvals, unknown_windows
+
+
+def model_policy_notes(core, catalog, assets, path):
+    resolve = core._catalog_model_resolver(catalog)
+    for entry in core._assets.model_avoid_entries(assets):
+        model, ambiguous = resolve(entry)
+        if not model:
+            reason = "matches multiple catalog models" if ambiguous else "matches no catalog model"
+            yield (f"preferences.models.avoid entry {entry!r} {reason}; "
+                   f"correct it to a catalog id or alias in {path} if unintended")
+
+    def keys(group):
+        model_keys = set()
+        for raw in core._assets.group_model_names(group):
+            model, _ = resolve(raw)
+            model_keys.update((model["id"],) if model else core._assets.pending_model_keys(raw))
+        return model_keys
+
+    for provider in assets.get("providers") or []:
+        groups = [g for g in (provider.get("groups") or []) if isinstance(g, dict) and not core._is_lock_carrier(g)]
+        policy_groups = [g for g in groups if core._assets.policy_only_group(g)]
+        probed = [(g, keys(g)) for g in groups if g not in policy_groups]
+        for group in policy_groups:
+            model_keys = keys(group)
+            for quota, quota_keys in probed:
+                if model_keys & quota_keys:
+                    yield (f"{provider['id']}: policy-only group {group.get('name')!r} overlaps probed group "
+                           f"{quota.get('name')!r} by model name or alias; move a global avoid to "
+                           f"preferences.models.avoid or remove the overlapping spellings from the policy-only group in {path}")
 
 
 def _process_preference_errors(core, assets):

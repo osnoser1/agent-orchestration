@@ -1,9 +1,29 @@
 """Merge provider quota observations and report recoveries."""
 
 import os, shutil, tempfile
+from functools import partial
 
 
 DEFAULT_QUOTA_SAMPLE_MIN_MINUTES = 15
+
+
+def _probe_output(core):
+    lines, policy_notices = [], []
+
+    def emit(text, compact=True, short=None, *, policy_change=False):
+        if policy_change:
+            policy_notices.append(text)
+        else:
+            lines.append((text, compact, short))
+
+    def report():
+        for notice in policy_notices:
+            print(notice)
+        for text in core._capped([t if core._FULL or not short else short
+                                  for t, compact, short in lines if core._FULL or compact]):
+            print(text)
+
+    return emit, report
 
 
 def _probe_window_statuses(core, sample, low, exhausted, manual_reset):
@@ -126,12 +146,8 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
         ex_arg if ex_arg is not None else core._preference(assets, "exhausted_threshold", core.DEFAULT_EXHAUSTED_THRESHOLD)
     )
 
-    lines = []  # (text, shown in compact mode); compact keeps recoveries, errors and non-ok providers
+    emit, report = _probe_output(core)
     tally = {}
-
-    def emit(text, compact=True, short=None):
-        """`compact` False hides the line unless --full; `short` replaces its text in compact mode."""
-        lines.append((text, compact, short))
 
     fast_defaults = list(core._fast_provider_defaults(catalog, assets))
     # Keep the expiry available to check and tick while the fast default is still configured.
@@ -168,8 +184,7 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
 
     for line in core._refresh_approvals(ap, catalog, now, bind_resets=True, preserve_fast=preserve_fast, observed=observed):
         emit(line)
-    for text in core._capped([t if core._FULL or not short else short for t, compact, short in lines if core._FULL or compact]):
-        print(text)
+    report()
     updated_assets = core._observe_followups(ap, core._assets_at(ap), now)
     avail_str = core._opt_str(a, "available")
     avail = [x.strip() for x in avail_str.split(",") if x.strip()] if avail_str else None
@@ -358,7 +373,7 @@ def _quota_samples(core, provider, result):
             yield row
 
 
-def _keep_unprobed_policies(core, existing_groups, persisted_groups):
+def _keep_unprobed_policies(core, existing_groups, persisted_groups, notice):
     # Keep policy for models absent from every retained or sampled group, without stale quota data.
     present = {core.norm(mid) for g in persisted_groups for mid in g.get("models") or []}
     names = {core.norm(g.get("name")) for g in persisted_groups}
@@ -372,7 +387,9 @@ def _keep_unprobed_policies(core, existing_groups, persisted_groups):
         key = frozenset(core.norm(mid) for mid in models)
         if key in kept:
             previous = kept[key]
-            previous["policy"] = core._harness_config().restrictive_policy([previous["policy"], eg["policy"]])
+            new = core._harness_config().restrictive_policy([previous["policy"], eg["policy"]])
+            notice(previous["name"], previous["policy"], new, [eg])
+            previous["policy"] = new
             continue
         name = eg.get("name") or models[0]
         if core.norm(name) in names:
@@ -387,12 +404,25 @@ def _keep_unprobed_policies(core, existing_groups, persisted_groups):
         kept[key] = entry
         names.add(core.norm(name))
 
+def _notice_policy_change(core, ap, pid, emit, name, old, new, sources):
+    if old == new:
+        return
+    cause = ", ".join(dict.fromkeys(
+        f"{'policy-only group' if core._assets.policy_only_group(g) else 'group'} {g.get('name')!r}"
+        for g in sources if core._harness_config().restrictive_policy([g["policy"]]) == new
+    ))
+    emit(f"warning: {pid} group {name!r} policy changed from {old} to {new} after merging overlapping {cause}; "
+         f"to revert, set providers[{pid}].groups[{name!r}].policy: {old} in {ap} "
+         "and remove the overlapping policy before the next probe if its source group is still listed", policy_change=True)
+
+
 def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhausted_threshold, manual_reset, worst, emit, tally):
+    notice = partial(_notice_policy_change, core, ap, pid, emit)
     all_groups = [eg for eg in (p.get("groups") or []) if isinstance(eg, dict)]
     existing_groups = [eg for eg in all_groups if not core._is_lock_carrier(eg)]
     matched_ids, persisted_groups = _match_sample_groups(
         core, existing_groups, result, threshold=threshold, exhausted_threshold=exhausted_threshold,
-        manual_reset=manual_reset, now=now, policy_groups=all_groups,
+        manual_reset=manual_reset, now=now, policy_groups=all_groups, notice=notice,
     )
 
     if cfg.get("group"):
@@ -400,7 +430,7 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
             if id(eg) not in matched_ids and not eg.get("unprobed"):
                 eg.setdefault("status", "ok")
                 persisted_groups.append(eg)
-    _keep_unprobed_policies(core, all_groups, persisted_groups)
+    _keep_unprobed_policies(core, all_groups, persisted_groups, notice)
     # Individual-quota model locks outlive the probe until they expire: each moves to the pool that lists its model,
     # else to a one-model carrier entry that the provider summary ignores.
     carriers = []
@@ -533,7 +563,8 @@ def _merge_account_sample(core, p, result, *, ap, pid, now, threshold, exhausted
     return worst
 
 
-def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_threshold, manual_reset, now, policy_groups=None):
+def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_threshold, manual_reset, now,
+                         policy_groups=None, notice=None):
     g_model_map = {}
     for eg in existing_groups:
         for em in eg.get("models") or []:
@@ -572,12 +603,17 @@ def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_
             "window": win,
         }
         model_keys = {core.norm(model) for model in g.get("models") or []}
-        overlaps = [old["policy"] for old in (policy_groups if policy_groups is not None else existing_groups) if "policy" in old
-                    and model_keys.intersection(core.norm(model) for model in (old.get("models") or ([old["name"]] if old.get("name") else [])))]
-        if prev_g is not None and "policy" in prev_g:
-            overlaps.append(prev_g["policy"])
+        overlaps = [old for old in (policy_groups if policy_groups is not None else existing_groups) if "policy" in old
+                    and model_keys.intersection(core.norm(model) for model in core._assets.group_model_names(old))]
+        if prev_g is not None and "policy" in prev_g and prev_g not in overlaps:
+            overlaps.append(prev_g)
         if overlaps:
-            entry["policy"] = core._harness_config().restrictive_policy(overlaps)
+            entry["policy"] = core._harness_config().restrictive_policy(old["policy"] for old in overlaps)
+            prior = prev_g or {}
+            if core._assets.policy_only_group(prior):
+                prior = {}
+            if notice:
+                notice(g["name"], prior.get("policy", "normal"), entry["policy"], overlaps)
         if windows:
             entry["windows"] = windows
         if reset:

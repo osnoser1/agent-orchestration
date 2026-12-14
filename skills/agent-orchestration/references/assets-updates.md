@@ -8,7 +8,8 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 | "X is use-it-or-lose-it" | `policy: spend-first` |
 | "I added provider Y" | add entry with discovery `id` and optional `probe:` config |
 | "the harness rejects an effort on X" | Set X’s `providers[].efforts` to its offered effort names (default: all catalog-rated efforts). Selection skips X when its offered set alone prevents reaching the tier. |
-| "stop using Z" | `policy: avoid` (or remove entry) |
+| "stop using provider Z" | Set the provider's `policy: avoid` or remove its entry. |
+| "stop using model Z everywhere" | Add its catalog ID or alias to base `preferences.models.avoid` (default `[]`). |
 | "keep pay-per-use off" (default) | mark billed-per-token entries `pay_per_use: true`, `policy: avoid` |
 | "delegate design/taste checkpoints" / "ask me on design checkpoints" | `preferences.design_checkpoints: delegate` (or `ask`, default `ask`) |
 | "stage below-tier work" / "wait for tier reset" / "proceed below tier" | `preferences.below_tier: stage` (or `wait` / `proceed`, default `stage`) |
@@ -19,7 +20,9 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 | "Fast mode on X until tonight" | Set X's `providers[].service_tier: fast-when-approved` and append `{target: X, until: "<ISO 8601 timestamp with offset>"}` to `preferences.approved_fast` (default `[]`). |
 | "skip `<evidence>` unless the task is about it" / "always include `<evidence>`" | `preferences.evidence: "<prioritized and deprioritized evidence>"` |
 
-Providers and groups can each carry `policy`. Restrictions add up across the provider and every matching group; the most restrictive policy wins. Provider `policy: avoid` turns off the entire provider.
+Providers and groups can each carry `policy`. The most restrictive applicable policy wins. A provider's `policy: avoid` excludes the entire provider. A model in `preferences.models.avoid` is excluded across providers, including from quota fallbacks. `dispatch-check` holds when either the target or observed model matches.
+
+When replacing policy-only groups that enforce a global ban, add their models to the avoid list and remove those groups before the next probe. Run `orch.py check` to find overlapping groups and unresolved list entries. Keep a deliberate entry for a future catalog addition.
 
 For a user-reported account reset or low quota, run `orch.py status <provider> ok|low` and follow its final line. Set `manual_reset: true` when the owner can reset the subscription manually. See the [probe behavior](quota-errors.md#automatic-probe-scriptsorchpy-probe).
 
