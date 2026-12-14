@@ -78,6 +78,25 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                 self.assertEqual((receipt["head"], receipt["base_tip"]), (new_head, base_tip))
         self.assertEqual(set(self.operations()), {"read"})
 
+    def test_github_org_rename(self):
+        repo = "github.com/new-org/example"
+        ref = repo + "#756"
+        self.git("remote", "set-url", "origin", f"https://{repo}.git")
+        self.set_forge(repo=repo, target=ref)
+        args = ["--target", ref, "--forge-state", str(self.forge), "--write-receipt", str(self.receipt)]
+        original = self.ledger.read_text()
+        for name, old, rc in (("other-repo", "github.com/old-org/example#756", 3),
+                              ("example", "github.com/old-org/example#757", 3),
+                              ("example", "github.com/old-org/other-repo#756", 3),
+                              ("example", "forge.example/old-org/example#756", 3),
+                              ("example", "github.com/old-org/example#756", 0),
+                              ("example", "github.com-old-org-example#756", 0)):
+            with self.subTest(name=name, old=old):
+                self.ledger.write_text("".join(json.dumps(dict(row, repo=name, ref=old)) + "\n"
+                                               for row in map(json.loads, original.splitlines())))
+                out = self.cli("land-check", "--repo", str(self.checkout), "--ref", ref, "--risk", "high", *args, rc=rc)
+                self.assertIn("record scope" if rc else "run cross", out)
+
     def test_other_repo_with_the_same_range_cannot_use_evidence(self):
         other_repo = "forge.example/another-team/example"
         other = f"{other_repo}#7"

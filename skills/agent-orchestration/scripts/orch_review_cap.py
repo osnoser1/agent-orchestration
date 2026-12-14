@@ -320,7 +320,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     receipts = {}
     started = bound = False
     for _, entry in core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True):
-        if (core._ledger_ref_key(entry.get("ref")) != core._ledger_ref_key(row["ref"])
+        if (cap_ref_key(core, entry.get("ref")) != cap_ref_key(core, row["ref"])
                 or not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)):
             continue
         event, run = entry.get("event"), entry.get("run_id")

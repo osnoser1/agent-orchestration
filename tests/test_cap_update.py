@@ -12,6 +12,20 @@ from tests import test_merge_update_226
 setUpModule = isolate_module
 
 
+class ReviewSelection(ReceiptFixture, unittest.TestCase):
+    def test_unpinned_reviewer_can_record_range(self):
+        args = ["--repo-dir", str(self.checkout), "--ref", self.ref]
+        self.scope()
+        self.cli("select", "--role", "reviewer", *args, "--run-id", "pick", "--implementer", "engine-a",
+                 "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b")
+        observation = dict(run="worker", provider="pool-b", model="engine-b", effort="high", service_tier="default")
+        (self.root / "observed.json").write_text(json.dumps(observation))
+        self.cli("dispatch-check", *args, "--selection", "pick", "--observed", "observed.json")
+        self.cli("review-round", *args, *self.range, "--selection", "pick", "--implementer", "engine-a",
+                 "--result", "clean", "--evidence", "tests:passed")
+        self.assertIn("run worker", self.land())
+
+
 class CapUpdate(ReceiptFixture, unittest.TestCase):
     merge_update = test_merge_update_226.MergeUpdate.merge_update
 
@@ -68,11 +82,43 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             dispatch = retry_dispatch
         self.cli(*dispatch)
         (self.root / review[review.index("--from-report") + 1]).write_text("VERDICT: clean\n")
+        if retry:
+            wrong = review.copy()
+            wrong[wrong.index("--base") + 1] = self.base
+            self.assertIn("then run orch.py review-round", self.cli(*wrong, rc=1))
         self.assertIn("review complete", self.cli(*review))
         decision = self.cli(*land)
         self.assertIn("land now", decision)
         self.assertNotIn("exceed cap", decision)
         self.assertNotIn("chained merge", decision)
+
+    def mixed_refs(self, first, second):
+        self.git("remote", "add", "origin", "https://github.com/org/example.git")
+        self.ref = first
+        self.pin_review()
+        self.ref = second
+        self.merge_update(False, scope=False)
+        self.route()
+
+    def test_short_final_canonical_update(self):
+        self.mixed_refs("PR-756", "github.com/org/example#756")
+
+    def test_canonical_final_short_update(self):
+        self.mixed_refs("github.com/org/example#756", "PR-756")
+
+    def test_adjacent_upstream_edit(self):
+        self.git("checkout", "--detach", self.base)
+        self.long.write_text(self.long.read_text().replace("line 2\n", "updated\n"))
+        self.git("commit", "-am", "Change nearby context")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("checkout", "--detach", self.head)
+        (self.checkout / ".git/info").mkdir(exist_ok=True)
+        (self.checkout / ".git/info/attributes").write_text("long.txt merge\n")
+        self.git("merge", "--no-edit", tip)
+        self.assertFalse(self.git("show", "--remerge-diff", "--format=", "HEAD"))
+        self.range = ["--base", tip, "--head", self.git("rev-parse", "HEAD")]
+        self.route()
 
     def test_retry_dispatch_uses_pinned_range(self):
         self.merge_update(False, scope=False)
@@ -110,7 +156,8 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             action = out.splitlines()[-1]
             self.assertIn("PR patch changed after the cap", action)
             self.assertIn(path, action)
-            self.assertNotIn("long.txt", action)
+            if path != "long.txt":
+                self.assertNotIn("long.txt", action)
             self.assertIn("--close-and-redesign", action)
 
     def test_new_commit_then_merge(self):
@@ -123,6 +170,23 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
     def test_extra_file_inside_merge(self):
         self.merge_update(False, evil=True)
         self.assert_redesign("review-check.txt")
+
+    def test_empty_file_inside_merge(self):
+        self.merge_update(False, scope=False)
+        (self.checkout / "empty").touch()
+        self.git("add", "empty")
+        self.git("commit", "--amend", "--no-edit")
+        self.range[-1] = self.git("rev-parse", "HEAD")
+        self.assert_redesign("empty")
+
+    def test_whitespace_and_revert_after_rebase(self):
+        _, tip, _ = self.merge_update(False, scope=False)
+        self.git("rebase", "--onto", tip, self.base, self.head)
+        for replacement in ("feature line ", "line 0"):
+            self.long.write_text(self.git("show", self.head + ":long.txt").replace("feature line", replacement) + "\n")
+            self.git("commit", "--amend", "--allow-empty", "-am", "Edit feature")
+            self.range[-1] = self.git("rev-parse", "HEAD")
+            self.assert_redesign("long.txt")
 
     def test_conflict_changes_patch(self):
         self.merge_update(True)

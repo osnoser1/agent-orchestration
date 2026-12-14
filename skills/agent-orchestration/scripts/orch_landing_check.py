@@ -229,6 +229,25 @@ def _review_evidence_with_cap(core, a, preflight, policy):
     return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
 
 
+def _github_receipt_key(core, ref):
+    """Match GitHub owner changes within a ledger repo, including historical slugs."""
+    item = core.ForgeItem.parse(ref) if ref else None
+    if not item or not item.repo.startswith("github.com/"):
+        return None
+    name = item.repo.rsplit("/", 1)[-1]
+    cap = core._sibling_module("orch_review_cap")
+
+    def key(core, label):
+        if isinstance(label, str):
+            repo = label.partition("#")[0]
+            if ((repo.startswith("github.com/") and repo.endswith("/" + name))
+                    or ("/" not in repo and repo.startswith("github.com-") and repo.endswith("-" + name))):
+                return cap.cap_ref_key(core, label)
+        return None
+
+    return key
+
+
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
                              cap_recovery=None) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
@@ -251,12 +270,14 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     catalog = None
 
     author_receipts = None
+    ref_key = _github_receipt_key(core, ref) if preflight.item else None
+    key = (lambda label: ref_key(core, label)) if ref_key else None
 
     def author_for(base, head):
         nonlocal author_receipts
         if author_receipts is None:
             author_receipts = core._sibling_module("orch_scope")._implementation_receipts(
-                core, policy.ledger_path, repo, ref, policy.aliases, legacy=preflight.item is None,
+                core, policy.ledger_path, repo, ref, policy.aliases, legacy=preflight.item is None, ref_key=ref_key,
             )
         return author_receipts(base, head)
 
@@ -292,7 +313,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     try:
         def read_rows(names, *, hold_only=False):
             return core._review_rows(
-                policy.ledger_path, repo, ref, aliases=policy.aliases, strict=strict,
+                policy.ledger_path, repo, key(ref) if key else ref, aliases=policy.aliases, strict=strict, ref_key=key,
                 validate=policy.required, legacy=preflight.item is None, defer_range_diff_validation=True,
                 names=names, row_filter=(lambda row: not hold_only
                     or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
@@ -303,9 +324,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         all_rows = read_rows(policy.names, hold_only=True)
         implementer_runs, range_author_runs = set(), set()
         if all_rows:
-            implementer_runs = core._review_author_runs(policy.ledger_path, ref, policy.names, policy.aliases, strict=strict)
+            implementer_runs = core._review_author_runs(policy.ledger_path, ref, policy.names, policy.aliases, key=key, strict=strict)
             range_author_runs = implementer_runs | core._review_author_runs(
-                policy.ledger_path, ref, policy.names, policy.aliases, strict=strict, roles=("orchestrator",),
+                policy.ledger_path, ref, policy.names, policy.aliases, key=key, strict=strict, roles=("orchestrator",),
             )
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
@@ -457,7 +478,9 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     reviewed = ((chain["review_base"], chain["review_head"])
                 if chain and "review_run" in chain else (base, head))
     source = vars(a).get("cap_source")
-    ref_key = core._sibling_module("orch_review_cap").cap_ref_key if source else None
+    ref_key = None if legacy else _github_receipt_key(core, ref)
+    if source:
+        ref_key = core._sibling_module("orch_review_cap").cap_ref_key
     author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy, ref_key=ref_key)
     if not author and source:
         author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy, ref_key=ref_key)

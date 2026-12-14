@@ -10,8 +10,8 @@ def patch_hold(core, a, root, repo, ref, final, base, head):
                                    preserve=("assets", "catalog", "ledger", "available"))
         return f"the supplied base includes the reviewed head, so recover the full range with {retry}"
     before, after = {}, {}
-    original = core._review_patch_id(root, final["base"], final["head"], files=before)
-    current = core._review_patch_id(root, base, head, files=after)
+    original = core._review_patch_id(root, final["base"], final["head"], files=before, context=0)
+    current = core._review_patch_id(root, base, head, files=after, context=0)
     if original and original == current and base != final["base"] and head != final["head"]:
         return None
     close = cap.close_cap_command(core, a, ref, repo, root)

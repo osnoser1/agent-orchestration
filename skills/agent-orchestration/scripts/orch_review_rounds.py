@@ -92,15 +92,16 @@ def remember_round(core, rounds, row_ref, pos, row, validate=False, defer_range_
     rounds[key] = row  # an evidence update preserves the round's original position
 
 
-def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("implementer",)):
-    ref_key = core._ledger_ref_key(ref)
+def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("implementer",), key=None):
+    key = key or core._ledger_ref_key
+    ref_key = key(ref)
     return {
         run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
         if isinstance(run := row.get("run_id"), str)
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
-        and core._ledger_ref_key(row.get("ref")) == ref_key
+        and key(row.get("ref")) == ref_key
         and core._repo_identity.matches_row(core, row, names, aliases)
     }
 
@@ -418,7 +419,8 @@ def _load_selection(core, a):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
             if (not bound or a.run_id or a.reviewer
                     or bound["ref"] != core._ledger_ref_key(a.ref)
-                    or (bound.get("base"), bound.get("head")) != (a.base, a.head)):
+                    or ((bound.get("base") is not None or bound.get("head") is not None)
+                        and (bound.get("base"), bound.get("head")) != (a.base, a.head))):
                 dispatch = receipts.retry_dispatch(core, a, receipt)
                 retry = core._orch_command(a, "review-round", "--repo-name", receipt["repo"],
                                            *receipts.retry_args(core, a, receipt, "ref", "base", "head"),

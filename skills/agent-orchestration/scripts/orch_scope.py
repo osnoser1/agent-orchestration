@@ -81,9 +81,9 @@ def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legac
     return _unique_scope_receipt(rows)
 
 
-def _implementation_receipts(core, path, repo, ref, aliases, *, legacy=False):
+def _implementation_receipts(core, path, repo, ref, aliases, *, legacy=False, ref_key=None):
     by_range = {}
-    for row in _scope_receipts(core, path, repo, ref, aliases, legacy):
+    for row in _scope_receipts(core, path, repo, ref, aliases, legacy, ref_key=ref_key):
         base, head = row.get("base"), row.get("head")
         if isinstance(base, str) and isinstance(head, str):
             by_range.setdefault((base, head), []).append(row)
