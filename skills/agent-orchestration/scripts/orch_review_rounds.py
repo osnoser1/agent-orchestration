@@ -324,9 +324,10 @@ def _review_resolution_rows(core, rows, options, implementer_runs):
     """Use only recorded resolutions from eligible reviews of earlier findings."""
     earlier = {}
     checked = []
-    for n, row in enumerate(rows, 1):
+    cap = core._sibling_module("orch_review_cap")
+    for n, (count, row) in enumerate(cap.numbered_rounds(rows, options), 1):
         run = row.get("run_id")
-        row = {**row, "_implementer_run": isinstance(run, str) and run in implementer_runs}
+        row = {**row, "_cap_round": count, "_implementer_run": isinstance(run, str) and run in implementer_runs}
         if "resolves" in row and (not _has_range_diff(row) or row.get("delta_from")):
             independent = not row["_implementer_run"] and _resolution_source_ready(core, row, n, options)
             row["resolves"] = [

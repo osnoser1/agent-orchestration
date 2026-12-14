@@ -53,9 +53,11 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIs(self.review_row("ci")["red_ci"], True)
 
     def test_red_ci_on_last_round_routes_to_cap_disposition(self):
+        self.advance("First fix")
         self.review("ordinary-one", "pool-b", "engine-b")
         (self.root / "pools.yaml").write_text("preferences: {review: {on_cap: ask}}\n")
-        self.ci()
+        self.advance("Second fix")
+        self.ci(head=self.head)
         action = self.final_action(self.record_ci("capped-ci"))
         self.assertTrue(action.startswith(f"action: rerun Build, Unit on {self.head}"), action)
         self.assertIn("review-round --cap", action)

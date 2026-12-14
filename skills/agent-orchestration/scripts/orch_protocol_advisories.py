@@ -50,7 +50,8 @@ def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_re
         if governed or key not in targets:
             continue
         totals = {}
-        for number, (run, (pos, row)) in enumerate(recorded.items(), 1):
+        for run, (number, row) in zip(recorded, cap.numbered_rounds((r for _, r in recorded.values()), options)):
+            pos = recorded[run][0]
             if isinstance(run, int):
                 continue
             ref = row["ref"]
@@ -96,17 +97,17 @@ def _review_cap_actions(core, a, key, recorded, decision, options, ledger):
     maximum = options["max_rounds"]
     final = recorded.get(decision.get("worker_run"), (None, {}))[1]
     outcome = final.get("cap_decision") or decision.get("decision")
-    ordinary = cap.ordinary_rounds(row for _, row in recorded.values())
+    ordinary = cap.ordinary_rounds((row for _, row in recorded.values()), options)
     if ordinary > maximum:
         message = f"{ref}: {ordinary} review rounds exceed cap {maximum}"
         actions.append((key, str(ordinary), "review-overrun", message))
     latest = next(reversed(recorded.values()), (None, {}))[1]
-    if outcome or (len(recorded) >= maximum and core._review_outcome(latest, len(recorded), options)
+    if outcome or (ordinary >= maximum and core._review_outcome(latest, ordinary, options)
                    not in ("clean", "nonblocking")):
         status = outcome or "decision needed"
         command = cap.cap_command(core, a, latest.get("ref", ref), repo, core._opt_str(a, "repo"), "--ledger", ledger)
         actions.append((key, status, "review-cap", f"{ref}: review cap {status}; run {command}"))
-    return actions, bool(outcome) or len(recorded) >= maximum
+    return actions, bool(outcome) or ordinary >= maximum
 
 
 def _remember_review_selection(core, selections, key, row):

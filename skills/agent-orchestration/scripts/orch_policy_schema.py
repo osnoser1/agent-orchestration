@@ -259,6 +259,7 @@ def policy_bindings(core):
         "Surface": {key: _bool if isinstance(default, bool) else _POSITIVE_INT
                     for key, default in core.SURFACE_DEFAULTS.items()},
         "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _bool,
+                           "round_counting": ("patch", "review").__contains__,
                            "on_cap": lambda value: value in ("final-review", "close-and-redesign", "ask"),
                            "block_followups_before_cap": _bool, "reviewer_runs_ci_suites": _bool,
                            "chain_automatic_merges": _bool,

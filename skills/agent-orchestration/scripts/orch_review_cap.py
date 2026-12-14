@@ -124,7 +124,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                         core._append_ledger(path, {**{k: v for k, v in decision.items() if k != "idempotency_key"},
                                                    "worker_run": run, "ts": now.isoformat(timespec="seconds")})
                 return None
-        elif not decision and len(rounds) < options["max_rounds"]:
+        elif not decision and ordinary_rounds(rounds, options) < options["max_rounds"]:
             return None
         canonical = recorded_ref(rounds, decision, ref)
         checkout = root if core._opt_str(a, "repo_dir") else None
@@ -201,8 +201,9 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         rounds, decision, final = history(core, path, repo, ref, assets)
         ref = recorded_ref(rounds, decision, ref)
-        if not decision and len(rounds) < options["max_rounds"]:
-            core._action(_resume_regular_review(core, a, root, repo, ref, len(rounds), options["max_rounds"]))
+        count = ordinary_rounds(rounds, options)
+        if not decision and count < options["max_rounds"]:
+            core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
             return 3
         if not a.close_and_redesign and final.get("cap_decision") == "land" and a.head and a.head != final["head"]:
             base = a.base or final["base"]
@@ -262,8 +263,9 @@ def _resume_regular_review(core, a, root, repo, ref, count, maximum):
 
 def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options):
     rounds, decision, final = history(core, path, row["repo"], row["ref"], assets)
+    record_patch(core, repo_dir, row, rounds)
     if not decision:
-        if len(rounds) >= options["max_rounds"]:
+        if ordinary_rounds(rounds, options) >= options["max_rounds"]:
             ref = recorded_ref(rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
         return
@@ -282,13 +284,14 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
 
 def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, options):
     rounds, decision, final = history(core, path, repo, ref, assets)
-    number = next((index for index, row in enumerate(rounds, 1) if row.get("run_id") == recorded["run_id"]), n)
+    number = next((count for count, row in numbered_rounds(rounds, options)
+                   if row.get("run_id") == recorded["run_id"]), n)
     if not recorded.get("cap_decision"):
         return number, False
     if cap_rebase_receipt(recorded):
         core._action("review complete")
         return number, True
-    print(f"round: {number}/{options['max_rounds']} for {ref} (final review)")
+    print(f"round: {number + 1}/{options['max_rounds']} for {ref} (final review)")
     report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options)
     return number, True
 
@@ -297,9 +300,39 @@ def cap_rebase_receipt(row):
     return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
 
 
-def ordinary_rounds(rows):
-    ordinary = [row for row in rows if not cap_rebase_receipt(row)]
-    return len(ordinary) - any(row.get("cap_decision") for row in ordinary)
+def record_patch(core, root, row, earlier):
+    """Keep both whitespace-sensitive identity components from the reviewed PR range."""
+    if row.get("dirty") is not False or not row.get("base") or not row.get("head"):
+        return
+    base = core._landing_preflight._landing_merge_base(core, root, row["base"], row["head"])
+    if not base or not (patch := core._review_patch_id(root, base, row["head"])):
+        return
+    row["patch_id"] = patch[0].decode("ascii") + ":" + patch[1].hex()
+    prior = next((r for r in reversed(earlier) if not r.get("cap_decision")), {})
+    if (prior.get("patch_id") and prior.get("base") and prior.get("head") and prior["base"] != base
+            and prior["patch_id"] != row["patch_id"]
+            and core._sibling_module("orch_cap_update")._matches_clean_update(core, root, prior, base, row["head"])):
+        row["preserved_from"] = prior["patch_id"]
+
+
+def numbered_rounds(rows, options):
+    """Keep every receipt in ledger order, independently of its cap contribution."""
+    previous = None
+    count = 0
+    for row in rows:
+        if not row.get("cap_decision"):
+            patch = row.get("patch_id")
+            if not isinstance(patch, str) or not patch:
+                patch = None
+            if (options.get("round_counting") == "review" or not previous or not patch
+                    or (patch != previous and row.get("preserved_from") != previous)):
+                count += 1
+            previous = patch
+        yield count, row
+
+
+def ordinary_rounds(rows, options=None):
+    return max((count for count, _ in numbered_rounds(rows, options or {})), default=0)
 
 
 def _reviewed_range(row):
@@ -436,7 +469,7 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
 
 def landing_recovery(core, a, preflight, policy, entries):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
-    if not decision and len(rounds) < policy.options["max_rounds"]:
+    if not decision and ordinary_rounds(rounds, policy.options) < policy.options["max_rounds"]:
         return None, None, None
     ref = recorded_ref(rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo

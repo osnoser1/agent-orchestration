@@ -219,12 +219,18 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
         fixture_git(checkout_dir, env, "commit", "--quiet", "-am", message)
         if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != expected:
             raise ValueError("linear update fixture commit ID does not match")
+        head = expected
     if updates := case.get("automatic_merges"):
         actual = fixture_automatic_merges(checkout_dir, env, base, head, len(updates))
         if case.get("checkout_first_merge"):
             fixture_git(checkout_dir, env, "checkout", "--quiet", "--detach", actual[0][1])
         if actual != updates:
             raise ValueError("automatic merge fixture commit IDs do not match")
+        if amended := case.get("amended_merge"):
+            (checkout_dir / "index.txt").write_text("unreviewed addition\n", encoding="utf-8")
+            fixture_git(checkout_dir, env, "commit", "--amend", "--no-edit", "-a")
+            if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != amended:
+                raise ValueError("amended merge fixture commit ID does not match")
     if case.get("merge"):
         if fixture_merge(checkout_dir, env, base, head) != (case["context"]["new_base"], case["context"]["new_head"]):
             raise ValueError("merge fixture commit IDs do not match")
@@ -458,6 +464,9 @@ def replay_happy_paths(root, cli=None):
             seen[name] += 1
             expected = recorded["response"]
             observed = _happy_decision(recorded, actual["response"])
+            if number := recorded.get("round"):
+                if f"round: {number}/" not in actual["response"]:
+                    failures.setdefault(name, f"expected round {number}, got {actual['response']!r}")
             if actual["rc"] != 0 or observed != expected:
                 failures.setdefault(name, f"expected {expected!r}, got {observed!r} (exit {actual['rc']})")
             for path, count in recorded.get("line_counts", {}).items():

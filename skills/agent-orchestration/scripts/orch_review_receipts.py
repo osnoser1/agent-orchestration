@@ -66,7 +66,9 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
 
 def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, history):
     run_id = row["run_id"]
-    if not core._review_rounds._resolution_source_ready(core, row, n, options):
+    cap = core._sibling_module("orch_review_cap")
+    counts = [count for count, _ in cap.numbered_rounds([*rows[:n - 1], row], options)]
+    if not core._review_rounds._resolution_source_ready(core, row, counts[-1], options):
         raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range to record "
                          f"--resolves for {', '.join(runs)}; record this report with {retry(row, [])} "
                          "and follow its action")
@@ -87,7 +89,7 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
         if m >= n:
             raise ValueError(f"{run} was recorded after review {run_id}; request a later review "
                              f"and record it with {retry(row, runs)}")
-        if row["result"] != "clean" and (issue := core._review_rounds._nonblocking_resolution_issue(core, prior, m, options)):
+        if row["result"] != "clean" and (issue := core._review_rounds._nonblocking_resolution_issue(core, prior, counts[m - 1], options)):
             raise ValueError(f"{flag} requires a clean independent review because of {issue}; "
                              f"record its report with {retry(row, runs)}")
         previous_range = prior["base"], prior["head"]

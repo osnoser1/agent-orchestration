@@ -1,6 +1,11 @@
 {
   "default": 1,
   "overrides": {
+    "merge-after-resolved-delta": 5,
+    "count-conflict-fix": 4,
+    "cap-distinct-patches": 4,
+    "count-extra-merge-content": 3,
+    "cap-per-review": 3,
     "escalate-and-verify-switch": 2,
     "land-post-cap-merge": 4,
     "prepare-rebase-fix-review": 3,

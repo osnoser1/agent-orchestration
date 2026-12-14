@@ -35,21 +35,22 @@ def _tick_conditions(core, snapshot, threads, options, now):
             conditions[f"{kind}:{t['id']}:{t.get('run_id', '')}"] = f"{label}: stopped on quota"
         ref_key = cap.cap_ref_key(core, t["ref"])
         recorded = options["rounds"].get(ref_key, [])
-        reviews = recorded[-1:]
+        numbered = list(cap.numbered_rounds((row for _, row in recorded), options["review"]))
+        reviews = numbered[-1:]
         rounds = len(recorded)
         if core._is_int(t.get("review_rounds")) and t["review_rounds"] > rounds:
             rounds = t["review_rounds"]
             reviews = [(rounds, {"result": t.get("review_result")})]
         elif recorded and (base := recorded[-1][1].get("base")):
             head = recorded[-1][1].get("head")
-            reviews = core._unresolved_reviews([(n, row) for n, row in recorded
+            reviews = core._unresolved_reviews([(n, row) for n, row in numbered
                                            if row.get("base") == base and row.get("head") == head])
-        ordinary = rounds - len(recorded) + cap.ordinary_rounds(row for _, row in recorded)
+        ordinary = rounds - len(recorded) + (numbered[-1][0] if numbered else 0)
         if ordinary > options["review"]["max_rounds"]:
             conditions[f"review-overrun:{ref_key}"] = (
                 f"{ref_key}: {ordinary} review rounds exceed cap {options['review']['max_rounds']}")
         elif any(core._review_outcome(row, n, options["review"]) == "redesign" for n, row in reviews):
-            conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review']['max_rounds']})"
+            conditions[f"review:{t['id']}"] = f"{label}: {ordinary} review rounds require redesign (cap {options['review']['max_rounds']})"
         held = core._ts({"ts": t.get("held_at")})
         if held and now - held >= timedelta(hours=options["hold"]):
             conditions[f"hold:{t['id']}"] = f"{label}: PR held for {options['hold']} hours"
