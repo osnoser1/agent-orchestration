@@ -32,6 +32,16 @@ To record manually observed quota, enter `used_percent`, `window`, `resets_at`, 
 
 Claude spend-cap probes record a monthly window and any daily or weekly sub-caps. When standard windows are present, spend windows are informational and do not affect eligibility or pacing. When the response has no reset time, the window has no `resets_at`. Set the optional provider `resets_day` to a day from 1 through 31 to record a known monthly reset day in its spend note; it has no default and does not invent a reset time.
 
+## Runtime overrides
+
+Upgrade every skill copy before adding `preferences.runtime`. Older checks suggest removing even a Python rollback pin. Installed commands still run in Python.
+
+An explicit `python` in `preferences.runtime.engine` or `AO_ENGINE` wins. This keeps a rollback pin effective even if a harness still exports a stale value. Otherwise a nonempty `AO_ENGINE` wins for that process. With neither set, the default is `python`. Empty variables inherit the [assets settings](../assets/assets.example.yaml).
+
+Native is preferred by default. Either `preferences.runtime.native: false` or `AO_NATIVE=0` disables it. A stale `AO_NATIVE=1` cannot undo a false pin.
+
+**Rollback.** Set `preferences.runtime.engine` to `python` for all commands or `preferences.runtime.native` to `false` to disable only native execution. Run `orch.py check` in each harness. For each conflict, run the reported `unset AO_ENGINE` or `unset AO_NATIVE` and remove that export from the harness. Rerun the check to confirm the conflict cleared. To keep only hooks on Python, prefix the hook command with `AO_ENGINE=python` and leave the harness environment unchanged.
+
 ## Approval windows
 
 Use a target string or a map with `target` and optional `until`. Omit `until` for a standing grant.

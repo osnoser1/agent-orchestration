@@ -2,6 +2,8 @@ import { Buffer } from "node:buffer";
 import { readSync } from "node:fs";
 import process from "node:process";
 
+import { dispatch } from "./dispatcher.ts";
+
 const hookUsage = "usage: python3 -S orch.py hook probe < event.json";
 const probeLimit = 16_384;
 
@@ -25,14 +27,13 @@ function probe(): number {
   }
 }
 
-function main(): number {
+function main(): number | undefined {
   if (process.platform === "win32") {
     console.error("Windows is not supported; supported platforms are Linux and macOS");
     return 2;
   }
   if (process.argv[2] !== "hook") {
-    console.error("This engine currently supports only hook probe.");
-    return 2;
+    return dispatch(process.argv.slice(2));
   }
   if (process.argv.length === 4) {
     const subcommand = process.argv[3];

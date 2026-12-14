@@ -17,8 +17,35 @@ The Python tests verify the shared wire and hazard fixtures. To update fixtures 
 ## Native development
 
 Run `pnpm start hook probe < event.json` from `engine/` to use the Node fallback.
-The bootstrap CLI implements `hook probe` only. Commands still awaiting a port
-continue to use the Python CLI.
+The explicit TS entry keeps the bootstrap hook probe local. Every other CLI
+command runs once through `python3 -I` with inherited stdio. Use UTF-8 arguments
+and environment names and values. The proxy rejects U+FFFD (including literal replacement
+characters) or a failed UTF-8 round trip before spawning. For byte paths outside
+this contract, invoke `python3 skills/agent-orchestration/scripts/orch.py` directly.
+Run `node src/cli.ts --rpc` from `engine/` with one JSON-RPC document on stdin.
+EOF ends the request. Invalid UTF-8 returns parse error `-32700`. A single Python dispatcher processes the entire batch
+in order. A batch item whose numeric ID exceeds the Python parser limit or
+overflows a JavaScript number gets
+`-32600` with a null ID before execution. Other items keep their responses.
+Notifications produce no output. The TS entry validates replies
+before forwarding their original bytes. It forwards SIGINT, SIGTERM and SIGHUP
+and returns the child exit code or 128 plus the terminating signal number.
+On Linux, the proxy requires `/bin/bash` to wait for Python and preserve
+numeric exit statuses for real-time signals that Node reports as success.
+A malformed reply returns `-32603` and a nonzero exit. The command may have run.
+
+**Cancellation.** Start the entry in its own process group and signal the group.
+SIGKILL sent only to the TS entry PID leaves Python running, along
+with the Linux supervisor where applicable. Python can still
+commit the mutation under the ledger lock, even though the caller sees a kill
+status and loses the RPC reply. Before retrying, reconcile with `history` or
+reuse the original `--idempotency-key` on commands that support it.
+
+Both development entries require the checkout and Python on PATH for proxies.
+
+The synthetic board page marked `encoder_only` tests framing. The process
+tests compare a separate live board response with Python. Event v1 fixtures
+exercise decoding and encoding only. Python still owns all ledger writes.
 
 Run `pnpm check:native` to check entry-point coverage. The gate rejects Node
 divergences and every compiler error, including errors in unreached code.

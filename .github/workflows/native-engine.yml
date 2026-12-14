@@ -98,6 +98,7 @@ jobs:
             echo "::error::Native hook probe accepted an array"
             exit 1
           fi
+          python3 -I engine/tooling/bridge_checks.py "$scratch/orch"
           python3 -m unittest -v tests.test_engine_oracle
           ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_command_api.TestCommandApi.test_hook_probe
       - name: Cross-build and verify the other five POSIX targets
