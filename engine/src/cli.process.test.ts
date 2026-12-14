@@ -51,3 +51,46 @@ await test("Node entry preserves Python command, batch and signal behavior", () 
   });
   assert.equal(result.status, 0, result.stderr);
 });
+
+await test("a pending signal cancels dispatch before Python starts", () => {
+  const dispatcher = new URL("./dispatcher.ts", import.meta.url);
+  for (const [name, number] of [
+    ["SIGINT", 2],
+    ["SIGTERM", 15],
+    ["SIGHUP", 1],
+  ] as const) {
+    const source = `
+      import childProcess from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      childProcess.spawn = () => { throw new Error("unexpected spawn"); };
+      syncBuiltinESMExports();
+      const { dispatch } = await import(${JSON.stringify(dispatcher.href)});
+      dispatch(["severity"]);
+      process.kill(process.pid, "${name}");
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", source], {
+      encoding: "utf8",
+    });
+    assert.deepEqual([result.status, result.stdout, result.stderr], [128 + number, "", ""]);
+  }
+});
+
+await test("synchronous spawn failure returns one RPC error", () => {
+  const source = `
+    import childProcess from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    childProcess.spawn = () => { throw new Error("cannot spawn"); };
+    syncBuiltinESMExports();
+    const { dispatch } = await import(${JSON.stringify(new URL("./dispatcher.ts", import.meta.url).href)});
+    dispatch(["--rpc"]);
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", source], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    jsonrpc: "2.0",
+    id: null,
+    error: { code: -32603, message: "Cannot start Python dispatcher" },
+  });
+});

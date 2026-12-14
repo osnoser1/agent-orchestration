@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { constants } from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -62,34 +62,61 @@ export function dispatch(argv: string[]): number | undefined {
     return 2;
   }
   const rpc = argv.length === 1 && argv[0] === "--rpc";
-  const entry = rpc ? "../bridge.py" : "../../skills/agent-orchestration/scripts/orch.py";
-  const path = fileURLToPath(new URL(entry, import.meta.url));
-  const args = rpc ? [] : argv;
-  const linux = process.platform === "linux";
-  const supervisor = fileURLToPath(new URL("../wait-linux.sh", import.meta.url));
-  const prefix = linux ? ["--noprofile", "--norc", "-p", supervisor, "python3"] : [];
-  const child = spawn(linux ? "/bin/bash" : "python3", [...prefix, "-I", path, ...args], {
-    env: process.env,
-    stdio: ["inherit", rpc ? "pipe" : "inherit", "inherit"],
-  });
-  const forward = (signal: NodeJS.Signals): void => {
-    child.kill(signal);
-  };
+  const path = fileURLToPath(new URL("../bridge.py", import.meta.url));
+  const args = rpc ? ["-I", path] : ["-I", path, "--cli", ...argv];
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  let child: ChildProcess | undefined;
+  let cancelled: number | undefined;
+  const forward = (signal: NodeJS.Signals): void => {
+    if (child === undefined) cancelled ??= exitStatus(null, signal);
+    else child.kill(signal);
+  };
+  const cleanup = (): void => {
+    for (const name of signals) process.off(name, forward);
+  };
   for (const signal of signals) process.on(signal, forward);
+  const start = (): void => {
+    if (cancelled !== undefined) {
+      cleanup();
+      process.exitCode = cancelled;
+      return;
+    }
+    try {
+      child = spawn("python3", args, {
+        env: process.env,
+        stdio: ["inherit", rpc ? "pipe" : "inherit", "inherit"],
+      });
+    } catch (error) {
+      cleanup();
+      spawnFailure(rpc, error);
+      return;
+    }
+    readChild(child, rpc, cleanup);
+  };
+  setImmediate(() => setImmediate(start));
+  return undefined;
+}
 
+function spawnFailure(rpc: boolean, cause: unknown): void {
+  console.error("Cannot run Python dispatcher:", cause instanceof Error ? cause.message : cause);
+  if (rpc) {
+    const error = { code: -32603, message: "Cannot start Python dispatcher" };
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: null, error }) + "\n");
+  }
+  process.exitCode = 1;
+}
+
+function readChild(child: ChildProcess, rpc: boolean, cleanup: () => void): void {
   let output = "";
   child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
     output += chunk;
   });
-  child.on("error", (error) => {
-    console.error("Cannot run Python dispatcher:", error.message);
-    process.exitCode = 1;
+  child.once("error", (error) => {
+    spawnFailure(rpc && child.pid === undefined, error);
   });
   child.once("close", (code, signal) => {
-    for (const name of signals) process.off(name, forward);
+    cleanup();
     if (process.exitCode === undefined) process.exitCode = exitStatus(code, signal);
     if (rpc && process.exitCode === 0) emitReply(output);
   });
-  return undefined;
 }

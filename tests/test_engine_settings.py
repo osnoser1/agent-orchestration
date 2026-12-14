@@ -67,7 +67,8 @@ class EngineSettings(TestCase):
                 argv = ["check", "--assets", str(assets)]
                 status, text = self.run_check(argv, env)
                 self.assertEqual(status, 0)
-                self.assertEqual(text.count("action:"), 1)
+                self.assertNotIn("action:", text)
+                self.assertEqual(text.count("note:"), 1)
                 self.assertNotIn("Set AO_ENGINE=python", text)
                 if available:
                     self.assertIn("AO_ENGINE=python", text)
@@ -119,10 +120,10 @@ class EngineSettings(TestCase):
             with patch.object(orch._check_module, "source_available", return_value=False):
                 status, output = self.check(settings, **env)
             self.assertEqual(status, 0, output)
-            self.assertEqual(output.count("action:"), 1, output)
+            self.assertNotIn("action:", output)
             self.assertIn("scripts/worktree-setup.sh", output)
-            self.assertTrue(output.startswith("ok:"), output)
-            self.assertTrue(output.splitlines()[-1].startswith("action:"), output)
+            self.assertTrue(output.startswith("note:"), output)
+            self.assertTrue(output.splitlines()[-1].startswith("ok:"), output)
 
     def test_empty_environment_inherits_and_absent_pin_allows_override(self):
         with patch.object(orch._check_module, "source_available", return_value=False):
@@ -136,6 +137,8 @@ class EngineSettings(TestCase):
         with patch.object(orch._check_module, "source_available", return_value=True):
             status, output = self.check("engine: ts", AO_NATIVE="0")
         self.assertEqual(status, 0, output)
+        self.assertNotIn("action:", output)
+        self.assertIn("note: Node source hooks", output)
         self.assertIn("hook", output)
         self.assertIn("AO_ENGINE=python", output)
 

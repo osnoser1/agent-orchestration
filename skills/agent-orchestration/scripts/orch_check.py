@@ -113,10 +113,10 @@ def _check_runtime(core, assets):
     if requested == "python":
         return 0, None
     if not source_available():
-        return 0, ("Node 26+ or TypeScript source unavailable, using Python. "
-                   "Run scripts/worktree-setup.sh in a development checkout to enable the requested engine")
-    if requested == "ts":
-        return 0, "Node source hooks can exceed the latency budget. Use AO_ENGINE=python only on the hook command"
+        print("note: Node 26+ or TypeScript source unavailable, using Python. "
+              "Run scripts/worktree-setup.sh in a development checkout to enable the requested engine")
+    elif requested == "ts":
+        print("note: Node source hooks can exceed the latency budget. Use AO_ENGINE=python only on the hook command")
     return 0, None
 
 
