@@ -12,6 +12,7 @@ models:
     strengths: [general-coding]
   - id: engine-b
     name: Engine B
+    aliases: [engine-b-latest]
     family: family-b
     rating: rated
     source: example

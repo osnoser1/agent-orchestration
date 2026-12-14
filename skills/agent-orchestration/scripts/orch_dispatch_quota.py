@@ -327,6 +327,7 @@ def find_usable_in_available(core, *, catalog, assets, now, need, available, fai
     if not need or not available:
         return []
     resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     usable = []
     seen = set()
@@ -344,7 +345,7 @@ def find_usable_in_available(core, *, catalog, assets, now, need, available, fai
         if not allowed or m.get("rating") == "unrated":
             continue
         blocked = ("exhausted", "low") if fail_on_low else ("exhausted",)
-        if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid" or prov_st in blocked:
+        if p.get("pay_per_use") or core.model_policy(p, mid, m, avoid=avoid) == "avoid" or prov_st in blocked:
             continue
         g = core.model_group(p, mid, m)
         real_g = g if isinstance(g, dict) and not core._is_lock_carrier(g) else None
@@ -366,7 +367,8 @@ def find_usable_in_available(core, *, catalog, assets, now, need, available, fai
 def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
     if not need:
         return []
-    cat = {core.norm(m["id"]): m for m in (catalog or {}).get("models") or []}
+    resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     usable = []
     seen = set()
@@ -396,7 +398,9 @@ def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
                 if gst in blocked:
                     continue
                 for mid in g.get("models") or []:
-                    m = cat.get(core.norm(mid))
+                    m, _ = resolve(mid)
+                    if core.model_policy(p, mid, m, g, avoid=avoid) == "avoid":
+                        continue
                     allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
                     if (
                         allowed
@@ -414,7 +418,7 @@ def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
                 for m in (catalog or {}).get("models") or []:
                     allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
                     cap = core.model_group(p, m["id"], m)
-                    if core.model_policy(p, m["id"], m, cap) == "avoid":
+                    if core.model_policy(p, m["id"], m, cap, avoid=avoid) == "avoid":
                         continue
                     if cap is not None and (core.group_state(cap, now)[0] in blocked or core._locked(cap, m["id"], m, now)):
                         continue

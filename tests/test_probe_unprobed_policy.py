@@ -160,6 +160,49 @@ class UnprobedPolicyTest(unittest.TestCase):
                 self.probe()
                 self.assertNotIn("dispatch antigravity/", self.select("gemini-4-argon").stdout)
 
+    def test_probe_reports_policy_only_overlap_in_compact_output(self):
+        self.setup_assets(policy="normal")
+        self.sample()
+        self.probe()
+        group = next(g for g in self.pool()["groups"] if not g.get("unprobed"))
+        model = group["models"][0]
+        self.assets.write_text(self.assets.read_text().replace(
+            "    groups:\n", f"    groups:\n      - {{name: model-only, models: [{model!r}], policy: avoid}}\n"
+        ))
+        result = self.run_orch("probe", "--provider", "antigravity")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"group {group['name']!r} policy changed from normal to avoid", result.stdout)
+        self.assertIn("policy-only group 'model-only'", result.stdout)
+        self.assertIn(f"groups[{group['name']!r}].policy: normal in {self.assets}", result.stdout)
+
+    def test_global_avoid_leaves_sampled_group_policy_unchanged(self):
+        self.setup_assets(policy="normal")
+        self.sample()
+        self.probe()
+        groups_before = self.pool()["groups"]
+        group = next(g for g in groups_before if not g.get("unprobed"))
+        with self.assets.open("a") as stream:
+            stream.write(f"preferences: {{models: {{avoid: [{group['models'][0]!r}]}}}}\n")
+        self.assertNotIn("policy changed", self.probe())
+        self.assertEqual(self.pool()["groups"], groups_before)
+
+    def test_probe_reports_policy_when_a_same_named_override_gains_quota_peers(self):
+        self.setup_assets()
+        self.assets.write_text(self.assets.read_text().replace("gemini-4-argon", "gemini-4-neon"))
+        self.sample()
+        result = self.run_orch("probe", "--provider", "antigravity")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("group 'Gemini Models' policy changed from normal to avoid", result.stdout)
+        self.assertIn("policy-only group 'Gemini Models'", result.stdout)
+
+    def test_probe_notice_names_source_when_invalid_policy_is_treated_as_avoid(self):
+        notices = []
+        orch._probe_module._notice_policy_change(
+            orch, str(self.assets), "example", lambda text, **_: notices.append(text),
+            "sampled", "normal", "avoid", [{"name": "invalid-override", "policy": None}],
+        )
+        self.assertIn("policy-only group 'invalid-override'", notices[0])
+
     def test_check_ignores_policyless_carrier_and_flags_duplicate_names(self):
         self.setup_assets(policy="avoid")
         with self.assets.open("a") as stream:

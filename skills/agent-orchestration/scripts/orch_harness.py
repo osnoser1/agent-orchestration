@@ -145,6 +145,9 @@ def _provider_overrides(scope, provider_ids, path, issues):
 
 def _preferences(scope, path, issues):
     preferences = dict(_section(scope, "preferences", path, issues))
+    if "models" in preferences:
+        issues.append(f"{path}.preferences.models: move it to base preferences so the avoid list applies to every harness")
+        del preferences["models"]
     if preferences.get("retro") is None:
         preferences.pop("retro", None)
     for key in _SHARED_APPROVALS:

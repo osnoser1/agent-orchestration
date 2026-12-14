@@ -152,7 +152,7 @@ def check(core, a):
     items += check_install_staleness(core, now, lockfile_override=core._opt_str(a, "lockfile"))
     for line in _check_note_lines(core, items):
         print(line)
-    for note in core._capped(harness_notes):
+    for note in core._capped([*harness_notes, *core._assets_check.model_policy_notes(core, c, loaded_assets, ap)]):
         print("warning: " + note)
     if unlisted_approvals:
         print("warning: approvals reference providers absent from assets: " + ", ".join(core._capped(sorted(unlisted_approvals))))

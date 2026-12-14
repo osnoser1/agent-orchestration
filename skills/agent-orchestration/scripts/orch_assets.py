@@ -36,7 +36,7 @@ PREFERENCE_KEYS = (
     "approved_emergency", "approved_fast", "approvals.reset_drop_margin", "below_tier", "design_checkpoints", "dispatch.verify", "selection.receipt_ttl_hours", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
-    "orchestrator.phase_effort", "orchestrator.unflagged_findings", "pay_per_use",
+    "orchestrator.phase_effort", "orchestrator.unflagged_findings", "pay_per_use", "models.avoid",
     "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
     "workspace.root", "workspace.branch_prefix", "workspace.base",
     "plans.warn_blocked_without_friction",
@@ -126,13 +126,35 @@ def _preference_value(assets, key, default=None):
     return value
 
 
+def model_avoid_entries(assets):
+    entries = _preference(assets, "models.avoid", [])
+    return tuple(entry for entry in entries if isinstance(entry, str) and entry.strip()) if isinstance(entries, list) else ()
+
+
 _PREFERENCE_NAMESPACES = tuple(sorted({
     key.rsplit(".", i)[0] for key in PREFERENCE_KEYS for i in range(1, key.count(".") + 1)
 }))
 
 
-def _invalid_preference_namespaces(assets):
-    return [path for path in _PREFERENCE_NAMESPACES if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
+def _invalid_preference_namespaces(assets, paths=_PREFERENCE_NAMESPACES):
+    return [path for path in paths
+            if not isinstance(v := _preference_value(assets, path, {}), dict) and (v is not None or path == "models")]
+
+
+def _model_preference_error(assets, path):
+    if _invalid_preference_namespaces(assets, ("models",)):
+        return _ModelPreferencesDiagnostic(f"{path}: preferences.models: must be a map")
+    entries = _preference(assets, "models.avoid", [])
+    if not isinstance(entries, list) or any(
+        not isinstance(entry, str) or not entry.strip() or not entry.isprintable() for entry in entries
+    ):
+        return _ModelPreferencesDiagnostic(f"{path}: preferences.models.avoid: expected a list of non-empty strings")
+    return None
+
+
+def require_model_preferences(assets, path):
+    if error := _model_preference_error(assets, path):
+        raise _AssetsChoiceError(path, [error])
 
 
 def _preference_namespace_keys(assets, path):
@@ -181,6 +203,10 @@ class _TierFloorsDiagnostic(str):
     pass
 
 
+class _ModelPreferencesDiagnostic(str):
+    pass
+
+
 def _only_tier_floor_errors(errors):
     return bool(errors) and all(isinstance(error, _TierFloorsDiagnostic) for error in errors)
 
@@ -194,6 +220,8 @@ def _assets_repair_action(path, errors, fallback):
         return fallback
     if any(isinstance(error, _ProvidersShapeDiagnostic) for error in errors):
         return f'in {path}, write providers as a list of mappings ("- id: <provider>") and rerun'
+    if any(isinstance(error, _ModelPreferencesDiagnostic) for error in errors):
+        return f"in {path}, write preferences.models as a map with avoid: [model-id, ...] using the intended IDs, fix any other reported errors, and rerun"
     return fallback
 
 
@@ -318,6 +346,8 @@ def _read_assets(path, *, validate=False, validation_errors=None, diagnostics=No
         raise _AssetsReadError(path) from exc
     if validate or validation_errors is not None:
         errors = []
+        if error := _model_preference_error(assets, path):
+            errors.append(error)
         assets = _validated_providers(path, assets, errors)
         if validate != "shape":
             errors.extend(_provider_choice_errors(path, assets, tolerate_unreadable_policy=validation_errors is None))
@@ -341,6 +371,8 @@ _resolve_offer_model = _models._resolve_offer_model
 _catalog_family = _models._catalog_family
 _match_catalog_offer = _models._match_catalog_offer
 model_group = _models.model_group
+group_model_names = _models.group_model_names
+policy_only_group = _models.policy_only_group
 unreadable_groups = _models.unreadable_groups
 model_policy = _models.model_policy
 _show_entry = _models._show_entry
@@ -350,6 +382,31 @@ suggest_review_model = _models.suggest_review_model
 _implementer_provider = _models._implementer_provider
 _rung_model = _models._rung_model
 _catalog_name_map = _models._catalog_name_map
+model_snapshot_base = _models.model_snapshot_base
+pending_model_keys = _models.pending_model_keys
+
+
+def model_avoid_match(assets, resolve):
+    """Build a lookup that returns matching configured entries for a model spelling."""
+    entries = model_avoid_entries(assets)
+    if not entries:
+        return None
+    known, pending = {}, {}
+    for entry in entries:
+        model, _ = resolve(entry)
+        if model:
+            known.setdefault(model["id"], []).append(entry)
+        else:
+            for key in pending_model_keys(entry):
+                pending.setdefault(key, []).append(entry)
+
+    def match(raw):
+        model, _ = resolve(raw)
+        if model:
+            return known.get(model["id"])
+        return tuple(dict.fromkeys(entry for key in sorted(pending_model_keys(raw)) for entry in pending.get(key, ())))
+
+    return match
 
 
 def effective_asset_view(raw, harness):
