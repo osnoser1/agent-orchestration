@@ -283,6 +283,38 @@ class TestQueuedRelease(unittest.TestCase):
         self.assertEqual(prs, [1, 2])
         self.assertIn("/pull/2 (queued)", lines[-1])
 
+    def test_second_human_close_after_reopen_stops_the_release(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        prs, pr_state = [], "OPEN"
+
+        def queue(argv):
+            if argv[:3] == ["gh", "pr", "create"]:
+                prs.append(len(prs) + 1)
+                return 0, f"https://github.com/acme/widgets/pull/{prs[-1]}"
+            if argv[:3] == ["gh", "api", "graphql"]:
+                if "pullRequest(number:" in argv[6]:
+                    status = self.queue_status(root, state=pr_state)
+                    return 0, json.dumps({"data": {"repository": {"pullRequest": status}}})
+                return self.admission()
+            if argv[:3] == ["gh", "pr", "checks"]:
+                return 0, '[{"bucket": "pass"}]'
+            return None
+
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        pr_state = "CLOSED"
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertIn("/pull/1 was closed", lines[-1])
+        pr_state = "OPEN"
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        pr_state = "CLOSED"
+        rc, lines, calls = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(prs, [1])
+        self.assertIn("/pull/1 was closed", lines[-1])
+        self.assertFalse(any(call[:2] == ("git", "tag") for call in calls))
+
     def test_competing_landed_release_gets_tagged_and_obsolete_state_is_cleared(self):
         root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
         removal = None

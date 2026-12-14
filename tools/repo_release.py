@@ -567,6 +567,10 @@ def queued_release(root, run, state, wait_seconds, out, full):
             save_queue_release(root, run, active)
             out(f"ok: release PR {url} was closed; action: rerun {state['resume']} to open a replacement")
             return 0
+        if pr["state"] == "OPEN" and active.pop("closed_manually", None):
+            # A reopened PR clears the stop mark so a later human close stops the release again.
+            active.pop("enqueued_at", None)
+            save_queue_release(root, run, active)
         if pr["state"] == "MERGED":
             base = fetch_release_base(root, run, state["branch"])
             return finish_queue_release(
