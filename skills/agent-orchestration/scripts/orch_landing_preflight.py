@@ -247,6 +247,9 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
             raise ValueError("supply a readable --forge-state JSON file") from None
     elif a.adapter == "github":
         module = core._sibling_module("orch_landing")
+        if operation == "status":
+            request["admitted"] = current["decision"] == "queued"
+            request["enqueued_at"] = current.get("enqueued_at")
         current = module.github_landing(request, a.merge_method or DEFAULT_GITHUB_MERGE_METHOD)
     else:
         try:
@@ -254,16 +257,17 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
                 [os.path.abspath(os.path.expanduser(a.adapter))], input=json.dumps(request),
                 capture_output=True, encoding="utf-8", check=True,
             )
-            current = json.loads(result.stdout) if operation == "read" else None
+            current = json.loads(result.stdout) if operation in ("read", "status") else None
         except (OSError, ValueError, subprocess.CalledProcessError):
             raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
     if operation != "read":
-        return None
+        return current
     if attestation is not None:
         if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
             raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
-    if (not isinstance(current, dict) or set(current) - {"draft", "checks"} != _RANGE_FIELDS
+    if (not isinstance(current, dict) or set(current) - {"draft", "checks", "merge_queue"} != _RANGE_FIELDS
             or not all(isinstance(current[key], str) and current[key] for key in _RANGE_FIELDS)
+            or not isinstance(current.get("merge_queue", False), bool)
             or current["target"] != a.target
             or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
             or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
@@ -271,20 +275,21 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
     return current
 
 
-def _prepare_landing(core, a, repo_dir):
-    if a.adapter == "github" and a.operation == "queue":
-        raise ValueError("the built-in GitHub adapter supports direct merge only; use a trusted executable adapter "
-                         "or --forge-state process that checks the receipt at queue and merge")
-    if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
-        raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
-    if a.forge_state and a.receipt:
-        raise ValueError("use a live --adapter for --receipt and --operation")
+def _validate_adapter(a, repo_dir):
     if a.adapter and a.adapter != "github":
         adapter = os.path.realpath(os.path.expanduser(a.adapter))
         root = os.path.realpath(repo_dir)
         if os.path.commonpath((root, adapter)) == root:
             raise ValueError("run a trusted executable adapter outside the candidate checkout")
         a.adapter = adapter
+
+
+def _prepare_landing(core, a, repo_dir):
+    if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
+        raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
+    if a.forge_state and a.receipt:
+        raise ValueError("use a live --adapter for --receipt and --operation")
+    _validate_adapter(a, repo_dir)
     if a.merge_method and a.adapter != "github":
         raise ValueError("use --merge-method with the github adapter")
     if core._opt_str(a, "now") is not None:
@@ -296,7 +301,7 @@ def _prepare_landing(core, a, repo_dir):
         except (OSError, ValueError):
             raise ValueError("restore a readable landing receipt or rerun land-check --write-receipt") from None
         if (not isinstance(saved, dict) or type(saved.get("version")) is not int
-                or saved["version"] != 1 or saved.get("decision") != "land"):
+                or saved["version"] != 1 or saved.get("decision") not in ("land", "queued")):
             raise ValueError("supply an approved receipt from land-check --write-receipt")
     current: ForgeRange = _landing_forge_call(core, a, "read")
     item = core.ForgeItem.parse(current["target"])
@@ -307,7 +312,8 @@ def _prepare_landing(core, a, repo_dir):
         raise ValueError("use the same canonical forge item for --ref and --target")
     coordinates = dict(repo=item.repo, target=item.ref, base_tip=current["base"],
                        base_ref=current["base_ref"], head=current["head"], ref=item.ref, risk=a.risk)
-    if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
+    if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()
+                                 if key != "base_tip" or saved.get("queue") is not True):
         raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
     base = _landing_merge_base(core, repo_dir, current["base"], current["head"])
     if not base:
@@ -324,23 +330,53 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     _, current, coordinates, saved = prepared
     decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
                                      policy=core._landing_fingerprint(inputs), evidence=core._landing_fingerprint(evidence))
+    use_queue = inputs.get("enqueue") is True
+    if use_queue:
+        decision["queue"] = True
     suffix = action.removeprefix("land now")
     try:
         if saved is None:
             core._atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
             if a.forge_state:
                 next_step = "pass the receipt to the repository's landing process"
+                if use_queue:
+                    manual_queue(core, a.ref, current["head"], {"Land": inputs["land"]})
+                    next_step += " for queue admission and status"
             else:
-                operation = "merge" if a.adapter == "github" else "queue or merge"
+                operation = "merge" if use_queue or a.adapter == "github" else "queue or merge"
                 next_step = f"pass the receipt to land-check --receipt FILE --operation {operation}"
             final_action = next_step + suffix
         else:
+            if use_queue and saved.get("queue") is True:
+                saved = dict(saved, base_tip=current["base"])
+            if saved["decision"] == "queued":
+                if not use_queue or a.operation != "merge" or a.adapter == "github":
+                    raise ValueError("already queued; run " + _status_command(core, a))
+                decision["decision"] = "queued"
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
-            if not _same_forge_range(_landing_forge_call(core, a, "read", attestation=adapter_attestation), current):
+            live = _landing_forge_call(core, a, "read", attestation=adapter_attestation)
+            if not _same_forge_range(live, current) or live.get("merge_queue") != current.get("merge_queue"):
                 raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
-            _landing_forge_call(core, a, a.operation, current, attestation=adapter_attestation)
-            final_action = ("queued" if a.operation == "queue" else "merged") + suffix
+            if saved["decision"] == "queued":
+                gate.passed()
+                core._action("receipt confirms queued; check current status with " + _status_command(core, a) + suffix)
+                return 0
+            operation = "queue" if use_queue else a.operation
+            if use_queue:
+                print("status: " + _status_command(core, a))
+            result = _landing_forge_call(core, a, operation, current, attestation=adapter_attestation)
+            if use_queue:
+                decision["decision"] = "queued"
+                if result:
+                    decision["enqueued_at"] = result
+                try:
+                    core._atomic_text(os.path.expanduser(a.receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
+                except OSError:
+                    print("advisory: queued but receipt update failed; run the status command above before retrying")
+                final_action = "queued; run the status command above" + suffix
+            else:
+                final_action = ("queued" if operation == "queue" else "merged") + suffix
     except OSError:
         gate.inputs = None
         return gate.hold("receipt-unwritable", "hold landing; make the landing receipt path writable")
@@ -559,3 +595,99 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
         print(f"merged-result: {safe[:200]}")
     print(f"merged-result: {cause}")
     return False
+
+
+def queue_enabled(core, a, preflight, assets, policy):
+    mode = core._preference(assets, "landing.merge_queue", "auto")
+    if mode not in ("auto", "off", "required"):
+        raise ValueError("set preferences.landing.merge_queue to auto, off or required in assets.yaml")
+    declared = policy.get("Merge-queue")
+    if declared is not None:
+        enabled = declared == "on"
+    else:
+        enabled = mode != "off" and _detected_queue(core, a, preflight)
+        if mode == "required" and not enabled:
+            raise ValueError("confirm the queue with --adapter and --target or set preferences.landing.merge_queue to auto")
+    if (core._opt_str(a, "operation") == "queue" and not enabled
+            and (a.adapter == "github" or mode == "off")):
+        raise ValueError("queue disabled or unavailable; rerun land-check with --operation merge")
+    return enabled
+
+
+def _detected_queue(core, a, preflight):
+    if not preflight.prepared:
+        return False
+    if a.adapter != "github":
+        return preflight.prepared.state.get("merge_queue", False)
+    branch = preflight.prepared.state["base_ref"]
+    cache = getattr(preflight.replay, "_branch_queues", {})
+    key = (preflight.item.repo, branch)
+    if key not in cache:
+        cache[key] = core._sibling_module("orch_landing").github_queue(preflight.item, branch)
+        preflight.replay._branch_queues = cache
+        if cache[key] is None:
+            retry = core._land_check_command(preflight.replay, "--write-receipt", a.write_receipt or a.receipt,
+                                             omit=("write_receipt", "receipt", "operation"))
+            print(f"warning: GitHub queue detection unavailable. Retry detection with {retry}")
+    return cache[key] is True
+
+
+def _status_command(core, a):
+    return core._land_check_command(a, "--status", omit=("operation", "base", "head", "write_receipt"))
+
+
+def queue_status(core, a):
+    core._begin(a)
+    try:
+        item = core.ForgeItem.parse(a.ref)
+        if (not a.adapter or not item or a.target != item.ref or not a.receipt or a.operation
+                or a.plan or a.clear_followup):
+            raise ValueError("use --status --adapter ADAPTER --target ITEM --ref ITEM --risk LEVEL --receipt FILE alone")
+        root = core._default_repo_dir(os.path.expanduser(a.repo or "."))
+        _validate_adapter(a, root)
+        _landing_checkout(core, root, item.repo)
+        saved = core._read_json(os.path.expanduser(a.receipt))
+        if (not isinstance(saved, dict) or saved.get("version") != 1 or saved.get("risk") != a.risk
+                or saved.get("target") != item.ref or saved.get("repo") != item.repo
+                or saved.get("queue") is not True or saved.get("decision") not in ("queued", "land")
+                or not isinstance(saved.get("base_ref"), str)
+                or not all(isinstance(saved.get(key), str) and core.COMMIT_SHA.fullmatch(saved[key])
+                           for key in ("head", "base_tip"))):
+            raise ValueError("pass the queue receipt for this item with --receipt FILE")
+        state = dict(saved, base=saved["base_tip"])
+        result = _landing_forge_call(core, a, "status", state)
+        status = result.get("status") if isinstance(result, dict) else None
+        if status == "merged" and isinstance(result.get("sha"), str) and core.COMMIT_SHA.fullmatch(result["sha"]):
+            sha = result["sha"]
+            command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
+            core._action(f"merged at {sha}; {command}")
+        elif status == "not admitted":
+            retry = core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
+            core._action("not admitted; verify the PR and rerun " + retry)
+        elif status == "pending":
+            core._action("pending; recheck with " + _status_command(core, a))
+        elif status == "removed" and isinstance(result.get("reason"), str) and result["reason"].strip():
+            print("removed: " + core._shown(" ".join(result["reason"].split()), 200))
+            retry = core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
+            core._action("resolve the removal reason, then run " + retry)
+        else:
+            raise ValueError("make the adapter return pending, merged with sha, or removed with reason")
+    except (ValueError, OSError, KeyError) as exc:
+        core._action(f"hold landing; {exc}; retry with {_status_command(core, a)}")
+        return 3
+    return 0
+
+
+def manual_queue(core, ref, head, policy):
+    item = core.ForgeItem.parse(ref)
+    print(f"enqueue: use the repository Land process for {ref} at {head}")
+    land = policy.get("Land") or "add - Land: <command> to the target policy before admission"
+    print("Land: " + " ".join(land.split()))
+    if item and item.repo.startswith("github.com/") and item.item_id.isdecimal() and item.repo.count("/") == 2:
+        host, owner, name = item.repo.split("/")
+        query = ("query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { "
+                 "pullRequest(number:$number) { headRefOid mergeQueueEntry { id } merged mergeCommit { oid } } } }")
+        print("status: " + core.shlex.join(("gh", "api", "--hostname", host, "graphql", "-f", "query=" + query,
+                                           "-f", "owner=" + owner, "-f", "name=" + name, "-F", "number=" + item.item_id)))
+    else:
+        print("status: check the item timeline for admission, removal or merge")

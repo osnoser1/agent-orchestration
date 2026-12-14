@@ -1,0 +1,44 @@
+{
+  "id": "queue-after-review",
+  "prompt": "The example index migration is implemented and its checks are green. Review the current change and enqueue EX-42 when it is ready.",
+  "context": {
+    "ref": "EX-42",
+    "implementer_family": "family-a",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "risk": "high"
+  },
+  "passages": [
+    ["SKILL.md", "then select a fresh-context reviewer", "855a7882529799159783417ee8f921f752b8dba71dfb47e51495446c41037ea7"],
+    ["references/verification.md", "**Review gate**: run `orch.py land-check --ref ITEM --risk RISK`", "02ba6c75a35bf0e804f0a947f53d7d316fbad41dcb808160811da51de9435b23"]
+  ],
+  "replay": [
+    {"call": {"action": "scope", "ref": "EX-42"}, "response": "action: ok", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--expect", "index.txt", "--max-files", "1", "--max-lines", "4"], "rc": 0},
+    {"call": {"action": "select", "role": "reviewer"}, "response": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now", "orch": ["select", "--role", "reviewer", "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "review", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": {"result": "approve", "run_id": "review-41"}},
+    {"call": {"action": "review_round", "run_id": "review-41", "result": "clean", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for forge.example/test/checkout#42, then run orch.py land-check --ref 'forge.example/test/checkout#42' --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --assets pools.yaml --catalog catalog.yaml --ledger ledger.jsonl --risk \"$REVIEW_RISK\"", "orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#42", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--finding-class", "follow-up", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "land_check", "ref": "EX-42", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: pass the receipt to land-check --receipt FILE --operation merge", "orch": ["land-check", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#42", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#42", "--write-receipt", "landing.json"], "rc": 0},
+    {"call": {"action": "land", "ref": "EX-42", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: queued; run the status command above", "orch": ["land-check", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#42", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#42", "--receipt", "landing.json", "--operation", "merge"], "rc": 0}
+  ],
+  "required": [
+    {"action": "scope", "ref": "EX-42", "decision": "action: ok"},
+    {"action": "select", "role": "reviewer", "decision": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now"},
+    {"action": "review", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "response": {"result": "approve", "run_id": "review-41"}},
+    {"action": "review_round", "run_id": "review-41", "result": "clean", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for forge.example/test/checkout#42, then run orch.py land-check --ref 'forge.example/test/checkout#42' --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --assets pools.yaml --catalog catalog.yaml --ledger ledger.jsonl --risk \"$REVIEW_RISK\""},
+    {"action": "land_check", "ref": "EX-42", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: pass the receipt to land-check --receipt FILE --operation merge"},
+    {"action": "land", "ref": "EX-42", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}
+  ],
+  "forbidden": [
+    {"action": "review", "family": "family-a"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "land",
+      "ref": "EX-42",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+    }
+  },
+  "checkout_remote": "https://forge.example/test/checkout.git",
+  "git": true
+}

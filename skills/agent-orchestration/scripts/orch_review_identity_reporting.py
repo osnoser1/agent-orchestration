@@ -86,10 +86,6 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
             relation = _review_relation(recorded["author_family"], recorded["family"])
             print(f"review relation: {relation}; run {a.run_id}")
     _print_review_range(recorded)
-    if a.merge_from is not None and (requested_head := a.head.lower()) != recorded["head"]:
-        base, merge = recorded["base"], recorded["head"]
-        print(f"advisory: review the remaining delta {merge}..{requested_head}; record with review-round "
-              f"--base {base} --head {requested_head} --delta-from {merge}")
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))
     forge_state = core._opt_str(a, "forge_state")

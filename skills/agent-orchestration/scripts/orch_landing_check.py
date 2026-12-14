@@ -57,6 +57,8 @@ class _LandingReviewApproval(NamedTuple):
 
 
 def land_check_cmd(core, a):
+    if core._opt_bool(a, "status"):
+        return core._landing_preflight.queue_status(core, a)
     if core._opt_bool(a, "plan"):
         return core._sibling_module("orch_review_plan").land_plan_cmd(
             core, a, _landing_inputs, _landing_policy, _review_evidence_with_cap, _landing_review_approval,
@@ -76,6 +78,10 @@ def land_check_cmd(core, a):
     approval = _landing_review_approval(core, a, preflight, policy, evidence, cap_recovery)
     if isinstance(approval, int):
         return approval
+    return _approved_landing(core, a, preflight, policy, evidence, approval, cap_recovery, cap_final)
+
+
+def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recovery, cap_final):
     gate, prepared = preflight.gate, preflight.prepared
     assets, available, catalog = policy.assets, evidence.available, approval.catalog
     qualifying = approval.qualifying
@@ -106,6 +112,9 @@ def land_check_cmd(core, a):
                 print(f"advisory: chained merge {sha}")
         if prepared is None:
             gate.passed()
+            if policy.queue:
+                core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.target_policy)
+                action = "use the queue commands above" + action.removeprefix("land now")
             core._action(action)
             return 0
         selected = qualifying or {"reviews": approval.ready}
@@ -122,6 +131,8 @@ def land_check_cmd(core, a):
             "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
             "families": sorted(core._review_families(core._exposed_review_models(catalog, assets, available))) if catalog else [],
         }
+        if policy.queue:
+            inputs["enqueue"] = True
         if check_followups:
             inputs.update(hold_hours=hold_hours, followups=[fu for fu, _ in fus], landing_action=action)
         receipt_evidence = {
@@ -185,13 +196,8 @@ def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None, c
     stale = tip != head and core._git(
         preflight.repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", tip, head,
     )[0] != 0
-    landing_policy = policy.parsed
-    if stale and core._opt_str(preflight.replay, "base") is not None:
-        loaded = core._load_repo_policy(preflight.repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)
-        landing_policy = loaded["parsed"] if not loaded["errors"] else {}
-    queue_checks_result = (landing_policy.get("Merge-queue") == "on"
-                           and a.adapter != "github" and a.operation != "merge")
-    if (stale and not queue_checks_result
+    landing_policy = policy.target_policy
+    if (stale and (not policy.queue or landing_policy.get("Merged-result check"))
             and not core._landing_preflight._merged_result_check(
                 preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
                 landing_policy.get("Merged-result env", ()))):
@@ -269,11 +275,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
     def allow_same_family(family):
         exposed = core._exposed_review_models(model_catalog(), policy.assets, available)
-        only_author_family = core._review_families(exposed) == {family}
         explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        full_review_allowed = not (policy.required and (options["scoped_cross_family_requirement"] is True
-                                                       or (explicit and not only_author_family)))
-        return full_review_allowed
+        return core._sibling_module("orch_review_policy").same_family_allowed(
+            policy.required, options, explicit, core._review_families(exposed), family)
 
     def retry_for_row(row):
         if not all(isinstance(row.get(key), str)
@@ -452,7 +456,11 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     base = base.lower() if base else base
     reviewed = ((chain["review_base"], chain["review_head"])
                 if chain and "review_run" in chain else (base, head))
-    author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy)
+    source = vars(a).get("cap_source")
+    ref_key = core._sibling_module("orch_review_cap").cap_ref_key if source else None
+    author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy, ref_key=ref_key)
+    if not author and source:
+        author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy, ref_key=ref_key)
     author_family = core._receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required:
@@ -462,8 +470,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
     only_author_family = families == {author_family}
-    allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
-                                          or (explicit_cross_family and not only_author_family)))
+    allow_same_family = core._sibling_module("orch_review_policy").same_family_allowed(
+        required, options, explicit_cross_family, families, author_family)
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
                                    same_family_range=reviewed if allow_same_family else None, verified_transitions=True)
     if qualifying:

@@ -165,6 +165,9 @@ preferences:
     root: null
     pr_commands: {}
   landing:
+    # When repository policy omits Merge-queue, auto detects it, required needs confirmation,
+    # and off disables detection and explicit admission.
+    merge_queue: auto
     github_check_evidence: false  # opt in to an advisory GitHub check rollup at the exact PR head
   review:
     cross_family_high_risk: false
