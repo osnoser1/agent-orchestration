@@ -68,7 +68,7 @@ Use `default` for standard routing. Use `fast` for standing owner approval, or `
 
 ### Reviewer selection
 
-Take the implementer's tier and raise it one tier at high risk (capped at T4). Use a different model in a fresh review context. In order: different family meeting the tier, different model of the same family meeting the tier, different family below tier, then another model of the same family below tier. Treat ambiguous identities as ineligible. For provisional high-risk work check the [harness review requirement](harness-settings.md#review-requirement) before landing.
+Take the implementer's tier and raise it one tier at high risk (capped at T4). Use a different model in a fresh review context. In order: different family meeting the tier, different model of the same family meeting the tier, different family below tier, then another model of the same family below tier. Count a local catalog entry as a different same-family model only when the user set `review_distinct: true` on it and its ID, name, and aliases are plain; a local replacement of a bundled entry stays confirmed unless routed. A routed value contains `:` or `/`, or starts with a dotted prefix such as `us.`. Treat ambiguous identities as ineligible. For provisional high-risk work check the [harness review requirement](harness-settings.md#review-requirement) before landing.
 
 ## Orchestrator ladder
 

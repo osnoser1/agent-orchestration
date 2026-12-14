@@ -411,8 +411,16 @@ class CatalogIdentity(ReceiptFixture, unittest.TestCase):
             self.assertTrue(models[0]["_review_vouched"])
             self.pair(models[0], models[-1], flag is True)
             self.pair(models[2], models[-1], flag is True)
-        for model in (dict(id="engine:a"), dict(id="engine-a", aliases=["pool/engine"])):
-            self.assertFalse(self.load(dict(model, review_distinct=True))[0]["_review_vouched"])
+        for model in (dict(id="engine:a"), dict(id="engine-a", aliases=["pool/engine"]),
+                      dict(id="engine-q", name="us.vendor.engine-q:0")):
+            loaded = self.load(dict(model, review_distinct=True))
+            self.assertFalse(next(m for m in loaded if m["id"] == model["id"])["_review_vouched"])
+
+    def test_routed_name_cannot_vouch_same_family(self):
+        models = self.load(dict(id="engine-q", name="us.vendor.engine-q:0", family="family-a", review_distinct=True))
+        by_id = {m["id"]: m for m in models}
+        self.pair(by_id["engine-q"], by_id["engine-a"])
+        self.pair(dict(by_id["engine-q"], family="family-b"), by_id["engine-a"], True)
 
     def test_board_json_keeps_vouching_internal(self):
         self.load(dict(id="engine-x", family="family-a", name="Engine X"))

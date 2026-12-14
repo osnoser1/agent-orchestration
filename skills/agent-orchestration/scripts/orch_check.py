@@ -137,8 +137,9 @@ def check(core, a):
     now = core.get_now(core._opt_str(a, "now"))
     errs, unlisted_approvals, unknown_windows = [], set(), set()
     ap = core._opt_str(a, "assets") or core.def_assets()
-    local_ids = set()
-    c = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap, local_ids=local_ids)
+    local_ids, coordinator_overrides = set(), set()
+    c = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap,
+                                     local_ids=local_ids, coordinator_overrides=coordinator_overrides)
     core._assets_check._catalog_quirk_errors(core, c, errs)
     core._assets_check._catalog_model_errors(core, c, errs)
     loaded_assets, harness_notes = {}, []
@@ -182,7 +183,9 @@ def check(core, a):
     if local_ids:
         offers = [pair.strip() for pair in avail_str.split(",")] if avail_str else None
         offered = core._exposed_review_models(c, loaded_assets, offers)
-        core._sibling_module("orch_review_policy").warn_vouching(c["models"], local_ids, offered, available_given=bool(offers))
+        for mid in core._capped(sorted(coordinator_overrides)):
+            print(f"warning: coordinator override ignored for {mid}; remove coordinator from its entry in catalog.local.yaml")
+        core._sibling_module("orch_review_policy").warn_vouching(core, c["models"], local_ids, offered, available_given=bool(offers))
     items += check_install_staleness(core, now, lockfile_override=core._opt_str(a, "lockfile"))
     for line in _check_note_lines(core, items):
         print(line)
