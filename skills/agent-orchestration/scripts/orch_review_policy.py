@@ -79,6 +79,9 @@ def _review_outcome(core, record, rounds, options):
         return "clean"
     result = record.get("result")
     if result == "clean":
+        if (record.get("finding_classes") and options.get("block_followups_before_cap")
+                and record.get("_cap_round", rounds) < options["max_rounds"]):
+            return "continue"
         return "nonblocking" if record.get("finding_classes") else "clean"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"

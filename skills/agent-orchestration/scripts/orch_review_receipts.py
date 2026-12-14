@@ -69,8 +69,14 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
     cap = core._sibling_module("orch_review_cap")
     counts = [count for count, _ in cap.numbered_rounds([*rows[:n - 1], row], options)]
     if not core._review_rounds._resolution_source_ready(core, row, counts[-1], options):
-        policy = (" (block_followups_before_cap is enabled)" if options["block_followups_before_cap"]
-                  and counts[-1] < options["max_rounds"] and row.get("result") == "findings" else "")
+        reasons = []
+        classes = row.get("finding_classes")
+        if (options["block_followups_before_cap"] and counts[-1] < options["max_rounds"]
+                and row.get("result") in ("findings", "clean") and classes):
+            reasons.append("block_followups_before_cap is enabled")
+        if isinstance(classes, dict) and (blocking := sorted(set(classes) - set(core._review_rounds.REVIEW_NONBLOCKING_CLASSES))):
+            reasons.append("remaining findings: " + ", ".join(blocking))
+        policy = f" ({'; '.join(reasons)})" if reasons else ""
         raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range{policy} to record "
                          f"--resolves for {', '.join(runs)}; record this report with {retry(row, [])} "
                          "and follow its action")
