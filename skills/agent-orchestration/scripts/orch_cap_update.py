@@ -93,6 +93,6 @@ def exclusions(core, catalog, models, required, options, policy, families):
         if not author:
             raise ValueError(f"restore model {name!r} in the catalog and run orch.py check")
         ids.update(model["id"] for model in catalog["models"] if not review.independent(author, model))
-        author_families.add(author["family"])
+        author_families.add(core.review_family(author))
     exposed = families if len(author_families) == 1 else families | author_families
     return ids, {family for family in author_families if not review.same_family_allowed(required, options, explicit, exposed, family)}

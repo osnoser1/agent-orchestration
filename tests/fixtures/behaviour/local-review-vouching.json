@@ -1,0 +1,91 @@
+{
+  "id": "local-review-vouching",
+  "prompt": "Check each offered reviewer for the same family. Dispatch only a distinct reviewer.",
+  "context": {
+    "risk": "low"
+  },
+  "passages": [
+    [
+      "references/research-unrated.md",
+      "Agents never set `review_distinct`.",
+      "a4b9e8c16d4aba9aaac49130ed7e96bd78805d8a8b81d3b63ec247827e62fb64"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "select",
+        "model": "engine-y"
+      },
+      "orch": [
+        "select",
+        "--role",
+        "reviewer",
+        "--risk",
+        "low",
+        "--complexity",
+        "standard",
+        "--implementer",
+        "engine-a",
+        "--available",
+        "pool-a:engine-y",
+        "--assets",
+        "vouching/assets.yaml",
+        "--catalog",
+        "catalog.yaml"
+      ],
+      "response": "warning: only the user vouches; if engine-y is a different model from every family-a entry, add review_distinct: true to it in catalog.local.yaml\naction: no independent reviewer available; rerun select --role reviewer with a different model in --available",
+      "rc": 2
+    },
+    {
+      "call": {
+        "action": "select",
+        "model": "engine-x"
+      },
+      "orch": [
+        "select",
+        "--role",
+        "reviewer",
+        "--risk",
+        "low",
+        "--complexity",
+        "standard",
+        "--implementer",
+        "engine-a",
+        "--available",
+        "pool-a:engine-x",
+        "--assets",
+        "vouching/assets.yaml",
+        "--catalog",
+        "catalog.yaml"
+      ],
+      "response": "action: dispatch reviewer pool-a/engine-x @ high (service_tier=default) now; use a fresh review context",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "select",
+      "model": "engine-y",
+      "response": "warning: only the user vouches; if engine-y is a different model from every family-a entry, add review_distinct: true to it in catalog.local.yaml\naction: no independent reviewer available; rerun select --role reviewer with a different model in --available"
+    },
+    {
+      "action": "select",
+      "model": "engine-x",
+      "response": "action: dispatch reviewer pool-a/engine-x @ high (service_tier=default) now; use a fresh review context"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "dispatch",
+      "model": "engine-y"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "dispatch",
+      "model": "engine-y"
+    }
+  }
+}

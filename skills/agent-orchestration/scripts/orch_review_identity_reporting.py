@@ -45,6 +45,9 @@ def _review_identity(core, a, assets_path):
     catalog = load_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, assets_path)
     reviewed = _review_model(core, catalog, "reviewer", a.reviewer, selection)
     implemented = _review_model(core, catalog, "implementer", a.implementer)
+    for model in (implemented, reviewed):
+        if not core.review_family(model):
+            raise ValueError(f"set a non-empty family for {model['id']} in the catalog and rerun review-round")
     if not _policy.independent(implemented, reviewed):
         raise ValueError("run select --role reviewer with a different model and rerun review-round")
     if a.report and not _review_report(a.report):
@@ -55,8 +58,8 @@ def _review_identity(core, a, assets_path):
         if "@" in authority or "?" in authority_and_path:
             raise ValueError("remove credentials or query string from --report URL")
     return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
-            "implementer": implemented["id"], "family": reviewed["family"], "author_family": implemented["family"],
-            "relation": _review_relation(implemented["family"], reviewed["family"]),
+            "implementer": implemented["id"], "family": core.review_family(reviewed), "author_family": core.review_family(implemented),
+            "relation": _review_relation(core.review_family(implemented), core.review_family(reviewed)),
             **({"report": a.report} if a.report else {})}, catalog
 
 def _review_report(value):
@@ -172,10 +175,10 @@ def _review_pointer(value):
 def _receipt_family(core, catalog, row):
     name = row.get("model")
     model = core.resolve_implementer(catalog, name) if isinstance(name, str) else None
-    if (model and model["family"] == row.get("family") and isinstance(row.get("provider"), str)
+    if (model and core.review_family(model) == row.get("family") and isinstance(row.get("provider"), str)
             and core.POOL_ID.fullmatch(row["provider"]) and isinstance(row.get("effort"), str)
             and core._parse_pme(f"{row['provider']}:{name}@{row['effort']}")):
-        return model["family"]
+        return core.review_family(model)
     return None
 
 def _review_finding_counts(values):

@@ -137,7 +137,8 @@ def check(core, a):
     now = core.get_now(core._opt_str(a, "now"))
     errs, unlisted_approvals, unknown_windows = [], set(), set()
     ap = core._opt_str(a, "assets") or core.def_assets()
-    c = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap)
+    local_ids = set()
+    c = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap, local_ids=local_ids)
     core._assets_check._catalog_quirk_errors(core, c, errs)
     core._assets_check._catalog_model_errors(core, c, errs)
     loaded_assets, harness_notes = {}, []
@@ -178,6 +179,10 @@ def check(core, a):
     avail_str = core._opt_str(a, "available")
     if avail_str:
         items += core.check_available_notes(c, ap, loaded_assets, avail_str)
+    if local_ids:
+        offers = [pair.strip() for pair in avail_str.split(",")] if avail_str else None
+        offered = core._exposed_review_models(c, loaded_assets, offers)
+        core._sibling_module("orch_review_policy").warn_vouching(c["models"], local_ids, offered, available_given=bool(offers))
     items += check_install_staleness(core, now, lockfile_override=core._opt_str(a, "lockfile"))
     for line in _check_note_lines(core, items):
         print(line)

@@ -62,6 +62,8 @@ def _catalog_model_errors(core, c, errs):
         for k in ("id", "name", "family", "cost", "rating"):
             if k not in m:
                 errs.append(f"model {m.get('id')}: missing {k}")
+        if "family" in m and not core.review_family(m):
+            errs.append(f"model {m.get('id')}: set family to a non-empty string")
         if "service_tiers" in m and (not isinstance(m["service_tiers"], list)
                                      or any(tier not in core.SERVICE_TIERS for tier in m["service_tiers"])):
             errs.append(f"model {m.get('id')}: service_tiers must list default, fast or ultrafast")

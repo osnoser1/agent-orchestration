@@ -220,7 +220,7 @@ class InstanceDispatchLimits(unittest.TestCase):
         catalog = Path(__file__).parent / "fixtures/behaviour/inputs/catalog.yaml"
         rc, output = self.select("select", "--risk", "high", "--implementer", "engine-a", "--full",
                                  "--catalog", str(catalog),
-                                 available="pool-a:engine-a-review,pool-b:engine-a-review,cross:engine-b")
+                                 available="pool-a:engine-z,pool-b:engine-z,cross:engine-b")
         self.assertEqual(rc, 0, output)
         self.assertIn("dispatch reviewer pool-b/", output)
         self.assertIn("degraded", output)

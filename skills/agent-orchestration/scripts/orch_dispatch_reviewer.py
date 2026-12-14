@@ -12,7 +12,7 @@ def _pick_reviewer(core, meet, anyc, impl_model, floor):
     """
     independent = core._sibling_module("orch_review_policy").independent
     for stage, pool, same in ((1, meet, False), (2, meet, True), (4, anyc, False), (5, anyc, True)):
-        hit = next((c for c in pool if (c["model"]["family"] == impl_model["family"]) == same
+        hit = next((c for c in pool if (core.review_family(c["model"]) == core.review_family(impl_model)) == same
                     and independent(impl_model, c["model"])), None)
         if hit is not None:
             return stage, hit, hit["score"] < floor
@@ -58,8 +58,8 @@ def print_reviewer(core, rt, pick, impl_model, floor, always=False, native_revie
     return _reviewer_why(rt, pick, impl_model, floor, native_review=native_review)
 
 
-def _reviewer_action_suffix(pick, impl_model, native_review):
-    if pick[1]["model"]["family"] != impl_model["family"]:
+def _reviewer_action_suffix(core, pick, impl_model, native_review):
+    if core.review_family(pick[1]["model"]) != core.review_family(impl_model):
         return "; state the reviewer degradation in the report" if not native_review and pick[0] != 1 else ""
     fresh = "; use a fresh review context"
     return fresh if native_review else fresh + "; state the reviewer degradation in the report"
@@ -112,14 +112,14 @@ def _exposed_review_models(core, catalog, assets, available):
     return models
 
 
-def _review_families(models):
-    return {model["family"] for model in models or () if model.get("family") and model.get("rating") != "unrated"}
+def _review_families(core, models):
+    return {family for model in models or () if (family := core.review_family(model)) and model.get("rating") != "unrated"}
 
 
-def _review_need_label(need, models, available=()):
+def _review_need_label(core, need, models, available=()):
     if models is not None and need.startswith("!"):
         family, _, tier = need[1:].partition("/")
-        if not any(model and model.get("family") == family for model in models):
+        if not any(core.review_family(model) == family for model in models):
             return f"another family at {tier}"
     if models is not None and need.startswith("provider:"):
         provider = need.removeprefix("provider:").partition("/")[0]
@@ -138,6 +138,22 @@ def _reviewer_reset(core, catalog, assets, avail, rt, floor, now, author):
     return None
 
 
+def _identity_notes(core, catalog, assets, avail, now, floors, floor, fail_on_low, author):
+    """Check non-identity constraints only for advice after reviewer selection stops."""
+    if all(m.get("_review_vouched", True) and core.review_family(m) for m in catalog["models"]):
+        return
+    eligible, _, _ = core._candidate_offers(
+        catalog=catalog, assets=assets, available=avail, now=now, floor=0, floors=floors,
+        fail_on_low=fail_on_low, pick_top=True, task_floor=floor,
+    )
+    candidates = [row["model"] for row, *_ in eligible]
+    invalid = dict.fromkeys(m["id"] for m in [author, *candidates] if not core.review_family(m))
+    for mid in invalid:
+        yield f"warning: set a non-empty family for {mid} in the catalog and rerun select"
+    policy = core._sibling_module("orch_review_policy")
+    yield from dict.fromkeys(policy.vouching_notes(author, candidates))
+
+
 def _eval_select_reviewer(
     core,
     a, catalog, assets, avail, floors, tier, impl_id, now, ap=None, below_tier_mode="stage", assets_exists=False, record_followups=True
@@ -146,7 +162,7 @@ def _eval_select_reviewer(
     lines = []
     detail = lambda s: lines.append(s) if core._FULL else None
     exposed = _exposed_review_models(core, catalog, assets, _review_discovery(core, a))
-    native_review = len(_review_families(exposed)) == 1
+    native_review = len(_review_families(core, exposed)) == 1
     m = core.resolve_implementer(catalog, impl_id)
     if not m:
         if exposed is None:
@@ -171,7 +187,7 @@ def _eval_select_reviewer(
     emerg = core._sibling_module("orch_dispatch_candidates")._instance_blocked(core, core._provider_config(assets, impl_provider), emerg)
     impl_baseline = core.best_effort(m, floors[tier], emerg)
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
-    detail(f"implementer (given): {m['family']} / {m['id']}" if exposed is None or m in exposed
+    detail(f"implementer (given): {core.review_family(m)} / {m['id']}" if exposed is None or m in exposed
            else "implementer: previous implementation")
     avail = core._review_availability(a, avail)
     pick, wait, meet, notes, reasons = choose_reviewer(
@@ -203,12 +219,12 @@ def _eval_select_reviewer(
         lines.extend(_reviewer_lines(
             core=core, rt=rt, pick=pick, impl_model=m, floor=floors[rt], always=True, native_review=native_review,
         ))
-        reviewer_suffix = _reviewer_action_suffix(pick, m, native_review)
+        reviewer_suffix = _reviewer_action_suffix(core, pick, m, native_review)
         act = f"dispatch reviewer {core._dispatch_ref(pick[1])} now{reviewer_suffix}"
         fu_suffix = ""
         if a.risk == "high" and pick[0] != 1 and record_followups and not native_review:
-            needs = f"!{m['family']}/{rt}"
-            shown_need = _review_need_label(needs, exposed)
+            needs = f"!{core.review_family(m)}/{rt}"
+            shown_need = _review_need_label(core, needs, exposed)
             if ref:
                 core.record_followup(ap, {"kind": "preferred-review", "ref": ref, "needs": needs}, now=now)
                 lines.append(f"followup recorded: [preferred-review] {ref} (needs {shown_need})")
@@ -261,6 +277,8 @@ def _eval_select_reviewer(
         }
     detail("NO REVIEWER: no non-excluded model remains (quota recovery order in references/harnesses.md)")
     lines.extend(core._note_lines(notes))
+    if reasons.get("self_excluded"):
+        lines.extend(_identity_notes(core, catalog, assets, avail, now, floors, floors[rt], fail_on_low, m))
     if reasons["threshold"] > 0 or (reasons["gated"] > 0 and reasons["exhausted"] == 0):
         cause = core._gate_cause(reasons)
         return {

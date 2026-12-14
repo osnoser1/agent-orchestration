@@ -1,0 +1,14 @@
+models:
+  - id: engine-y
+    name: Engine Y
+    family: family-a
+    cost: normal
+    rating: estimated
+    scores: {high: 65}
+  - id: engine-x
+    name: Engine X
+    family: family-a
+    cost: normal
+    rating: estimated
+    scores: {high: 65}
+    review_distinct: true

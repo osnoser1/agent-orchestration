@@ -73,7 +73,7 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     families = core._review_families(core._exposed_review_models(catalog, assets, offers))
     excluded, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
     a.review_families = sorted(families)
-    allowed = [offer for offer in offers if not any(model["id"] in excluded or model["family"] in blocked
+    allowed = [offer for offer in offers if not any(model["id"] in excluded or core.review_family(model) in blocked
                for model in core._exposed_review_models(catalog, assets, [offer]))]
     if not allowed:
         retry = core._orch_command(a, "select", "--role", "reviewer", "--final-review", "--repo", repo,
@@ -388,7 +388,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     else:
         families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
     ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
-    return reviewer["id"] not in ids and reviewer["family"] not in blocked
+    return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
 
 
 def updated_range_action(core, a, root, repo, ref, final, base, head, *, required=False):
@@ -460,8 +460,8 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
         families = core._review_families(core._exposed_review_models(catalog, policy.assets, core._review_discovery(a)))
         explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
         same = core._sibling_module("orch_review_policy").same_family_allowed(
-            policy.required, policy.options, explicit, families, author["family"])
-        if core._qualifying_review([row], [row], catalog, {"model": author["id"]}, author["family"],
+            policy.required, policy.options, explicit, families, core.review_family(author))
+        if core._qualifying_review([row], [row], catalog, {"model": author["id"]}, core.review_family(author),
                                    same_family_range=(base, head) if same else None):
             return row
     return None

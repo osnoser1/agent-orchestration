@@ -1,6 +1,13 @@
 """Review outcome and options."""
 
 import re
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+_spec = spec_from_file_location("orch_assets_models", Path(__file__).with_name("orch_assets_models.py"))
+_models = module_from_spec(_spec)
+_spec.loader.exec_module(_models)
+review_family = _models.review_family
 
 DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
@@ -108,10 +115,14 @@ def _identity_leaf(name, known):
 
 def _identity_keys(model, known=()):
     """Compare resolved catalog entries conservatively, even across vendor catalogs."""
-    if model.get("coordinator") is True:
+    aliases = model.get("aliases")
+    if (model.get("coordinator") is True or not model.get("id")
+            or (aliases is not None and not isinstance(aliases, list))):
         return set()
     keys = set()
     for raw in (model["id"], model.get("name"), *(model.get("aliases") or ())):
+        if raw is not None and not isinstance(raw, str):
+            return set()
         if not raw:
             continue
         name = re.sub(r"\s*@\s*\S+$", "", raw.strip().casefold())
@@ -124,13 +135,26 @@ def _identity_keys(model, known=()):
     return keys
 
 
+def spellings(model):
+    return {key for raw in _models.review_spellings(model) if isinstance(raw, str) and (key := _models.norm(raw))}
+
+
+def contained(a, b):
+    left, right = spellings(a), spellings(b)
+    return any(f"-{x}-" in f"-{y}-" or f"-{y}-" in f"-{x}-" for x in left for y in right)
+
+
 def independent(author, reviewer):
-    if not author or not reviewer:
+    family, other = review_family(author), review_family(reviewer)
+    if not family or not other:
         return False
     left, right = _identity_keys(author), _identity_keys(reviewer)
     if not left or not right or not left.isdisjoint(right):
         return False
-    return _identity_keys(author, right).isdisjoint(right) and _identity_keys(reviewer, left).isdisjoint(left)
+    if not (_identity_keys(author, right).isdisjoint(right) and _identity_keys(reviewer, left).isdisjoint(left)):
+        return False
+    return family != other or (author.get("_review_vouched", True) and reviewer.get("_review_vouched", True)
+                               and not contained(author, reviewer))
 
 
 def auto_activating(policy):
@@ -157,6 +181,61 @@ def disqualified_runs(core, rows, catalog):
         author = core.resolve_implementer(models, row["implementer"])
         reviewer = core.resolve_implementer(models, row["model"])
         if (not independent(author, reviewer) or
-                (author["family"] == reviewer["family"] and row.get("relation") != "same-family")):
+                (review_family(author) == review_family(reviewer) and row.get("relation") != "same-family")):
             if isinstance(row.get("run_id"), str):
                 yield row["run_id"]
+
+
+def vouching_notes(author, candidates):
+    """Suggest an edit only when it would make an otherwise eligible pair independent."""
+    for candidate in candidates:
+        pair = (author, candidate)
+        missing = [m for m in pair if not m.get("_review_vouched", True)]
+        if not missing or review_family(author) != review_family(candidate) or any(_models.routed(m) for m in missing):
+            continue
+        if independent(*(dict(m, _review_vouched=True) for m in pair)):
+            for model in missing:
+                yield (f"warning: only the user vouches; if {model['id']} is a different model from every "
+                       f"{review_family(model)} entry, add review_distinct: true to it in catalog.local.yaml")
+
+
+def warn_vouching(models, local_ids, offered, available_given=False):
+    local = [m for m in models if _models.norm(m["id"]) in local_ids]
+    excluded = sum(not m["_review_vouched"] for m in local)
+    if excluded:
+        noun = "entry" if excluded == 1 else "entries"
+        hint = "" if available_given else " or run orch.py check --available <provider:model,...>"
+        print(f"warning: {excluded} local {noun} excluded from same-family review; only the user vouches. "
+              f"Use a different family{hint}")
+    seen = set()
+    for model in local:
+        mid = model["id"]
+        if "review_distinct" in model:
+            if not isinstance(model["review_distinct"], bool):
+                print(f"warning: only the user vouches; non-boolean review_distinct for {mid}: "
+                      "set it to lowercase true or false in catalog.local.yaml")
+            if _models.routed(model):
+                print(f"warning: only the user vouches; review_distinct ignored for routed ID or alias of {mid}; "
+                      "remove it from catalog.local.yaml")
+        if not model["_review_vouched"]:
+            continue
+        for other in models:
+            if other is model or not other["_review_vouched"] or review_family(other) != review_family(model):
+                continue
+            pair = tuple(sorted((mid, other["id"])))
+            if pair not in seen and contained(model, other):
+                seen.add(pair)
+                print(f"warning: only the user vouches; {mid} and {other['id']} have overlapping IDs or aliases. "
+                      "For review, rerun select --role reviewer with a different model in --available")
+    if excluded and offered:
+        families = {}
+        for model in offered:
+            if model.get("rating") != "unrated":
+                families.setdefault(review_family(model), {})[model["id"]] = model
+        for group in families.values():
+            if len(group) < 2 or sum(m["_review_vouched"] for m in group.values()) > 1 or any(
+                    _models.routed(m) for m in group.values() if not m["_review_vouched"]):
+                continue
+            notes = (note for m in group.values() for note in vouching_notes(m, group.values()))
+            for note in dict.fromkeys(notes):
+                print(note)
