@@ -384,13 +384,14 @@ def exhaust(core, a):
 def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_on_low=False):
     """Return `(matched, earliest_dt)` for blocked models matching `need`."""
     models = (catalog or {}).get("models") or []
-    cat = {core.norm(m["id"]): m for m in models}
+    resolve = core._catalog_model_resolver(catalog)
+    avoid = core._assets.model_avoid_match(assets, resolve)
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     matched, dts = False, []
 
     def _check(p, prov_st, g, pid, mid, m):
         nonlocal matched
-        if core.model_policy(p, mid, m, g) == "avoid":
+        if core.model_policy(p, mid, m, g, avoid=avoid) == "avoid":
             return
         gname = g.get("name") if isinstance(g, dict) and not core._is_lock_carrier(g) else None
         allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
@@ -405,7 +406,6 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
             dts.append(dt)
 
     if available is not None:
-        resolve = core._catalog_model_resolver(catalog)
         for pair in available:
             prov, _, mid = pair.partition(":")
             p, prov_st, _ = core.provider_state(assets, prov, now)
@@ -421,7 +421,7 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
             if real_g and core.partitions_quota(p):
                 for g in real_g:
                     for mid in g.get("models") or []:
-                        _check(p, prov_st, g, pid, mid, cat.get(core.norm(mid)))
+                        _check(p, prov_st, g, pid, mid, resolve(mid)[0])
             elif (fam := core._provider_inferred_family(p)):
                 for m in models:
                     if str(m.get("family") or "").lower() == fam:

@@ -8,6 +8,8 @@ preferences:
     engine: python  # python | hybrid | ts. AO_ENGINE overrides per process. All commands still run in Python.
     native: true  # Prefer native when available. AO_NATIVE=0 disables it for one process.
   severity_scale: null  # null uses the default; override with all P0–P4 definitions
+  models:
+    avoid: []  # Catalog IDs or aliases to exclude across all providers and harnesses
   pay_per_use: never  # never | ask (ask once before spending pay-per-use APIs)
   low_threshold: 85  # usage percentage that marks a pool low
   exhausted_threshold: 98  # usage percentage for exhaustion, subject to manual reset settings

@@ -1,0 +1,13 @@
+version: 1
+preferences:
+  models:
+    avoid: [Engine_B_Latest]
+providers:
+  - id: pool-a
+    groups:
+      - name: shared
+        models: [engine-a, engine-b]
+  - id: pool-b
+    groups:
+      - name: shared
+        models: [engine-a, engine-b]

@@ -198,6 +198,11 @@ def _preference_errors(core, c, loaded_assets, errs):
         )
     for path in core._invalid_preference_namespaces(loaded_assets):
         errs.append(f"assets preferences.{path}: must be a map")
+    entries = core._preference(loaded_assets, "models.avoid", [])
+    if not isinstance(entries, list) or any(
+        not isinstance(entry, str) or not entry.strip() or not entry.isprintable() for entry in entries
+    ):
+        errs.append("assets preferences.models.avoid: expected a list of non-empty strings")
     errs.extend(_process_preference_errors(core, loaded_assets))
 
 
@@ -384,6 +389,32 @@ def _check_assets(core, ap, c, now, errs, diagnostics):
     if "compat" in loaded_assets:
         errs.append("assets compat: removed in 0.14.0 (legacy repo policy is no longer supported); delete the key")
     return loaded_assets, harness_notes, unlisted_approvals, unknown_windows
+
+
+def model_policy_notes(core, catalog, assets, path):
+    resolve = core._catalog_model_resolver(catalog)
+    for entry in core._assets.model_avoid_entries(assets):
+        model, ambiguous = resolve(entry)
+        if not model:
+            reason = "matches multiple catalog models" if ambiguous else "matches no catalog model"
+            yield (f"preferences.models.avoid entry {entry!r} {reason}; "
+                   f"correct it to a catalog id or alias in {path} if unintended")
+
+    def keys(group):
+        return {model["id"] if model else core.norm(raw)
+                for raw in core._assets.group_model_names(group) for model, _ in [resolve(raw)]}
+
+    for provider in assets.get("providers") or []:
+        groups = [g for g in (provider.get("groups") or []) if isinstance(g, dict) and not core._is_lock_carrier(g)]
+        policy_groups = [g for g in groups if core._assets.policy_only_group(g)]
+        probed = [(g, keys(g)) for g in groups if g not in policy_groups]
+        for group in policy_groups:
+            model_keys = keys(group)
+            for quota, quota_keys in probed:
+                if model_keys & quota_keys:
+                    yield (f"{provider['id']}: policy-only group {group.get('name')!r} overlaps probed group "
+                           f"{quota.get('name')!r} by model name or alias; move a global avoid to "
+                           f"preferences.models.avoid or remove the overlapping spellings from the policy-only group in {path}")
 
 
 def _process_preference_errors(core, assets):

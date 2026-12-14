@@ -101,6 +101,17 @@ def model_group(p, mid, model_obj=None):
     return None
 
 
+def group_model_names(group):
+    models = group.get("models") or [group.get("name")]
+    return [model for model in models if isinstance(model, str) and model] if isinstance(models, list) else []
+
+
+def policy_only_group(group):
+    return group.get("unprobed") or "policy" in group and not any(
+        key in group for key in ("status", "used_percent", "window", "windows", "exhausted_until", "resets_at")
+    )
+
+
 def unreadable_groups(p):
     raw = (p or {}).get("groups")
     if raw is None:
@@ -116,7 +127,9 @@ def unreadable_groups(p):
     return False
 
 
-def model_policy(p, mid=None, model_obj=None, group=None):
+def model_policy(p, mid=None, model_obj=None, group=None, *, avoid=None):
+    if mid and avoid and avoid(mid):
+        return "avoid"
     groups = []
     unreadable = False
     if mid:
