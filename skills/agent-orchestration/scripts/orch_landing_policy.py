@@ -62,6 +62,16 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     gate = (gate_factory or core._Gate)(a, gate_id, core._opt_str(a, "target") or a.ref, root=repo_dir)
     if core._opt_str(a, "entry") is not None and not clearing:
         return gate.hold("followup-arguments", "hold landing; use --entry with --clear-followup")
+    if core._landing_preflight._one_call(a):
+        digest = core._landing_fingerprint(a.target)
+        a._admission_path = os.path.realpath(gate.path) + f".landing-{digest}.json"
+        if clearing:
+            options = ("--clear-followup", a.clear_followup, *(("--entry", a.entry) if a.entry else ()))
+            if a.adapter or a.forge_state:
+                a._landing_recovery = core._sibling_module("orch_landing_once").receipt_preflight(core, a, *options)
+            else:
+                a._landing_recovery = core._land_check_command(a, *options, omit=("operation", "target"))
+            return gate.hold("followup-arguments", "hold landing; clear the follow-up in a separate preflight")
     if clearing and core._opt_str(a, "operation"):
         return gate.hold("followup-arguments", "hold landing; clear a stale follow-up during preflight before consuming a receipt")
     blocking_followups = []
@@ -73,9 +83,6 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     local_tip = local_remote = explicit_tip = None
     try:
         if receipt_mode:
-            if core._landing_preflight._one_call(a):
-                digest = core._landing_fingerprint(a.target)
-                a._admission_path = os.path.realpath(gate.path) + f".landing-{digest}.json"
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
         elif core._opt_str(a, "base") is None:

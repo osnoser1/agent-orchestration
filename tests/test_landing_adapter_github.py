@@ -17,7 +17,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
     def github_gate(self, *options, rc=0):
         return self.gate("--adapter", "github", *options, rc=rc)
 
-    def install_github_double(self):
+    def install_github_double(self, *, host="forge.example"):
         gh = self.root / "gh"
         gh.write_text(f"#!{sys.executable}\n" + """
 import json
@@ -61,7 +61,8 @@ elif args[0] == "graphql":
             path.write_text(json.dumps(state))
         print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E", enqueuedAt="2026-01-02T00:00:00Z"))))))
     elif "timelineItems" in args[2] or "closingIssuesReferences" in args[2]:
-        print(json.dumps(dict(data=dict(repository=dict(pullRequest=state["status"])))))
+        status = {"timelineItems": {"nodes": []}, **state["status"]}
+        print(json.dumps(dict(data=dict(repository=dict(pullRequest=status)))))
     else:
         assert "branch=" + state["base_ref"] in args
         print(json.dumps(dict(data=dict(repository=dict(mergeQueue=state.get("queue"))))))
@@ -69,7 +70,7 @@ elif args[:4] == ["-X", "PUT", "repos/team/example/pulls/7/merge", "-f"]:
     print(json.dumps(dict(merged=True)))
 else:
     raise AssertionError(args)
-""")
+""".replace("forge.example", host))
         gh.chmod(0o700)
         self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
         self.set_forge(pr_base=self.base)

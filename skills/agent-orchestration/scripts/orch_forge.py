@@ -88,6 +88,23 @@ class ForgeItem(NamedTuple):
         return "unscoped"
 
 
+def github_receipt_key(core, ref):
+    """Match GitHub owner changes within a ledger repo, including historical slugs."""
+    item = core.ForgeItem.parse(ref.lower()) if ref else None
+    if (not item or not item.repo.startswith("github.com/") or item.repo.count("/") != 2
+            or not re.fullmatch(r"[1-9][0-9]*", item.item_id)):
+        return None
+    name = re.escape(item.repo.rsplit("/", 1)[-1])
+    pattern = re.compile(rf"github\.com(?:/[a-z0-9_.-]+/|-[a-z0-9_.-]+-){name}#{item.item_id}", re.ASCII | re.I)
+
+    def key(core, label):
+        if isinstance(label, str) and pattern.fullmatch(label):
+            return item.ref
+        return None
+
+    return key if key(core, ref) else None
+
+
 def landing_ref_key(core, ref, *, issues=()):
     """Use review-round keys only after checking the qualified repository."""
     target = core.ForgeItem.parse(ref)
@@ -108,13 +125,18 @@ def landing_ref_key(core, ref, *, issues=()):
             if flat.endswith("-" + item.item_id):
                 aliases[flat.casefold()] = ref
     qualified = {item.policy_key for item in items if item}
+    historic = github_receipt_key(core, ref)
 
     def key(label):
         if not isinstance(label, str):
             return None
         value = label.strip()
-        if item := core.ForgeItem.parse(value):
-            return ref if item.policy_key in qualified else value
+        if historic and historic(core, value):
+            return ref
+        if (item := core.ForgeItem.parse(value)) and item.policy_key in qualified:
+            return ref
+        if (url_key := _legacy_pr_url_key(value)) and url_key in qualified:
+            return ref
         if "/" in value and not value.lower().startswith(("http://", "https://")):
             item = core.ForgeItem.parse(f"{target.repo.split('/', 1)[0]}/{value}")
             return ref if item and item.policy_key in qualified else value

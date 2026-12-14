@@ -154,7 +154,7 @@ def _graphql(host, query, **variables):
     return response["data"]
 
 
-def github_landing_state(target, admission=None):
+def github_landing_state(target, *, retry_removed=False):
     """Read current admission and forge-confirmed closing references together."""
     match = _TARGET.fullmatch(target)
     if not match:
@@ -166,8 +166,9 @@ def github_landing_state(target, admission=None):
           repository(owner:$owner, name:$name) {
             pullRequest(number:$number) {
               headRefOid baseRefName merged closed mergeQueueEntry { id }
-              timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-                nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
+              timelineItems(last:1, itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT,
+                                              BASE_REF_CHANGED_EVENT]) {
+                nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } }
               }
               closingIssuesReferences(first:100, after:$cursor) {
                 nodes { number repository { nameWithOwner } }
@@ -185,17 +186,19 @@ def github_landing_state(target, admission=None):
             status = ("merged" if pull["merged"] else "queued" if pull["mergeQueueEntry"]
                       else "closed" if pull["closed"] else "open")
             snapshot = (pull["headRefOid"], pull["baseRefName"], status)
+            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", snapshot[0]) or not snapshot[1]:
+                raise ValueError("GitHub supplied an invalid pull request head or target")
             if cursor is None:
                 first = snapshot
             if status != "open":
                 return (*snapshot, ())
             if snapshot != first:
                 raise ValueError("PR range changed while reading linked issues")
-            if admission and (admission.get("head"), admission.get("base_ref")) == snapshot[:2]:
-                events = pull["timelineItems"]["nodes"]
-                if events and events[-1]["createdAt"] > admission["enqueued_at"]:
-                    reason = events[-1].get("reason") or "GitHub supplied no reason"
-                    return (snapshot[0], snapshot[1], "removed", reason)
+            events = pull["timelineItems"]["nodes"]
+            if not retry_removed and events and "createdAt" in (event := events[-1]):
+                removed_head = (event.get("beforeCommit") or {}).get("oid")
+                if removed_head is None or removed_head == snapshot[0]:
+                    return (snapshot[0], snapshot[1], "removed", event.get("reason") or "GitHub supplied no reason")
             links = pull["closingIssuesReferences"]
             issues.extend(f"{host}/{node['repository']['nameWithOwner']}#{node['number']}" for node in links["nodes"])
             if not links["pageInfo"]["hasNextPage"]:
@@ -208,14 +211,15 @@ def github_landing_state(target, admission=None):
         raise ValueError("check GitHub access to PR status and closing references") from None
 
 
+GITHUB_QUEUE_QUERY = ("query($owner:String!, $name:String!, $branch:String!) { "
+                      "repository(owner:$owner, name:$name) { mergeQueue(branch:$branch) { id } } }")
+
+
 def github_queue(item, branch):
     """Read the effective branch queue, including rulesets and classic protection."""
     host, owner, name = item.repo.split("/")
     try:
-        result = _graphql(host, """
-            query($owner:String!, $name:String!, $branch:String!) {
-              repository(owner:$owner, name:$name) { mergeQueue(branch:$branch) { id } }
-            }""", owner=owner, name=name, branch=branch)
+        result = _graphql(host, GITHUB_QUEUE_QUERY, owner=owner, name=name, branch=branch)
         queue = result["repository"]["mergeQueue"]
         if queue is None:
             return False

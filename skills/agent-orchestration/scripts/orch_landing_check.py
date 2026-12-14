@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import os
 from contextlib import redirect_stdout
-import re
 from functools import partial
 from typing import NamedTuple, Optional, TYPE_CHECKING
 
@@ -76,13 +75,12 @@ def _land_one_call(core, a):
     forge = core._sibling_module("orch_landing_once")
     if not a.target and (item := core.ForgeItem.parse(a.ref)):
         a.target = item.ref
-    flags = ("--retry-removed",) if vars(a).get("retry_removed") else ()
-    retry = core._land_check_command(a, *flags)
     a._landing_recovery = None
+    manual = not (a.adapter or a.forge_state or a.clear_followup)
     output = io.StringIO()
     with redirect_stdout(output):
         try:
-            if not a.adapter and not a.forge_state:
+            if manual:
                 local = type(a)(**{**vars(a), "operation": None, "target": None})
                 result = _check_landing(core, local)
             else:
@@ -97,17 +95,20 @@ def _land_one_call(core, a):
     detail = lines.pop().removeprefix("action: ").removeprefix("hold landing; ") if lines else "landing preflight failed"
     for line in lines:
         print(line)
-    if not a.adapter and not a.forge_state:
+    retry = vars(a).get("_landing_recovery")
+    if manual:
         retry = core._land_check_command(a, omit=("operation", "target"))
         if result == 0:
-            if local._manual_land:
-                retry = " ".join(local._manual_land.split())
+            if land := vars(local).get("_manual_land"):
+                retry = " ".join(land.split())
             detail = "no live forge adapter; use the repository landing process after local preflight"
-    if detail.startswith("live review range ") and "; rerun with " in detail:
-        detail, retry = detail.split("; rerun with ", 1)
-    elif detail.startswith("use the PR ref") and a.target:
-        retry = core._land_check_command(a, "--ref", a.target, omit=("ref",))
-    retry = vars(a).get("_landing_recovery") or retry
+    if not retry:
+        if detail.startswith("live review range ") and "; rerun with " in detail:
+            detail, retry = detail.split("; rerun with ", 1)
+        elif detail.startswith("use the PR ref") and a.target:
+            retry = core._land_check_command(a, "--ref", a.target, omit=("ref",))
+        else:
+            retry = core._land_check_command(a, "--plan", omit=("operation", "adapter", "forge_state", "target", "merge_method"))
     detail = " ".join(detail.split()).replace("; action:", ", action:")
     print(f"held: {detail}; action: {retry}")
     return 3
@@ -291,20 +292,7 @@ def _review_evidence_with_cap(core, a, preflight, policy):
 
 
 def _github_receipt_key(core, ref):
-    """Match GitHub owner changes within a ledger repo, including historical slugs."""
-    item = core.ForgeItem.parse(ref.lower()) if ref else None
-    if (not item or not item.repo.startswith("github.com/") or item.repo.count("/") != 2
-            or not re.fullmatch(r"[1-9][0-9]*", item.item_id)):
-        return None
-    name = re.escape(item.repo.rsplit("/", 1)[-1])
-    pattern = re.compile(rf"github\.com(?:/[a-z0-9_.-]+/|-[a-z0-9_.-]+-){name}#{item.item_id}", re.ASCII | re.I)
-
-    def key(core, label):
-        if isinstance(label, str) and pattern.fullmatch(label):
-            return item.ref
-        return None
-
-    return key if key(core, ref) else None
+    return core._forge.github_receipt_key(core, ref)
 
 
 def _one_call_evidence_keys(core, a, policy):

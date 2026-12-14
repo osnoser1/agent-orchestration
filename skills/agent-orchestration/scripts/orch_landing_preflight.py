@@ -274,6 +274,12 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
             or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
             or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
         raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    issues = current.get("linked_issues", [])
+    if not isinstance(issues, list) or any(not isinstance(ref, str) or not core.ForgeItem.parse(ref) for ref in issues):
+        path = a.forge_state or a.adapter
+        if _one_call(a) and path:
+            a._landing_recovery = '"${EDITOR:-vi}" ' + core.shlex.quote(path)
+        raise ValueError("make the forge adapter return linked_issues as canonical HOST/REPO-PATH#ITEM strings")
     return current
 
 
@@ -328,6 +334,11 @@ def _read_landing_range(core, a, repo_dir, one_call):
 def _prepare_landing(core, a, repo_dir):
     one_call = _one_call(a)
     if one_call and not (a.adapter and a.target):
+        once = core._sibling_module("orch_landing_once")
+        if not a.target:
+            once.missing_target(core, a, repo_dir)
+        else:
+            a._landing_recovery = once.receipt_preflight(core, a)
         raise ValueError("one-call landing needs a live adapter and a canonical --target")
     if not one_call and (not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt)
                          or bool(a.receipt) != bool(a.operation)):
@@ -674,6 +685,11 @@ def _detected_queue(core, a, preflight):
         preflight.replay._branch_queues = cache
         if cache[key] is None:
             if _one_call(a):
+                query = core._sibling_module("orch_landing").GITHUB_QUEUE_QUERY
+                host, owner, name = preflight.item.repo.split("/")
+                a._landing_recovery = core.shlex.join(("gh", "api", "--hostname", host, "graphql",
+                                                      "-f", f"query={query}", "-f", f"owner={owner}",
+                                                      "-f", f"name={name}", "-f", f"branch={branch}"))
                 raise ValueError("verify GitHub queue availability before landing")
             retry = core._land_check_command(preflight.replay, "--write-receipt", a.write_receipt or a.receipt,
                                              omit=("write_receipt", "receipt", "operation"))
