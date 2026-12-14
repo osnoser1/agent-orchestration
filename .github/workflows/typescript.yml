@@ -29,6 +29,7 @@ jobs:
             exit 0
           fi
           # Only an empty diff on the actual checked-out candidate opts out.
+          # The TypeScript suite also exercises the Python bridge and projection tests.
           if git diff --quiet --no-renames "$CANDIDATE_BASE" HEAD -- \
             '.claude/settings.json' \
             '.codex/config.toml' \
@@ -37,8 +38,10 @@ jobs:
             'engine/' \
             'tools/added-comments/' \
             'scripts/worktree-setup.sh' \
-            'tests/fixtures/behaviour/command-guard.json' \
-            'tests/fixtures/behaviour/test-timing.json'
+            'skills/agent-orchestration/assets/' \
+            'skills/agent-orchestration/catalog.yaml' \
+            'skills/agent-orchestration/scripts/' \
+            'tests/'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"
             echo 'No suite paths changed.'
