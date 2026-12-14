@@ -89,19 +89,9 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
         )
         if saw:
             return None, (earliest_dt, needs), meet, notes, reasons
-    pick = _pick_reviewer(core=core, meet=ranked, anyc=anyc, impl_model=impl_model, floor=floor)
-    if not pick and reasons.get("self_excluded"):
-        policy = core._sibling_module("orch_review_policy")
-        eligible, _, _ = core._candidate_offers(
-            catalog=catalog, assets=assets, available=avail, now=now, floor=0, floors=floors,
-            fail_on_low=fail_on_low, pick_top=True, task_floor=floor,
-        )
-        candidates = [row["model"] for row, *_ in eligible]
-        invalid = dict.fromkeys(m["id"] for m in [impl_model, *candidates] if not core.review_family(m))
-        reasons["identity_notes"] = [f"warning: set a non-empty family for {mid} in the catalog and rerun select"
-                                     for mid in invalid]
-        reasons["identity_notes"].extend(dict.fromkeys(policy.vouching_notes(impl_model, candidates)))
-    return pick, None, meet, notes, reasons
+    return _pick_reviewer(
+        core=core, meet=ranked, anyc=anyc, impl_model=impl_model, floor=floor,
+    ), None, meet, notes, reasons
 
 
 def _review_discovery(core, a):
@@ -146,6 +136,22 @@ def _reviewer_reset(core, catalog, assets, avail, rt, floor, now, author):
         if saw:
             return (earliest, needs, f"{rt} reviewers") if tier == rt else (earliest, "any", "reviewers")
     return None
+
+
+def _identity_notes(core, catalog, assets, avail, now, floors, floor, fail_on_low, author):
+    """Check non-identity constraints only for advice after reviewer selection stops."""
+    if all(m.get("_review_vouched", True) and core.review_family(m) for m in catalog["models"]):
+        return
+    eligible, _, _ = core._candidate_offers(
+        catalog=catalog, assets=assets, available=avail, now=now, floor=0, floors=floors,
+        fail_on_low=fail_on_low, pick_top=True, task_floor=floor,
+    )
+    candidates = [row["model"] for row, *_ in eligible]
+    invalid = dict.fromkeys(m["id"] for m in [author, *candidates] if not core.review_family(m))
+    for mid in invalid:
+        yield f"warning: set a non-empty family for {mid} in the catalog and rerun select"
+    policy = core._sibling_module("orch_review_policy")
+    yield from dict.fromkeys(policy.vouching_notes(author, candidates))
 
 
 def _eval_select_reviewer(
@@ -271,7 +277,8 @@ def _eval_select_reviewer(
         }
     detail("NO REVIEWER: no non-excluded model remains (quota recovery order in references/harnesses.md)")
     lines.extend(core._note_lines(notes))
-    lines.extend(reasons.get("identity_notes", ()))
+    if reasons.get("self_excluded"):
+        lines.extend(_identity_notes(core, catalog, assets, avail, now, floors, floors[rt], fail_on_low, m))
     if reasons["threshold"] > 0 or (reasons["gated"] > 0 and reasons["exhausted"] == 0):
         cause = core._gate_cause(reasons)
         return {
