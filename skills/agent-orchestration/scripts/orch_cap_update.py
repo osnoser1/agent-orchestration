@@ -1,6 +1,18 @@
 """Patch identity and independent authorship for a review after the cap."""
 
 
+def _matches_clean_update(core, root, final, base, head):
+    try:
+        rc, merged = core._git(root, "--no-replace-objects", "merge-tree", "--write-tree",
+                               "--merge-base=" + final["base"], base, final["head"])
+        if rc or not core.COMMIT_SHA.fullmatch(merged.strip()):
+            return False
+        rc, recorded = core._git(root, "--no-replace-objects", "rev-parse", f"{head}^{{tree}}")
+        return rc == 0 and merged.strip() == recorded.strip()
+    except UnicodeError:
+        return False
+
+
 def patch_hold(core, a, root, repo, ref, final, base, head):
     cap = core._sibling_module("orch_review_cap")
     if (base and head and base != final["base"] and core._review_commit(root, base) == base
@@ -12,7 +24,8 @@ def patch_hold(core, a, root, repo, ref, final, base, head):
     before, after = {}, {}
     original = core._review_patch_id(root, final["base"], final["head"], files=before)
     current = core._review_patch_id(root, base, head, files=after)
-    if original and original == current and base != final["base"] and head != final["head"]:
+    if (original and current and base != final["base"] and head != final["head"]
+            and (original == current or _matches_clean_update(core, root, final, base, head))):
         return None
     close = cap.close_cap_command(core, a, ref, repo, root)
     if original != current:

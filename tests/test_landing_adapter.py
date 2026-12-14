@@ -78,6 +78,50 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                 self.assertEqual((receipt["head"], receipt["base_tip"]), (new_head, base_tip))
         self.assertEqual(set(self.operations()), {"read"})
 
+    def check_github_rename(self, repo, cases):
+        ref = repo + "#756"
+        self.git("remote", "set-url", "origin", f"https://{repo}.git")
+        self.set_forge(repo=repo, target=ref)
+        args = ["--target", ref, "--forge-state", str(self.forge), "--write-receipt", str(self.receipt)]
+        original = self.ledger.read_text()
+        for name, old, rc in cases:
+            with self.subTest(name=name, old=old):
+                self.ledger.write_text("".join(json.dumps(dict(row, repo=name, ref=old)) + "\n"
+                                               for row in map(json.loads, original.splitlines())))
+                out = self.cli("land-check", "--repo", str(self.checkout), "--ref", ref, "--risk", "high", *args, rc=rc)
+                self.assertIn("record scope" if rc else "run cross", out)
+
+    def test_github_org_rename(self):
+        cases = (("other-repo", "github.com/old-org/example#756", 3),
+                 ("example", "github.com/old-org/example#757", 3),
+                 ("example", "github.com/old-org/other-repo#756", 3),
+                 ("example", "forge.example/old-org/example#756", 3),
+                 ("example", "github.com/old-org/example#756", 0),
+                 ("example", "github.com-old-org-example#756", 0))
+        self.check_github_rename("github.com/new-org/example", cases)
+
+    def test_github_org_rename_requires_a_canonical_target(self):
+        key = orch._sibling_module("orch_landing_check")._github_receipt_key
+        for ref in ("github.com/example#756", "github.com/a/b/example#756", "github.com/org/example#0756",
+                    "github.com/org/example#issue", "github.com//example#756"):
+            with self.subTest(ref=ref):
+                self.assertIsNone(key(orch, ref))
+
+    def test_github_org_rename_rejects_malformed_refs(self):
+        invalid = ("github.com/example#756", "github.com-example#756", "github.com//example#756",
+                   "github.com--example#756", "github.com/a/b/example#756", "github.com/old-org/example#other#756",
+                   "github.com-old-org-example#other#756", "github.com/old-org/example#0756",
+                   "github.com-old-org-example#0756")
+        cases = [("example", label, 3) for label in invalid]
+        cases.append(("other-example", "github.com-old-org-other-example#756", 3))
+        self.check_github_rename("github.com/new-org/example", cases)
+
+    def test_github_org_rename_ignores_case(self):
+        self.check_github_rename("github.com/NewOrg/Example", [
+            ("example", "github.com/old-org/example#756", 0), ("example", "GITHUB.COM-old-org-example#756", 0),
+        ])
+        self.check_github_rename("github.com/new-org/example", [("example", "GITHUB.COM/old-org/Example#756", 0)])
+
     def test_other_repo_with_the_same_range_cannot_use_evidence(self):
         other_repo = "forge.example/another-team/example"
         other = f"{other_repo}#7"
