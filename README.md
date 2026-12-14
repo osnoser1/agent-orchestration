@@ -81,6 +81,8 @@ Keep older ledgers separate. Inspect one with `orch.py history --ledger old.json
 
 ## Contributing
 
+The required `validate` check runs repository rules on PRs. The merge queue runs the full Python suite and the Python compatibility job on the combined candidate. To run those jobs ahead of the queue or refresh suite weights, manually run the `validate` workflow on the candidate branch.
+
 To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores per effort, `source`, retrieval date, `confidence`; `rating: unrated` when data is unavailable), run `python3 skills/agent-orchestration/scripts/orch.py check`, and open a PR. Keep personal quota data, emails, and private project names out of commits.
 
 Run `python3 tools/repo.py check --base origin/main` and the other checks in [AGENTS.md](AGENTS.md), then run `agentskills validate skills/agent-orchestration` (install `skills-ref`) and `npx skills add . --list`. The installer should list only `agent-orchestration`. Verify PR bodies with `python3 tools/repo.py check-pr --base origin/main --body-file pr.md`. Plan a release from pending change fragments with `python3 tools/repo.py release`.

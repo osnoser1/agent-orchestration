@@ -546,8 +546,8 @@ class PerformanceGuard(unittest.TestCase):
             lines = []
             self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 0)
             self.assertIn("weights: 21 of 100 discovered tests have no recorded weight", lines)
-            hint = "python3 -I tools/performance.py --record-weights-from-ci <run-id of a green run of this PR>"
-            self.assertEqual(any(hint in line and "after the first CI run" in line for line in lines), warning)
+            hint = "python3 -I tools/performance.py --record-weights-from-ci <run-id of a green full validate run for this commit>"
+            self.assertEqual(any(hint in line and "after a full validate run" in line for line in lines), warning)
         args = repo.build_parser().parse_args(["perf", "--suite", "--missing-weight-warning", "-1"])
         lines = []
         self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
