@@ -100,7 +100,7 @@ def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_head
         raise ValueError("repair the malformed review evidence on the previously reviewed range")
     source = old_reviews[0][1]
     record_delta = functools.partial(_delta_review_action, core, command_args, repo_dir, source["repo"],
-                                     source["ref"], earlier)
+                                     source["ref"], earlier, options)
     evidence = core._review_deltas._DeltaEvidence(core, repo_dir, earlier, options, {}, qualify_fix)
     return core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {},
                                                       record_delta=record_delta, evidence=evidence)
@@ -435,7 +435,7 @@ def _matching_review_ranges(core, bound, target, rebase_errors, matches_range, t
     return matching, exact, equivalent_ranges, text_ranges, last_range, invalid_match
 
 
-def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
+def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, runs):
     delta = row["delta_from"]
     if runs is None:
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
@@ -445,8 +445,11 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
                                   delta=delta, rebase=rebase, resolves=runs)
     action = f"re-review {delta}..{row['head']} for {', '.join(runs)} and record with {command}"
     missing = sorted(set(runs).difference(row.get("resolves", ())))
-    if row.get("result") == "clean" and row.get("run_id") and not row.get("_implementer_run"):
-        earlier = {prior.get("run_id") for m, prior in bound if m < n}
+    rounds = core._review_rounds
+    if (missing and row.get("run_id") and not row.get("_implementer_run")
+            and rounds._resolution_source_ready(core, row, n, options)):
+        earlier = {prior.get("run_id") for m, prior in bound if m < n and prior.get("run_id") in missing
+                   and rounds._resolution_target(core, prior) and not rounds._resolution_issue(core, row, prior, m, options)}
         if set(missing).issubset(earlier):
             amend = _review_fix_command(core, a, repo_dir, repo, ref, resolves=missing, amend=row["run_id"])
             return core._sibling_module("orch_review_plan").Advice(f"if review {row['run_id']} verified {', '.join(missing)}, amend with {amend}; otherwise {action}", command)
@@ -475,7 +478,7 @@ def _landing_matched_review(
         for line in core._capped([f"review evidence: {'automatic merge' if merge_review._automatic_merge(core, repo_dir, (old_base, old_head), (base, head)) else 'equivalent patch'} {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound)
+        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound, options)
         evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
                                                covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head),

@@ -302,7 +302,7 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors, *, reco
             raise ValueError(f"restore the review of {row['delta_from']} or record a full review of "
                              f"{row['base']}..{row['head']}")
         flags = " ".join(f"--resolves {core.shlex.quote(run)}" for run in sorted(runs))
-        raise ValueError(f"re-review from --delta-from {row['delta_from']} and record a clean round with {flags}")
+        raise ValueError(f"re-review from --delta-from {row['delta_from']} and record a qualifying independent review with {flags}")
     return core._unresolved_reviews(eligible)
 
 
