@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import runpy
 import select
 import shlex
 import signal
@@ -11,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -23,6 +26,12 @@ LOG = ["log", "--ledger", "ledger.jsonl", "--ref", "sample", "--complexity", "st
 AUDITED_ENTRY = """
 import os, runpy, sys
 def reject_interpreter(event, args):
+    if event == "open" and os.environ.get("AUDIT_FILES") and isinstance(args[0], str):
+        path = os.path.abspath(args[0])
+        if path.startswith(os.getcwd() + "/") or "/engine/" in path:
+            print("opened", path, file=sys.stderr)
+        if path == os.environ.get("AGENT_ORCHESTRATION_ASSETS") and os.environ.get("DENY_ASSETS"):
+            raise PermissionError("unreadable assets")
     if event in {"subprocess.Popen", "os.posix_spawn", "os.exec", "os.system", "os.fork", "os.forkpty"}:
         if event == "subprocess.Popen" and args[0] == "git":
             return
@@ -38,10 +47,10 @@ class BridgeChecks(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.ledger = self.root / "ledger.jsonl"
         self.calls = self.root / "calls"
-        self.env = {"HOME": temp.name, "PATH": temp.name + os.pathsep + os.environ["PATH"], "LANG": "C.UTF-8"}
+        self.env = {"HOME": str(self.root), "PATH": str(self.root) + os.pathsep + os.environ["PATH"], "LANG": "C.UTF-8"}
         shim = self.root / "python3"
         shim.write_text('#!/bin/sh\necho "$1" >> calls\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
         shim.chmod(0o700)
@@ -80,6 +89,27 @@ class BridgeChecks(unittest.TestCase):
                         status, _, errors = self.invoke(entry, args, 0)
                         self.assertEqual(status, 0, errors)
                         self.assertEqual(self.invoke(ENTRY, args, 1)[0], status)
+
+    def test_hot_path_file_access(self):
+        assets = self.root / "assets.yaml"
+        assets.write_text("preferences: {}\n")
+        self.env.update(AUDIT_FILES="1", AGENT_ORCHESTRATION_ASSETS=str(assets))
+        entry = [sys.executable, "-I", "-c", AUDITED_ENTRY, SCRIPT]
+        for deny in ("", "1"):
+            self.env["DENY_ASSETS"] = deny
+            for args in (["hook", "probe"], ["select", "--complexity", "standard", "--risk", "low",
+                                            "--available", "codex:gpt-6.2-sol"]):
+                accesses = []
+                for engine in ("python", "hybrid"):
+                    self.env["AO_ENGINE"] = engine
+                    status, _, errors = self.invoke(entry, args, 0, b"{}")
+                    opened = [line for line in errors.splitlines() if line.startswith(b"opened ")]
+                    accesses.append((status, opened))
+                    if args[0] == "hook":
+                        self.assertEqual((status, opened), (0, []))
+                    else:
+                        self.assertIn(b"opened " + bytes(assets), opened)
+                self.assertEqual(*accesses)
 
     def test_lossy_environment_name(self):
         for name in (b"K\xff", "K\ufffd", b"K\xc0\xaf"):
@@ -245,6 +275,82 @@ while True:
         status, output, errors = self.invoke(ENTRY, ["--rpc"], 1, json.dumps(request).encode())
         self.assertEqual((status, errors), (0, b""))
         return json.loads(output) if output else None
+
+    def test_private_contracts(self):
+        self.env["AO_INTERNAL_STREAM"] = "contracts"
+        events = json.loads((ENGINE / "contracts/events-v1.json").read_text())
+        data = json.dumps([json.loads(row) for row in events]).encode()
+        self.assertEqual(self.invoke(ENTRY, [], 0, data), (0, b"8\n", b""))
+        self.assertEqual(self.invoke(ENTRY, [], 0, b'[{}]')[:2], (1, b""))
+        golden = json.loads((ENGINE / "contracts/wire-v1.json").read_text())["page_stdout"]
+        page = json.loads(golden)
+        signature = page["next_cursor"].split("-")[1]
+        page.update(truncated=False, next_cursor=None)
+        page["data"]["plans"].append({"plan": "b", "note": "é" * 8192})
+        for offset in (0, 1):
+            data = json.dumps(dict(page=page, signature=signature, offset=offset), ensure_ascii=False).encode()
+            status, output, errors = self.invoke(ENTRY, [], 0, data)
+            self.assertEqual((status, errors), (0, b""))
+            self.assertLessEqual(len(output), 16384)
+            if offset == 0:
+                self.assertEqual(output, golden.encode())
+            else:
+                self.assertEqual(json.loads(output)["data"]["plans"], [{"plan": "b", "omitted": True}])
+                self.assertIsNone(json.loads(output)["next_cursor"])
+
+    def test_utf8_page_boundary(self):
+        self.env["AO_INTERNAL_STREAM"] = "contracts"
+        golden = json.loads((ENGINE / "contracts/wire-v1.json").read_text())["page_stdout"]
+        page = json.loads(golden)
+        signature = page["next_cursor"].split("-")[1]
+        plan = page["data"]["plans"][0]
+        plan["note"] = "é"
+        available = 16384 - len((json.dumps(page, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
+        plan["note"] += "a" * available
+        page["data"]["plans"].append({"plan": "b"})
+        page.update(truncated=False, next_cursor=None)
+        for extra in ("", "x"):
+            plan["note"] += extra
+            data = json.dumps(dict(page=page, signature=signature, offset=0), ensure_ascii=False).encode()
+            status, output, errors = self.invoke(ENTRY, [], 0, data)
+            self.assertEqual((status, errors), (0, b""))
+            self.assertEqual(len(output) == 16384, not extra)
+            self.assertEqual(json.loads(output)["data"]["plans"][0].get("omitted", False), bool(extra))
+
+    def test_split_review_projection(self):
+        core = runpy.run_path(str(SCRIPT))["_implementation"]
+        policy = SimpleNamespace(ledger_path=self.ledger, repo="app", aliases={"old": "app"},
+                                 trusted_names={"app"}, ref="PR-7")
+        review = dict(event="review-round", repo="old", ref="PR 7", run_id="one", result="findings")
+        scope = dict(base="a" * 40, head="b" * 40, old_base="c" * 40, old_head="d" * 40, dirty=False)
+        dispatcher = core.command_dispatcher()
+        with patch.dict(os.environ, self.env, clear=True), core._ledger.ledger_settings(layout="split", rotate_bytes=1):
+            store = core._ledger.backend(self.ledger)
+            for row in (dict(review, scope="range-diff", **scope), dict(review, event="quota-sample"),
+                        dict(review, scope="merge-resolution", run_id="two", resolves=["one"], **scope),
+                        dict(review, result="clean"), dict(review, event="self-review")):
+                store.append_decision(row)
+            before = {path: path.read_bytes() for path in self.root.iterdir() if path.is_file()}
+            expected = dispatcher._shadow(["_review_summary"], {}, policy, legacy=True)
+            self.assertEqual(expected, {"findings": 1, "clean": 1, "design-gap": 0, "regression": 0})
+            os.environ["AO_ENGINE"] = "hybrid"
+            native = ENTRY[0] if len(ENTRY) == 1 else None
+            with patch.object(subprocess, "Popen", wraps=subprocess.Popen) as spawn:
+                actual = dispatcher._shadow(["_review_summary"], {}, policy, legacy=True, native_entry=native)
+            self.assertEqual(actual, expected)
+            spawn.assert_called_once()
+            self.assertEqual([Path(arg).resolve() for arg in spawn.call_args.args[0]], [Path(arg).resolve() for arg in ENTRY])
+            self.assertEqual({path: path.read_bytes() for path in self.root.iterdir() if path.is_file()}, before)
+
+    def test_private_stream(self):
+        self.env["AO_INTERNAL_STREAM"] = "reviews"
+        row = b'{"event":"ReviewRoundRecorded","run_id":"r","result":"clean"}\n'
+        end = b'{"end":1}\n'
+        for bad in (b"", row, end, row + end + row, row + end[:-1], b"x" * 16384, b"{}\n" + end):
+            self.assertEqual(self.invoke(ENTRY, [], 0, bad)[:2], (1, b""))
+        status, output, errors = self.invoke(ENTRY, [], 0, row + end)
+        self.assertEqual((status, errors), (0, b""))
+        self.assertEqual(json.loads(output), {"clean": 1, "findings": 0, "regression": 0, "design-gap": 0})
 
     def test_wire(self):
         wire = json.loads((ENGINE / "contracts/wire-v1.json").read_text())

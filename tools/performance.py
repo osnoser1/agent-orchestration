@@ -79,7 +79,7 @@ CI_WEIGHT_REFRESH = ("after the first CI run, refresh weights with python3 -I to
                      "--record-weights-from-ci <run-id of a green run of this PR>")
 
 
-def measure_sample(orch, inputs, name, argv):
+def measure_sample(orch, inputs, name, argv, *, engine=None):
     with tempfile.TemporaryDirectory(prefix="ao-perf-") as tmp:
         work = Path(tmp) / "work"
         shutil.copytree(inputs, work)
@@ -87,7 +87,7 @@ def measure_sample(orch, inputs, name, argv):
             os.utime(path, (1795204800, 1795204800))
         home = Path(tmp) / "home"
         git_path = landing_fixture(work, home) if name == "land-check" else ""
-        return measure_cli(orch, work, home, name, argv, path=git_path)
+        return measure_cli(orch, work, home, name, argv, path=git_path, engine=engine)
 
 
 def landing_fixture(work, home):
@@ -111,7 +111,7 @@ def landing_fixture(work, home):
     return str(bin_dir)
 
 
-def measure_cli(orch, work, home, name, argv, *, path=""):
+def measure_cli(orch, work, home, name, argv, *, path="", engine=None):
     home = str(home)
     env = {
         "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
@@ -120,8 +120,11 @@ def measure_cli(orch, work, home, name, argv, *, path=""):
         # No forge/probe executables, shared Git config, or credentials.
         "PATH": path, "GIT_CONFIG_NOSYSTEM": "1",
     }
+    if engine:
+        env["AO_ENGINE"] = engine
+    python = [sys.executable, "-I", *(["-S"] if name == "hook" else [])]
     started = perf_counter()
-    done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
+    done = subprocess.run([*python, str(orch), *argv], cwd=work, env=env, input=b"{}" if name == "hook" else None,
                           capture_output=True, timeout=30)
     elapsed = (perf_counter() - started) * 1000
     if done.returncode:
@@ -284,6 +287,8 @@ def benchmark_retry(args):
     for flag, value in (("--base", args.base), ("--baseline", args.baseline)):
         if value is not None:
             options.append(f"{flag}={value}")
+    if getattr(args, "hybrid_margin_ms", 2) != 2:
+        options.extend(["--hybrid-margin-ms", str(args.hybrid_margin_ms)])
     if args.record_baseline:
         options.append("--record-baseline")
     return perf_command(args.root, *options)
@@ -296,6 +301,47 @@ def rerun_action(out, prefix, command):
     else:
         out(f"rerun: {command}")
         out(f"{prefix} and run the command above")
+
+
+def paired(root, runs, margin, out, sample=measure_sample):
+    matrix = commands()
+    matrix["hook"] = ["hook", "probe"]
+    failed = False
+    for name in ("select", "land-check", "--help", "hook"):
+        times = {"python": [], "hybrid": []}
+        for index in range(runs + 1):
+            for mode in times if index % 2 == 0 else reversed(times):
+                value = sample(root / ENTRY, root / "tests/fixtures/golden/input", name, matrix[name], engine=mode)
+                if index:
+                    times[mode].append(value)
+        direct, hybrid = map(statistics.median, times.values())
+        delta = hybrid - direct
+        failed |= delta > margin
+        out(f"{name}: Python {direct:.2f} ms, hybrid {hybrid:.2f} ms ({delta:+.2f} ms, "
+            f"limit +{margin:g} ms) {'FAIL' if delta > margin else 'ok'}")
+    return failed
+
+
+def engine_costs(root, runs, out):
+    engine = root / "engine"
+    node = engine / "node_modules/.bin/node"
+    if not node.is_file():
+        out("note: run scripts/worktree-setup.sh for proxy and TS query timings")
+        return
+    entry = [node, engine / "src/cli.ts"]
+    with tempfile.TemporaryDirectory() as home:
+        env = {"HOME": home, "PATH": str(Path(sys.executable).parent), "LANG": "C.UTF-8"}
+        for label, args, data in (("direct", [sys.executable, "-I", root / ENTRY, "severity"], b""),
+                                  ("explicit proxy", [*entry, "severity"], b""),
+                                  ("TS query", entry, b'{"event":"ReviewRoundRecorded","run_id":"r","result":"clean"}\n{"end":1}\n')):
+            samples = []
+            for index in range(runs + 1):
+                start = perf_counter()
+                subprocess.run(args, cwd=home, env={**env, "AO_INTERNAL_STREAM": "reviews"} if data else env,
+                               input=data, capture_output=True, check=True, timeout=30)
+                if index:
+                    samples.append((perf_counter() - start) * 1000)
+            out(f"{label} median: {statistics.median(samples):.2f} ms")
 
 
 def _hook_budget(root, out):
@@ -342,6 +388,9 @@ def run(args, out, *, benchmark=measure, suite=None):
             raise ValueError("--absolute-ms must be positive and finite")
         if not math.isfinite(args.noise_ms) or args.noise_ms < 0:
             raise ValueError("--noise-ms must be nonnegative and finite")
+        margin = getattr(args, "hybrid_margin_ms", 2)
+        if not math.isfinite(margin) or margin < 0:
+            raise ValueError("--hybrid-margin-ms must be nonnegative and finite")
         root = Path(args.root).resolve()
         path = root / (args.baseline or "tools/perf-baseline.json")
         if args.record_baseline:
@@ -374,6 +423,8 @@ def run(args, out, *, benchmark=measure, suite=None):
         failed = compare(measured, baseline, args.tolerance_percent, args.absolute_ms, out, noise=args.noise_ms)
         if benchmark is measure:
             failed |= _hook_budget(root, out)
+            failed |= paired(root, args.runs, margin, out)
+            engine_costs(root, args.runs, out)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         out(f"error: perf: {str(exc).splitlines()[0][:250]}")
         prefix = "error: 1 problem(s); action: correct the benchmark inputs"

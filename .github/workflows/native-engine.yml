@@ -7,6 +7,8 @@ on:
     paths:
       - ".github/workflows/native-engine.yml"
       - "engine/**"
+      - "skills/agent-orchestration/scripts/orch_review_shadow.py"
+      - "tests/test_review_shadow.py"
 
 permissions:
   contents: read
@@ -44,7 +46,9 @@ jobs:
           # Match the push path list above. Only a successful empty diff opts out.
           if git diff --quiet --no-renames "$PR_BASE...$PR_HEAD" -- \
             '.github/workflows/native-engine.yml' \
-            'engine/'
+            'engine/' \
+            'skills/agent-orchestration/scripts/orch_review_shadow.py' \
+            'tests/test_review_shadow.py'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"
             echo 'No suite paths changed.'
@@ -99,8 +103,9 @@ jobs:
             exit 1
           fi
           python3 -I engine/tooling/bridge_checks.py "$scratch/orch"
-          python3 -m unittest -v tests.test_engine_oracle
-          ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_command_api.TestCommandApi.test_hook_probe
+          python3 -m unittest -v tests.test_engine_oracle tests.test_review_shadow
+          ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_review_shadow.ReadOnlyLedger \
+            tests.test_command_api.TestCommandApi.test_hook_probe
       - name: Cross-build and verify the other five POSIX targets
         if: steps.changes.outputs.run_suite != 'false' && runner.os == 'Linux'
         shell: bash

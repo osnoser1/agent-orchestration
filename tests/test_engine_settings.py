@@ -122,8 +122,8 @@ class EngineSettings(TestCase):
             self.assertEqual(status, 0, output)
             self.assertNotIn("action:", output)
             self.assertIn("scripts/worktree-setup.sh", output)
-            self.assertTrue(output.startswith("note:"), output)
-            self.assertTrue(output.splitlines()[-1].startswith("ok:"), output)
+            self.assertTrue(output.startswith("ok:"), output)
+            self.assertTrue(output.splitlines()[-1].startswith("note:"), output)
 
     def test_empty_environment_inherits_and_absent_pin_allows_override(self):
         with patch.object(orch._check_module, "source_available", return_value=False):
@@ -151,6 +151,11 @@ class EngineSettings(TestCase):
             source = root / "engine/src/cli.ts"
             source.parent.mkdir(parents=True, exist_ok=True)
             source.touch()
+            (root / ".nvmrc").write_text("26.15.0")
+            for name in ("dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts"):
+                dependency = source.parent / name
+                dependency.parent.mkdir(exist_ok=True)
+                dependency.touch()
             self.assertFalse(orch._check_module.source_available())
             node = root / "engine/node_modules/.bin/node"
             node.parent.mkdir(parents=True)
@@ -160,14 +165,14 @@ class EngineSettings(TestCase):
             binary.touch(mode=0o755)
             node.symlink_to(binary)
             self.assertFalse(orch._check_module.source_available())
-            for version, expected in (("24.17.0", False), ("26.15.0", True), ("unknown", False)):
+            for version, expected in (("24.17.0", False), ("26.14.0", False), ("26.15.0", True), ("unknown", False)):
                 metadata = {"name": "node", "version": version}
                 (package / "package.json").write_text(json.dumps(metadata), encoding="utf-8")
                 self.assertEqual(orch._check_module.source_available(), expected)
             binary.chmod(0o644)
             self.assertFalse(orch._check_module.source_available())
 
-    def test_no_typescript_routes(self):
+    def test_only_private_typescript_routes(self):
         dispatcher = orch._sibling_module("orch_command_dispatcher")
-        self.assertFalse(dispatcher.TS_QUERIES)
+        self.assertEqual(dispatcher.TS_QUERIES, {"_review_summary"})
         self.assertLessEqual(dispatcher.TS_QUERIES, dispatcher._READ_ONLY)
