@@ -21,7 +21,7 @@ class ReviewReportCompatibility(ReceiptFixture, unittest.TestCase):
 
     def test_authorized_exception_fragment_remains_valid_for_check_and_landing(self):
         self.scope()
-        self.review("same", "pool-c", "engine-a-review")
+        self.review("same", "pool-c", "engine-peer")
         self.policy.write_text('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         approval = {"repo": "example", "ref": self.ref, "base": self.base, "head": self.head,
                     "approval": "https://github.com/o/r/pull/1#issuecomment-9"}

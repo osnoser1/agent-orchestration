@@ -153,6 +153,7 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
+    core._sibling_module("orch_review_policy").warn_wrapped_ids(c)
     invalid, runtime_action, runtime_note = _check_runtime(core, loaded_assets)
     if invalid:
         core._action(runtime_action)

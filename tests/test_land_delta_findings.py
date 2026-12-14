@@ -49,7 +49,7 @@ class DeltaFindings(ReceiptFixture, unittest.TestCase):
         later = self.advance("Second update")
         original_ledger = self.ledger.read_text()
 
-        for reviewer in ("pool-a:engine-a-review@high", "pool-c:engine-a-review@high"):
+        for reviewer in ("pool-a:engine-peer@high", "pool-c:engine-peer@high"):
             for head in (fixed, later):
                 with self.subTest(reviewer=reviewer, head=head):
                     self.ledger.write_text(original_ledger)

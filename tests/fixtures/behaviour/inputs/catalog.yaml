@@ -19,8 +19,8 @@ models:
     cost: normal
     scores: {high: 65}
     strengths: [general-coding, ui-ux-review, code-review]
-  - id: engine-a-review
-    name: Engine A Review
+  - id: engine-peer
+    name: Engine Peer
     family: family-a
     rating: rated
     source: example

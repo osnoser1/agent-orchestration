@@ -1,6 +1,13 @@
 """Review outcome and options."""
 
+import json
 import re
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+_spec = spec_from_file_location("orch_assets_models", Path(__file__).with_name("orch_assets_models.py"))
+_models = module_from_spec(_spec)
+_spec.loader.exec_module(_models)
 
 DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
@@ -93,17 +100,21 @@ def _identity_key(leaf):
 
 
 def _identity_leaf(name, known):
-    """Prefer a known model over guessing which side of a bare colon is the model."""
+    """Prefer known models. Strip only terminal Q2–Q8 _K[_S/M/L] or _0/1 encodings from numeric size tags."""
     leaf = re.sub(r"-v\d+(?=:\d+$)", "", name.rsplit("/", 1)[-1])
-    model, sep, rest = leaf.partition(":")
-    if not sep or "/" in name:
+    model, *parts = leaf.split(":")
+    if not parts or "/" in name:
         return model
-    candidate = rest.partition(":")[0]
-    first, second = _identity_key(model), _identity_key(candidate)
-    provider_route = "-" not in first and "-" in second and re.search(r"[a-z]", second)
-    if first not in known and (second in known or provider_route):
-        return candidate
-    return model
+    for part in (model, *parts):
+        if _identity_key(part) in known:
+            return part
+    if re.match(r"^\d+(?:\.\d+)?b(?:-|$)", parts[-1]):
+        return re.sub(r"-q[2-8]_(?:k(?:_[sml])?|[01])$", "", leaf)
+    for part in reversed(parts):
+        key = _identity_key(part)
+        if "-" in key and re.search(r"[a-z]", key):
+            return part
+    return parts[-1] if len(parts) > 1 else model
 
 
 def _identity_keys(model, known=()):
@@ -121,6 +132,9 @@ def _identity_keys(model, known=()):
         if not key:
             return set()
         keys.add(key)
+        if known:
+            full = _models.norm(name)
+            keys.update(k for k in known if _models.contains_tokens(full, k) or _models.contains_tokens(key, k))
     return keys
 
 
@@ -131,6 +145,20 @@ def independent(author, reviewer):
     if not left or not right or not left.isdisjoint(right):
         return False
     return _identity_keys(author, right).isdisjoint(right) and _identity_keys(reviewer, left).isdisjoint(left)
+
+
+def warn_wrapped_ids(catalog):
+    entries = [(model, _models.norm(model["id"]))
+               for model in catalog.get("models", []) if isinstance(model.get("id"), str)]
+    for model, key in entries:
+        for other, full in entries:
+            if not key or key == full or not _models.contains_tokens(full, key):
+                continue
+            aliases = list(model.get("aliases") or ())
+            if other["id"] not in aliases:
+                aliases.append(other["id"])
+            print(f'warning: {other["id"]} contains {model["id"]}; if these are routes to one model, '
+                  f'remove the separate {other["id"]} entry and set aliases: {json.dumps(aliases)} on {model["id"]}')
 
 
 def auto_activating(policy):

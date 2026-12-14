@@ -369,7 +369,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         for enabled in (True, False):
             self.policy.write_text('- Repo-name: example\n- Review-options: {"cross_family_high_risk":true,'
                                    '"chain_automatic_merges":' + json.dumps(enabled) + '}\n')
-            for model in ("engine-a", "engine-a-review"):
+            for model in ("engine-a", "engine-peer"):
                 manual = dict(final, base=base, head=first, model=model, provider="pool-a", family="family-a",
                               relation="same-family", run_id="manual", full_rebase=True)
                 partial = dict(final, base=tip, head=second, old_base=base, old_head=first,
@@ -385,9 +385,9 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                 "--base", base, "--head", head, "--risk", "high", "--complexity", "hard",
                 "--implementer", "engine-b", "--available"]
         self.assertIn("independent reviewer", self.cli(*args, "pool-a:engine-a,pool-b:engine-b", rc=3))
-        offers = "pool-a:engine-a,pool-b:engine-b,pool-a:engine-a-review"
+        offers = "pool-a:engine-a,pool-b:engine-b,pool-a:engine-peer"
         self.assertIn("independent reviewer", self.cli(*args, offers, rc=3))
-        self.assertIn("independent reviewer", self.cli(*args, "pool-a:engine-a-review", rc=3))
+        self.assertIn("independent reviewer", self.cli(*args, "pool-a:engine-peer", rc=3))
 
     def intermediate_author(self, ref):
         base, first = self.manual_merge()
@@ -434,7 +434,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
     def assert_no_reviewer(self):
         args = ["select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,
                 *self.range, "--risk", "high", "--complexity", "hard", "--implementer", "engine-a",
-                "--available", "pool-a:engine-a,pool-b:engine-b,pool-a:engine-a-review"]
+                "--available", "pool-a:engine-a,pool-b:engine-b,pool-a:engine-peer"]
         self.assertIn("independent reviewer", self.cli(*args, rc=3))
 
     def test_ledger_author_invalidates_existing_review(self):
@@ -450,6 +450,6 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.merge_update(False)
         args = ["select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,
                 *self.range, "--risk", "high", "--complexity", "hard", "--implementer", "engine-a",
-                "--available", "pool-a:engine-a-review"]
+                "--available", "pool-a:engine-peer"]
         self.policy.write_text('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n')
         self.assertIn("independent reviewer", self.cli("--harness", "t3", *args, rc=3))

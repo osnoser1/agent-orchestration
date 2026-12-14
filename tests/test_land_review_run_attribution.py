@@ -34,16 +34,16 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
                 with self.subTest(location=location, implementer_first=implementer_first):
                     self.ledger.write_bytes(initial)
                     if not implementer_first:
-                        self.record("worker", current, reviewer="pool-a:engine-a-review@high")
+                        self.record("worker", current, reviewer="pool-a:engine-peer@high")
                     self.cli("log", "--outcome", "incomplete", "--role", "implementer", "--run-id", "worker",
                              "--effective", "pool-a:engine-a@high", "--provider", "pool-a", "--model", "engine-a",
                              "--effort", "high", "--complexity", "standard", "--risk", "low",
                              "--ref", self.ref, *location)
                     self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])["ref"], stored_ref)
                     if implementer_first:
-                        self.record("worker", current, reviewer="pool-a:engine-a-review@high")
+                        self.record("worker", current, reviewer="pool-a:engine-peer@high")
                     self.assertIn(hold, self.land(risk="low", rc=3))
-                    self.record("independent", current, reviewer="pool-a:engine-a-review@high")
+                    self.record("independent", current, reviewer="pool-a:engine-peer@high")
                     self.assertIn("action: land now", self.land(risk="low"))
 
     def test_alternate_name_implementer_cannot_supersede_findings(self):
@@ -58,7 +58,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
                  "--effort", "high", "--complexity", "standard", "--risk", "low",
                  "--ref", self.ref, "--repo", "alternate", "--repo-dir", str(self.checkout))
         row = json.loads(self.ledger.read_text().splitlines()[-1])
-        self.record("worker", current, reviewer="pool-a:engine-a-review@high")
+        self.record("worker", current, reviewer="pool-a:engine-peer@high")
         for risk in ("low", "medium", "high"):
             with self.subTest(risk=risk):
                 self.assertIn(f"review findings: late on {self.base}..{original}", self.land(risk=risk, rc=3))
@@ -86,7 +86,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
         current = self.advance("Update the index")
         self.record("delta", current, "--delta-from", original)
         self.record("late", original, "--finding-class", "security", result="findings")
-        self.record("shared", current, reviewer="pool-a:engine-a-review@high")
+        self.record("shared", current, reviewer="pool-a:engine-peer@high")
         initial = self.ledger.read_text()
         attempt = {"run_id": "shared",
                    "repo": "example", "ref": self.ref, "role": "implementer"}
@@ -138,10 +138,10 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
         hold = f"review findings: late on {self.base}..{original}"
         for reviewer, relation, self_review, expected_hold in (
             ("pool-b:engine-b@high", "cross-family", False, False),
-            ("pool-a:engine-a-review@high", "same-family", False, False),
-            ("pool-a:engine-a-review@high", None, False, True),
+            ("pool-a:engine-peer@high", "same-family", False, False),
+            ("pool-a:engine-peer@high", None, False, True),
             (None, None, False, True),
-            ("pool-a:engine-a-review@high", "same-family", True, True),
+            ("pool-a:engine-peer@high", "same-family", True, True),
         ):
             with self.subTest(reviewer=reviewer, relation=relation, self_review=self_review):
                 self.ledger.write_bytes(initial)

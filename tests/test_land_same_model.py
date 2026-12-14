@@ -12,17 +12,17 @@ setUpModule = isolate_module
 class SameModelReview(ReceiptFixture, unittest.TestCase):
     def test_repo_requirement_accepts_same_family_when_only_author_family_is_exposed(self):
         self.scope()
-        self.review("same", "pool-a", "engine-a-review")
+        self.review("same", "pool-a", "engine-peer")
         for assets in ("version: 1\n", "preferences: {review: {cross_family_high_risk: false}}\n"):
             with self.subTest(assets=assets):
                 Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(assets)
-                self.assertIn("review receipt: same-family", self.land("--available", "pool-a:engine-a-review"))
+                self.assertIn("review receipt: same-family", self.land("--available", "pool-a:engine-peer"))
 
     def test_no_discovery_reports_same_family_relation(self):
         self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
-        self.review("same", "pool-c", "engine-a-review")
+        self.review("same", "pool-c", "engine-peer")
         self.assertIn("review receipt: same-family family-a -> family-a", self.land())
 
     def test_same_model_fresh_runs_cannot_approve(self):
@@ -50,6 +50,6 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
                          "--effective", "pool-a:engine-a@high", "--provider", "pool-a", "--model", "engine-a",
                          "--effort", "high", "--complexity", "standard", "--risk", "high", "--ref", self.ref,
                          "--repo-dir", str(self.checkout), *repo_args)
-                self.record("worker", self.head, reviewer="pool-a:engine-a-review@high")
+                self.record("worker", self.head, reviewer="pool-a:engine-peer@high")
                 self.assertIn("hold landing", self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3))
 

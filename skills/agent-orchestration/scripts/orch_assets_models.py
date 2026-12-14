@@ -204,6 +204,10 @@ def resolve_implementer(catalog, impl_id):
     return resolve(model_snapshot_base(base.casefold().removesuffix("-latest")))[0]
 
 
+def contains_tokens(full, key):
+    return f"-{key}-" in f"-{full}-"
+
+
 def suggest_review_model(catalog, value):
     """Suggest a model only when a complete sequence of name tokens identifies one catalog entry."""
     value = re.sub(r"\s*@\s*\S+$", "", value.strip())
@@ -212,7 +216,7 @@ def suggest_review_model(catalog, value):
         return None
     matches = {
         model["id"] for model in catalog.get("models", [])
-        if any(f"-{query}-" in f"-{key}-" for key in _model_keys(model["id"], model))
+        if any(contains_tokens(key, query) for key in _model_keys(model["id"], model))
     }
     return next(iter(matches)) if len(matches) == 1 else None
 

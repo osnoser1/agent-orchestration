@@ -73,7 +73,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.record("delta", current, "--delta-from", original)
         self.record("late", original, "--finding-class", "security", result="findings")
         self.record("full-follow-up", current, "--finding-class", "follow-up",
-                    result="findings", reviewer="pool-a:engine-a-review@high")
+                    result="findings", reviewer="pool-a:engine-peer@high")
         self.assertIn("action: land now", self.land(risk="low"))
 
     def assert_lands_all_risks(self):

@@ -134,11 +134,11 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.policy.write_text("- Repo-name: example\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text("preferences: {review: {cross_family_high_risk: true}}\n")
         self.scope()
-        self.review("fresh", "pool-a", "engine-a-review")
+        self.review("fresh", "pool-a", "engine-peer")
         original = list(map(json.loads, self.ledger.read_text().splitlines()))
         for model, effort in (("vendor/ENGINE.A", "low"), ("engine-a-2026-01-14", "medium"),
                               ("engine-a-latest", "high"), ("engine-a-20260114", "xhigh"),
-                              ("engine-a", "max"), ("coordinator+pool/engine-a-review", "high")):
+                              ("engine-a", "max"), ("coordinator+pool/engine-peer", "high")):
             with self.subTest(model=model, effort=effort):
                 self.ledger.write_text("".join(json.dumps(row) + "\n" for row in original))
                 candidate = {"model": {"id": f"pool-a:{model}@{effort}", "family": "family-a"}, "score": 60}
@@ -153,7 +153,7 @@ class Identity(ReceiptFixture, unittest.TestCase):
     def test_low_risk_rejects_self_review_and_accepts_a_new_review(self):
         self.policy.write_text("- Repo-name: example\n")
         self.scope()
-        self.review("old", "pool-a", "engine-a-review")
+        self.review("old", "pool-a", "engine-peer")
         rows = list(map(json.loads, self.ledger.read_text().splitlines()))
         rows[-1]["model"] = "vendor/ENGINE.A"
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
@@ -191,6 +191,10 @@ class Identity(ReceiptFixture, unittest.TestCase):
                           ("engine-a:free:latest", "Chained"), ("engine-a:custom-v2", "Custom"),
                           ("engine-a-v1:0", "Revision"), ("provider:engine-a:custom", "Tagged"),
                           ("engine-a-2026-01-14-latest", "Latest"), ("engine_a", "Underscore"),
+                          ("anthropic.engine-a-20260114-v1:0", "Vendor"),
+                          ("us.anthropic.engine-a-20260114-v1:0", "Region"),
+                          ("a:b:engine-a", "Nested"), ("pool:provider:engine-a", "Routed"),
+                          ("wrap-engine-a-extra", "Wrapped"), ("wrap-engine-a-extra:custom-v2", "Wrapper tag"),
                           ("engine a", "Space"), ("engine-other", "Engine A")):
             with self.subTest(mid=mid):
                 self.catalog.write_text(content.replace("id: engine-b", f'id: "{mid}"').replace("name: Engine B", f"name: {name}"))
@@ -198,6 +202,45 @@ class Identity(ReceiptFixture, unittest.TestCase):
                 output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
                                   "--implementer", "engine-a", "--available", f"pool-b:{mid}", rc=2)
                 self.assertNotIn("dispatch reviewer", output)
+
+    def test_routed_models_and_quantization(self):
+        independent = orch._sibling_module("orch_review_policy").independent
+        for left, right in (("google-ai:engine-a", "vertex-ai:engine-a"),
+                            ("qwen3:30b-a3b-q4_K_M", "qwen3:30b-a3b-q8_0"),
+                            ("grok:beta-2", "o3:beta-2")):
+            with self.subTest(left=left):
+                self.assertFalse(independent({"id": left}, {"id": right}))
+        for left, right in (("pool:provider:engine-a", "pool:provider:engine-b"),
+                            ("google-ai:engine-a", "google-ai:engine-b"),
+                            ("qwen3:30b-a3b-q4_K_M", "qwen3:32b-a3b-q8_0"),
+                            ("engine-a", "wrap-engine-ab-extra"),
+                            ("qwen3:30b-a3b-q4_custom", "qwen3:30b-a3b-q8_custom")):
+            with self.subTest(left=left):
+                self.assertTrue(independent({"id": left, "family": "one"}, {"id": right, "family": "two"}))
+
+    def test_check_suggests_aliases_for_wrapped_ids(self):
+        content = self.catalog.read_text().replace("id: engine-peer", "id: wrap-engine-a-extra")
+        content = content.replace("id: engine-b", 'id: "pool:provider:engine-a"')
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
+        output = self.cli("check")
+        self.assertEqual(output.count("warning:"), 2)
+        self.assertIn('aliases: ["pool:provider:engine-a"] on engine-a', output)
+        self.assertIn('aliases: ["wrap-engine-a-extra"]', output)
+
+    def test_gated_author_cannot_unlock_a_review(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        for setting, cost in (("pay_per_use: true", "normal"), ("policy: avoid", "normal"),
+                              ("policy: normal", "emergency")):
+            with self.subTest(setting=setting, cost=cost):
+                if cost == "emergency":
+                    content = self.catalog.read_text().replace("cost: normal", "cost: emergency", 1)
+                    self.catalog = self.root / "catalog.yaml"
+                    self.catalog.write_text(content)
+                assets.write_text(f"preferences: {{pay_per_use: ask}}\nproviders:\n  - id: pool-a\n    {setting}\n")
+                output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-a", rc=2)
+                self.assertIn("no independent reviewer available", output)
 
     def test_tags_do_not_identify_the_model_or_replace_provider_prefixes(self):
         policy = orch._sibling_module("orch_review_policy")
@@ -223,6 +266,20 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.catalog = self.root / "catalog.yaml"
         self.catalog.write_text(content)
         self.assertIn("different model", self.record("new", self.head, reviewer=f"pool-b:{mid}@high", rc=1))
+        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
+        rows[-1]["model"] = mid
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("independent", self.land(risk="low", rc=3))
+
+    def test_regional_self_review_cannot_be_recorded_or_used_for_landing(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.scope()
+        self.review("old", "pool-a", "engine-peer")
+        mid = "us.anthropic.engine-a-20260114-v1:0"
+        content = self.catalog.read_text().replace("id: engine-peer", f'id: "{mid}"')
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
+        self.assertIn("different model", self.record("new", self.head, reviewer=f"pool-a:{mid}@high", rc=1))
         rows = list(map(json.loads, self.ledger.read_text().splitlines()))
         rows[-1]["model"] = mid
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))

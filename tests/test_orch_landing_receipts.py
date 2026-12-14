@@ -38,7 +38,7 @@ class TestLandingReceipts(ReceiptFixture, unittest.TestCase):
             '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n'
         )
         self.scope()
-        self.review("same", "pool-c", "engine-a-review")
+        self.review("same", "pool-c", "engine-peer")
         grant = dict(repo="example", ref=self.ref, base=self.base, head=self.head,
                      approval="https://example.invalid/approval/7")
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])

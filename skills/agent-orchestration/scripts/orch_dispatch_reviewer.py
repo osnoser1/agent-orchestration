@@ -300,7 +300,7 @@ def _eval_select_reviewer(
         "kind": "stop",
         "lines": lines,
         "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
-                   if reasons["exhausted"] or reasons.get("self_exhausted")
+                   if reasons["exhausted"] or reasons.get("self_excluded")
                    else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
         "candidate": None,
         "provider": None,

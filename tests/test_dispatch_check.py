@@ -59,7 +59,7 @@ class DispatchCheckTests(unittest.TestCase):
         self.select_receipt()
         self.bind_receipt(data=observation)
         out = self.cli("review-round", "--ref", "api", "--selection", "selection-api",
-                       "--catalog", self.catalog, "--available", "pool-a:engine-a-review", want=1)
+                       "--catalog", self.catalog, "--available", "pool-a:engine-peer", want=1)
         self.assertIn("run orch.py select --role reviewer", out)
         self.assertNotIn("--selection", out)
         self.assertNotIn(" None", out)

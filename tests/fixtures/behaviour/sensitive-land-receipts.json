@@ -104,7 +104,7 @@
         "--implementer",
         "engine-a",
         "--reviewer",
-        "pool-c:engine-a-review@high",
+        "pool-c:engine-peer@high",
         "--base",
         "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
         "--head",
