@@ -245,7 +245,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.record("later", current, "--delta-from", previous, "--resolves", "late-security")
         self.assertIn("action: land now", self.land())
 
-    def test_nonblocking_cannot_close_unclassified_findings_later_classified_as_regression(self):
+    def test_nonblocking_cannot_close_unclassified_findings(self):
         previous = self.head
         self.record("unclassified", previous, result="findings")
         current = self.advance("Update the index")
@@ -257,31 +257,69 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         with self.ledger.open("a", encoding="utf-8") as history:
             history.write(json.dumps({**self.review_rows()[-1], "resolves": ["unclassified"]}) + "\n")
         self.assertIn("--resolves unclassified", self.land(rc=3))
-        self.record("unclassified", previous, "--finding-class", "regression-vs-base", result="findings")
-        out = self.record("follow-up", current, "--resolves", "unclassified", result="findings", rc=1)
-        self.assertIn("regression-vs-base", out)
-        self.assertIn("--resolves unclassified", self.land(rc=3))
         self.record("verified", current, "--delta-from", previous, "--resolves", "unclassified")
         self.assertIn("action: land now", self.land())
 
-    def test_nonblocking_cannot_close_blocking_results_or_classes(self):
-        self.policy.write_text('- Repo-name: example\n'
-                               '- Review-options: {"max_rounds": 6, "stop_on_regression": false, "after_cap_blocking": []}\n')
+    def test_nonblocking_delta_resolves_verified_blocking_classes(self):
         previous = self.head
-        for number, (result, kind) in enumerate((
-            ("regression", "follow-up"), ("design-gap", "follow-up"), ("findings", "regression-vs-base"),
-            ("findings", "security"), ("findings", "data-loss"),
-        )):
-            self.record(f"target-{number}", previous, "--finding-class", kind, result=result)
-        current = self.advance("Fix blocking findings")
-        for number in range(5):
-            run = f"target-{number}"
-            with self.subTest(run=run):
-                out = self.record(f"follow-up-{number}", current, "--delta-from", previous, "--finding-class",
-                                  "follow-up", "--resolves", run, result="findings", rc=1)
-                self.assertIn(f"--resolves {run}", out)
-                self.assertIn("clean independent review", out)
-        self.assertEqual(len(self.review_rows()), 5)
+        for kind in ("security", "data-loss", "regression-vs-base"):
+            self.record(kind, previous, "--finding-class", kind, result="findings")
+        current = self.advance("Fix all three findings")
+        self.record("verified", current, "--delta-from", previous, "--finding-class", "follow-up",
+                    "--finding-class", "accepted-risk", "--resolves", "security", "--resolves", "data-loss",
+                    "--resolves", "regression-vs-base", result="findings")
+        self.assertIn("action: land now", self.land())
+
+    def test_full_review_can_amend_a_verified_security_fix(self):
+        self.scope()
+        self.record("security", self.head, "--finding-class", "security", result="findings")
+        self.record("review", self.head, "--finding-class", "accepted-risk", result="findings")
+        self.assertIn("--resolves security", self.land(rc=3))
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "review", "--resolves", "security")
+        self.assertEqual(self.review_rows()[-1]["resolves_added"], ["security"])
+        self.assertIn("action: land now", self.land())
+
+    def test_nonblocking_cannot_close_redesign_or_regression(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"stop_on_regression": false}\n')
+        for result in ("regression", "design-gap"):
+            self.record(result, self.head, "--finding-class", "follow-up", result=result)
+            out = self.record("review", self.head, "--finding-class", "follow-up", "--resolves", result,
+                              result="findings", rc=1)
+            self.assertIn("clean independent review", out)
+
+    def test_resolution_requires_only_nonblocking_findings_even_at_cap(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 2, '
+                               '"stop_on_regression": false, "after_cap_blocking": []}\n')
+        previous = self.head
+        self.record("original", previous, "--finding-class", "security", result="findings")
+        current = self.advance("Attempt a fix")
+        for result, kind in (("regression", "follow-up"), ("design-gap", "accepted-risk"), ("findings", None),
+                             ("findings", "security"), ("findings", "data-loss"), ("findings", "regression-vs-base"),
+                             ("findings", "other")):
+            with self.subTest(result=result, kind=kind):
+                classes = ("--finding-class", "follow-up", "--finding-class", kind) if kind else ()
+                out = self.record("attempt", current, "--delta-from", previous, *classes, "--resolves", "original",
+                                  result=result, rc=1)
+                self.assertIn("record this report with orch.py review-round", out)
+        self.assertEqual(len(self.review_rows()), 1)
+        self.assertIn("original", self.land(rc=3))
+
+    def test_nonblocking_resolution_requires_policy_and_range_coverage(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        previous = self.head
+        self.record("original", previous, "--finding-class", "security", result="findings")
+        current = self.advance("Fix the finding")
+        args = ("--finding-class", "follow-up", "--resolves", "original")
+        out = self.record("attempt", current, "--delta-from", previous, *args, result="findings", rc=1)
+        self.assertIn("record this report with orch.py review-round", out)
+        self.policy.write_text("- Repo-name: example\n")
+        out = self.record("attempt", current, *args, result="findings", rc=1)
+        self.assertIn("outside review attempt's range", out)
+        self.record("attempt", current, "--delta-from", previous, *args, result="findings")
+        self.assertIn("action: land now", self.land())
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.assertIn("original", self.land(rc=3))
 
     def test_landing_uses_review_report_for_a_new_resolution(self):
         self.record("findings", self.head, "--finding-class", "security", result="findings")
@@ -327,10 +365,16 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_landing_ignores_resolution_when_implementer_attribution_arrives_later(self):
+        self.check_late_attribution("clean")
+
+    def test_landing_ignores_nonblocking_resolution_after_implementer_attribution(self):
+        self.check_late_attribution("findings", "--finding-class", "follow-up")
+
+    def check_late_attribution(self, result, *classes):
         previous = self.head
         self.record("findings", previous, "--finding-class", "security", result="findings")
         current = self.advance("Fix findings")
-        self.record("review", current, "--delta-from", previous, "--resolves", "findings")
+        self.record("review", current, "--delta-from", previous, "--resolves", "findings", *classes, result=result)
         self.assertIn("action: land now", self.land())
         self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--self", "--run-id", "review")
         hold = self.land(rc=3)

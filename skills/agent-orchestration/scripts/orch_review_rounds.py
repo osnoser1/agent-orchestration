@@ -304,12 +304,16 @@ def _nonblocking_resolution_issue(core, target, n, options):
     counts = target.get("finding_classes")
     if not _valid_finding_classes(core, counts):
         return "unclassified findings"
-    if blocking := [kind for kind in REVIEW_BLOCKING_CLASSES if kind in counts]:
-        return "blocking classes " + ", ".join(blocking)
     return None
 
 
 def _resolution_source_ready(core, row, n, options):
+    counts = row.get("finding_classes")
+    if row.get("result") != "clean" and not (
+        row.get("result") == "findings" and _valid_finding_classes(core, counts)
+        and set(counts).issubset(REVIEW_NONBLOCKING_CLASSES)
+    ):
+        return False
     return (bool(row.get("base")) and row.get("dirty") is False and row.get("role") != "implementer"
             and _review_row_shape(core, row) and _review_outcome(core, row, n, options) in ("clean", "nonblocking"))
 
