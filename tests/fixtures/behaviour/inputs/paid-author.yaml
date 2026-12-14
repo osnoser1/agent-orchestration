@@ -1,0 +1,6 @@
+version: 1
+preferences: {pay_per_use: ask}
+providers:
+  - id: pool-a
+    pay_per_use: true
+  - id: pool-b

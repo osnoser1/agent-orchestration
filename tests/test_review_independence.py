@@ -179,6 +179,10 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.assertIn("different model", self.record("new", self.head, rc=1))
         for risk in ("low", "high"):
             self.land(risk=risk, rc=3)
+        output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                          "--implementer", "engine-a", "--available", "pool-b:engine-b", "--full", rc=2)
+        self.assertIn("pool-b:engine-b: coordinator, cannot review", output)
+        self.assertNotIn("not independent", output)
 
     def test_selection_rejects_catalog_identity_collisions(self):
         policy = orch._sibling_module("orch_review_policy")
@@ -227,6 +231,36 @@ class Identity(ReceiptFixture, unittest.TestCase):
         rows[-1]["model"] = mid
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.assertIn("independent", self.land(risk="low", rc=3))
+
+    def test_low_author_does_not_prompt_for_threshold_override(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("providers:\n  - id: pool-a\n    status: low\n")
+        output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                          "--implementer", "engine-a", "--available", "pool-a:engine-a",
+                          "--fail-on-low", "--full", rc=2)
+        self.assertIn("no independent reviewer available", output)
+        self.assertIn("pool-a:engine-a: not independent", output)
+
+    def test_gated_author_cannot_unlock_a_review(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        for setting, cost in (("pay_per_use: true", "normal"), ("policy: avoid", "normal"),
+                              ("policy: normal", "emergency")):
+            with self.subTest(setting=setting, cost=cost):
+                if cost == "emergency":
+                    content = self.catalog.read_text().replace("cost: normal", "cost: emergency", 1)
+                    self.catalog = self.root / "catalog.yaml"
+                    self.catalog.write_text(content)
+                assets.write_text(f"preferences: {{pay_per_use: ask}}\nproviders:\n  - id: pool-a\n    {setting}\n")
+                output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-a", rc=2)
+                self.assertIn("no independent reviewer available", output)
+
+    def test_paid_independent_reviewer_remains_askable(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("preferences: {pay_per_use: ask}\nproviders:\n  - id: pool-b\n    pay_per_use: true\n")
+        output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                          "--implementer", "engine-a", "--available", "pool-b:engine-b", rc=3)
+        self.assertIn("action: ask the user once", output)
 
     def test_exhausted_self_does_not_hide_paid_peer(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
