@@ -1,4 +1,5 @@
 import json
+import shlex
 from pathlib import Path
 import tempfile
 import unittest
@@ -52,6 +53,32 @@ class DispatchCheckTests(unittest.TestCase):
         inputs = ROOT / "tests/fixtures/behaviour/inputs"
         self.catalog = inputs / "catalog.yaml"
         return json.loads((inputs / "dispatch-observation.json").read_text())
+
+    def test_bound_implementer_selection_recovers_with_a_fresh_reviewer(self):
+        observation = self.receipt_fixture()
+        self.select_receipt()
+        self.bind_receipt(data=observation)
+        out = self.cli("review-round", "--ref", "api", "--selection", "selection-api",
+                       "--catalog", self.catalog, "--available", "pool-a:engine-a-review", want=1)
+        self.assertIn("run orch.py select --role reviewer", out)
+        self.assertNotIn("--selection", out)
+        self.assertNotIn(" None", out)
+        retry = shlex.split(out.split("run orch.py ", 1)[1])
+        self.assertEqual(retry[retry.index("--run-id") + 1], "auto")
+        self.assertIn("dispatch reviewer", self.cli(*retry))
+        self.assertNotEqual(self.rows()[-1]["run_id"], "selection-api")
+
+    def test_unbound_reviewer_retry_omits_absent_fields_and_uses_cli_ref(self):
+        self.receipt_fixture()
+        self.cli("select", "--role", "reviewer", "--run-id", "unbound", "--implementer", "engine-a",
+                 "--risk", "medium", "--complexity", "hard", "--available", "pool-b:engine-b",
+                 "--catalog", self.catalog)
+        out = self.cli("review-round", "--ref", "api", "--selection", "unbound", "--catalog", self.catalog, want=1)
+        self.assertIn("run orch.py dispatch-check", out)
+        self.assertIn("then run orch.py review-round", out)
+        self.assertEqual(out.count("--ref api"), 2)
+        for token in (" None", "--base", "--head"):
+            self.assertNotIn(token, out)
 
     def test_unconfirmed_receipts_do_not_consume_capacity(self):
         observation = self.receipt_fixture()

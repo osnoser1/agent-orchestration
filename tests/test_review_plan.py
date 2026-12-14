@@ -145,26 +145,22 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
         self.land("--target", self.ref, "--forge-state", str(forge), "--write-receipt", str(receipt), risk="low")
         self.assertTrue(receipt.exists())
 
-    def test_post_merge_fix_keeps_order_and_requires_a_resolution_review(self):
+    def test_post_merge_fix_plans_one_full_review(self):
         from tests import test_merge_update_226
 
         self.review_limit(12)
-        old_base, old_head = self.base, self.head
         self.scope()
-        self.record("finding", old_head, "--finding-class", "security", result="findings")
+        self.record("finding", self.head, "--finding-class", "security", result="findings")
         _, self.base, merge = test_merge_update_226.MergeUpdate.merge_update(self, False, evil=True)
         fixed = self.advance("Fix after merge")
         self.assertIn("action: hold landing", self.land(rc=3))
 
         plan = self.land("--plan")
-        merge_command, fix_command = (line for line in plan.splitlines() if " orch.py review-round " in line)
-        self.assertIn(f"--head {merge} --merge-from {old_base}..{old_head}", merge_command)
-        self.assertNotIn("--resolves", merge_command)
-        self.assertIn(f"--head {fixed} --delta-from {merge}", fix_command)
-        self.assertIn("--resolves finding", fix_command)
-        self.record("resolution", merge, "--merge-from", f"{old_base}..{old_head}")
-        self.assertIn("--resolves finding", self.land("--plan"))
-        self.record("fix", fixed, "--delta-from", merge, "--resolves", "finding")
+        command, = (line for line in plan.splitlines() if " orch.py review-round " in line)
+        self.assertIn(f"--head {fixed}", command)
+        self.assertNotIn(f"--head {merge}", command)
+        self.assertNotIn("--merge-from", command)
+        self.record("full", fixed)
         self.assertIn("action: land now", self.land())
 
     def test_rebase_plans_scope_then_exact_range_diff(self):

@@ -24,7 +24,7 @@ def dropped_base_merge(core, root, base, old_merges, new_merges):
         return False
 
 
-def _review_patch_id(core, root, base, head):
+def _review_patch_id(core, root, base, head, *, files=None):
     if not core._review_commit(root, base) or not core._review_commit(root, head):
         return None
     try:
@@ -45,6 +45,11 @@ def _review_patch_id(core, root, base, head):
     # Compare it too, ignoring blob IDs and hunk positions that can change on rebase.
     normalized = re.sub(rb"(?m)^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?\n", b"", diff)
     normalized = re.sub(rb"(?m)^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@", rb"@@ -0\1 +0\2 @@", normalized)
+    if files is not None:
+        for section in re.split(rb"(?m)^diff --git ", normalized)[1:]:
+            header, _, body = section.partition(b"\n")
+            match = re.fullmatch(rb"a/(.+) b/\1", header)
+            files[match[1] if match else header] = hashlib.sha256(body).digest()
     return out[0], hashlib.sha256(normalized).digest()
 
 def _rebase_review_command(core, a, repo_dir, repo, ref, old, base, head, author, *, merge=False, delta=None):
