@@ -4,7 +4,6 @@ import process from "node:process";
 
 import { dispatch } from "./dispatcher.ts";
 import { contractStream } from "./encoding.ts";
-import { run as ledgerSession } from "./index-store/session.ts";
 import { reviewStream } from "./reviews.ts";
 
 const hookUsage = "usage: python3 -S orch.py hook probe < event.json";
@@ -30,7 +29,7 @@ function probe(): number {
   }
 }
 
-function main(): number | undefined {
+async function main(): Promise<number | undefined> {
   if (process.platform === "win32") {
     console.error("Windows is not supported; supported platforms are Linux and macOS");
     return 2;
@@ -52,7 +51,8 @@ function main(): number | undefined {
     }
   }
   if (process.argv.length === 5 && process.env.AO_INTERNAL_STREAM === "ledger") {
-    ledgerSession();
+    const { run } = await import("./index-store/session.ts");
+    run();
     return 0;
   }
   if (process.argv[2] !== "hook") {
@@ -73,4 +73,4 @@ function main(): number | undefined {
   return 2;
 }
 
-process.exitCode = main();
+process.exitCode = await main();

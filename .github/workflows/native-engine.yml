@@ -40,6 +40,8 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
+      - name: Fetch mixed-process test base
+        run: git fetch --no-tags --depth=1 origin 84bf832b1691a8b70328ddc67e1972a7232c2dac
       - name: Check whether the PR changes suite paths
         id: changes
         if: github.event_name == 'pull_request'

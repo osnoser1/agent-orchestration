@@ -94,17 +94,18 @@ preferences:
     usage_live_seconds: 300  # maximum age of a live transcript tail (0 disables)
     context_unknown_window_ratio: 0.5  # warn when the missing-window share exceeds this fraction
     quota_sample_min_minutes: 15  # minimum interval for similar quota readings (0 disables throttling)
-    # These storage settings apply across harnesses. Set them here in the shared preferences.
+    # These storage settings apply across harnesses.
     layout: single  # split routes usage and quota samples to a separate stream
     retention_enabled: false  # enable lossless archive consolidation on ledger-check in split mode
     retention_days: 90  # minimum age of closed segments in days (positive integer)
     rotate_bytes: 2097152  # 0 disables rotation of the main stream
     usage_rotate_bytes: 33554432  # 0 disables rotation of the usage stream
-    index: true
-    index_timeout_ms: 5000
-    index_retry_min_us: 50
-    index_retry_max_us: 500
-    index_rebuild_attempts: 2
+    # Index settings may differ per process. Hybrid/TS and a trusted native entry are required.
+    index: true  # enable eligible reads; AO_LEDGER_INDEX=0 rolls back to scanning
+    index_timeout_ms: 5000  # admission timeout in milliseconds (positive integer)
+    index_retry_min_us: 50  # minimum retry delay in microseconds (positive integer, <= max)
+    index_retry_max_us: 500  # maximum retry delay in microseconds (positive integer, >= min)
+    index_rebuild_attempts: 2  # rebuild attempts (positive integer)
     optimistic_attempts: 2  # positive number of attempts before scanning under both locks
     repo_aliases: {}  # old worktree basename -> canonical repo; aliases resolve transitively
     daily_min_ratio: 0.5  # compare with yesterday at the same local time; 0 disables

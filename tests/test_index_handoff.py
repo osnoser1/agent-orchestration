@@ -168,6 +168,8 @@ class NativeWrites(Fixture):
 
     def test_mixed_processes(self):
         if subprocess.run(["git", "cat-file", "-e", BASE], cwd=REPO_ROOT, capture_output=True).returncode:
+            if BINARY:
+                self.fail(f"mixed-process gate requires base commit {BASE}; fetch it and rerun")
             self.skipTest("requires base history")
         export_base(REPO_ROOT, BASE, self.root)
         alias = self.root / "alias"
