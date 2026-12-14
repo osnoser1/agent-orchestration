@@ -335,6 +335,38 @@ class DispatchCheckTests(unittest.TestCase):
         out = self.cli(*args, "--expected", EXPECTED, data=raw, want=3)
         self.assertIn('call t3_thread_interrupt {"threadId":"thread-a","stop":true,"runId":"run-a"}', out)
 
+    def test_t3_default_only_provider_binds_an_omitted_tier(self):
+        observation = self.receipt_fixture()
+        observation["options"] = {"effort": "high"}
+        self.select_receipt()
+        self.assertIn("dispatch-check: ok", self.bind_receipt(data=observation))
+        binding = next(row for row in self.rows() if row["event"] == "select")
+        self.assertIs(binding["verified"], True)
+        self.assertEqual(binding["effective_service_tier"], "default")
+
+    def test_t3_does_not_infer_default_for_a_fast_request(self):
+        self.assets.write_text("preferences: {approved_fast: [pool-a]}\n"
+                               "providers: [{id: pool-a, service_tier: fast-when-approved}]\n")
+        (self.root / "catalog.local.yaml").write_text("quirks: {pool-a: {fast_quota_multiplier: 2}}\n")
+        observation = {"providerInstanceId": "pool-a", "model": MODEL, "options": {"effort": "high"}}
+        out = self.check(f"{EXPECTED},fast", "--harness", "t3", "--observed", "-", data=observation)
+        self.assertIn("dispatch-check: unverified (service_tier)", out)
+
+    def test_t3_configured_tier_option_must_be_observed(self):
+        for provider in ("codex", " codex "):
+            with self.subTest(provider=provider):
+                observation = {"providerInstanceId": provider, "model": MODEL, "options": {"reasoningEffort": "high"}}
+                out = self.check(f"codex:{MODEL}@high", "--harness", "t3", "--observed", "-", data=observation)
+                self.assertIn("dispatch-check: unverified (service_tier)", out)
+
+    def test_t3_default_only_provider_does_not_override_reported_tiers(self):
+        observation = {"providerInstanceId": "pool-a", "model": MODEL, "options": {"effort": "high"}}
+        args = (EXPECTED, "--harness", "t3", "--observed", "-")
+        self.assertIn("dispatch-check: mismatch (service_tier",
+                      self.check(*args, data={**observation, "effectiveServiceTier": "surprise"}, want=3))
+        self.assertIn("dispatch-check: unverified (service_tier)",
+                      self.check(*args, data={**observation, "options": {**observation["options"], "fastMode": "unknown"}}))
+
     def test_resumed_thread_reconfigures_in_place_with_active_selection(self):
         raw = {"threadId": "thread-a", "modelSelection": {"instanceId": "codex", "model": MODEL,
                "options": {"reasoningEffort": "medium", "serviceTier": "default"}}}

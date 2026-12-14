@@ -1,0 +1,8 @@
+{
+  "taskId": "task-api",
+  "childThreadId": "worker-api",
+  "runId": "run-api",
+  "providerInstanceId": "pool-b",
+  "model": "vendor/engine-b",
+  "options": [{"id": "effort", "value": "high"}]
+}

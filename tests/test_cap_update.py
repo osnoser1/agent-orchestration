@@ -1,6 +1,7 @@
 """Follow the exact post-cap review route against disposable Git histories."""
 
 import json
+from pathlib import Path
 import shlex
 import subprocess
 import unittest
@@ -8,7 +9,7 @@ from unittest import mock
 
 from tests._isolation import isolate_module
 from tests._orch_test_support import orch
-from tests.test_land_receipts import ReceiptFixture
+from tests.test_land_receipts import INPUTS, ReceiptFixture
 from tests import test_merge_update_226
 
 setUpModule = isolate_module
@@ -70,8 +71,8 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                  "--expected", "pool-b:engine-b@high", "--worker-run", "final")
         self.record("final", self.head)
 
-    def bind_update(self, *, retry=False, run="run-api"):
-        action = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1]
+    def bind_update(self, *, retry=False, run="run-api", model="engine-b"):
+        action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]
         commands = [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")
                     if part.startswith("run orch.py ")]
         self.assertEqual([cmd[0] for cmd in commands], ["select", "dispatch-check", "review-round", "land-check"], action)
@@ -80,7 +81,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--head") + 1], self.range[3])
         select, dispatch, review, land = commands
         self.assertIn("dispatch reviewer pool-b", self.cli(*select))
-        observation = dict(run=run, provider="pool-b", model="engine-b", effort="high", service_tier="default")
+        observation = dict(run=run, provider="pool-b", model=model, effort="high", service_tier="default")
         (self.root / dispatch[dispatch.index("--observed") + 1]).write_text(json.dumps(observation))
         if retry:
             wrong = dispatch.copy()
@@ -100,13 +101,44 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             self.assertIn("then run orch.py review-round", self.cli(*wrong, rc=1))
         return review, land
 
-    def route(self, *, retry=False):
-        review, land = self.bind_update(retry=retry)
+    def route(self, *, retry=False, model="engine-b"):
+        review, land = self.bind_update(retry=retry, model=model)
         self.assertIn("review complete", self.cli(*review))
         decision = self.cli(*land)
         self.assertIn("land now", decision)
         self.assertNotIn("exceed cap", decision)
         self.assertNotIn("chained merge", decision)
+
+    def test_vendor_qualified_selection_can_review_and_land(self):
+        self.prepare_vendor_qualified_update()
+        self.route(model="vendor/engine-b")
+
+    def prepare_vendor_qualified_update(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text(assets.read_text() + (INPUTS / "pools.yaml").read_text())
+        self.merge_update(False, scope=False)
+
+    def test_legacy_vendor_qualified_scope_author_matches_review_implementer(self):
+        _, _, merged = self.merge_update(False)
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        scope = next(row for row in rows if row["event"] == "implementation" and row["head"] == merged)
+        scope["model"] = "vendor/engine-a"
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.route()
+
+    def test_vendor_qualified_binding_rejects_other_or_unresolved_models(self):
+        self.prepare_vendor_qualified_update()
+        review, land = self.bind_update(model="vendor/engine-b")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        binding = next(row for row in rows if row["event"] == "select" and row.get("worker_run") == "run-api")
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.with_name("catalog.local.yaml").write_text("models: [{id: other/engine-b, family: family-b}]\n")
+        for model in ("other/engine-b", "vendor/unknown-engine", "vendor/engine-a"):
+            with self.subTest(model=model):
+                binding["model"] = model
+                self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                self.assertIn("select --role reviewer", self.cli(*review, rc=1))
+                self.assertIn("hold landing", self.cli(*land, rc=3))
 
     def mixed_refs(self, first, second):
         self.git("remote", "add", "origin", "https://github.com/org/example.git")
@@ -410,7 +442,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.route()
         with self.ledger.open("a") as stream:
             print(json.dumps(dict(event="complete", role="implementer", repo="example", ref=self.ref,
-                                  checkout_head=self.head, run_id="other", model="engine-b")), file=stream)
+                                  checkout_head=self.head, run_id="other", model="vendor/engine-b")), file=stream)
         self.assert_no_reviewer()
         self.land(rc=3)
 
