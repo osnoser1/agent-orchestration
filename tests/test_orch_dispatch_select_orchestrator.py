@@ -263,15 +263,15 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         merged = orch.load_catalog_with_local(CATALOG_PATH, self.assets)
         by_id = {m["id"]: m for m in merged["models"]}
         self.assertTrue(by_id["gemini-pro-orchestrator-neon"].get("coordinator"))
-        self.assertFalse(by_id["gemini-pro-orchestrator-g1-pro"].get("coordinator"))
+        self.assertTrue(by_id["gemini-pro-orchestrator-g1-pro"].get("coordinator"))
 
         rc, out = self._orch_sel(
             "antigravity:gemini-pro-orchestrator-neon,antigravity:gemini-pro-orchestrator-g1-pro",
             coordination=2,
             full=False,
         )
-        self.assertEqual(rc, 0, out)
-        self.assertIn("ladder: antigravity/gemini-pro-orchestrator-g1-pro @ high", out)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("action: no tier match", out)
         self.assertIn("coordinator mode excluded: adds a second coordinator under yours", out)
 
     def test_non_string_tier_value_does_not_crash(self):
