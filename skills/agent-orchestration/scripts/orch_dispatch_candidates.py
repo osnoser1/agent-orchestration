@@ -89,7 +89,7 @@ def _model_matches_need(core, m, need, floors=None, emerg=None, provider_id=None
         return False
     if n.startswith("!"):  # `!<family>/<tier>`: a model of any other family, meeting the tier
         fam, sep, tier = n[1:].partition("/")
-        if not sep or not fam or tier.upper() not in core.FLOORS or str(m.get("family") or "").lower() == fam:
+        if not sep or not fam or tier.upper() not in core.FLOORS or core.review_family(m) in (None, fam.casefold()):
             return False
         return _model_matches_need(core=core, m=m, need=tier, floors=floors, emerg=emerg)
     t_key = n[len("tier:"):].upper() if n.startswith("tier:") else n.upper()
@@ -100,11 +100,11 @@ def _model_matches_need(core, m, need, floors=None, emerg=None, provider_id=None
     if core.norm(m.get("id") or "") == core.norm(n):
         return True
     if n.startswith("family:"):
-        return str(m.get("family") or "").lower() == n[len("family:"):]
+        return core.review_family(m) == n[len("family:"):].casefold()
     strengths = [str(s).lower() for s in (m.get("strengths") or [])]
     if n in strengths:
         return True
-    return str(m.get("family") or "").lower() == n
+    return core.review_family(m) == n.casefold()
 
 
 def classify_unmet_preference(core, catalog, assets, available, need, floor, now, fail_on_low=False):
@@ -345,7 +345,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         notes.append(f"{pair}: unrated -> research once (references/research-unrated.md)")
         reasons["tier"] += 1
         return None
-    if exclude_family and m["family"] == exclude_family:
+    if exclude_family and core.review_family(m) == exclude_family:
         return None
     return _EligibleOffer(pool=p, group=g, model=m, status=st, suffix_match=suffix_match, blocked_efforts=_instance_blocked(core, p, emerg))
 

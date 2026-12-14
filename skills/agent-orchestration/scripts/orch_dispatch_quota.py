@@ -252,9 +252,9 @@ def _confirmed_short_blocker(core, scope, reset, now):
 def _short_reset_target(core, catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None,
                         implementer=None, allow_unknown_pace=False):
     """An equivalent tier-meeting spend-first offer whose current window limits clear soon."""
-    family = pick["model"]["family"]
+    family = core.review_family(pick["model"])
     unknown = allow_unknown_pace and len(meet) == 1 and pick["pace_missing"]
-    if not meet or any(c["policy"] != "preserve" or c["model"]["family"] != family for c in meet):
+    if not meet or any(c["policy"] != "preserve" or core.review_family(c["model"]) != family for c in meet):
         return None
     if (ui and not core._model_matches_need(m=pick["model"], need="ui-ux-review")) or (prefer_family and not core._model_matches_need(m=pick["model"], need=prefer_family, emerg=pick.get("blocked_efforts"))):
         return None
@@ -263,7 +263,7 @@ def _short_reset_target(core, catalog, assets, avail, meet, pick, tier, floor, n
     )
     for c in blocked:
         reset, model = c["reset_dt"], c["model"]
-        if model["family"] != family or not reset or reset - now > SHORT_RESET_WAIT:
+        if core.review_family(model) != family or not reset or reset - now > SHORT_RESET_WAIT:
             continue
         if ui and not core._model_matches_need(m=model, need="ui-ux-review"):
             continue

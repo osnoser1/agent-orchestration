@@ -530,6 +530,7 @@ class TestCheckAvailable(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("[note] assets provider", out)
         self.assertNotIn("catalog.local.yaml model", out)
+        self.assertNotIn("add review_distinct", out)
         self.assertNotIn("[note] followup", out)
 
     def test_three_part_group_needs(self):
@@ -593,11 +594,13 @@ class TestCheckAvailable(unittest.TestCase):
         self.assertIn("no assets file", out)
         self.assertIn("[note] --available entry oops is not provider:model; ignored", out)
 
-    def test_without_flag_behaviour_is_unchanged(self):
+    def test_without_offers_only_summarizes_unvouched_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             rc, out = self._check(tmp)
         self.assertEqual(rc, 0)
-        self.assertEqual(out.strip(), "ok: catalog and assets valid")
+        self.assertIn("1 local entry excluded from same-family review", out)
+        self.assertNotIn("add review_distinct", out)
+        self.assertEqual(out.splitlines()[-1], "ok: catalog and assets valid")
 
 
 class TestCatalogLookup(unittest.TestCase):

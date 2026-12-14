@@ -46,13 +46,14 @@ def escalation_target(core, catalog, assets, avail, floors, tier, now, current, 
         avail, ctx, floor=0, floors=floors,
         pick_top=True, task_floor=floor, order="score", discovery=usable, emergency="exclude",
     )
-    can_step = not (exclude_model and m_cur["id"] == exclude_model["id"])
+    independent = core._sibling_module("orch_review_policy").independent
+    can_step = not exclude_model or independent(exclude_model, m_cur)
     if can_step:
         step = _effort_step(core, usable, current, m_cur, cur_sc, floor=floor)
         if step:
             return step
     keep = lambda c: not (core.norm(c["provider"]) == core.norm(current[0]) and c["model"]["id"] == m_cur["id"]) and not (
-        exclude_model and c["model"]["id"] == exclude_model["id"])
+        exclude_model and not independent(exclude_model, c["model"]))
     ranked, _, _ = core.rank_candidates(
         avail, ctx, floor=floor, floors=floors, emergency="exclude",
     )
@@ -68,7 +69,7 @@ def escalation_target(core, catalog, assets, avail, floors, tier, now, current, 
         return {**c, "effort": hit[0], "score": hit[1], "from_score": cur_sc} if hit else None
 
     if exclude_model:
-        diff = lambda c: c["model"]["family"] != exclude_model["family"]
+        diff = lambda c: core.review_family(c["model"]) != core.review_family(exclude_model)
         hit = next((t for pred in (diff, lambda c: not diff(c)) for c in meet if pred(c)
                     for t in [up(c, core.EFFORT_ORDER.get(c["effort"], 99))] if t), None)
         if hit or meet:
@@ -103,7 +104,7 @@ def _emergency_higher(core, catalog, assets, now, current, m_cur, cur_sc, avail,
         prov, _, mid = pair.partition(":")
         offer = _escalation_offer(core, catalog, assets, now, pair, resolve, avoid, [],
                                   emergency="include", exclude_coordinator=exclude_coordinator)
-        if not offer or (exclude_model and offer.model["id"] == exclude_model["id"]):
+        if not offer or (exclude_model and not core._sibling_module("orch_review_policy").independent(exclude_model, offer.model)):
             continue
         m = offer.model
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now, allow_approved=False)
@@ -478,8 +479,8 @@ def _approved_target(core, inputs, assets, catalog, now, fix, grant_notes, *, ex
         return 1
     if core._resolve_offer_model(resolve, target_mid, pool)[0] is None:
         return fix(f"--to pair {to_offer} needs a provider entry in assets.yaml", "assets.yaml and --to")
-    if impl and m_to["id"] == impl["id"]:
-        return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
+    if impl and not core._sibling_module("orch_review_policy").independent(impl, m_to):
+        return fix("--to is the implementer's model or cannot establish independence", "--to (an independent model)")
     notes = []
     avoid = core._assets.model_avoid_match(assets, resolve)
     offer = _escalation_offer(core, catalog, assets, now, to_offer, resolve, avoid, notes, emergency="approved",

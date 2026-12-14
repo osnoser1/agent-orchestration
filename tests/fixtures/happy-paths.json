@@ -1,5 +1,8 @@
 {
   "workflows": [
+    {"steps": {"vouched-local-review": [
+      {"orch": ["select", "--role", "reviewer", "--risk", "low", "--complexity", "standard", "--implementer", "engine-a", "--available", "pool-a:engine-x", "--assets", "vouching/assets.yaml", "--catalog", "catalog.yaml"], "response": "action: dispatch reviewer pool-a/engine-x @ high (service_tier=default) now; use a fresh review context"}
+    ]}},
     {
       "git": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
