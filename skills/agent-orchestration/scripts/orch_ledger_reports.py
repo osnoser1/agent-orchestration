@@ -105,8 +105,10 @@ def _migrate_ledger(core, path, aliases):
             return sum(changed for changed, _, _ in staged)
 
 
-def _ledger_retry(core, a, path=None):
+def _ledger_retry(core, a, path=None, *, repair=False):
     flags = ["--migrate"] if a.migrate else []
+    if repair or getattr(a, "repair", False) is True:
+        flags.append("--repair")
     if path and not core._opt_str(a, "ledger"):
         flags.extend(("--ledger", path))
     return core._orch_command(a, "ledger-check", *flags,
@@ -273,15 +275,12 @@ def ledger_check_cmd(core, a):
             cutoff = int(core.get_now(a.now).timestamp() * 1_000_000_000) - settings.retention_days * 86_400_000_000_000
             if store._mode() not in (b"S", b"M"):
                 raise ValueError("restore the ledger .order file from the same backup")
-        conflicts = []
-        for stream in (store.path, store.usage):
-            try:
-                core._ledger._retain(stream, None if conflicts else cutoff)
-            except core._ledger._MixedLayout as exc:
-                conflicts.append(str(exc))
+        conflicts = core._ledger._repair().check_segments(core._ledger, store, cutoff, requested=getattr(a, "repair", False) is True)
         if conflicts:
-            print("\n".join(conflicts))
-            core._action(f"follow the repair advice and run the printed commands above in order, then rerun {_ledger_retry(core, a, path)}")
+            print("\n".join(map(str, conflicts)))
+            retry = _ledger_retry(core, a, path, repair=all(c.repairable for c in conflicts))
+            action = next((c.action for c in conflicts if c.action), "follow the advice above")
+            core._action(f"{action}, then rerun {retry}")
             return 1
     except (OSError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else f"{exc}. Verify ledger access and backup integrity"
