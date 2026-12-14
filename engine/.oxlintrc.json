@@ -45,5 +45,5 @@
       }
     }
   ],
-  "extends": ["./node_modules/@osnoser1/swarmready/presets/node-cli.json"]
+  "extends": ["./node_modules/@swarm-ax/swarmready/presets/node-cli.json"]
 }
