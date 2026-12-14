@@ -23,10 +23,10 @@ LOG = ["log", "--ledger", "ledger.jsonl", "--ref", "sample", "--complexity", "st
 AUDITED_ENTRY = """
 import os, runpy, sys
 def reject_interpreter(event, args):
-    if event in {"subprocess.Popen", "os.posix_spawn", "os.exec", "os.system"}:
+    if event in {"subprocess.Popen", "os.posix_spawn", "os.exec", "os.system", "os.fork", "os.forkpty"}:
         if event == "subprocess.Popen" and args[0] == "git":
             return
-        print("unexpected process:", event, args[0], file=sys.stderr, flush=True)
+        print("unexpected process:", event, args[:1], file=sys.stderr, flush=True)
         os._exit(97)
 sys.addaudithook(reject_interpreter)
 sys.argv = sys.argv[1:]
@@ -52,6 +52,15 @@ class BridgeChecks(unittest.TestCase):
                                 cwd=self.root, env=self.env)
         self.assertEqual(self.calls.read_text().splitlines(), ["-I"] * children, result.stderr)
         return result.returncode, result.stdout, result.stderr
+
+    def test_fork_audit_events(self):
+        script = self.root / "fork.py"
+        script.write_text("import sys\nsys.audit(sys.argv[1])\n")
+        entry = [sys.executable, "-I", "-c", AUDITED_ENTRY, script]
+        for event in ("os.fork", "os.forkpty"):
+            status, _, errors = self.invoke(entry, [event], 0)
+            self.assertEqual(status, 97, errors)
+            self.assertIn(event.encode(), errors)
 
     def test_interpreter_counts(self):
         for name in ("python", "node"):
@@ -82,11 +91,63 @@ class BridgeChecks(unittest.TestCase):
                 self.assertFalse(self.ledger.exists())
                 del self.env[name]
 
+    def test_environment_preserved(self):
+        keys = ("SHLVL", "PWD", "OLDPWD", "_", "IFS", "SHELLOPTS", "BASHOPTS")
+        self.env.update(dict.fromkeys(keys, "original"))
+        (self.root / "python3").write_text(f"""#!{sys.executable}
+import os, sys
+open("calls", "w").write(sys.argv[1])
+for key in {keys!r}:
+    assert os.environ[key] == "original", key
+""")
+        for mode in ("severity", "--rpc"):
+            self.assertEqual(self.invoke(ENTRY, [mode], 1), (0, b"", b""))
+
+    def test_rpc_missing_python(self):
+        self.env["PATH"] = str(self.root)
+        (self.root / "python3").unlink()
+        status, output, errors = self.invoke(ENTRY, ["--rpc"], 0, b"{}")
+        self.assertNotEqual(status, 0)
+        self.assertIn(b"ENOENT", errors)
+        reply = json.loads(output)
+        self.assertEqual((reply["jsonrpc"], reply["id"], reply["error"]["code"]), ("2.0", None, -32603))
+
+    def test_signal_escalation(self):
+        (self.root / "python3").write_text(f"""#!{sys.executable}
+import signal, sys
+signal.signal(signal.SIGINT, lambda *_: print("INT", file=sys.stderr, flush=True))
+print("ready", file=sys.stderr, flush=True)
+while True:
+    signal.pause()
+""")
+        for mode in ("severity", "--rpc"):
+            with subprocess.Popen([*ENTRY, mode], cwd=self.root, env=self.env, start_new_session=True,
+                                  stderr=subprocess.PIPE, stdout=subprocess.PIPE) as parent:
+                try:
+                    for line, sig in ((b"ready\n", signal.SIGINT), (b"INT\n", signal.SIGTERM)):
+                        self.assertTrue(select.select([parent.stderr], [], [], 5)[0])
+                        self.assertEqual(parent.stderr.readline(), line)
+                        parent.send_signal(sig)
+                    self.assertEqual(parent.wait(timeout=5), 143)
+                finally:
+                    if parent.returncode is None:
+                        os.killpg(parent.pid, signal.SIGKILL)
+
+    def test_single_overflow_prevents_mutation(self):
+        request = {"jsonrpc": "2.0", "id": "replace", "method": "mutate",
+                   "params": {"command": LOG[0], "argv": LOG[1:]}}
+        for number in ("9" * 309, "9" * 4300, "9" * 5000, "1e999"):
+            with self.subTest(digits=len(number)):
+                data = json.dumps(request).replace('"replace"', number).encode()
+                status, output, errors = self.invoke(ENTRY, ["--rpc"], 1, data)
+                self.assertFalse(self.ledger.exists())
+                self.assertEqual((status, errors), (0, b""))
+                reply = json.loads(output)
+                self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32600))
+
     def test_signal_exit_status(self):
         shim = self.root / "python3"
         signals = [signal.SIGTERM, signal.SIGKILL, signal.SIGUSR1]
-        if hasattr(signal, "SIGRTMIN"):
-            signals.extend([signal.SIGRTMIN, signal.SIGRTMIN + 1, signal.SIGRTMAX])
         for sig in signals:
             shim.write_text(f'#!/bin/sh\necho "$1" >> calls\nkill -{int(sig)} $$\n')
             for mode in ("severity", "--rpc"):
@@ -133,8 +194,6 @@ class BridgeChecks(unittest.TestCase):
                 self.assertEqual(json.loads(output)["error"]["code"], -32700)
 
     def test_invalid_reply(self):
-        request = {"id": 10**400, "jsonrpc": "2.0", "method": "query", "params": {"command": "severity"}}
-        self.assert_internal_error(json.dumps(request).encode(), None)
         shim = self.root / "python3"
         for raw, expected in (('{"id":"recover","result":false}', "recover"),
                               ('{"id":0.5,"error":false}', 0.5), ("bad json", None)):
@@ -236,7 +295,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         (self.root / "python3").write_text('#!/bin/sh\nshift\nexec ' + shlex.quote(sys.executable)
                                             + ' -I pause.py "$@"\n')
 
-    def interrupt(self, sig, *, group=False, rpc=False):
+    def interrupt(self, sig, *, group=False, rpc=False, child_only=False):
         args = LOG.copy()
         args[args.index("sample")] = "interrupted"
         with subprocess.Popen(
@@ -251,7 +310,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 parent.stdin = None
                 self.assertTrue(select.select([parent.stderr], [], [], 20)[0])
                 child = int(parent.stderr.readline())
-                if group:
+                if child_only:
+                    os.kill(child, sig)
+                elif group:
                     os.killpg(parent.pid, sig)
                 else:
                     parent.send_signal(sig)
@@ -277,6 +338,15 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                     self.assertEqual(self.ledger.read_bytes(), before)
                     self.assertEqual(self.invoke([sys.executable, "-I", SCRIPT],
                                                  ["history", "--ledger", self.ledger.name], 0)[0], 0)
+
+    def test_realtime_exit_status(self):
+        if hasattr(signal, "SIGRTMIN"):
+            self.pause_writer()
+            for sig in (signal.SIGRTMIN, signal.SIGRTMIN + 1, signal.SIGRTMAX):
+                for rpc in (False, True):
+                    with self.subTest(sig=sig, rpc=rpc):
+                        self.interrupt(sig, rpc=rpc, child_only=True)
+                        self.assertFalse(self.ledger.exists())
 
     def test_parent_only_sigkill_can_commit(self):
         self.env["RESUME_WRITER"] = "1"
