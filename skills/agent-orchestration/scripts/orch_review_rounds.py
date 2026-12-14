@@ -295,25 +295,26 @@ def _record_review_ci(core, args, row, emit):
     return failed_checks, fixes
 
 
-def _nonblocking_resolution_issue(core, target, n, options):
+def _resolution_issue(core, source, target, n, options):
+    if source.get("result") == "clean":
+        return None
     result = target.get("result")
     if result in ("regression", "design-gap"):
-        return f"result {result}"
+        return f"result {result} requires a clean independent review"
     if _review_outcome(core, target, n, options) == "redesign":
-        return "outcome redesign"
+        return "outcome redesign requires a clean independent review"
     counts = target.get("finding_classes")
     if not _valid_finding_classes(core, counts):
-        return "unclassified findings"
+        return "unclassified findings require a clean independent review"
+    if set(counts).intersection(REVIEW_BLOCKING_CLASSES):
+        remaining = source.get("finding_classes")
+        if (source.get("result") != "findings" or not _valid_finding_classes(core, remaining)
+                or not set(remaining).issubset(REVIEW_NONBLOCKING_CLASSES)):
+            return "blocking findings require a clean verdict or findings with only follow-up or accepted-risk"
     return None
 
 
 def _resolution_source_ready(core, row, n, options):
-    counts = row.get("finding_classes")
-    if row.get("result") != "clean" and not (
-        row.get("result") == "findings" and _valid_finding_classes(core, counts)
-        and set(counts).issubset(REVIEW_NONBLOCKING_CLASSES)
-    ):
-        return False
     return (bool(row.get("base")) and row.get("dirty") is False and row.get("role") != "implementer"
             and _review_row_shape(core, row) and _review_outcome(core, row, n, options) in ("clean", "nonblocking"))
 
@@ -336,7 +337,7 @@ def _review_resolution_rows(core, rows, options, implementer_runs):
             independent = not row["_implementer_run"] and _resolution_source_ready(core, row, n, options)
             row["resolves"] = [
                 target_run for target_run in row["resolves"] if target_run in earlier
-                and (row.get("result") == "clean" or not _nonblocking_resolution_issue(core, *earlier[target_run], options))
+                and not _resolution_issue(core, row, *earlier[target_run], options)
             ] if independent else []
         checked.append(row)
         if isinstance(run, str) and _resolution_target(core, row):

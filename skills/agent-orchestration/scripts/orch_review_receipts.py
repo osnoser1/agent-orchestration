@@ -69,7 +69,9 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
     cap = core._sibling_module("orch_review_cap")
     counts = [count for count, _ in cap.numbered_rounds([*rows[:n - 1], row], options)]
     if not core._review_rounds._resolution_source_ready(core, row, counts[-1], options):
-        raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range to record "
+        policy = (" (block_followups_before_cap is enabled)" if options["block_followups_before_cap"]
+                  and counts[-1] < options["max_rounds"] and row.get("result") == "findings" else "")
+        raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range{policy} to record "
                          f"--resolves for {', '.join(runs)}; record this report with {retry(row, [])} "
                          "and follow its action")
     examined = row["base"], row["head"]
@@ -89,9 +91,8 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
         if m >= n:
             raise ValueError(f"{run} was recorded after review {run_id}; request a later review "
                              f"and record it with {retry(row, runs)}")
-        if row["result"] != "clean" and (issue := core._review_rounds._nonblocking_resolution_issue(core, prior, counts[m - 1], options)):
-            raise ValueError(f"{flag} requires a clean independent review because of {issue}; "
-                             f"record its report with {retry(row, runs)}")
+        if issue := core._review_rounds._resolution_issue(core, row, prior, counts[m - 1], options):
+            raise ValueError(f"{flag}: {issue}; record the qualifying review with {retry(row, runs)}")
         previous_range = prior["base"], prior["head"]
         if previous_range == examined or previous_range in covered:
             continue

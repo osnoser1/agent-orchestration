@@ -256,8 +256,31 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.record("follow-up", current, "--delta-from", previous, "--finding-class", "follow-up", result="findings")
         with self.ledger.open("a", encoding="utf-8") as history:
             history.write(json.dumps({**self.review_rows()[-1], "resolves": ["unclassified"]}) + "\n")
-        self.assertIn("--resolves unclassified", self.land(rc=3))
+        hold = self.land(rc=3)
+        self.assertIn("--resolves unclassified", hold)
+        self.assertNotIn("amend with", hold)
         self.record("verified", current, "--delta-from", previous, "--resolves", "unclassified")
+        self.assertIn("action: land now", self.land())
+
+    def test_cap_preserves_other_resolution(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 2}\n')
+        previous = self.head
+        self.record("original", previous, "--finding-class", "other", result="findings")
+        current = self.advance("Fix the original finding")
+        self.record("attempt", current, "--delta-from", previous, "--finding-class", "other",
+                    "--resolves", "original", result="findings")
+        self.assertIn("action: land now", self.land())
+
+    def test_land_offers_verified_follow_up_amendment(self):
+        previous = self.head
+        self.record("security", previous, "--finding-class", "security", result="findings")
+        current = self.advance("Fix security finding")
+        self.record("verified", current, "--delta-from", previous, "--finding-class", "follow-up", result="findings")
+        hold = self.land(rc=3)
+        self.assertIn("amend with orch.py review-round", hold)
+        command = shlex.split(hold.split("amend with ", 1)[1].split("; otherwise ", 1)[0])
+        self.cli(*command[1:])
+        self.assertEqual(self.review_rows()[-1]["resolves_added"], ["security"])
         self.assertIn("action: land now", self.land())
 
     def test_nonblocking_delta_resolves_verified_blocking_classes(self):
@@ -301,7 +324,9 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
                 classes = ("--finding-class", "follow-up", "--finding-class", kind) if kind else ()
                 out = self.record("attempt", current, "--delta-from", previous, *classes, "--resolves", "original",
                                   result=result, rc=1)
-                self.assertIn("record this report with orch.py review-round", out)
+                self.assertIn("with orch.py review-round", out)
+                if kind and result != "design-gap":
+                    self.assertIn("blocking findings require", out)
         self.assertEqual(len(self.review_rows()), 1)
         self.assertIn("original", self.land(rc=3))
 
@@ -313,6 +338,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         args = ("--finding-class", "follow-up", "--resolves", "original")
         out = self.record("attempt", current, "--delta-from", previous, *args, result="findings", rc=1)
         self.assertIn("record this report with orch.py review-round", out)
+        self.assertIn("block_followups_before_cap", out)
         self.policy.write_text("- Repo-name: example\n")
         out = self.record("attempt", current, *args, result="findings", rc=1)
         self.assertIn("outside review attempt's range", out)
