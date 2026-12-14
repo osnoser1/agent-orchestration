@@ -70,6 +70,8 @@ def record(core, a, gate, result, run_id, rubric):
         "provider_instance": core._pool_id(gate.assets, candidate["provider"]),
         "score_breakdown": scores, "provisional": result["provisional"],
     }
+    if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
+        row.update(base=a.base, head=a.head)
     if surface_rule := core._opt_str(a, "surface_rule"):
         row["surface_rule"] = surface_rule
     if not core._append_ledger(gate.path, row, ("run_id",), dedup_events=_SELECTION_EVENTS):
@@ -79,7 +81,9 @@ def record(core, a, gate, result, run_id, rubric):
     command = f"orch.py dispatch-check --selection{separator}{shlex.quote(run_id)}"
     if core._opt_bool(a, "final_review"):
         command = core._orch_command(a, "dispatch-check", "--final-review", "--ref", a.ref,
-                                     "--selection=" + run_id, preserve=("repo_dir", "assets", "catalog", "ledger"))
+                                     "--selection=" + run_id, preserve=("repo_dir", "assets", "catalog", "ledger", "base", "head"))
+        if row.get("base") and run_id.removeprefix("review-" + row["head"] + "-").isdecimal():
+            return f"{action}; bind its run with {command} --observed {shlex.quote(run_id + '.json')}"
         return f'{action}; bind its run with {command} --observed "$DISPATCH_OBSERVATION"'
     return f"{action}; bind its run with {command} ..."
 

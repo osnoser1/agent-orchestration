@@ -275,11 +275,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
     def allow_same_family(family):
         exposed = core._exposed_review_models(model_catalog(), policy.assets, available)
-        only_author_family = core._review_families(exposed) == {family}
         explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        full_review_allowed = not (policy.required and (options["scoped_cross_family_requirement"] is True
-                                                       or (explicit and not only_author_family)))
-        return full_review_allowed
+        return core._sibling_module("orch_review_policy").same_family_allowed(
+            policy.required, options, explicit, core._review_families(exposed), family)
 
     def retry_for_row(row):
         if not all(isinstance(row.get(key), str)
@@ -459,6 +457,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     reviewed = ((chain["review_base"], chain["review_head"])
                 if chain and "review_run" in chain else (base, head))
     author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy)
+    if not author and (source := vars(a).get("cap_source")):
+        author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy)
     author_family = core._receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required:
@@ -468,8 +468,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
     only_author_family = families == {author_family}
-    allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
-                                          or (explicit_cross_family and not only_author_family)))
+    allow_same_family = core._sibling_module("orch_review_policy").same_family_allowed(
+        required, options, explicit_cross_family, families, author_family)
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
                                    same_family_range=reviewed if allow_same_family else None, verified_transitions=True)
     if qualifying:

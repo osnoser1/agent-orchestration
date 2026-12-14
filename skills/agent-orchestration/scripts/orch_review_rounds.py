@@ -172,6 +172,23 @@ def _review_history_context(core, path, aliases, record, now, catalog, assets, c
         return {}
 
 
+def _merge_request(core, repo_dir, record, command_args):
+    merge_review = core._sibling_module("orch_merge_review")
+    old = record["old_base"], record["old_head"]
+    requested = record["base"], record["head"]
+    try:
+        source, merge_range = merge_review._merge_review_endpoints(core, repo_dir, old, requested)
+    except ValueError as exc:
+        raise merge_review._full_merge_review_error(
+            core, command_args, repo_dir, record["repo"], record["ref"], requested, exc,
+        ) from exc
+    record["old_base"], record["old_head"] = source
+    if merge_range != requested:
+        core._sibling_module("orch_review_inputs").require_full_review(
+            core, repo_dir, record, command_args, "review the merge and subsequent commits")
+    return requested
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -200,17 +217,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                                                record, earlier, flag="--merge-from" if merge_from is not None else "--rebase-from"))
             record["scope"] = scope
             if merge_from is not None and options.get("chain_automatic_merges"):
-                merge_review = core._sibling_module("orch_merge_review")
-                old = record["old_base"], record["old_head"]
-                requested = record["base"], record["head"]
-                try:
-                    source, merge_range = merge_review._merge_review_endpoints(core, repo_dir, old, requested)
-                except ValueError as exc:
-                    raise merge_review._full_merge_review_error(
-                        core, command_args, repo_dir, record["repo"], record["ref"], requested, exc,
-                    ) from exc
-                record["old_base"], record["old_head"] = source
-                record["base"], record["head"] = merge_range
+                requested = _merge_request(core, repo_dir, record, command_args)
 
         explicit = record.get("resolves", [])
         saved = previous.get("resolves") or []
@@ -399,8 +406,30 @@ def _report_review_record_error(core, exc):
     return 1
 
 
+def _load_selection(core, a):
+    if selection := core._opt_str(a, "selection"):
+        ap = core._opt_str(a, "assets") or core.def_assets()
+        path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        try:
+            _, bound = core._sibling_module("orch_selection_receipts").lookup(
+                core, selection, core._assets_at(ap), path, core.get_now(a.now))
+            if (not bound or bound["role"] != "reviewer" or a.run_id or a.reviewer
+                    or bound["ref"] != core._ledger_ref_key(a.ref)
+                    or (bound.get("base"), bound.get("head")) != (a.base, a.head)):
+                raise ValueError("use the printed dispatch-check, then review-round --selection without --run-id or --reviewer")
+            a.run_id = bound["worker_run"]
+            a.reviewer = bound.get("effective") or bound["rung"]
+        except (OSError, ValueError) as exc:
+            core._action(str(exc))
+            return 1
+
+
 def review_round_cmd(core, a):
     core._begin(a)
+    return _load_selection(core, a) or _review_round(core, a)
+
+
+def _review_round(core, a):
     receipt_fields = (a.result, a.reviewer, a.implementer, a.report, a.finding_class,
                       a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report,
                       core._opt_str(a, "forge_state"))

@@ -77,7 +77,7 @@ class RebasedMerge(ReceiptFixture, unittest.TestCase):
         self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]))
         self.assertIn("action: land now", self.land())
 
-    def test_full_verification_requires_a_new_identified_clean_review_of_the_unchanged_patch(self):
+    def test_full_verification_requires_a_new_identified_clean_review_of_the_updated_range(self):
         final = dict(base=self.old, head=self.merge, run_id="original", implementer="engine-a")
         review = dict(base=self.tip, head=self.rebased, ref=self.ref, repo="example", run_id="fresh", role="reviewer",
                       provider="pool-b", model="engine-b", effort="high", dirty=False, result="clean")
@@ -98,9 +98,6 @@ class RebasedMerge(ReceiptFixture, unittest.TestCase):
                        dict(scope="merge-resolution"), dict(result="findings"), dict(head=self.tip)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 verify(**change)
-        with patch.object(cap, "_same_reviewed_patch", return_value=True):
-            for change in (dict(base=self.old), dict(head=self.merge)):
-                with self.subTest(change=change), self.assertRaises(ValueError):
-                    verify(**change)
-        with self.assertRaisesRegex(ValueError, "--close-and-redesign"):
-            verify(head=self.head)
+        for change in (dict(base=self.old), dict(head=self.merge), dict(head=self.head)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify(**change)
