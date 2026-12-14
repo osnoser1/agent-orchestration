@@ -167,7 +167,7 @@ class ReviewCapTests(RetroWorkspace):
         self.assertEqual(rc, 0, out)
         self.assertIn("close or park the PR", out)
 
-    def test_final_review_routes_stale_base_to_equivalent_range_diff(self):
+    def test_final_review_routes_stale_base_to_full_review(self):
         self.seed_rounds()
         base, head = self.checkout()
         rounds = self.rows()
@@ -201,9 +201,9 @@ class ReviewCapTests(RetroWorkspace):
         rc, out = self.orch(*land, "--base", base, "--head", head)
         self.assertEqual(rc, 3, out)
         self.assertIn(f"rebase --onto {tip} {base}", out)
-        self.assertIn("--rebase-from", out)
+        self.assertNotIn("--rebase-from", out)
         self.assertNotIn("--close-and-redesign", out)
-        self.assertIn(f"scope --repo {self.root} --base {tip} --head", out)
+        self.assertIn(f"land-check --base {tip}", out)
 
         self.git("update-ref", "refs/remotes/origin/main", base)
         rc, out = self.orch(*land, "--base", base, "--head", head)
@@ -223,19 +223,19 @@ class ReviewCapTests(RetroWorkspace):
         rebased = self.git("rev-parse", "HEAD")
         rc, out = self.orch(*land, "--base", tip, "--head", rebased)
         self.assertEqual(rc, 3, out)
-        self.assertIn(f"--rebase-from {base}..{head}", out)
+        self.assertIn("select --role reviewer", out)
         self.assertNotIn("--close-and-redesign", out)
         self.assertEqual(self.orch("scope", *ref, "--base", tip, *author)[0], 0)
         rc, out = self.orch("review-round", *ref, "--base", tip, "--head", rebased,
                             "--rebase-from", f"{base}..{head}", "--run-id", "verification",
                             "--result", "findings", "--evidence", "range-diff:findings", *identity)
         self.assertEqual(rc, 1, out)
-        self.assertIn("unchanged patch requires a clean result", out)
+        self.assertIn("select --role reviewer", out)
         rc, out = self.orch("review-round", *ref, "--base", tip, "--head", rebased,
                             "--rebase-from", f"{base}..{head}", "--run-id", "verification",
                             "--result", "clean", "--evidence", "range-diff:passed", *identity)
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("select --role reviewer", out)
         rc, out = self.orch(*land, "--base", tip, "--head", rebased)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("action: land now", out)
-        self.assertNotIn("exceed cap", out)
+        self.assertEqual(rc, 3, out)
+        self.assertIn(f"--base {tip} --head {rebased}", out)

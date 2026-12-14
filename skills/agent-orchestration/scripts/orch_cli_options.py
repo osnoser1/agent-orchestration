@@ -54,6 +54,8 @@ def _selection_options(core, n, p):
         p.add_argument("--surface-rule", choices=core.SURFACE_RULES, metavar="RULE",
                        help=argparse.SUPPRESS if n == "log" else "from surface")
     if n in ("select", "dispatch-check"):
+        p.add_argument("--base", help=argparse.SUPPRESS)
+        p.add_argument("--head", help=argparse.SUPPRESS)
         p.add_argument("--final-review", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--repo-dir", metavar="DIR", help=argparse.SUPPRESS)
     if n == "dispatch-check":
@@ -448,6 +450,7 @@ def _plan_and_snapshot_options(core, n, p):
 
 def _review_command_options(core, n, p):
     if n == "review-round":
+        p.add_argument("--selection", help=argparse.SUPPRESS)
         p.add_argument("--repo", "--repo-name", dest="repo", metavar="NAME", help="canonical repo name")
         p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
         p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
