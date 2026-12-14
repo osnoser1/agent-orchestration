@@ -46,6 +46,7 @@ PREFERENCE_KEYS = (
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "ledger.retention_enabled", "ledger.retention_days", "ledger.layout", "ledger.usage_rotate_bytes", "ledger.optimistic_attempts",
+    "ledger.index", "ledger.index_timeout_ms", "ledger.index_retry_min_us", "ledger.index_retry_max_us", "ledger.index_rebuild_attempts",
     "ledger.quota_sample_min_minutes",
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",

@@ -100,6 +100,11 @@ preferences:
     retention_days: 90  # minimum age of closed segments in days (positive integer)
     rotate_bytes: 2097152  # 0 disables rotation of the main stream
     usage_rotate_bytes: 33554432  # 0 disables rotation of the usage stream
+    index: true
+    index_timeout_ms: 5000
+    index_retry_min_us: 50
+    index_retry_max_us: 500
+    index_rebuild_attempts: 2
     optimistic_attempts: 2  # positive number of attempts before scanning under both locks
     repo_aliases: {}  # old worktree basename -> canonical repo; aliases resolve transitively
     daily_min_ratio: 0.5  # compare with yesterday at the same local time; 0 disables

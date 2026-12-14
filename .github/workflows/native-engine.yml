@@ -8,6 +8,10 @@ on:
       - ".github/workflows/native-engine.yml"
       - "engine/**"
       - "skills/agent-orchestration/scripts/orch_review_shadow.py"
+      - "skills/agent-orchestration/scripts/orch_store.py"
+      - "skills/agent-orchestration/scripts/orch_ledger.py"
+      - "skills/agent-orchestration/scripts/orch_projection.py"
+      - "tests/test_index*.py"
       - "tests/test_review_shadow.py"
       - "tests/test_projection_vectors.py"
       - "tests/test_projection_recovery.py"
@@ -53,6 +57,10 @@ jobs:
             '.github/workflows/native-engine.yml' \
             'engine/' \
             'skills/agent-orchestration/scripts/orch_review_shadow.py' \
+            'skills/agent-orchestration/scripts/orch_store.py' \
+            'skills/agent-orchestration/scripts/orch_ledger.py' \
+            'skills/agent-orchestration/scripts/orch_projection.py' \
+            'tests/test_index*.py' \
             'tests/test_review_shadow.py' \
             'tests/test_projection_vectors.py' \
             'tests/test_projection_recovery.py' \
@@ -118,6 +126,7 @@ jobs:
           python3 -I engine/tooling/bridge_checks.py "$scratch/orch"
           python3 -m unittest -v tests.test_engine_oracle tests.test_review_shadow
           PROJECTION_NATIVE=1 python3 -m unittest -v tests.test_projection_vectors tests.test_projection_recovery
+          ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_index_settings tests.test_index_handoff
           ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_review_shadow.ReadOnlyLedger \
             tests.test_command_api.TestCommandApi.test_hook_probe
       - name: Cross-build and verify the other five POSIX targets

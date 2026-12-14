@@ -113,8 +113,9 @@ export function update(
     s.limit,
     () => {
       if (initial) db.exec(schema);
-      const order = orderState(db, s, files, initial);
+      let order: ReturnType<typeof orderState>;
       try {
+        order = orderState(db, s, files, initial);
         stats = reconcile(db, s.ledger, files, initial);
       } catch (error) {
         if (phase === "validate" && error instanceof Rebuild)

@@ -4,6 +4,7 @@ import process from "node:process";
 
 import { dispatch } from "./dispatcher.ts";
 import { contractStream } from "./encoding.ts";
+import { run as ledgerSession } from "./index-store/session.ts";
 import { reviewStream } from "./reviews.ts";
 
 const hookUsage = "usage: python3 -S orch.py hook probe < event.json";
@@ -49,6 +50,10 @@ function main(): number | undefined {
     } catch {
       return 1;
     }
+  }
+  if (process.argv.length === 5 && process.env.AO_INTERNAL_STREAM === "ledger") {
+    ledgerSession();
+    return 0;
   }
   if (process.argv[2] !== "hook") {
     return dispatch(process.argv.slice(2));

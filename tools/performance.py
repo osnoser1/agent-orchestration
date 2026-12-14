@@ -655,7 +655,111 @@ def profile_suite(index, count, weights_path=None):
     return 0
 
 
+def _ledger_module(tree):
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location("bench_orch", tree / ENTRY)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _timed(call):
+    start = perf_counter()
+    value = call()
+    return value, (perf_counter() - start) * 1000
+
+
+def _distribution(times, factor):
+    median, p95 = statistics.median(times), sorted(times)[math.ceil(len(times)*0.95)-1]
+    return dict(raw_ms=[median, p95], calibrated_ms=[median*factor, p95*factor])
+
+
+def _ledger_rounds(stores, kind, count, factor):
+    import random
+
+    rng = random.Random(601)
+    samples = {name: [] for name in stores}
+    for i in range(-3, 31):
+        ref = str(rng.choice([0, count//2, count-1, count]))
+        ids = [rng.randrange(count) for _ in range(49)]
+        batch = [(dict(event="usage", role="unknown", run_key=str(k)), False) for k in [*ids, ids[0]]]
+        expected = None
+        for name in stores if i % 2 else reversed(stores):
+            store = stores[name]
+            if kind == "ref":
+                value, ms = _timed(lambda store=store, ref=ref: list(store.query_ref(ref)))
+                if len(value) != int(int(ref) < count):
+                    raise AssertionError("incorrect ref result")
+            else:
+                value, ms = _timed(lambda store=store, batch=batch: store.append_usage(batch, count, NOW))
+                if value != (0, 50, 0, 0, 0, False):
+                    raise AssertionError("incorrect usage result")
+            if expected is not None and value != expected:
+                raise AssertionError(f"{name} differs on {kind} round {i}")
+            expected = value
+            if i >= 0:
+                samples[name].append(ms)
+    return {k: _distribution(v, factor) for k, v in samples.items()}
+
+
+def _ledger_fixture(root, old, current, binary, kind, count, factor):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    path, assets = root / "ledger", root / "assets.yaml"
+    assets.write_text("preferences:\n  runtime:\n    engine: hybrid\n  ledger:\n    index_timeout_ms: 300000\n")
+    with path.open("w") as stream:
+        for i in range(count):
+            row = dict(event="select", ref=str(i), repo=str(i % 30)) if kind == "ref" else dict(event="usage", run_key=str(i))
+            stream.write(json.dumps(row, separators=(",", ":")) + "\n")
+    ledger = current._ledger
+    stores = {"release": old._ledger.backend(path), "disabled": ledger.backend(path)}
+    with patch.object(ledger, "WRITES_ENABLED", True), ledger.command_settings(
+            current, SimpleNamespace(assets=str(assets)), native_entry=binary):
+        native = stores["native"] = ledger.backend(path)
+        projection = native.projection()
+        if not projection or not projection.native:
+            raise ValueError("Supply the absolute path of a trusted native build")
+        _, cold = _timed(lambda: list(native.query_ref("0")))
+        if projection.hits != 1:
+            raise AssertionError(projection.warning)
+        result = _ledger_rounds(stores, kind, count, factor)
+        if projection.hits != 35 or projection.warning:
+            raise AssertionError("scanner fallback in native sample")
+        print(json.dumps(dict(kind=kind, rows=count, cold_ms=[cold, cold*factor], samples=result,
+                              bytes=sum(p.stat().st_size for p in root.rglob("*") if p.is_file()))), flush=True)
+
+
+def ledger_benchmark(binary, tag, count=2_000_000):
+    import platform
+    from unittest.mock import patch
+
+    tree = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, AO_ENGINE="", AO_NATIVE="",
+                                                          AO_LEDGER_INDEX="", XDG_STATE_HOME=tmp+"/state"):
+        root = Path(tmp)
+        export_base(tree, tag, root)
+        old, current = _ledger_module(root), _ledger_module(tree)
+        floor, sync = [], []
+        with (root / "sync").open("wb", buffering=0) as out:
+            for _ in range(31):
+                floor.append(_timed(lambda: subprocess.run([sys.executable, "-S", "-c", "pass"], check=True))[1])
+                out.write(b"x")
+                sync.append(_timed(lambda: os.fsync(out.fileno()))[1])
+        factor = 5.11 / statistics.median(floor)
+        print(json.dumps(dict(platform=platform.platform(), load=os.getloadavg(), python=sys.version, tag=tag,
+                              floor=_distribution(floor, factor), fsync=_distribution(sync, factor))), flush=True)
+        for kind in ("usage", "ref"):
+            with tempfile.TemporaryDirectory(dir=tmp) as work:
+                os.environ["XDG_CACHE_HOME"] = work + "/cache"
+                _ledger_fixture(Path(work), old, current, Path(binary).resolve(), kind, count, factor)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--ledger-index":
+        ledger_benchmark(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--record-weights-from-ci":
         import importlib.util
         spec = importlib.util.spec_from_file_location("ci_weights", Path(__file__).with_name("ci_weights.py"))
