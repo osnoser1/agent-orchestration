@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-engine-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: native-engine-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -27,6 +27,8 @@ jobs:
             event: merge_group
           - os: ubuntu-22.04
             event: schedule
+          - os: ubuntu-22.04
+            event: push
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
