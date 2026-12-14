@@ -2,22 +2,6 @@ name: Native engine
 on:
   merge_group:
   pull_request:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/native-engine.yml"
-      - "engine/**"
-      - "skills/agent-orchestration/scripts/orch_review_shadow.py"
-      - "skills/agent-orchestration/scripts/orch_store.py"
-      - "skills/agent-orchestration/scripts/orch_ledger.py"
-      - "skills/agent-orchestration/scripts/orch_projection.py"
-      - "tests/test_index*.py"
-      - "tests/test_review_shadow.py"
-      - "tests/test_projection_vectors.py"
-      - "tests/test_projection_recovery.py"
-      - "tests/_projection_process.py"
-      - "tests/_projection_sync.c"
-      - "tests/fixtures/projection/**"
 
 permissions:
   contents: read
@@ -38,46 +22,41 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Fetch mixed-process test base
-        run: git fetch --no-tags --depth=1 origin 84bf832b1691a8b70328ddc67e1972a7232c2dac
-      - name: Check whether the PR changes suite paths
+      - name: Check whether the candidate changes suite paths
         id: changes
-        if: github.event_name == 'pull_request'
         shell: bash
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
-          if [ -z "$PR_BASE" ] || [ -z "$PR_HEAD" ]; then
-            echo "::warning::PR base or head SHA is missing; running the full suite."
+          if [ -z "$CANDIDATE_BASE" ]; then
+            echo "::warning::Candidate base SHA is missing; running the full suite."
             exit 0
           fi
-          # Match the push path list above. Only a successful empty diff opts out.
-          if git diff --quiet --no-renames "$PR_BASE...$PR_HEAD" -- \
+          # Only an empty diff on the actual checked-out candidate opts out.
+          if git diff --quiet --no-renames "$CANDIDATE_BASE" HEAD -- \
             '.github/workflows/native-engine.yml' \
             'engine/' \
-            'skills/agent-orchestration/scripts/orch_review_shadow.py' \
-            'skills/agent-orchestration/scripts/orch_store.py' \
-            'skills/agent-orchestration/scripts/orch_ledger.py' \
-            'skills/agent-orchestration/scripts/orch_projection.py' \
-            'tests/test_index*.py' \
-            'tests/test_review_shadow.py' \
-            'tests/test_projection_vectors.py' \
-            'tests/test_projection_recovery.py' \
-            'tests/_projection_process.py' \
-            'tests/_projection_sync.c' \
-            'tests/fixtures/projection/'
+            '.nvmrc' \
+            'scripts/worktree-setup.sh' \
+            'skills/agent-orchestration/scripts/' \
+            'skills/agent-orchestration/assets/' \
+            'skills/agent-orchestration/catalog.yaml' \
+            'tests/' \
+            'tools/performance.py'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"
             echo 'No suite paths changed.'
           else
             status=$?
             if [ "$status" -ne 1 ]; then
-              echo "::warning::Could not compare PR paths (git diff exited $status); running the full suite."
+              echo "::warning::Could not compare candidate paths (git diff exited $status); running the full suite."
             fi
           fi
+      - name: Fetch mixed-process test base
+        if: steps.changes.outputs.run_suite != 'false'
+        run: git fetch --no-tags --depth=1 origin 84bf832b1691a8b70328ddc67e1972a7232c2dac
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.changes.outputs.run_suite != 'false'
         with:

@@ -2,18 +2,6 @@ name: TypeScript
 on:
   merge_group:
   pull_request:
-  push:
-    branches: [main]
-    paths:
-      - ".claude/settings.json"
-      - ".codex/config.toml"
-      - ".github/workflows/typescript.yml"
-      - ".nvmrc"
-      - "engine/**"
-      - "tools/added-comments/**"
-      - "scripts/worktree-setup.sh"
-      - "tests/fixtures/behaviour/command-guard.json"
-      - "tests/fixtures/behaviour/test-timing.json"
 
 permissions:
   contents: read
@@ -28,22 +16,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-      - name: Check whether the PR changes suite paths
+      - name: Check whether the candidate changes suite paths
         id: changes
-        if: github.event_name == 'pull_request'
         shell: bash
         # Paths below are repo-relative; the job default is engine/.
         working-directory: .
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
-          if [ -z "$PR_BASE" ] || [ -z "$PR_HEAD" ]; then
-            echo "::warning::PR base or head SHA is missing; running the full suite."
+          if [ -z "$CANDIDATE_BASE" ]; then
+            echo "::warning::Candidate base SHA is missing; running the full suite."
             exit 0
           fi
-          # Match the push path list above. Only a successful empty diff opts out.
-          if git diff --quiet --no-renames "$PR_BASE...$PR_HEAD" -- \
+          # Only an empty diff on the actual checked-out candidate opts out.
+          # The TypeScript suite also exercises the Python bridge and projection tests.
+          if git diff --quiet --no-renames "$CANDIDATE_BASE" HEAD -- \
             '.claude/settings.json' \
             '.codex/config.toml' \
             '.github/workflows/typescript.yml' \
@@ -51,15 +38,17 @@ jobs:
             'engine/' \
             'tools/added-comments/' \
             'scripts/worktree-setup.sh' \
-            'tests/fixtures/behaviour/command-guard.json' \
-            'tests/fixtures/behaviour/test-timing.json'
+            'skills/agent-orchestration/assets/' \
+            'skills/agent-orchestration/catalog.yaml' \
+            'skills/agent-orchestration/scripts/' \
+            'tests/'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"
             echo 'No suite paths changed.'
           else
             status=$?
             if [ "$status" -ne 1 ]; then
-              echo "::warning::Could not compare PR paths (git diff exited $status); running the full suite."
+              echo "::warning::Could not compare candidate paths (git diff exited $status); running the full suite."
             fi
           fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
