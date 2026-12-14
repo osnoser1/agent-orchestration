@@ -73,6 +73,9 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     local_tip = local_remote = explicit_tip = None
     try:
         if receipt_mode:
+            if core._landing_preflight._one_call(a):
+                digest = core._landing_fingerprint(a.target)
+                a._admission_path = os.path.realpath(gate.path) + f".landing-{digest}.json"
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
         elif core._opt_str(a, "base") is None:

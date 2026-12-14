@@ -214,9 +214,8 @@
         "land-check-current-base": [
           {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: land now"}
         ],
-        "landing-receipt": [
-          {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--write-receipt", "landing.json"], "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge"},
-          {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--receipt", "landing.json", "--operation", "merge"], "response": "action: merged"}
+        "landing-one-call": [
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--operation", "merge"], "response": "merged"}
         ]
       }
     },

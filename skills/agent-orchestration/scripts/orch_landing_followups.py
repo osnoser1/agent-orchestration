@@ -132,6 +132,8 @@ def _resolve_landing_hold(core, a, replay, path, now, hold, gate, blockers, *, l
 
 def _forge_landing_followups(core, a, followups, item: ForgeItem, by_label, repo):
     matching, hold = [], None
+    linked = getattr(a, "_linked_issues", ())
+    live_key = core._sibling_module("orch_forge").landing_ref_key(core, item.ref, issues=linked) if linked else None
     for followup in followups:
         if not _is_land_followup(followup):
             continue
@@ -139,7 +141,7 @@ def _forge_landing_followups(core, a, followups, item: ForgeItem, by_label, repo
         scope = item.policy_scope(ref.strip())
         associated = by_label.get(_legacy_policy_key(core, ref.strip()))
         associated_here = associated is not None and associated.policy_key == item.policy_key
-        if scope == "canonical" or (scope != "unrelated" and associated_here):
+        if scope == "canonical" or (live_key and live_key(ref) == item.ref) or (scope != "unrelated" and associated_here):
             matching.append((followup, ref))
         elif scope in ("possible", "unscoped") and associated is None:
             if hold is None:

@@ -88,6 +88,45 @@ class ForgeItem(NamedTuple):
         return "unscoped"
 
 
+def landing_ref_key(core, ref, *, issues=()):
+    """Use review-round keys only after checking the qualified repository."""
+    target = core.ForgeItem.parse(ref)
+    cap_key = core._sibling_module("orch_review_cap").cap_ref_key
+    items = (target, *(core.ForgeItem.parse(issue) for issue in issues))
+    aliases = {}
+    for item in items:
+        if item is None:
+            continue
+        if item.policy_key[0] == target.policy_key[0]:
+            aliases[cap_key(core, item.ref)] = ref
+        flat = core._ledger_ref_key(item.ref)
+        if flat.endswith("#" + item.item_id):
+            aliases[flat.casefold()] = ref
+        for route in ("pull", "issues"):
+            url = f"https://{item.repo}/{route}/{item.item_id}"
+            flat = core._ledger_ref_key(url)
+            if flat.endswith("-" + item.item_id):
+                aliases[flat.casefold()] = ref
+    qualified = {item.policy_key for item in items if item}
+
+    def key(label):
+        if not isinstance(label, str):
+            return None
+        value = label.strip()
+        if item := core.ForgeItem.parse(value):
+            return ref if item.policy_key in qualified else value
+        if "/" in value and not value.lower().startswith(("http://", "https://")):
+            item = core.ForgeItem.parse(f"{target.repo.split('/', 1)[0]}/{value}")
+            return ref if item and item.policy_key in qualified else value
+        if re.fullmatch(r"(?:pr-|#)?[0-9]+", value, re.I):
+            if value.isdecimal():
+                value = "PR-" + value
+            return aliases.get(cap_key(core, value), value)
+        return aliases.get(value.casefold(), value)
+
+    return key
+
+
 def _landing_remote_repo(url):
     from urllib.parse import urlsplit
 

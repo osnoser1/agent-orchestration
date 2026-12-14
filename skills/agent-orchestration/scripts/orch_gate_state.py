@@ -93,7 +93,7 @@ def _gate_state(core, path, *, create=False):
             core._atomic_text(index, json.dumps(state, separators=(",", ":")) + "\n", mode=0o600)
 
 
-def _append_gate(core, path, gate, ref, reason, now, *, hold=False):
+def _append_gate(core, path, gate, ref, reason, now, *, hold=False, detail=None):
     stamp = now.isoformat(timespec="seconds")
     row = {"event": "gate", "gate": gate, "ref": ref, "reason": reason,
            "ts": stamp, "component": core._ledger.SKILL_COMPONENT}
@@ -103,6 +103,8 @@ def _append_gate(core, path, gate, ref, reason, now, *, hold=False):
     if friction and (kind := friction.gate_kind(gate, reason)):
         repo, _, item = ref.partition("/")
         companion = friction.signal(core, gate, (kind, gate, reason), stamp, repo=repo, ref=item)
+        if detail:
+            companion["note"], _ = core._ledger._clean_note(f"{companion['signature']}: {detail}")
     if companion:
         core._append_ledger(path, row, companion=companion)
     else:
@@ -135,7 +137,7 @@ class _Gate:
             repo = self.core._alias_repo(checkout, aliases)
         return self.gate, f"{_gate_repo_label(self.core, repo)}/{_gate_label(self.core, self.label)}"
 
-    def _record(self, reason, followups=(), manual=None):
+    def _record(self, reason, followups=(), manual=None, detail=None):
         try:
             with _gate_state(self.core, self.path, create=reason is not None) as state:
                 if reason is None and not state:
@@ -155,7 +157,7 @@ class _Gate:
                         "followups": sorted(_gate_followup(entry) for entry in followups),
                     }
                     if previous is None or (previous["reason"], previous["inputs"]) != (reason, fingerprint):
-                        _append_gate(self.core, self.path, gate, ref, reason, now, hold=True)
+                        _append_gate(self.core, self.path, gate, ref, reason, now, hold=True, detail=detail)
                     return
                 _append_gate(self.core, self.path, gate, ref, self._resolution(previous, fingerprint, now, manual), now)
                 del state[key]
@@ -176,7 +178,9 @@ class _Gate:
         return "resolved-unchanged" if fingerprint == previous["inputs"] else "resolved-changed"
 
     def hold(self, reason, action=None, *, followups=()):
-        self._record(reason, followups)
+        detail = (action.removeprefix("hold landing; ").split("; rerun with ", 1)[0]
+                  if action and self.gate.startswith("land-check") and reason in ("preflight", "receipt-or-forge") else None)
+        self._record(reason, followups, detail=detail)
         if action is not None:
             self.core._action(action)
         return 3

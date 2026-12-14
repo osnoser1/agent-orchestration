@@ -56,8 +56,11 @@ elif args[0] == "graphql":
         assert "id=PR_7" in args and "head=" + state["head"] in args
         if state.get("rejected"):
             sys.exit(1)
+        if "closingIssuesReferences" in state.get("status", {}):
+            state["status"]["mergeQueueEntry"] = {"id": "E"}
+            path.write_text(json.dumps(state))
         print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E", enqueuedAt="2026-01-02T00:00:00Z"))))))
-    elif "timelineItems" in args[2]:
+    elif "timelineItems" in args[2] or "closingIssuesReferences" in args[2]:
         print(json.dumps(dict(data=dict(repository=dict(pullRequest=state["status"])))))
     else:
         assert "branch=" + state["base_ref"] in args
@@ -180,6 +183,63 @@ else:
         self.set_forge(pr_base=self.base, returned_ref="refs/heads/main/suffix")
         self.github_gate("--write-receipt", str(self.receipt), rc=3)
         self.assertNotIn('"PUT"', self.github_calls.read_text())
+
+    def test_one_call_lands_review_recorded_under_linked_issue(self):
+        self.install_github_double()
+        issue = "forge.example/team/example#17"
+        self.ledger.write_text(self.ledger.read_text().replace(self.ref, issue))
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=dict(
+            headRefOid=self.head, baseRefName="main", merged=False, closed=False,
+            mergeQueueEntry=None, timelineItems={"nodes": []}, closingIssuesReferences={
+                "nodes": [{"number": 17, "repository": {"nameWithOwner": "team/example"}}],
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+            },
+        ))
+        options = ("--ref", issue, "--operation", "merge")
+        self.assertEqual(self.github_gate(*options).splitlines()[-1], "queued")
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(self.github_gate(*options).splitlines()[-1], "queued")
+        self.assertEqual(self.github_calls.read_text().count("enqueuePullRequest("), 1)
+
+        state = json.loads(self.forge.read_text())
+        state["status"].update(mergeQueueEntry=None, timelineItems={
+            "nodes": [{"createdAt": "2026-01-03T00:00:00Z", "reason": "CI failed"}],
+        })
+        self.set_forge(**state)
+        held = self.github_gate(*options, rc=3).splitlines()[-1]
+        self.assertIn("held: removed from the merge queue: CI failed; action:", held)
+        self.assertIn("--retry-removed", held)
+        self.assertEqual(self.github_calls.read_text().count("enqueuePullRequest("), 1)
+        self.assertEqual(self.github_gate(*options, "--retry-removed").splitlines()[-1], "queued")
+
+        state["status"].update(merged=True)
+        self.set_forge(**state)
+        self.assertEqual(self.github_gate(*options).splitlines()[-1], "merged")
+        self.assertEqual(self.github_calls.read_text().count("enqueuePullRequest("), 2)
+
+    def test_one_call_rejects_unlinked_and_unscoped_evidence(self):
+        self.install_github_double()
+        issue = "forge.example/team/example#17"
+        evidence = self.ledger.read_text().replace(self.ref, issue)
+        status = dict(headRefOid=self.head, baseRefName="main", merged=False, closed=False, mergeQueueEntry=None)
+        links = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        self.ledger.write_text(evidence)
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=dict(status, closingIssuesReferences=links))
+        result = self.github_gate("--ref", issue, "--operation", "merge", rc=3)
+        self.assertTrue(result.splitlines()[-1].startswith("held: use the PR ref or a forge-confirmed linked issue"))
+        friction = [json.loads(line) for line in self.ledger.read_text().splitlines() if '"friction"' in line]
+        self.assertIn("forge-confirmed linked issue", friction[-1]["note"])
+
+        links["nodes"] = [{"number": 17, "repository": {"nameWithOwner": "team/example"}}]
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=dict(status, closingIssuesReferences=links))
+        rows = [json.loads(line) for line in evidence.splitlines()]
+        for row in rows:
+            if row.get("event") == "implementation":
+                row["head"] = self.base
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        result = self.github_gate("--ref", issue, "--operation", "merge", rc=3)
+        self.assertRegex(result.splitlines()[-1], r"^held: .*; action: orch\.py (scope|review-round)")
+        self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
 
     def test_queue_admission_and_status_after_target_moves(self):
         self.install_github_double()

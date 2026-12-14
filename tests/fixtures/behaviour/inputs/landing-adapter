@@ -22,6 +22,8 @@ if legacy:
     del state["merge_queue"]
 if request["operation"] == "read":
     print(json.dumps(state))
+elif request["operation"] == "status":
+    print(json.dumps({"status": "not admitted"}))
 else:
     expected = "queue" if queue else "merge"
     if legacy:
