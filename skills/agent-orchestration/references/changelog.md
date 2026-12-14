@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.91.1
+
+- Match vendor-qualified reviewer models to their catalog identities when validating a post-cap review.
+- Verify an omitted T3 service tier for default selections when the observed provider has no tier option.
+
 ## 0.91.0
 
 - Add a global per-model avoid list for selection, quota fallback, and dispatch verification. Report policy-only group overlaps and policy changes during quota probes.
