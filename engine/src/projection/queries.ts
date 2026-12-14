@@ -61,14 +61,14 @@ export function refresh(db: DatabaseSync, snapshot: Snapshot, hash = digest): Pr
       throw new ScannerRequired("Stale projection");
     return count(row.usage_count);
   }
-  function decisions(sql: string, params: (string | null)[], strip = false) {
+  function decisions(sql: string, params: (string | null)[]) {
     current();
     const rows = db
       .prepare(sql)
       .all(...params)
       .map((row) => {
         const { segment, start, bytes, entry, base } = slice(view, row);
-        if (strip) delete entry._ledger_order;
+        delete entry._ledger_order;
         return {
           position: count(base + count(row.line)),
           segment,
@@ -114,7 +114,7 @@ export function refresh(db: DatabaseSync, snapshot: Snapshot, hash = digest): Pr
     revision,
     decisionCandidates,
     usageKeys,
-    queryRef: (key: string | null) => decisions(points.ref, [key], true),
+    queryRef: (key: string | null) => decisions(points.ref, [key]),
     attempt: (ref: string, role: string, repo: string) => ({
       ...decisions(points.attempt, [ref, role]),
       repo,

@@ -41,7 +41,7 @@ def sources(path):
 
 
 def project(path, refs, collision=False, *, binary=None):
-    request = dict(sources=list(sources(path)), refs=refs, raw=RAW, role="implementer", repo="new",
+    request = dict(sources=list(sources(path)) if path else [], refs=refs, raw=RAW, role="implementer", repo="new",
                    keys=KEYS, identities=IDENTITIES, collision=collision)
     command = [binary] if binary else [NODE, ROOT / "engine/tooling/projection-parity.ts"]
     result = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True, check=True)
@@ -67,6 +67,26 @@ class TestProjection(unittest.TestCase):
         snapshot(self.path)
         self.store = ledger.backend(self.path)
 
+    def test_empty_snapshot(self):
+        result = project(None, [None, RAW], binary=self.binary)
+        self.assertEqual(result["backend"], "sqlite")
+        self.assertEqual(result["refs"], [[], []])
+        self.assertEqual(result["attempts"], [])
+        self.assertEqual(result["decisions"], [])
+        self.assertEqual(result["identities"], [False] * len(IDENTITIES))
+        self.assertEqual(result["usage"]["total"], 0)
+        self.assertEqual(result["usage"]["recorded"], [])
+
+    def test_unsupported_object_keys(self):
+        for key in ("\ud800", "a\0b"):
+            with self.subTest(key=repr(key)):
+                row = dict(ref=RAW, nested=[{key: "value"}])
+                Path(self.path).write_text(json.dumps(row))
+                self.assertEqual(list(self.store.query_ref("org-repo#7"))[-1][1], row)
+                result = project(self.path, ["org-repo#7"], binary=self.binary)
+                self.assertEqual(result["backend"], "scanner")
+                self.assertEqual(result["reason"], "Unsupported string")
+
     def test_decisions(self):
         refs = [None, RAW, "org-repo#7", "a-b", "item", "", "0123456789" * 6 + "0123", "hidden"]
         result = project(self.path, refs, binary=self.binary)
@@ -85,7 +105,9 @@ class TestProjection(unittest.TestCase):
 
     def test_legacy_labels(self):
         labels = ["", "  ", "/a/b/", "~/a/b", "./legacy/b", "../b", "C:\\dir\\file", "path/to/file",
-                  "  #1...::@ ", "a" * 63 + "---b", "🧪", "\x1c./ab/c\x85", "owner/repo#2", "owner-repo#2"]
+                  "  #1...::@ ", "a" * 63 + "---b", "🧪", "\x1c./ab/c\x85", "owner/repo#2", "owner-repo#2",
+                  "a--b", "PR #123 - fix", "a:#._---b", "a-!?--b", "--a---", "-!?-", "x---y! - z"]
+        labels.extend("a" * n + suffix for n in (62, 63, 64) for suffix in ("--b", "-!b", "---"))
         Path(self.path).write_text("\r".join(json.dumps(dict(ref=ref)) for ref in labels))
         keys = list(dict.fromkeys(map(ledger._ledger_ref_key, labels)))
         result = project(self.path, keys, binary=self.binary)

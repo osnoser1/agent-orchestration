@@ -1,4 +1,4 @@
-import { Buffer } from "node:buffer";
+import { Buffer, isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -31,24 +31,23 @@ const leading = pythonRegex("^\\s+");
 const trailing = pythonRegex("\\s+$");
 const pathPrefix = pythonRegex("^(?:[/~\\\\]|\\.\\.?/|[A-Za-z]:)");
 const separators = pythonRegex("[/\\\\]+$");
-const allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._#:";
+const disallowed = pythonRegex("[^A-Za-z0-9._#:-]+");
+const leadingHyphens = pythonRegex("^-+");
+const trailingHyphens = pythonRegex("-+$");
 
 export function cleanRef(ref: string | null): string | null {
   if (ref === null) return null;
   let label = ref.replace(leading, "").replace(trailing, "");
   if (!label) return null;
   if (pathPrefix.test(label)) label = basename(label.replace(separators, ""));
-  let result = "";
-  let gap = false;
-  for (const char of label) {
-    if (allowed.includes(char)) {
-      if (gap && result) result += "-";
-      result += char;
-      gap = false;
-      if (result.length >= 64) break;
-    } else gap = true;
-  }
-  return result.slice(0, 64) || "item";
+  return (
+    label
+      .split(disallowed)
+      .join("-")
+      .replace(leadingHyphens, "")
+      .replace(trailingHyphens, "")
+      .slice(0, 64) || "item"
+  );
 }
 
 export type Entry = Record<string, unknown>;
@@ -68,7 +67,10 @@ function validate(value: unknown): void {
   )
     throw new ScannerRequired("Unsupported string");
   if (typeof value === "object" && value !== null)
-    for (const child of Object.values(value)) validate(child);
+    for (const [key, child] of Object.entries(value)) {
+      validate(key);
+      validate(child);
+    }
 }
 
 export function decode(payload: string): Entry | null {
@@ -104,7 +106,9 @@ function indexLine(
   { line, start, end }: { line: number; start: number; end: number },
   hash: typeof digest,
 ) {
-  const payload = source.bytes.toString("utf8", start, end);
+  const bytes = source.bytes.subarray(start, end);
+  if (!isUtf8(bytes)) throw new ScannerRequired("Invalid UTF-8");
+  const payload = bytes.toString("utf8");
   const row = decode(payload);
   if (!row) return 0;
   const id = source.id;
@@ -146,7 +150,6 @@ function indexSource(
   if (typeof dev !== "string" || typeof ino !== "string")
     throw new ScannerRequired("Lossless file identity required");
   count(id);
-  if (!Buffer.from(bytes.toString()).equals(bytes)) throw new ScannerRequired("Invalid UTF-8");
   let lines = 0;
   let usage = 0;
   let start = 0;
@@ -208,7 +211,7 @@ export function rebuild(db: DatabaseSync, snapshot: Snapshot, hash = digest): Vi
     db.exec("COMMIT");
     return { generation, revision, segments };
   } catch (error) {
-    db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }

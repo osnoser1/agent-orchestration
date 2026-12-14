@@ -112,7 +112,10 @@ function project(db: DatabaseSync, input: Input) {
   );
   plans(db);
   const identity = db.prepare("SELECT dev,ino FROM segments LIMIT 1").get();
-  if (identity?.dev !== "9007199254740993" || identity.ino !== "18446744073709551614")
+  if (
+    sources.length > 0 &&
+    (identity?.dev !== "9007199254740993" || identity.ino !== "18446744073709551614")
+  )
     throw new Error("Lost precision");
   const { raw, repo, role } = input;
   return {

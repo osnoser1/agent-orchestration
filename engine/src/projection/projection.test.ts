@@ -75,6 +75,28 @@ void test("versioned refresh rolls back unsupported snapshots and invalidates ol
   assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
 });
 
+void test("rebuild preserves the original SQLite error after an automatic rollback", (t) => {
+  const db = database(t);
+  const previous = refresh(db, fixture('{"ref":"old"}'));
+  db.exec(
+    "CREATE TRIGGER fail_insert BEFORE INSERT ON decisions BEGIN SELECT RAISE(ROLLBACK, 'rebuild interrupted'); END",
+  );
+  assert.throws(() => refresh(db, fixture('{"ref":"new"}', "2")), {
+    errcode: 1811,
+    message: "rebuild interrupted",
+  });
+  assert.equal(previous.queryRef("old").rows.length, 1);
+});
+
+void test("unsupported object keys require the scanner at every nesting level", (t) => {
+  const db = database(t);
+  for (const key of ["\ud800", "a\0b"]) {
+    for (const row of [{ [key]: 1 }, { nested: [{ [key]: 1 }] }]) {
+      assert.throws(() => refresh(db, fixture(JSON.stringify(row))), ScannerRequired);
+    }
+  }
+});
+
 void test("preserves canonical byte ranges, physical positions and raw JSON across line endings", (t) => {
   const db = database(t);
   const prefix = '{"ref":"☃"}\r\n\rbroken\n';
@@ -91,7 +113,9 @@ void test("preserves canonical byte ranges, physical positions and raw JSON acro
   assert.equal(row.entry._ledger_order, undefined);
   assert.equal(db.prepare("SELECT payload FROM decisions WHERE line=3").get()?.payload, payload);
   assert.equal(db.prepare("SELECT physical_lines FROM segments").get()?.physical_lines, 4);
-  assert.equal(index.decisionCandidates({ kind: "repo", repo: "p", ref: "r" }).rows.length, 1);
+  const candidate = index.decisionCandidates({ kind: "repo", repo: "p", ref: "r" }).rows[0];
+  assert.deepEqual(candidate?.entry, row.entry);
+  assert.equal(candidate.bytes.toString(), payload);
   assert.equal(index.decisionCandidates({ kind: "trace", trace: "t" }).rows.length, 1);
   assert.equal(index.decisionCandidates({ kind: "event", event: "pick" }).rows.length, 1);
   assert.throws(
@@ -125,7 +149,11 @@ void test("legacy keys retain Python whitespace, path and punctuation rules", ()
   assert.equal(cleanRef("C:\\dir\\name"), "C:-dir-name");
   assert.equal(cleanRef("~repo/!!!"), "item");
   assert.equal(cleanRef("a".repeat(63) + " ! b"), "a".repeat(63) + "-");
-  assert.equal(cleanRef("a:#._---b"), "a:#._-b");
+  assert.equal(cleanRef("a:#._---b"), "a:#._---b");
+  assert.equal(cleanRef("--a--b--"), "a--b");
+  assert.equal(cleanRef("PR #123 - fix"), "PR-#123---fix");
+  assert.equal(cleanRef("a".repeat(62) + "--b"), "a".repeat(62) + "--");
+  assert.equal(cleanRef("a".repeat(62) + "---"), "a".repeat(62));
 });
 
 void test("numeric errors, digest truncation and unsafe offsets", () => {

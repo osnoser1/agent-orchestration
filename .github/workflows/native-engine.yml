@@ -9,6 +9,8 @@ on:
       - "engine/**"
       - "skills/agent-orchestration/scripts/orch_review_shadow.py"
       - "tests/test_review_shadow.py"
+      - "tests/test_projection_vectors.py"
+      - "tests/fixtures/projection/**"
 
 permissions:
   contents: read
@@ -48,7 +50,9 @@ jobs:
             '.github/workflows/native-engine.yml' \
             'engine/' \
             'skills/agent-orchestration/scripts/orch_review_shadow.py' \
-            'tests/test_review_shadow.py'
+            'tests/test_review_shadow.py' \
+            'tests/test_projection_vectors.py' \
+            'tests/fixtures/projection/'
           then
             echo 'run_suite=false' >> "$GITHUB_OUTPUT"
             echo 'No suite paths changed.'
@@ -104,6 +108,7 @@ jobs:
           fi
           python3 -I engine/tooling/bridge_checks.py "$scratch/orch"
           python3 -m unittest -v tests.test_engine_oracle tests.test_review_shadow
+          PROJECTION_NATIVE=1 python3 -m unittest -v tests.test_projection_vectors
           ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_review_shadow.ReadOnlyLedger \
             tests.test_command_api.TestCommandApi.test_hook_probe
       - name: Cross-build and verify the other five POSIX targets

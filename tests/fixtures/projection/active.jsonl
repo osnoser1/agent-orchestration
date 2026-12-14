@@ -1,6 +1,6 @@
 {"_ledger_order":7,"ref":"a b","event":"note"}
 {"ref":"org/repo#7","repo":"old","event":"complete","role":"reviewer"}
-{"ref":"org/repo#7","repo":"new","event":"complete","role":"implementer"}
+{"_ledger_order":8,"ref":"org/repo#7","repo":"new","event":"complete","role":"implementer"}
 {"ref":"!!!"}
 {"ref":" "}
 {"ref":"0123456789012345678901234567890123456789012345678901234567890123456789"}
