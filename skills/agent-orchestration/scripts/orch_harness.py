@@ -191,9 +191,11 @@ def _adapters(scope, path, issues):
     return result
 
 
-def _t3_dispatch(raw, effort_key, tier_key):
+def _t3_dispatch(raw, effort_key, tier_key, expected_tier):
     selection = _map(raw.get("modelSelection")) or raw
     provider = selection.get("providerInstanceId") or selection.get("instanceId")
+    if isinstance(provider, str):
+        provider = provider.strip()
     options = selection.get("options")
     if isinstance(options, list):
         options = {entry["id"]: entry.get("value") for entry in options if isinstance(entry, dict)
@@ -204,27 +206,31 @@ def _t3_dispatch(raw, effort_key, tier_key):
         reported = options.keys() & {"effort", "reasoningEffort", "thought_level"}
         effort = next(iter(reported)) if len(reported) == 1 else None
     speed = tier_key(provider)
+    tier_options = options.keys() & {"serviceTier", "fastMode"}
     if not speed:
-        reported = options.keys() & {"serviceTier", "fastMode"}
-        speed = next(iter(reported)) if len(reported) == 1 else None
+        speed = next(iter(tier_options)) if len(tier_options) == 1 else None
     tier = options.get(speed)
     if speed == "fastMode":
         tier = ("fast" if tier else "default") if isinstance(tier, bool) else None
+    usage = _map(raw.get("usage"))
+    if (expected_tier == "default" and isinstance(provider, str) and provider
+            and not speed and not tier_options and "serviceTier" not in usage
+            and not raw.keys() & {"effectiveServiceTier", "serviceTier"}):
+        tier = "default"
     thread = raw.get("threadId")
     launched = thread if raw.get("projectId") and isinstance(thread, str) and not raw.get("childThreadId") else None
     return {"provider": provider, "model": selection.get("model"), "effort": options.get(effort),
             "executed_model": raw.get("executedModel"),
-            "service_tier": raw.get("effectiveServiceTier") or _map(raw.get("usage")).get("serviceTier")
-            or raw.get("serviceTier") or tier,
+            "service_tier": raw.get("effectiveServiceTier") or usage.get("serviceTier") or raw.get("serviceTier") or tier,
             "worker": raw.get("childThreadId") or thread, "task": raw.get("taskId"), "launch_thread": launched,
             "run": raw.get("runId")}
 
 
-def dispatch_observation(adapter, data, effort_key, tier_key):
-    """Translate one run observation; leave fields absent when the harness did not report them."""
+def dispatch_observation(adapter, data, effort_key, tier_key, *, expected_tier=None):
+    """Translate one run observation, including T3's implicit tier for default-only providers."""
     raw = _map(data.get("structuredContent", data))
     if adapter == "t3":
-        return _t3_dispatch(raw, effort_key, tier_key)
+        return _t3_dispatch(raw, effort_key, tier_key, expected_tier)
     if adapter == "claude":
         message = _map(raw.get("message"))
         if raw.get("type") == "assistant" and message:

@@ -47,7 +47,7 @@ def _dispatch_flags(a):
     return {key: getattr(a, key) for key in (*_DISPATCH_FIELDS, "executed_model") if getattr(a, key) is not None}
 
 
-def _dispatch_observed(core, a, catalog, assets, harness):
+def _dispatch_observed(core, a, catalog, assets, harness, *, expected_tier=None):
     flags = _dispatch_flags(a)
     if a.observed is None:
         return flags
@@ -65,6 +65,7 @@ def _dispatch_observed(core, a, catalog, assets, harness):
         lambda provider: core._provider_quirk(
             catalog=catalog, assets=assets, provider=provider, field="t3_tier_option",
         ) if isinstance(provider, str) else None,
+        expected_tier=expected_tier,
     )
 
 
@@ -139,8 +140,8 @@ def _binding_inputs(receipt, raw, worker, run, executed):
     return {"binding": {"run": raw.get("run") or run, "worker": raw.get("worker") or worker, "executed": executed}}
 
 
-def _checked_observation(core, a, catalog, assets, harness, worker, run):
-    raw = _dispatch_observed(core, a, catalog, assets, harness)
+def _checked_observation(core, a, catalog, assets, harness, worker, run, *, expected_tier=None):
+    raw = _dispatch_observed(core, a, catalog, assets, harness, expected_tier=expected_tier)
     if any(bound and reported and bound != reported for bound, reported in
            ((worker, raw.get("worker")), (run, raw.get("run")))):
         raise ValueError("use an observation for the recorded worker and run")
@@ -192,7 +193,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
         catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
     except (OSError, ValueError):
         raise ValueError("restore the selection catalog before checking dispatch") from None
-    raw = _checked_observation(core, a, catalog, assets, harness, worker, run)
+    raw = _checked_observation(core, a, catalog, assets, harness, worker, run, expected_tier=expected["service_tier"])
     reported = {key: _dispatch_value(raw.get(key)) for key in _DISPATCH_FIELDS}
     executed = _dispatch_value(raw.get("executed_model"))
     resolve = _dispatch_model_resolver(core, catalog)

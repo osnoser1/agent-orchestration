@@ -308,16 +308,23 @@ def _reviewed_range(row):
 
 def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None):
     """Require a fresh selection and bound worker between the final and updated reviews."""
-    if (row.get("model") == final.get("implementer") or row.get("result") != "clean"
+    if (row.get("result") != "clean"
             or row.get("dirty") is not False or row.get("delta_from") or core._has_range_diff(row)
             or not core._review_ranges._identified_review_run(core, row)):
         return False
     update = core._sibling_module("orch_cap_update")
     authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row), a=a)
-    if (row.get("model") in authors or row.get("implementer") != primary
-            or row.get("run_id") in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
-                                                             key=lambda label: cap_ref_key(core, label),
-                                                             roles=("implementer", "orchestrator"))):
+    if row["run_id"] in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
+                                                 key=lambda label: cap_ref_key(core, label),
+                                                 roles=("implementer", "orchestrator")):
+        return False
+    catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
+                                           core._opt_str(a, "assets") or core.def_assets())
+    resolve = core._catalog_model_resolver(catalog)
+    reviewer, _ = resolve(row["model"])
+    implementer = row.get("implementer")
+    if (not reviewer or not isinstance(implementer, str) or not isinstance(primary, str)
+            or not (author := resolve(implementer)[0]) or author != resolve(primary)[0]):
         return False
     receipts = {}
     started = bound = False
@@ -337,20 +344,18 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
             receipts[run] = entry.get("rung")
         if (event == "select" and entry.get("worker_run") == row["run_id"]
                 and receipts.get(run) and receipts[run] == entry.get("requested")
-                and all(entry.get(k) == row.get(k) for k in ("provider", "model", "effort"))):
+                and all(entry.get(k) == row.get(k) for k in ("provider", "effort"))
+                and isinstance(model := entry.get("model"), str) and resolve(model)[0] == reviewer):
             bound = entry
     if not bound:
         return False
-    catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
-                                           core._opt_str(a, "assets") or core.def_assets())
     if required is None:
         required = options["cross_family_high_risk"] and bound.get("risk") == "high"
         families = set(bound.get("review_families", ()))
     else:
         families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
     ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
-    reviewer = core.resolve_implementer(catalog, row["model"])
-    return reviewer and reviewer["id"] not in ids and reviewer["family"] not in blocked
+    return reviewer["id"] not in ids and reviewer["family"] not in blocked
 
 
 def updated_range_action(core, a, root, repo, ref, final, base, head, *, required=False):

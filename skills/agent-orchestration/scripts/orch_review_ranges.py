@@ -73,7 +73,8 @@ def _range_diff_author(core, author_for, catalog, base, head):
     family = core._receipt_family(catalog, author)
     if not family or author.get("role") not in ("implementer", "orchestrator"):
         raise _RangeDiffScopeNeeded(base, head)
-    return author, family
+    model = core.resolve_implementer(catalog, author["model"])
+    return {**author, "model": model["id"]}, family
 
 
 def _range_diff_catalog(core, path, assets_path):

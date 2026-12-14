@@ -448,6 +448,9 @@ def _landing_review_approval(
 
 
 def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_transitions=False):
+    name = author.get("model")
+    if not isinstance(name, str) or not (author_model := core.resolve_implementer(catalog, name)):
+        return None
     # Findings can establish coverage. _landing_review checks their resolution before a delta is ready.
     reviewed, selected = set(), None
     ready_ids = {id(row) for row in ready}
@@ -462,7 +465,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
         if (not family or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
                 or row.get("relation") not in (None, core._review_relation(author_family, family))
                 or row.get("author_family") != author_family
-                or row.get("implementer") != author["model"] or row.get("dirty") is not False
+                or row.get("implementer") != author_model["id"] or row.get("dirty") is not False
                 or not isinstance(row.get("run_id"), str) or not core.RUN_ID.fullmatch(row["run_id"])
                 or not isinstance(pointers, list) or not all(core._review_pointer(p) for p in pointers)
                 or (row.get("report") is not None and not core._review_report(row["report"]))
@@ -511,8 +514,9 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
         return {"author": author, "review": qualifying}
     if not required and signal == "none":
         if available is None:
+            author_id = core.resolve_implementer(catalog, author["model"])["id"]
             fallback = next((row for row in reversed(ready) if core._receipt_family(catalog, row) == author_family
-                             and row.get("implementer") == author["model"]), None)
+                             and row.get("implementer") == author_id), None)
             if fallback:
                 emit(f"review receipt: same-family fallback ({author_family}); run {core._shown(str(fallback.get('run_id')), 100)}; head {head}")
                 return {"author": author, "review": fallback}
