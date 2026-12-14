@@ -3,6 +3,7 @@
 import argparse
 import os
 import shlex
+from functools import partial
 from typing import Callable, NamedTuple, Optional
 
 
@@ -93,27 +94,49 @@ def _escalation_offer(core, catalog, assets, now, pair, resolve, avoid, notes, *
     )
 
 
-def _emergency_higher(core, catalog, assets, avail, now, current, cur_sc, *, exclude_model=None,
-                      max_effort=None, floor=0):
+def _emergency_higher(core, catalog, assets, now, current, m_cur, cur_sc, avail, *, exclude_model=None,
+                      exclude_coordinator=False, max_effort=None, floor=0):
     """Find a stronger, offered emergency rung and the grant target it requires."""
     resolve = core._catalog_model_resolver(catalog)
     avoid = core._assets.model_avoid_match(assets, resolve)
-    current_model = resolve(current[1])[0]
     for pair in avail:
         prov, _, mid = pair.partition(":")
         offer = _escalation_offer(core, catalog, assets, now, pair, resolve, avoid, [],
-                                  emergency="include", exclude_coordinator=max_effort is not None)
+                                  emergency="include", exclude_coordinator=exclude_coordinator)
         if not offer or (exclude_model and offer.model["id"] == exclude_model["id"]):
             continue
         m = offer.model
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now, allow_approved=False)
         rated = core._rated_efforts(m, offer.blocked_efforts, max_effort=max_effort)
         hit = next((e for e, score in rated if (not allowed or e in emerg) and score > cur_sc and score >= floor
-                    and (m["id"] != current_model["id"] or core.EFFORT_ORDER[e] > core.EFFORT_ORDER[current[2]])), None)
-        if not allowed and not m.get("scores") and m["id"] != current_model["id"] and "efforts" not in offer.pool and max_effort is None:
+                    and (m["id"] != m_cur["id"] or core.EFFORT_ORDER[e] > core.EFFORT_ORDER[current[2]])), None)
+        if not allowed and not m.get("scores") and m["id"] != m_cur["id"] and "efforts" not in offer.pool and max_effort is None:
             hit = "<effort>"
         if hit:
             return f"{prov}:{mid.strip()}@{hit}", f"{m['id']}@{hit}" if allowed else m["id"]
+    return None
+
+
+def _orchestrator_emergency(core, ctx, floors, inputs, avail):
+    catalog, assets, now = ctx.catalog, ctx.assets, ctx.now
+    oprefs, _ = core._orchestrator_prefs(assets)
+    tier, max_effort = oprefs["tiers"][inputs.coord], oprefs["max_effort"]
+    if oprefs["ladder"] == "auto":
+        return _emergency_higher(core, catalog, assets, now, inputs.cur, inputs.m_cur, inputs.cur_sc, avail,
+                                 exclude_coordinator=True, max_effort=max_effort, floor=floors[tier])
+    rungs, _ = core._eval_explicit_ladder(
+        ladder_items=oprefs["ladder"], catalog=catalog, assets=assets, avail=avail, tier=tier, floor=floors[tier],
+        floors=floors, max_effort=max_effort, now=now, ctx=ctx, emergency="include",
+    )
+    for rung in rungs:
+        model, effort = rung["model"], rung["effort"]
+        if (rung["score"] <= inputs.cur_sc or
+                model["id"] == inputs.m_cur["id"] and core.EFFORT_ORDER[effort] <= core.EFFORT_ORDER[inputs.cur[2]]):
+            continue
+        allowed, gated = core._emergency_access(catalog, assets, model, rung["provider"], now, allow_approved=False)
+        if not allowed or effort in gated:
+            target = f"{rung['provider']}:{core._harness_mid(rung)}@{effort}"
+            return target, f"{model['id']}@{effort}" if allowed else model["id"]
     return None
 
 
@@ -271,7 +294,7 @@ def _record_switch(core, a, assets, now, repo, path, entry, target):
                               preserve=("assets", "catalog", "ledger"))
 
 
-def _no_target(core, catalog, assets, avail, now, current, cur_sc, here, notes, action, emergency_options):
+def _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, emergency_target):
     core._print_notes([note for note in notes if "capacity backoff (" not in note])
     capacity = core._sibling_module("orch_capacity")
     ends = [end for pair in avail if (end := capacity.remaining(core, assets, catalog, pair, now))]
@@ -281,7 +304,7 @@ def _no_target(core, catalog, assets, avail, now, current, cur_sc, here, notes, 
     if cur_sc is None:
         action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven); "
                "once approved, rerun this escalate with --approved --to <P:M@E>")
-    elif ask := _emergency_higher(core, catalog, assets, avail, now, current, cur_sc, **emergency_options):
+    elif ask := emergency_target(avail):
         action(_emergency_route(*ask))
     else:
         action(f"no non-emergency escalation; keep {here}")
@@ -313,11 +336,10 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
                                   complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"))
         if role == "orchestrator":
             target, cross, notes = _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, cur, m_cur, cur_sc, ctx=ctx)
-            oprefs = core._orchestrator_prefs(assets)[0]
-            emergency_options = {"max_effort": oprefs["max_effort"], "floor": floors[oprefs["tiers"][coord]]}
+            emergency_target = partial(_orchestrator_emergency, core, ctx, floors, inputs)
             if cause == "findings" and cur_sc is not None and (target is None or cross):
                 own = [pair for pair in avail if core.norm(pair.partition(":")[0]) == core.norm(cur[0])]
-                if ask := _emergency_higher(core, catalog, assets, own, now, cur, cur_sc, **emergency_options):
+                if ask := emergency_target(own):
                     action(_emergency_route(*ask))
                     return 3
                 action(f"no same-provider rung above {here}: continue on it "
@@ -328,7 +350,7 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             notes = [] if target else core.rank_candidates(
                 avail, ctx, floor=floors[tier], floors=floors, emergency="exclude",
             )[1]
-            emergency_options = {"exclude_model": impl}
+            emergency_target = partial(_emergency_higher, core, catalog, assets, now, cur, m_cur, cur_sc, exclude_model=impl)
         if target:
             to_sc = _rung_score(target["model"], target["effort"])
             assert to_sc is not None and (to_sc > cur_sc if cur_sc is not None else target["model"]["id"] == m_cur["id"]
@@ -338,7 +360,7 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
                 action(f"ask the user once before switching the orchestrator's provider to {core._cand_ref(target)} (phase boundary only){rerun}{target_canon}")
                 return 3
         else:
-            return _no_target(core, catalog, assets, avail, now, cur, cur_sc, here, notes, action, emergency_options)
+            return _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, emergency_target)
     target_ref = core._cand_ref(target)
     target_canon = core._canon_pme(f"{target['pair']}@{target['effort']}", catalog)
     if target["service_tier"] != "default" or core._has_conditional_fast_grant(assets, target["provider"]):
@@ -430,7 +452,7 @@ def _review_cap_action(core, a, assets, ref, path, entries):
     return repo, True, cap.cap_action(core, a, ref, repo, options, checkout, decision.get("decision"))
 
 
-def _approved_target(core, inputs, assets, catalog, now, fix, grant_notes):
+def _approved_target(core, inputs, assets, catalog, now, fix, grant_notes, *, exclude_coordinator):
     cur, to, m_cur, m_to, impl, cur_sc, avail, resolve = (
         inputs.cur, inputs.to, inputs.m_cur, inputs.m_to, inputs.impl, inputs.cur_sc, inputs.avail, inputs.resolve,
     )
@@ -460,9 +482,11 @@ def _approved_target(core, inputs, assets, catalog, now, fix, grant_notes):
         return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
     notes = []
     avoid = core._assets.model_avoid_match(assets, resolve)
-    offer = _escalation_offer(core, catalog, assets, now, to_offer, resolve, avoid, notes, emergency="approved")
+    offer = _escalation_offer(core, catalog, assets, now, to_offer, resolve, avoid, notes, emergency="approved",
+                              exclude_coordinator=exclude_coordinator)
     if offer is None or to[2] in offer.blocked_efforts:
-        unrestricted = _escalation_offer(core, catalog, assets, now, to_offer, resolve, avoid, [], emergency="include")
+        unrestricted = _escalation_offer(core, catalog, assets, now, to_offer, resolve, avoid, [], emergency="include",
+                                         exclude_coordinator=exclude_coordinator)
         if unrestricted and to[2] not in unrestricted.blocked_efforts:
             grant = m_to["id"] if m_to.get("cost") == "emergency" else f"{m_to['id']}@{to[2]}"
             for note in core._capped(grant_notes):
@@ -516,7 +540,8 @@ def escalate_cmd(core, a):
     assets = core._ranking_context(
         catalog, assets, now, role=role, complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"), notes=grant_notes,
     ).assets
-    target = _approved_target(core, inputs, assets, catalog, now, fix, grant_notes)
+    target = _approved_target(core, inputs, assets, catalog, now, fix, grant_notes,
+                              exclude_coordinator=role == "orchestrator")
     if isinstance(target, int):
         return target
     review_repo, capped, cap_action = _review_cap_action(core, a, assets, ref, ledger_path, entries)
