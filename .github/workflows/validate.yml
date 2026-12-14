@@ -91,11 +91,6 @@ jobs:
           else
             python3 -I tools/repo.py check
           fi
-      - name: Compare CLI latency with the PR base
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 -I tools/repo.py perf --base "origin/$BASE_REF"
       - name: Only agent-orchestration is installable
         run: |
           rc=0

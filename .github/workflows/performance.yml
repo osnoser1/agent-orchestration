@@ -1,0 +1,36 @@
+name: CLI performance
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Git ref to compare with the selected branch
+        type: string
+        default: origin/main
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  latency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: Compare CLI latency
+        env:
+          BASE_REF: ${{ inputs.base }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            if ! BASE_REF=$(git describe --first-parent --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD); then
+              echo "::error::No release tag found on the first-parent history of main."
+              exit 1
+            fi
+          fi
+          python3 -I tools/repo.py perf --base="$BASE_REF"
