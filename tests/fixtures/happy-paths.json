@@ -20,6 +20,21 @@
     },
     {
       "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "linear_updates": [["fix the finding", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e"]],
+      "automatic_merges": [["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb"]],
+      "steps": {
+        "merge-after-follow-up-delta": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: fix the findings and re-review the delta", "round": 1},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e", "--run-id", "fix", "--result", "findings", "--finding-class", "follow-up", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high", "--delta-from", "8b2baffcf985433d537d542586eebc51d4c7d637", "--resolves", "original"], "response": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for EX-211, then run orch.py land-check --ref EX-211 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 707f2d1cd5b2a49293a753c511dfca0bcb54c13e --catalog catalog.yaml --ledger fixed-head.jsonl --risk \"$REVIEW_RISK\"", "round": 2},
+          {"orch": ["scope", "--repo", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb", "--run-id", "resolution", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--merge-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..707f2d1cd5b2a49293a753c511dfca0bcb54c13e"], "response": "action: review complete", "round": 2},
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb", "--risk", "low", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl"], "response": "action: land now", "fetched_tip": "d1f145d111fa0b17cefcc45cb49a87dbeb262825"}
+        ]
+      }
+    },
+    {
+      "git": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "new_base": "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "new_head": "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac"},
       "merge": true,
       "steps": {

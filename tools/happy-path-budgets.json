@@ -2,6 +2,7 @@
   "default": 1,
   "overrides": {
     "merge-after-resolved-delta": 5,
+    "merge-after-follow-up-delta": 5,
     "count-conflict-fix": 4,
     "cap-distinct-patches": 4,
     "count-extra-merge-content": 3,

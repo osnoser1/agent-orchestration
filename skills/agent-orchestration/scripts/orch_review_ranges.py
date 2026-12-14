@@ -106,12 +106,13 @@ def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_head
                                                       record_delta=record_delta, evidence=evidence)
 
 
-def _verified_merge_fixes(core, qualifying, earlier, qualify_fix):
+def _verified_merge_fixes(core, qualifying, earlier, qualify_fix, options):
     """Check full coverage against the original author when a different author fixed the findings."""
     full = {row["run_id"]: row for _, row in earlier
             if isinstance(row.get("run_id"), str) and row.get("result") == "findings" and not row.get("_implementer_run")
             and not row.get("delta_from") and not core._has_range_diff(row)}
-    return {id(fix) for fix in qualifying if fix.get("result") == "clean" and fix.get("delta_from")
+    return {id(fix) for n, fix in qualifying if fix.get("delta_from")
+            and core._review_rounds._resolution_source_ready(core, fix, n, options)
             for run in fix.get("resolves", ()) if (prior := full.get(run))
             and (prior.get("base"), prior.get("head")) == (fix["base"], fix["delta_from"])
             and qualify_fix(prior, [prior])}
@@ -158,8 +159,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
             ref=source["ref"], qualify_fix=qualify_fix, historical=True, chain=chain,
         )
         # Late findings inherited from older ranges still hold landing on the new head.
-        accepted, blocked = _review_decisions(core, reviews, options)
-        ready = [row for _, row in accepted]
+        ready, blocked = _review_decisions(core, reviews, options)
         if blocked:
             raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
     if not old_reviews and not ready:
@@ -170,11 +170,11 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
     if merge:
         unresolved = _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options,
                                            command_args, qualify_fix)
-        ready = [row for _, row in unresolved if (row["base"], row["head"]) == old]
-    qualifying = [prior for prior in ready if prior.get("run_id") not in implementer_runs]
+        ready = [(n, row) for n, row in unresolved if (row["base"], row["head"]) == old]
+    qualifying = [(n, prior) for n, prior in ready if prior.get("run_id") not in implementer_runs]
     same_family = allow_same_family is None or allow_same_family(old_family)
-    fixes = _verified_merge_fixes(core, qualifying, earlier, qualify_fix) if merge else ()
-    if not core._qualifying_review([prior for _, prior in earlier], qualifying, catalog, old_author, old_family,
+    fixes = _verified_merge_fixes(core, qualifying, earlier, qualify_fix, options) if merge else ()
+    if not core._qualifying_review([prior for _, prior in earlier], [row for _, row in qualifying], catalog, old_author, old_family,
                                    verified_fixes=fixes,
                                    same_family_range=reviewed if same_family else None, verified_transitions=True):
         accepted = "independent" if same_family else f"cross-family outside {old_family}"
