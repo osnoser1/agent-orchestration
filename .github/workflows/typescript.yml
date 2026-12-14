@@ -2,18 +2,6 @@ name: TypeScript
 on:
   merge_group:
   pull_request:
-  push:
-    branches: [main]
-    paths:
-      - ".claude/settings.json"
-      - ".codex/config.toml"
-      - ".github/workflows/typescript.yml"
-      - ".nvmrc"
-      - "engine/**"
-      - "tools/added-comments/**"
-      - "scripts/worktree-setup.sh"
-      - "tests/fixtures/behaviour/command-guard.json"
-      - "tests/fixtures/behaviour/test-timing.json"
 
 permissions:
   contents: read
@@ -30,7 +18,6 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - name: Check whether the candidate changes suite paths
         id: changes
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: bash
         # Paths below are repo-relative; the job default is engine/.
         working-directory: .
@@ -41,7 +28,7 @@ jobs:
             echo "::warning::Candidate base SHA is missing; running the full suite."
             exit 0
           fi
-          # Match the push path list above. Compare the actual checked-out candidate.
+          # Only an empty diff on the actual checked-out candidate opts out.
           if git diff --quiet --no-renames "$CANDIDATE_BASE" HEAD -- \
             '.claude/settings.json' \
             '.codex/config.toml' \

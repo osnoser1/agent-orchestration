@@ -2,18 +2,6 @@ name: Native engine
 on:
   merge_group:
   pull_request:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/native-engine.yml"
-      - "engine/**"
-      - ".nvmrc"
-      - "scripts/worktree-setup.sh"
-      - "skills/agent-orchestration/scripts/**"
-      - "skills/agent-orchestration/assets/**"
-      - "skills/agent-orchestration/catalog.yaml"
-      - "tests/**"
-      - "tools/performance.py"
 
 permissions:
   contents: read
@@ -34,11 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'push' && '1' || '0' }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Check whether the candidate changes suite paths
         id: changes
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: bash
         env:
           CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
@@ -47,7 +34,7 @@ jobs:
             echo "::warning::Candidate base SHA is missing; running the full suite."
             exit 0
           fi
-          # Match the push path list above. Compare the actual checked-out candidate.
+          # Only an empty diff on the actual checked-out candidate opts out.
           if git diff --quiet --no-renames "$CANDIDATE_BASE" HEAD -- \
             '.github/workflows/native-engine.yml' \
             'engine/' \
