@@ -4,11 +4,13 @@ import json
 import os
 import shutil
 import tempfile
+from pathlib import Path
 from .repo_checks import cmd_check, run_checks
 from .repo_common import CAP, CHANGELOG_PATH, SKILL_PATH, Report, capped, sh
 from .repo_lint import load_config
 from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
 from .repo_pr import cmd_check_pr
+from .repo_versions import git_output, release_plan
 
 
 # ---------- self-test ----------
@@ -83,6 +85,73 @@ def write_fixture(root):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+
+
+def release_queue_scenario():
+    """Replay a release after a queued fragment, then inject a release-only edit."""
+    with tempfile.TemporaryDirectory(prefix="ao-release-queue-") as folder:
+        root = Path(folder)
+        write_fixture(root)
+        _write(root, FIX_FRAGMENT_PATH, FIX_FRAGMENT)
+        _git_repo(root)
+
+        def git(*args):
+            return git_output(root, sh, *GIT_FIXTURE_CFG, *args).strip()
+
+        cut = git("rev-parse", "HEAD")
+        _, replacements, consumed = release_plan(root, cut)
+        for path, content in replacements.items():
+            _write(root, path, content)
+        for path in consumed:
+            (root / path).unlink()
+        git("add", "-A")
+        git("commit", "-qm", "Release v1.0.1", "-m", f"Release-Cut: {cut}")
+        release = git("rev-parse", "HEAD")
+
+        git("switch", "-q", "--detach", cut)
+        ahead = "changes/next.md"
+        _write(root, ahead, FIX_FRAGMENT.replace("patch", "minor"))
+        _append(root, SKILL_PATH + "SKILL.md", "\nClarify existing guidance.\n")
+        git("add", "-A")
+        git("commit", "-qm", "Add the next release's fragment")
+        base = git("rev-parse", "HEAD")
+        git("merge", "-q", "--no-ff", "-m", "Merge group", release)
+        for group_base in (base, cut):
+            errors = run_checks(root, base=group_base, merge_group=True).errors
+            if errors:
+                return "; ".join(errors)
+        if release_plan(root, "HEAD")[2] != [ahead]:
+            return "the fragment ahead of the release was not kept for the next release"
+        _write(root, "unexpected.txt", "Non-mechanical release change\n")
+        git("add", "-A")
+        git("commit", "--amend", "--no-edit", "-q")
+        if not run_checks(root, base=base).errors:
+            return "the merge group accepted a non-mechanical release edit"
+        git("reset", "--hard", base)
+        git("merge", "--squash", release)
+        git("commit", "-qm", f"Release v1.0.1 (cut {cut}) (#1)")
+        errors = run_checks(root, base=cut, merge_group=True).errors
+        if errors:
+            return "; ".join(errors)
+        if not run_checks(root, base=cut).errors:
+            return "a standalone PR claimed its own changes were ahead in the merge queue"
+        git("switch", "-q", "--detach", release)
+        _write(root, "unexpected.txt", "Non-mechanical edit on the original release branch\n")
+        git("add", "-A")
+        git("commit", "--amend", "--no-edit", "-q")
+        tampered = git("rev-parse", "HEAD")
+        git("switch", "-q", "--detach", base)
+        git("merge", "-q", "--no-ff", "-m", "Merge tampered release", tampered)
+        if not run_checks(root, base=cut, merge_group=True).errors:
+            return "the merge group accepted a non-mechanical edit on the original release branch"
+        git("switch", "-q", "--detach", base)
+        _append(root, FIX_FRAGMENT_PATH, "- Temporarily change a consumed fragment.\n")
+        git("commit", "-qam", "Edit a release input")
+        git("revert", "--no-edit", "HEAD")
+        git("merge", "-q", "--no-ff", "-m", "Merge over a reverted release input", release)
+        if not run_checks(root, base=cut, merge_group=True).errors:
+            return "the merge group accepted a protected base edit that was later reverted"
+    return "pass"
 
 
 def _edit(root, rel, old, new):

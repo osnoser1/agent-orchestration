@@ -14,6 +14,7 @@ SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 
 BUMP_LEVELS = ("patch", "minor", "major")
+RELEASE_CUT = "Release-Cut"
 NO_ORCHESTRATOR_CHANGES = "- No orchestrator-facing changes."
 CHANGELOG_BACKFILL = (
     "6479041c660b023cd93834ab92f9d51ca0efd7802657ecd5a7ea7a6e896fa403",
@@ -92,6 +93,36 @@ def git_files(root, run, ref, *paths):
     output = git_output(root, run, "ls-tree", "-r", "-z", ref, "--", *paths)
     return {path: meta.split(" ", 1)[0] for meta, path in
             (row.split("\t", 1) for row in output.split("\0") if row)}
+
+
+def changed_paths(root, base, head, run):
+    refs = (base, head) if head else (base,)
+    output = git_output(root, run, "diff", "--name-only", "--no-renames", "-z", *refs)
+    return set(filter(None, output.split("\0")))
+
+
+def is_ancestor(root, run, base, head):
+    rc, output = run(["git", "merge-base", "--is-ancestor", base, head], root)
+    if rc not in (0, 1):
+        raise ValueError(output.strip() or "git merge-base --is-ancestor failed")
+    return rc == 0
+
+
+def release_cut(root, run, head):
+    """Recover the cut from the trailer or from a title-only squash merge."""
+    message = git_output(root, run, "show", "-s", f"--format=%s%n%(trailers:key={RELEASE_CUT},valueonly)", head)
+    subject, _, value = message.partition("\n")
+    value = value.strip()
+    if value and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value):
+        raise ValueError(f"{RELEASE_CUT} must contain exactly one full commit SHA")
+    title = re.fullmatch(r"Release v\d+\.\d+\.\d+ \(cut ([0-9a-f]{40}|[0-9a-f]{64})\)(?: \(#[1-9]\d*\))?", subject)
+    if value and title and value != title[1]:
+        raise ValueError(f"release title and {RELEASE_CUT} trailer disagree")
+    return value or (title[1] if title else None)
+
+
+def commit_parents(root, run, commit):
+    return git_output(root, run, "show", "-s", "--format=%P", commit).split()
 
 
 def parse_fragment(path, text):
@@ -182,6 +213,10 @@ def release_plan(root, base, run=sh, *, consumed=None):
 
 def mechanical_release(root, base, changed, run, head=None, *, consumed=None):
     plan = release_plan(root, base, run, consumed=consumed)
+    return matching_release(root, changed, run, head, plan)
+
+
+def matching_release(root, changed, run, head, plan):
     if plan is None:
         return None
     _, replacements, fragments = plan
@@ -201,6 +236,83 @@ def mechanical_release(root, base, changed, run, head=None, *, consumed=None):
     return plan if matches else None
 
 
+def release_base_compatible(root, run, cut, base, fragments):
+    """Protect consumed inputs across each first-parent transition since the cut."""
+    if not is_ancestor(root, run, cut, base):
+        return False
+    if cut == base:
+        return True
+    entries = json.loads(git_output(root, run, "show", f"{cut}:{VERSIONS_PATH}"))["files"]
+    protected = {CHANGELOG_PATH, *fragments}
+    paths = [entry["file"] for entry in entries]
+    commits = git_output(root, run, "log", "--full-history", "--first-parent", "--format=%H",
+                         f"{cut}..{base}", "--", VERSIONS_PATH, *sorted(protected), f"{ARCHIVE_PREFIX}*.md", *paths).split()
+    for commit in commits:
+        parent = f"{commit}^1"
+        changed = changed_paths(root, parent, commit, run)
+        if changed & protected or any(path.startswith(ARCHIVE_PREFIX) for path in changed):
+            return False
+        if VERSIONS_PATH in changed and json.loads(git_output(root, run, "show", f"{commit}:{VERSIONS_PATH}"))["files"] != entries:
+            return False
+        for entry in entries:
+            path, pattern = entry["file"], entry["pattern"]
+            if path not in changed:
+                continue
+            hits = [find_version(git_output(root, run, "show", f"{ref}:{path}"), pattern)
+                    for ref in (parent, commit)]
+            if None in hits or hits[0][0] != hits[1][0]:
+                return False
+    return True
+
+
+def recorded_release(root, run, base, head, *, merge_group=False):
+    """Verify the original release and its application on the queue's first parent."""
+    parents = commit_parents(root, run, head)
+    if len(parents) not in (1, 2):
+        return False
+    prior = parents[0]
+    original = parents[1] if len(parents) == 2 else head
+    cut = release_cut(root, run, original)
+    if not cut:
+        return False
+    plan = release_plan(root, cut, run)
+    if not plan:
+        raise ValueError(f"{RELEASE_CUT} has no pending fragments")
+    _, replacements, fragments = plan
+    archives = [path for path in replacements if path.startswith(ARCHIVE_PREFIX)]
+    if len(parents) == 2 or prior == cut:
+        if commit_parents(root, run, original) != [cut] or not matching_release(
+            root, changed_paths(root, cut, original, run), run, original, plan
+        ):
+            raise ValueError(f"release changes must match the mechanical release from {RELEASE_CUT}")
+
+    base_tip = git_output(root, run, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    if len(parents) == 1 and prior == cut:
+        ahead = base_tip
+    else:
+        if not (prior == base_tip or (merge_group and is_ancestor(root, run, base_tip, prior))):
+            raise ValueError("release group does not apply the release directly onto its base")
+        ahead = prior
+    if not release_base_compatible(root, run, cut, ahead, fragments):
+        raise ValueError("the base advanced across release inputs; regenerate the release from the current default branch")
+    if prior != cut:
+        applied = release_plan(root, prior, run, consumed=fragments)
+        if any(applied[1].get(path) != text for path, text in replacements.items()
+               if path == CHANGELOG_PATH or path in archives) or not matching_release(
+            root, changed_paths(root, prior, head, run), run, head, applied
+        ):
+            raise ValueError(f"release changes must match the mechanical release from {RELEASE_CUT}")
+    elif len(parents) == 2 and not matching_release(root, changed_paths(root, prior, head, run), run, head, plan):
+        raise ValueError(f"release changes must match the mechanical release from {RELEASE_CUT}")
+    return True
+
+
+def clean_recorded_release(root, run, base, head, merge_group):
+    if not head and git_output(root, run, "status", "--porcelain").strip():
+        return False
+    return recorded_release(root, run, base, head or "HEAD", merge_group=merge_group)
+
+
 def is_changelog_backfill(original, updated):
     """Recognize the exact one-time insertion of the v0.61.0 and v0.62.0 notes."""
     return tuple(hashlib.sha256(text.encode()).hexdigest() for text in (original, updated)) == CHANGELOG_BACKFILL
@@ -217,7 +329,7 @@ def initial_archive(original, archives, read):
     return read(CHANGELOG_PATH) == recent and read(path) == "# Orchestrator changelog\n" + heading + older
 
 
-def check_base(root, report, base, run, head=None):
+def check_base(root, report, base, run, head=None, *, merge_group=False):
     """Check ordinary changes and recognize a mechanically generated release."""
     try:
         merge_base = git_output(root, run, "merge-base", base, head or "HEAD").strip()
@@ -244,6 +356,8 @@ def check_base(root, report, base, run, head=None):
             return False
         archives = {path for path in changed if path.startswith(ARCHIVE_PREFIX)}
         if CHANGELOG_PATH in changed or archives:
+            if clean_recorded_release(root, run, base, head, merge_group):
+                return True
             try:
                 if mechanical_release(root, merge_base, changed, run, head):
                     base_tip = git_output(root, run, "rev-parse", "--verify", f"{base}^{{commit}}").strip()

@@ -127,7 +127,7 @@ def check_test_weights(root, report, base, run):
 
 
 # ---------- check ----------
-def run_checks(root, base=None, run=sh, terms_file=None):
+def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
     report = Report()
     md_files = list_md(root)
     texts = {}
@@ -164,7 +164,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     check_python_floor_declarations(root, texts, cli_description, report)
     check_versions(root, report)
     if base:
-        check_base(root, report, base, run)
+        check_base(root, report, base, run, merge_group=merge_group)
         check_added_comments(root, report, base, run)
         check_line_headroom(root, report, base, run)
         if not any(error.startswith("version-git:") for error in report.errors):
@@ -185,9 +185,9 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     return report
 
 
-def cmd_check(root, base, out=print, full=False):
+def cmd_check(root, base, out=print, full=False, *, merge_group=False):
     try:
-        report = run_checks(root, base)
+        report = run_checks(root, base, merge_group=merge_group)
     except (OSError, UnicodeDecodeError) as exc:
         out(f"error: check: cannot read a file: {exc}; action: restore read access and valid UTF-8, then rerun python3 tools/repo.py check")
         return 1

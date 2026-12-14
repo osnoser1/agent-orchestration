@@ -273,7 +273,7 @@ class TestRelease(unittest.TestCase):
         return root, remote
 
     def run_release(self, root, publish, fail_pr=False, fail_release=False, overrides=None,
-                    check_fn=repo.run_checks, before_branch_push=None):
+                    check_fn=repo.run_checks, before_branch_push=None, queue=None):
         calls, lines = [], []
 
         def run(argv, cwd):
@@ -282,9 +282,11 @@ class TestRelease(unittest.TestCase):
                 return overrides[tuple(argv)]
             if argv == ["git", "remote", "get-url", "origin"]:
                 return 0, "https://github.com/acme/widgets.git\n"
-            if argv[:3] == ["env", "GOLDEN_UPDATE=1", sys.executable]:
-                return 0, ""
-            if argv[:3] == ["gh", "pr", "list"]:
+            if argv[:3] == ["gh", "api", "graphql"] and "mergeQueue(branch:" in argv[6]:
+                return 0, json.dumps({"data": {"repository": {"mergeQueue": {"id": "queue"} if queue else None}}})
+            if queue and (response := queue(argv)) is not None:
+                return response
+            if argv[:3] in (["env", "GOLDEN_UPDATE=1", sys.executable], ["gh", "pr", "list"]):
                 return 0, ""
             if argv[:3] == ["gh", "pr", "create"]:
                 return (1, "HTTP 502") if fail_pr else (0, "https://github.com/acme/widgets/pull/1\n")
@@ -297,7 +299,7 @@ class TestRelease(unittest.TestCase):
             return repo.sh(argv, cwd)
 
         with patch.object(repo.repo_release, "release_notice_lines", return_value=[]):
-            rc = repo.cmd_release(root, publish, run, check_fn, out=lines.append)
+            rc = repo.cmd_release(root, publish, run, check_fn, out=lines.append, wait_seconds=0)
         return rc, lines, calls
 
     def test_missing_or_invalid_fragments_block_publish(self):
@@ -539,7 +541,7 @@ class TestRelease(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual([call.args[2] for call in release_step.call_args_list], publish_steps)
                 self.assertEqual(lines[-2], f"note: release recipients unavailable; fix {assets} before sending notices")
-                self.assertEqual(lines[-1], "ok: released v1.0.1")
+                self.assertTrue(lines[-1].startswith("ok: released v1.0.1; action:"), lines)
 
     def test_release_notice_reports_unreadable_repository_policy(self):
         root = Path(fixture_dir(self)) / "with space"
