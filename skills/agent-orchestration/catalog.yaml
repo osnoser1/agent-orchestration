@@ -1,7 +1,7 @@
 # Shared model catalog. Stable facts only; personal quota data lives in assets.yaml.
 # Only the user sets review_distinct: true in catalog.local.yaml to confirm a model differs from every other model in its family.
-# New local entries default to unconfirmed for same-family review. Plain replacements retain bundled status.
-# A routed local ID or alias disables confirmation even with review_distinct: true. Run orch.py check --available <provider:model,...> for guidance.
+# New local entries default to unconfirmed for same-family review. A local entry with a bundled ID stays confirmed unless its ID, name, or alias is routed (contains `:` or `/`, or starts with a dotted prefix such as `us.`).
+# A routed local ID, name, or alias disables confirmation even with review_distinct: true. Run orch.py check --available <provider:model,...> for guidance.
 # Scores = Artificial Analysis Intelligence Index (higher = smarter) per reasoning effort.
 # cost: cheap | normal | expensive | emergency (ask once before emergency models or efforts).
 # rating: rated | estimated (numeric scores required) | unrated (research unrated models once per references/research-unrated.md).

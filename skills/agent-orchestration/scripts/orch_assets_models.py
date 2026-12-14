@@ -33,7 +33,7 @@ def review_spellings(model):
 
 def routed(model):
     return any(":" in raw or "/" in raw or re.match(r"^[a-z][a-z0-9-]*\.[a-z]", raw.strip().casefold())
-               for raw in review_spellings(model) if isinstance(raw, str))
+               for raw in (*review_spellings(model), model.get("name")) if isinstance(raw, str))
 
 
 def _model_keys(mid, model_obj=None):

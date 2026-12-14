@@ -151,7 +151,7 @@ def _identity_notes(core, catalog, assets, avail, now, floors, floor, fail_on_lo
     for mid in invalid:
         yield f"warning: set a non-empty family for {mid} in the catalog and rerun select"
     policy = core._sibling_module("orch_review_policy")
-    yield from dict.fromkeys(policy.vouching_notes(author, candidates))
+    yield from core._capped(dict.fromkeys(policy.vouching_notes(author, candidates)))
 
 
 def _eval_select_reviewer(

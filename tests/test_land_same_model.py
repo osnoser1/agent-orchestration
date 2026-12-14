@@ -130,7 +130,7 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
         self.assertNotIn("only the user vouches", self.cli("check"))
         for model in (dict(self.reviewer, id="pool:engine-x"), dict(self.reviewer, aliases=["US.vendor.engine"])):
             self.install(model)
-            self.assertIn("ignored for routed ID or alias", self.cli("check"))
+            self.assertIn("ignored for routed ID, name, or alias", self.cli("check"))
         self.install(dict(self.reviewer, id="engine-a-mini"))
         out = self.cli("check")
         self.assertIn("engine-a-mini and engine-a", out)
@@ -146,7 +146,7 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
         for mid in ("engine-x", "engine-y"):
             self.assertIn(f"if {mid} is a different model", out)
         self.assertNotIn("add review_distinct", self.cli("check", "--available", "pool-a:engine-x"))
-        self.assertNotIn("add review_distinct", self.cli("check", "--available", "pool-a:engine-x,pool-a:engine-z,pool-a:engine-a"))
+        self.assertIn("if engine-x is a different model", self.cli("check", "--available", "pool-a:engine-x,pool-a:engine-z,pool-a:engine-a"))
         warning = ("warning: only the user vouches; if engine-x is a different model from every family-a entry, "
                    "add review_distinct: true to it in catalog.local.yaml")
         self.assertIn(warning, self.cli("check", "--available", "pool-a:engine-x,pool-a:engine-a"))
@@ -154,6 +154,41 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(warning, self.select("engine-x", "engine-a", rc=2))
         self.install(dict(self.reviewer, id="engine-a-mini", review_distinct=False))
         self.assertNotIn("add review_distinct", self.select("engine-a", "engine-a-mini", rc=2))
+
+    def test_advisory_parity_and_cap(self):
+        plain = dict(self.reviewer, review_distinct=False)
+        for extra in (dict(self.author, id="pool/engine-r", review_distinct=False),
+                      dict(self.author, id="engine-a-mini")):
+            self.install(plain, extra)
+            offers = f"pool-a:engine-a,pool-a:engine-x,pool-a:{extra['id']}"
+            self.assertIn("if engine-x is a different model", self.cli("check", "--available", offers))
+            self.assertIn("if engine-x is a different model", self.select("engine-a", "engine-x", rc=2))
+        for count in (3, 12):
+            models = [dict(plain, id=f"engine-local-{i}", name=f"Local {i}") for i in range(count)]
+            self.install(*models)
+            offers = ",".join("pool-a:" + m["id"] for m in models)
+            out = self.cli("check", "--available", offers)
+            self.assertEqual(out.count("add review_distinct: true"), min(count, 10))
+            self.assertEqual("… 2 more (rerun with --full)" in out, count > 10)
+            out = self.select("engine-a", offers.removeprefix("pool-a:"), rc=2)
+            self.assertEqual(out.count("add review_distinct: true"), min(count, 10))
+            self.assertEqual("… 2 more (rerun with --full)" in out, count > 10)
+
+    def test_coordinator_override_is_ignored(self):
+        from tests._orch_test_support import orch
+
+        catalog = json.loads(Path(self.catalog).read_text()) if str(self.catalog).endswith(".json") else orch._assets.load_file(self.catalog)
+        catalog["models"].append(dict(self.author, id="engine-coord", coordinator=True))
+        self.catalog = self.root / "coordinator-catalog.json"
+        self.catalog.write_text(json.dumps(catalog))
+        self.install(dict(self.author, id="engine-coord", coordinator=False))
+        model = next(m for m in orch.load_catalog_with_local(self.catalog, self.assets)["models"] if m["id"] == "engine-coord")
+        self.assertIs(model["coordinator"], True)
+        rules = orch._sibling_module("orch_review_policy")
+        self.assertFalse(rules.independent(model, self.author))
+        self.assertFalse(rules.independent(self.author, model))
+        out = self.cli("check")
+        self.assertIn("coordinator override ignored for engine-coord; remove coordinator from its entry in catalog.local.yaml", out)
 
     def test_vouching_cannot_unlock_a_paid_reviewer(self):
         self.install(dict(self.reviewer, review_distinct=False))

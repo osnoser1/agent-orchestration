@@ -199,7 +199,7 @@ def vouching_notes(author, candidates):
                        f"{review_family(model)} entry, add review_distinct: true to it in catalog.local.yaml")
 
 
-def warn_vouching(models, local_ids, offered, available_given=False):
+def warn_vouching(core, models, local_ids, offered, available_given=False):
     local = [m for m in models if _models.norm(m["id"]) in local_ids]
     excluded = sum(not m["_review_vouched"] for m in local)
     if excluded:
@@ -215,7 +215,7 @@ def warn_vouching(models, local_ids, offered, available_given=False):
                 print(f"warning: only the user vouches; non-boolean review_distinct for {mid}: "
                       "set it to lowercase true or false in catalog.local.yaml")
             if _models.routed(model):
-                print(f"warning: only the user vouches; review_distinct ignored for routed ID or alias of {mid}; "
+                print(f"warning: only the user vouches; review_distinct ignored for routed ID, name, or alias of {mid}; "
                       "remove it from catalog.local.yaml")
         if not model["_review_vouched"]:
             continue
@@ -232,10 +232,7 @@ def warn_vouching(models, local_ids, offered, available_given=False):
         for model in offered:
             if model.get("rating") != "unrated":
                 families.setdefault(review_family(model), {})[model["id"]] = model
-        for group in families.values():
-            if len(group) < 2 or sum(m["_review_vouched"] for m in group.values()) > 1 or any(
-                    _models.routed(m) for m in group.values() if not m["_review_vouched"]):
-                continue
-            notes = (note for m in group.values() for note in vouching_notes(m, group.values()))
-            for note in dict.fromkeys(notes):
-                print(note)
+        notes = (note for group in families.values() for model in group.values()
+                 for note in vouching_notes(model, group.values()))
+        for note in core._capped(dict.fromkeys(notes)):
+            print(note)

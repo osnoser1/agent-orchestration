@@ -481,7 +481,7 @@ def _provider_quirk(catalog, assets, provider, field, *, backend=None, family=No
     return None
 
 
-def load_catalog_with_local(catalog_path, assets_path, *, local_ids=None):
+def load_catalog_with_local(catalog_path, assets_path, *, local_ids=None, coordinator_overrides=None):
     cat = load_file(catalog_path)
     for model in cat.get("models") or ():
         model["_review_vouched"] = True
@@ -530,7 +530,11 @@ def load_catalog_with_local(catalog_path, assets_path, *, local_ids=None):
             order.append(k)
         else:
             prev = by_id[k]
-            if "coordinator" in prev and "coordinator" not in m:
+            if prev.get("coordinator") is True:
+                if m.get("coordinator") is False and coordinator_overrides is not None:
+                    coordinator_overrides.add(m["id"])
+                m = {**m, "coordinator": True}
+            elif "coordinator" in prev and "coordinator" not in m:
                 m = {**m, "coordinator": prev["coordinator"]}
         by_id[k] = m
     merged["models"] = [by_id[k] for k in order]
