@@ -44,7 +44,7 @@ CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestratio
   orch.py decide    <plan> <id> "<decision>" [--source THREAD]
   orch.py pause|resume --plan PLAN [--item ID | --ref REF] (--reason TEXT for pause)
   orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
-  orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
+  orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--repair] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py backlog --repo NAME [--plan PLAN] | orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
   orch.py snapshot  --from t3|codex <input>... [--out F]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
