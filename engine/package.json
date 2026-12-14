@@ -9,12 +9,14 @@
     "lint": "oxlint --deny-warnings . && node tooling/max-lines.ts && node tooling/line-headroom.ts && node tooling/js-allowlist.ts && node tooling/function-limits.ts && node tooling/test-timing/lint.ts",
     "baseline": "node tooling/max-lines.ts --write",
     "typecheck": "tsrs --noEmit",
-    "test": "node tooling/run-tests.ts",
+    "test": "node tooling/run-tests.ts && cd .. && python3 -m unittest tests.test_projection_vectors",
     "start": "node src/cli.ts",
-    "check:native": "node tooling/native-build.ts",
+    "check:native": "node tooling/native-build.ts && scriptc coverage tooling/projection-parity.ts --node-islands off --fail-on divergences",
     "build:native": "node tooling/native-build.ts",
     "setup:cross": "pnpm --dir tooling/cross install --frozen-lockfile",
-    "comments": "node tooling/added-comments.ts"
+    "comments": "node tooling/added-comments.ts",
+    "test:projection-native": "cd .. && PROJECTION_NATIVE=1 python3 -m unittest tests.test_projection_vectors",
+    "bench:projection": "node src/projection/benchmark.ts"
   },
   "devDependencies": {
     "@oxlint/plugins": "1.97.0",
