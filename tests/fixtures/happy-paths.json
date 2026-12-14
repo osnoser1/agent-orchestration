@@ -1,6 +1,71 @@
 {
   "workflows": [
     {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "linear_updates": [["fix the finding", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e"]],
+      "automatic_merges": [["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb"]],
+      "steps": {
+        "merge-after-resolved-delta": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: fix the findings and re-review the delta", "round": 1},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e", "--run-id", "fix", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high", "--delta-from", "8b2baffcf985433d537d542586eebc51d4c7d637", "--resolves", "original"], "response": "action: review complete", "round": 2},
+          {"orch": ["scope", "--repo", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb", "--run-id", "resolution", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--merge-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..707f2d1cd5b2a49293a753c511dfca0bcb54c13e"], "response": "action: review complete", "round": 2},
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb", "--risk", "low", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl"], "response": "action: land now", "fetched_tip": "d1f145d111fa0b17cefcc45cb49a87dbeb262825"}
+        ]
+      }
+    },
+    {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "new_base": "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "new_head": "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac"},
+      "merge": true,
+      "steps": {
+        "count-conflict-fix": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high"], "response": "action: review complete", "round": 1},
+          {"orch": ["scope", "--repo", "checkout", "--ref", "EX-211", "--base", "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "--head", "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac", "--run-id", "resolution", "--result", "regression", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--merge-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637"], "response": "action: fix the findings and re-review the delta", "round": 2},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "--head", "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac", "--run-id", "again", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high"], "response": "action: review complete", "round": 2}
+        ]
+      }
+    },
+    {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "linear_updates": [["fix the finding", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e"], ["another fix", "1e0a20b33d6d4a005bbf820a932a98d124e1f752"]],
+      "steps": {
+        "cap-distinct-patches": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: fix the findings and re-review the delta", "round": 1},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e", "--run-id", "second", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: fix the findings and re-review the delta", "round": 2},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "1e0a20b33d6d4a005bbf820a932a98d124e1f752", "--run-id", "third", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: run orch.py review-round --cap --ref EX-211 --repo-name checkout --repo-dir checkout --catalog catalog.yaml --ledger rebase-ledger.jsonl", "round": 3},
+          {"orch": ["review-round", "--cap", "--repo-dir", "checkout", "--ref", "EX-211", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl"], "response": "action: run orch.py select --final-review --role reviewer --ref EX-211 --repo checkout --repo-dir checkout --run-id auto --catalog catalog.yaml --ledger rebase-ledger.jsonl --implementer \"$IMPLEMENTER\" --available \"$AVAILABLE_MODELS\" --complexity \"$TASK_COMPLEXITY\" --risk \"$REVIEW_RISK\""}
+        ]
+      }
+    },
+    {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "automatic_merges": [["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "117c66c7a1b54f057446a677f04082d23e40d96f"]],
+      "amended_merge": "12a206892049378cb700c316940dc8a6eaabcb00",
+      "steps": {
+        "count-extra-merge-content": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high"], "response": "action: review complete", "round": 1},
+          {"orch": ["scope", "--repo", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "12a206892049378cb700c316940dc8a6eaabcb00", "--run-id", "resolution", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--merge-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637"], "response": "action: review complete", "round": 2}
+        ]
+      }
+    },
+    {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "steps": {
+        "cap-per-review": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--assets", "count-reviews.yaml"], "response": "action: review complete", "round": 1},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "repeat", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--assets", "count-reviews.yaml"], "response": "action: review complete", "round": 2},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "third", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security", "--assets", "count-reviews.yaml"], "response": "action: run orch.py review-round --cap --ref EX-211 --repo-name checkout --repo-dir checkout --assets count-reviews.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl", "round": 3}
+        ]
+      }
+    },
+    {
       "steps": {
         "escalate-and-verify-switch": [
           {"orch": ["escalate", "--role", "implementer", "--ref", "api", "--current", "pool-b:vendor/engine-b@medium", "--cause", "rework", "--available", "pool-b:vendor/engine-b", "--complexity", "standard", "--risk", "low", "--run-id", "escalated-api", "--repo-name", "example", "--assets", "pools.yaml", "--catalog", "effort-catalog.yaml", "--ledger", "escalated-api.jsonl"], "response": "action: switch the implementer in place to pool-b/vendor/engine-b @ high (references/harnesses.md, Switch model in place); verify with orch.py dispatch-check --selection escalated-api --ref api --resumed --assets pools.yaml --catalog effort-catalog.yaml --ledger escalated-api.jsonl --observed \"$DISPATCH_OBSERVATION\"; continue and re-review after the change"},

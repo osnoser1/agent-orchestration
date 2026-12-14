@@ -85,7 +85,7 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
                       and not row.get("_implementer_run")
                       and (not require_identified_run or _identified_review_run(core, row))) or
                      (_identified_review_run(core, row) and not row.get("_implementer_run")
-                      and row.get("result") == "findings" and n >= options["max_rounds"]
+                      and row.get("result") == "findings" and row.get("_cap_round", n) >= options["max_rounds"]
                       and core._review_outcome(row, n, options) == "nonblocking"
                       and set(row["finding_classes"]) == {"follow-up"}))), default=0)
 

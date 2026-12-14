@@ -106,6 +106,17 @@ def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_head
                                                       record_delta=record_delta, evidence=evidence)
 
 
+def _verified_merge_fixes(core, qualifying, earlier, qualify_fix):
+    """Check full coverage against the original author when a different author fixed the findings."""
+    full = {row["run_id"]: row for _, row in earlier
+            if isinstance(row.get("run_id"), str) and row.get("result") == "findings" and not row.get("_implementer_run")
+            and not row.get("delta_from") and not core._has_range_diff(row)}
+    return {id(fix) for fix in qualifying if fix.get("result") == "clean" and fix.get("delta_from")
+            for run in fix.get("resolves", ()) if (prior := full.get(run))
+            and (prior.get("base"), prior.get("head")) == (fix["base"], fix["delta_from"])
+            and qualify_fix(prior, [prior])}
+
+
 def _missing_source_review(core, command_args, repo_dir, old, options, *, merge=False):
     command = core._orch_command(command_args, "review-round", "--repo-dir", repo_dir,
                                  "--ref", core._opt_str(command_args, "ref") or "ITEM",
@@ -162,7 +173,9 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         ready = [row for _, row in unresolved if (row["base"], row["head"]) == old]
     qualifying = [prior for prior in ready if prior.get("run_id") not in implementer_runs]
     same_family = allow_same_family is None or allow_same_family(old_family)
+    fixes = _verified_merge_fixes(core, qualifying, earlier, qualify_fix) if merge else ()
     if not core._qualifying_review([prior for _, prior in earlier], qualifying, catalog, old_author, old_family,
+                                   verified_fixes=fixes,
                                    same_family_range=reviewed if same_family else None, verified_transitions=True):
         accepted = "independent" if same_family else f"cross-family outside {old_family}"
         accepted = accepted if merge else f"clean {accepted}"

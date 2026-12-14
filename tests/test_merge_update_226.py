@@ -617,6 +617,8 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         self.assertIn("action: land now", self.land(risk="low"))
+        for run in ("merged", "again"):
+            self.assertIn("round: 1/12", self.record(run, head, base=base))
 
     def test_late_predecessor_finding_survives_merge_resolution_review(self):
         self.scope()

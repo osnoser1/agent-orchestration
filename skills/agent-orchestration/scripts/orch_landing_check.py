@@ -453,7 +453,8 @@ def _landing_review_approval(
     return _LandingReviewApproval(catalog=catalog, attested=attested, qualifying=qualifying, ready=ready)
 
 
-def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_transitions=False):
+def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_transitions=False,
+                       verified_fixes=()):
     name = author.get("model")
     if not isinstance(name, str) or not (author_model := core.resolve_implementer(catalog, name)):
         return None
@@ -480,7 +481,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
                 or (row.get("report") is not None and not core._review_report(row["report"]))
                 or not (pointers or row.get("report")) or not core._review_row_shape(row) or not row.get("base")
                 or (delta is not None and not (verified_transitions and row.get("scope") == "range-diff")
-                    and (delta == row["head"] or (row["base"], delta) not in reviewed))):
+                    and (delta == row["head"] or (id(row) not in verified_fixes and (row["base"], delta) not in reviewed)))):
             continue
         if row.get("result") in core.REVIEW_RESULTS:
             reviewed.add(examined)

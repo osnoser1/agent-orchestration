@@ -375,6 +375,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("delta", current, "--delta-from", original)
         self.record("late", original, "--finding-class", "security", result="findings")
         self.record("full-current", current, "--finding-class", "follow-up", result="findings")
+        self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"round_counting": "review"}\n')
         self.assertIn("action: land now", self.land())
         self.review_limit(5)
         self.record("later", original, "--finding-class", "security", result="findings")
@@ -528,7 +530,6 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"late on {self.base}..{original}", self.land(rc=3))
         self.record("fixed", current, "--delta-from", middle, "--resolves", "late")
         self.assertIn("action: land now", self.land())
-
 
     def test_predecessor_walk_terminates_on_long_chain_with_cycle(self):
         from orch_review_ranges import _inherited_review_findings

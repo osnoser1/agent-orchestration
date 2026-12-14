@@ -40,6 +40,8 @@ def _review_options(core, assets, policy):
     return {
         "chain_automatic_merges": project.get("chain_automatic_merges", True),
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
+        "round_counting": core._process_option(project, "round_counting", core._preference(assets, "review.round_counting"),
+                                               "patch", ("patch", "review").__contains__),
         "on_cap": core._process_option(project, "on_cap", core._preference(assets, "review.on_cap"), "final-review",
                                        core._sibling_module("orch_review_cap").valid_policy),
         "stop_on_regression": core._process_option(project, "stop_on_regression", core._preference(assets, "review.stop_on_regression"), True, core._BOOL),
@@ -71,9 +73,11 @@ def _review_outcome(core, record, rounds, options):
     result = record.get("result")
     if result == "clean":
         return "nonblocking" if record.get("finding_classes") else "clean"
+    if result == "regression" and record.get("scope") == "merge-resolution":
+        result = "findings"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
-    at_cap = rounds >= options["max_rounds"]
+    at_cap = record.get("_cap_round", rounds) >= options["max_rounds"]
     if result in REVIEW_RESULTS and "finding_classes" in record:
         counts = record["finding_classes"]
         if at_cap and (counts is None or counts == {}):
