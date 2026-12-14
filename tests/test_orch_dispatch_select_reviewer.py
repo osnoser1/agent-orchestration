@@ -139,7 +139,7 @@ class TestReviewerFallbackOrder(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("reviewer (T2, same family, different model, fresh context): claude / claude-sonnet-5-5", out)
 
-    def test_implementer_flag_reports_no_reviewer_when_everything_is_exhausted(self):
+    def test_implementer_flag_does_not_wait_for_exhausted_self(self):
         assets = (
             "version: 1\n"
             "providers:\n"
@@ -148,8 +148,8 @@ class TestReviewerFallbackOrder(unittest.TestCase):
             "    exhausted_until: 2026-11-23T08:00:00+00:00\n"
         )
         rc, out = self._select("claude:claude-opus-5-5", assets_text=assets, implementer="claude-opus-5-5")
-        self.assertEqual(rc, 4)
-        self.assertIn("NO REVIEWER", out)
+        self.assertEqual(rc, 2)
+        self.assertIn("no independent reviewer", out)
 
     def test_implementer_flag_rejects_unknown_model(self):
         rc, out = self._select("codex:gpt-6-2-sol", implementer="not-a-model")

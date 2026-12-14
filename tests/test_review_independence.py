@@ -30,6 +30,8 @@ class Risk(ReceiptFixture, unittest.TestCase):
         classify = orch._sibling_module("orch_landing_policy")._landing_high_risk
         rules = [{"kind": "class", "value": "auto-activating"}]
         for path in (".gitlab-ci.yml", ".forgejo/workflows/check.yml", ".claude/settings.local.json",
+                     ".github/workflows/ci-test.yml", ".github/workflows/test_ci.yml", ".gitea/workflows/test_pr.yml",
+                     ".husky/test_hook", ".githooks/test_pre_commit", ".claude/hooks/test_guard.py", "lefthook-test.yml",
                      ".codex/hooks.json", ".pi/extensions/x.ts", ".husky/pre-push", ".githooks/pre-commit",
                      ".pre-commit-config.yaml", "lefthook-local.yml", ".pi/tests/helper.ts", ".codex/README.md",
                      "docs/hooks.md", "tests/workflow.yml", "release.sh", "manifest.json"):
@@ -147,6 +149,62 @@ class Identity(ReceiptFixture, unittest.TestCase):
                 self.ledger.write_text("".join(json.dumps(row) + "\n" for row in [*original[:-1], historical]))
                 self.assertNotIn("to verify landing", self.land("--plan"))
                 self.land(rc=3)
+
+    def test_low_risk_rejects_self_review_and_accepts_a_new_review(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.scope()
+        self.review("old", "pool-a", "engine-a-review")
+        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
+        rows[-1]["model"] = "vendor/ENGINE.A"
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("independent", self.land(risk="low", rc=3))
+        rows[-1].update(implementer="engine-b", author_family="family-b", relation="cross-family")
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("independent", self.land(risk="low", rc=3))
+        self.review("new", "pool-b", "engine-b")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_catalog_coordinator_cannot_approve(self):
+        policy = orch._sibling_module("orch_review_policy")
+        author = {"id": "engine-a"}
+        coordinator = {"id": "engine-b", "coordinator": True}
+        self.assertFalse(policy.independent(author, coordinator))
+        self.assertFalse(policy.independent(coordinator, author))
+        self.policy.write_text("- Repo-name: example\n- Review-options: {\"cross_family_high_risk\": true}\n")
+        self.scope()
+        self.review("old", "pool-b", "engine-b")
+        content = self.catalog.read_text().replace("    name: Engine B", "    coordinator: true\n    name: Engine B")
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
+        self.assertIn("different model", self.record("new", self.head, rc=1))
+        for risk in ("low", "high"):
+            self.land(risk=risk, rc=3)
+
+    def test_selection_rejects_catalog_identity_collisions(self):
+        policy = orch._sibling_module("orch_review_policy")
+        content = self.catalog.read_text()
+        self.catalog = self.root / "catalog.yaml"
+        for mid, name in (("engine-a:latest", "Snapshot"), ("openrouter/engine-a:free", "Route"),
+                          ("engine-a-2026-01-14-latest", "Latest"), ("engine_a", "Underscore"),
+                          ("engine a", "Space"), ("engine-other", "Engine A")):
+            with self.subTest(mid=mid):
+                self.catalog.write_text(content.replace("id: engine-b", f'id: "{mid}"').replace("name: Engine B", f"name: {name}"))
+                self.assertFalse(policy.independent({"id": "engine-a"}, {"id": mid, "name": name}))
+                output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                                  "--implementer", "engine-a", "--available", f"pool-b:{mid}", rc=2)
+                self.assertNotIn("dispatch reviewer", output)
+
+    def test_exhausted_self_offer_never_schedules_review(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("providers:\n  - id: pool-a\n    status: exhausted\n"
+                          "    exhausted_until: 2026-11-21T23:00:00+00:00\n")
+        for risk in ("low", "high"):
+            with self.subTest(risk=risk):
+                output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", risk,
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-a",
+                                  "--ref", self.ref, "--now", "2026-11-20T21:00:00Z", rc=2)
+                self.assertIn("no independent reviewer", output)
+                self.assertNotIn("followups", assets.read_text())
 
     def test_snapshot_collision_even_across_catalog_families(self):
         policy = orch._sibling_module("orch_review_policy")

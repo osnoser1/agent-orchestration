@@ -363,7 +363,7 @@ class TestSelectActionLine(unittest.TestCase):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5", 4,
             "action: hold the review until 2026-11-23T08:02:00+00:00; follow-up recorded: schedule its wakeup",
-            complexity="hard", risk="medium", implementer="claude-opus-5-5", ref="a-rev-none",
+            complexity="hard", risk="medium", implementer="claude-sonnet-5-5", ref="a-rev-none",
         )
 
     def test_no_reviewer_low_pool_reruns_without_fail_on_low(self):

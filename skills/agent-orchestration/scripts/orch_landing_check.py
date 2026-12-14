@@ -362,6 +362,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         if not cap_recovery and (core._opt_bool(a, "plan") or core._preference(policy.assets, "review.chain_plan") == "advisory"):
             core._sibling_module("orch_review_plan").review_advisory(core, gate, preflight.replay, exc)
         return gate.hold("review-evidence", f"hold landing; {cap_recovery or exc}")
+    if reviews and not ready and not policy.required and policy.signal == "none":
+        command = core._review_fix_command(a, repo_dir, repo, ref, core._opt_str(a, "base"), head)
+        return gate.hold("review-identity", f"hold landing; obtain an independent review and record it with {command}")
     gate.inputs.update(rows=rows, reviewed_head=head)
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready, chain=chain,
@@ -519,6 +522,12 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
               f"run {core._shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
         return {"author": author, "review": qualifying}
     if not required and signal == "none":
+        independent = core._sibling_module("orch_review_policy").independent
+        author_model = core.resolve_implementer(catalog, author["model"])
+        identified = [row["model"] for row in ready if isinstance(row.get("model"), str)]
+        if identified and not any(independent(author_model, core.resolve_implementer(catalog, name)) for name in identified):
+            raise ValueError(f"run select --role reviewer --implementer {author_model['id']} --ref {ref} "
+                             f"with the current offers and record an independent review at {head}")
         return None
     allow_exception = signal == "none" and options["allow_authorized_exception"]
     if allow_exception and isinstance(approvals, list):

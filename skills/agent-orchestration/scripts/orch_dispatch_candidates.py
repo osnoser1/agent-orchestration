@@ -165,6 +165,7 @@ def exhausted_tier_candidates(
     prefer_family=None,
     max_effort=None,
     exclude_coordinator=False,
+    review_author=None,
 ):
     if not available:
         return False, None, tier, []
@@ -177,6 +178,8 @@ def exhausted_tier_candidates(
         prov, _, mid = pair.partition(":")
         p, prov_st, _ = core.provider_state(assets, prov, now)
         m, _, suffix_match = core._resolve_offer_model(resolve, mid, p)
+        if review_author and not core._sibling_module("orch_review_policy").independent(review_author, m):
+            continue
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
         if not allowed or (exclude_coordinator and m.get("coordinator") is True) or m.get("rating") == "unrated":
             continue

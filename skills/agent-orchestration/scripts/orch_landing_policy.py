@@ -220,18 +220,40 @@ _AUTO_GLOBS = (
 
 
 def _auto_path(path):
-    return not re.search(r"(?:^|/)(?:docs?|tests?|__tests__|fixtures)(?:/|$)|"
-                         r"\.(?:md|rst|txt)$|(?:^|/)(?:test_|[^/]+[.-](?:spec|test)\.)", path, re.I)
+    if re.search(r"(?:^|/)(?:docs?|tests?|__tests__|fixtures)(?:/|$)|\.(?:md|rst|txt)$", path, re.I):
+        return False
+    if path.startswith((".codex/", ".pi/")) and "/hooks/" not in path:
+        return not re.search(r"(?:^|/)(?:test_|[^/]+[.-](?:spec|test)\.)", path, re.I)
+    return True
+
+
+def risk_path_matcher(core, policy):
+    """Compile explicit rules and opt-in classes once for landing or retro classification."""
+    rules = policy.get("High risk", [])
+    globs = [rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "glob"]
+    sources = {rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "source"}
+    auto = _AUTO_GLOBS if core._sibling_module("orch_review_policy").auto_activating(policy) else ()
+    if not (globs or sources or auto):
+        return None
+    patterns = [core._glob_re(glob) for glob in globs]
+    automatic = [core._glob_re(glob) for glob in auto]
+
+    def matches(path, subtree=False):
+        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
+            return True
+        active = automatic and _auto_path(path)
+        if active and any(pattern.fullmatch(path) for pattern in automatic):
+            return True
+        return subtree and _gitlink_is_high_risk(core, path, [*globs, *auto] if active else globs, sources)
+
+    return matches
 
 
 def _landing_high_risk(core, a, root, policy):
     if a.risk == "high":
         return True
-    rules = policy.get("High risk", [])
-    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
-    sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    auto = _AUTO_GLOBS if core._sibling_module("orch_review_policy").auto_activating(policy) else ()
-    if not (globs or sources or auto):
+    matches = risk_path_matcher(core, policy)
+    if not matches:
         return False
     base = core._review_commit(root, core._opt_str(a, "base"))
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
@@ -244,21 +266,12 @@ def _landing_high_risk(core, a, root, policy):
         raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
-    patterns = [core._glob_re(glob) for glob in globs]
-    automatic = [core._glob_re(glob) for glob in auto]
     parts = changed.split("\0")[:-1]
     if len(parts) % 2:
         raise ValueError("restore access to the committed diff and rerun land-check")
-    for metadata, path in zip(parts[::2], parts[1::2]):
-        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
-            return True
-        active = automatic and _auto_path(path)
-        if active and any(pattern.fullmatch(path) for pattern in automatic):
-            return True
-        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(
-                core, path, [*globs, *auto] if active else globs, sources):
-            return True
-    return False
+    return any(matches(path, "160000" in metadata.removeprefix(":").split()[:2])
+               for metadata, path in zip(parts[::2], parts[1::2]))
+
 
 def _gitlink_is_high_risk(core, path, globs, sources):
     # A gitlink records a whole subtree. Match when the glob can reach the subtree or any ancestor of a match.

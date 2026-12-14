@@ -85,7 +85,7 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
         if pick:
             return pick, None, meet, notes, reasons
         saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(
-            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floor, now=now,
+            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floor, now=now, review_author=impl_model,
         )
         if saw:
             return None, (earliest_dt, needs), meet, notes, reasons
@@ -126,6 +126,16 @@ def _review_need_label(need, models, available=()):
         if not any(pair.partition(":")[0] == provider for pair in available):
             return "a matching model"
     return need
+
+
+def _reviewer_reset(core, catalog, assets, avail, rt, floor, now, author):
+    for tier, minimum in ((rt, floor), ("any", 0)):
+        saw, earliest, needs, _ = core.exhausted_tier_candidates(
+            catalog=catalog, assets=assets, available=avail, tier=tier, floor=minimum, now=now, review_author=author,
+        )
+        if saw:
+            return (earliest, needs, f"{rt} reviewers") if tier == rt else (earliest, "any", "reviewers")
+    return None
 
 
 def _eval_select_reviewer(
@@ -262,16 +272,9 @@ def _eval_select_reviewer(
             "provisional": False,
             "resume_iso": None,
         }
-    if reasons["exhausted"] > 0:
-        saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(
-            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floors[rt], now=now,
-        )
-        label = f"{rt} reviewers"
-        if not saw:
-            _, earliest_dt, _, _ = core.exhausted_tier_candidates(
-                catalog=catalog, assets=assets, available=avail, tier="any", floor=0, now=now,
-            )
-            needs, label = "any", "reviewers"
+    reset = reasons["exhausted"] and _reviewer_reset(core, catalog, assets, avail, rt, floors[rt], now, m)
+    if reset:
+        earliest_dt, needs, label = reset
         resume_iso, sched_line = core._schedule_resume_line(label, earliest_dt)
         if sched_line:
             lines.append(sched_line)
@@ -296,7 +299,8 @@ def _eval_select_reviewer(
         "rc": 2,
         "kind": "stop",
         "lines": lines,
-        "action": core._stop_action_text(rc=2, resume_iso=None, notes=notes),
+        "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
+                   if reasons["exhausted"] else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
         "candidate": None,
         "provider": None,
         "reviewer_stage": None,

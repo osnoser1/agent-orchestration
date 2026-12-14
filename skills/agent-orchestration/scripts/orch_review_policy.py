@@ -87,13 +87,22 @@ def _review_outcome(core, record, rounds, options):
 
 def _identity_keys(model):
     """Compare resolved catalog entries conservatively, even across vendor catalogs."""
+    if model.get("coordinator") is True:
+        return set()
     keys = set()
-    for raw in (model["id"], *(model.get("aliases") or ())):
+    for raw in (model["id"], model.get("name"), *(model.get("aliases") or ())):
+        if not raw:
+            continue
         name = re.sub(r"\s*@\s*\S+$", "", raw.strip().casefold())
         if re.search(r"[+,;&|@]|\s+(?:and|with)\s+", name):
             return set()
-        leaf = re.split("[:/]", name)[-1].replace(".", "-")
-        keys.add(re.sub(r"-(?:latest|20\d\d-?\d\d-?\d\d)$", "", leaf))
+        route = re.sub(r"(?::(?:latest|free))+$", "", name)
+        leaf = re.split("[:/]", route)[-1].strip()
+        normalized = re.sub(r"[.\s_-]+", "-", leaf)
+        key = re.sub(r"(?:-(?:latest|20\d\d-?\d\d-?\d\d))+$", "", normalized)
+        if not key:
+            return set()
+        keys.add(key)
     return keys
 
 
