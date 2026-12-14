@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.92.1
+
+- Keep emergency rungs out of automatic escalation. Show the required grant for an explicit switch and print a selection receipt for verifying the switched turn.
+
 ## 0.92.0
 
 - Honor an explicit Python rollback or native opt-out in either assets or the environment. Report conflicts at the end of check, inherit settings for empty variables and verify the development runtime without starting Node.
