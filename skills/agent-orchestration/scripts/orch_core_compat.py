@@ -543,7 +543,6 @@ _EXPORTS = (
         'choose_reviewer',
         '_review_discovery',
         '_exposed_review_models',
-        '_review_implementer_effort',
         '_eval_select_reviewer',
     )),
     ("_dispatch_orchestrator_module", "orch_dispatch_orchestrator", (

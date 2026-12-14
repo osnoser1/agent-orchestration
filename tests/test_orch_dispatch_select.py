@@ -209,8 +209,8 @@ class TestSelectActionLine(unittest.TestCase):
     def test_degraded_reviewer_is_reported(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: dispatch reviewer codex/gpt-6-2-sol @ high (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
-            complexity="hard", risk="medium", implementer="gpt-6-2-sol",
+            "action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
+            complexity="hard", risk="medium", implementer="gpt-6-1-terra",
         )
 
     def test_high_risk_no_reviewer_waits_for_the_tier(self):
@@ -301,9 +301,9 @@ class TestSelectActionLine(unittest.TestCase):
         avail = "claude:claude-opus-5-5,claude:claude-sonnet-5-5,antigravity:gemini-4-hydrogen"
         self.sel(
             assets, avail, 0,
-            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
+            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
             complexity="hard", risk="medium", below_tier="proceed",
-            now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
+            now="2026-11-21T20:00:00Z", implementer="gemini-4-neon",
         )
 
     def test_high_risk_proceed_tier_meeting_implementer_uses_fallback_reviewer(self):
@@ -318,7 +318,7 @@ class TestSelectActionLine(unittest.TestCase):
             "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; "
             "a cross-family re-review follow-up was recorded",
             complexity="standard", risk="high", below_tier="proceed", ref="review",
-            now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
+            now="2026-11-21T20:00:00Z", implementer="gemini-4-neon",
         )
 
     def test_high_risk_proceed_upgrades_followup_from_t3_to_t4_and_uses_in_place_action(self):

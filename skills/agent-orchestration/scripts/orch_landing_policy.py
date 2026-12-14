@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from datetime import datetime
 from typing import Any, NamedTuple, Optional, TYPE_CHECKING
 
@@ -130,24 +131,10 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     gate.assets, gate.root = assets, preflight.repo_dir
     if preflight.receipt_mode and core._has_scoped_legacy_item_refs(raw_assets):
         return gate.hold("association-scope", f"hold landing; {core._LEGACY_REFS_BASE_ONLY}")
-    preference_signal = _review_signal(core._preference(assets, "review.signal", "none"))
-    if preference_signal is None:
-        return gate.hold("signal-policy", "hold landing; repair preferences.review.signal in assets.yaml")
-    signal = policy.get("Review-signal", preference_signal)
-    adapter = core._opt_str(a, "adapter")
-    if adapter == "github" and signal != "none":
-        return gate.hold("adapter-signal", "hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
-    attestation = _read_review_attestation(core, a) if signal != "none" else {}
-    adapter_attestation = attestation if adapter and signal != "none" else None
-    if adapter_attestation is not None:
-        if adapter_attestation.get("signal") != signal:
-            return gate.hold("adapter-attestation", "hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
-        try:
-            attested_state = core._landing_forge_call(a, "read", attestation=adapter_attestation)
-            if not core._landing_preflight._same_forge_range(attested_state, preflight.prepared.state):
-                raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
-        except ValueError as exc:
-            return gate.hold("forge-attestation", f"hold landing; {exc}")
+    verified = _live_signal(core, a, preflight, assets)
+    if isinstance(verified, int):
+        return verified
+    signal, attestation, adapter_attestation = verified
     ref = item.ref if item is not None else core._clean_ref(a.ref)
     now = core.get_now(core._opt_str(a, "now"))
     aliases = core._repo_aliases(assets)
@@ -223,13 +210,28 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         ledger_path=path, options=options, required=required,
     )
 
+_AUTO_GLOBS = (
+    ".github/workflows/**", ".gitea/workflows/**", ".forgejo/workflows/**", ".gitlab-ci.yml",
+    ".circleci/config.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**",
+    ".travis.yml", "Jenkinsfile", ".claude/settings*.json", ".claude/hooks/**", ".codex/**", ".pi/**",
+    ".cursor/hooks.json", ".gemini/settings.json", ".husky/**", ".githooks/**", ".pre-commit-config.yaml",
+    "lefthook*.yml", "lefthook*.yaml", ".lefthook*.yml", ".lefthook*.yaml",
+)
+
+
+def _auto_path(path):
+    return not re.search(r"(?:^|/)(?:docs?|tests?|__tests__|fixtures)(?:/|$)|"
+                         r"\.(?:md|rst|txt)$|(?:^|/)(?:test_|[^/]+[.-](?:spec|test)\.)", path, re.I)
+
+
 def _landing_high_risk(core, a, root, policy):
     if a.risk == "high":
         return True
     rules = policy.get("High risk", [])
     globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
     sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    if not (globs or sources):
+    auto = _AUTO_GLOBS if core._sibling_module("orch_review_policy").auto_activating(policy) else ()
+    if not (globs or sources or auto):
         return False
     base = core._review_commit(root, core._opt_str(a, "base"))
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
@@ -243,13 +245,18 @@ def _landing_high_risk(core, a, root, policy):
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
     patterns = [core._glob_re(glob) for glob in globs]
+    automatic = [core._glob_re(glob) for glob in auto]
     parts = changed.split("\0")[:-1]
     if len(parts) % 2:
         raise ValueError("restore access to the committed diff and rerun land-check")
     for metadata, path in zip(parts[::2], parts[1::2]):
         if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
             return True
-        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(core, path, globs, sources):
+        active = automatic and _auto_path(path)
+        if active and any(pattern.fullmatch(path) for pattern in automatic):
+            return True
+        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(
+                core, path, [*globs, *auto] if active else globs, sources):
             return True
     return False
 
@@ -281,5 +288,73 @@ def _read_review_attestation(core, a):
 def _review_signal(value):
     if not isinstance(value, str):
         return None
+    if value.startswith(_STATUS_PREFIX) or "<PR>" in value:
+        return value if value == _STATUS_TEMPLATE else None
     kind, _, name = value.partition(":")
     return value if value == "none" or (kind in ("status", "label") and name and name.isprintable() and name == name.strip()) else None
+
+
+_STATUS_PREFIX = "status:review/cross-family/"
+_STATUS_TEMPLATE = _STATUS_PREFIX + "<PR>"
+
+
+def status_refresh(core, a):
+    path = core._opt_str(a, "attestation") or "review-attestation.json"
+    command = core._land_check_command(a, "--attestation", path, omit=("attestation",))
+    return f"hold landing; refresh the live review status and attestation through the trusted process and run {command}"
+
+
+def _live_signal(core, a, preflight, assets):
+    gate, item, policy = preflight.gate, preflight.item, preflight.loaded["parsed"]
+    preference_signal = _review_signal(core._preference(assets, "review.signal", "none"))
+    if preference_signal is None:
+        return gate.hold("signal-policy", "hold landing; repair preferences.review.signal in assets.yaml")
+    signal = policy.get("Review-signal", preference_signal)
+    if signal == _STATUS_TEMPLATE:
+        if not item or not re.fullmatch(r"[1-9][0-9]*", item.item_id):
+            return gate.hold("signal-target", "hold landing; pass --target HOST/REPO#NUMBER with a trusted "
+                             "--adapter or --forge-state and --write-receipt FILE")
+        signal = signal.replace("<PR>", item.item_id)
+    adapter = core._opt_str(a, "adapter")
+    if adapter == "github" and signal != "none":
+        return gate.hold("adapter-signal", "hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
+    attestation = _read_review_attestation(core, a) if signal != "none" else {}
+    if signal.startswith(_STATUS_PREFIX):
+        if (attestation.get("signal") != signal or attestation.get("head") != preflight.prepared.state["head"]
+                or attestation.get("target") != item.ref):
+            return gate.hold("signal-status", status_refresh(core, preflight.replay))
+    adapter_attestation = attestation if adapter and signal != "none" else None
+    if adapter_attestation is not None:
+        if adapter_attestation.get("signal") != signal:
+            return gate.hold("adapter-attestation", "hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
+        try:
+            attested_state = core._landing_forge_call(a, "read", attestation=adapter_attestation)
+            if not core._landing_preflight._same_forge_range(attested_state, preflight.prepared.state):
+                raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
+        except ValueError as exc:
+            if signal.startswith(_STATUS_PREFIX):
+                return gate.hold("signal-status", status_refresh(core, preflight.replay))
+            return gate.hold("forge-attestation", f"hold landing; {exc}")
+    return signal, attestation, adapter_attestation
+
+
+def status_digest(core, review):
+    metadata = {"host_id", "idempotency_key", "skill_version"}
+    return core._landing_fingerprint({key: value for key, value in review.items() if key not in metadata})
+
+
+def valid_status(core, evidence, review, head):
+    statuses = evidence.get("statuses")
+    if not isinstance(statuses, list) or review.get("role") != "reviewer":
+        return False
+    for status in statuses:
+        if not isinstance(status, dict) or not isinstance(status.get("context"), str):
+            return False
+        if status["context"] != evidence["signal"].removeprefix("status:"):
+            continue
+        return (status.get("head") == head == review.get("head") and status.get("state") == "success"
+                and status.get("producer") == evidence.get("posted_by")
+                and status.get("run_id") == review.get("run_id")
+                and review.get("family") and review.get("relation") == "cross-family"
+                and status.get("description") == "v1 review=" + status_digest(core, review))
+    return False

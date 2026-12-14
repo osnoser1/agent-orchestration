@@ -104,7 +104,7 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
 
     def test_same_family_holds_and_cross_family_clears_same_head(self):
         self.assertIn(f"{self.base}..{self.head}", self.scope())
-        self.review("same", "pool-c", "engine-a")
+        self.review("same", "pool-c", "engine-a-review")
         self.assertIn("select --role reviewer", self.land(risk="low", rc=3))
         self.review("cross", "pool-b", "engine-b")
         self.assertIn("review receipt: cross-family", self.land(risk="low"))
@@ -142,18 +142,18 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
             with self.subTest(pools=pools):
                 Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
                     "version: 1\nproviders:\n" + "".join(f"  - id: {pool}\n    family: family-a\n" for pool in pools))
-                self.review(f"same-{pools[-1]}", pools[-1], "engine-a")
+                self.review(f"same-{pools[-1]}", pools[-1], "engine-a-review")
                 self.assertIn("or rerun on quota recovery", self.land(rc=3))
 
     def test_default_allows_low_risk_same_family_and_reports_receipt(self):
         self.policy.write_text("- Repo-name: example\n")
         self.scope()
-        self.review("same", "pool-a", "engine-a")
+        self.review("same", "pool-a", "engine-a-review")
         self.assertIn("review receipt: same-family", self.land(risk="low"))
 
     def test_exception_must_be_enabled_and_bound_to_this_exact_range(self):
         self.scope()
-        self.review("same", "pool-c", "engine-a")
+        self.review("same", "pool-c", "engine-a-review")
         approval = {
             "repo": "example", "ref": self.ref, "base": self.base,
             "head": self.head, "approval": "https://example.invalid/approval/7",
@@ -181,7 +181,7 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
 
     def test_exception_matches_a_repository_alias(self):
         self.scope()
-        self.review("same", "pool-a", "engine-a")
+        self.review("same", "pool-a", "engine-a-review")
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         approval = {
@@ -231,7 +231,7 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         review = ["--repo-dir", str(self.checkout), "--ref", self.ref,
                   "--result", "clean", "--evidence", "test:passed", "--delta-from", prior,
                   "--implementer", "engine-a", *self.range]
-        self.cli("review-round", *review, "--run-id", "same-delta", "--reviewer", "pool-a:engine-a@high")
+        self.cli("review-round", *review, "--run-id", "same-delta", "--reviewer", "pool-a:engine-a-review@high")
         self.land(rc=3)
         self.cli("review-round", *review, "--run-id", "cross-delta", "--reviewer", "pool-b:engine-b@high")
         self.assertIn("run cross-delta", self.land())
@@ -291,7 +291,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         previous = self.head
         self.record("t1", previous)
         current = self.advance("Update the index")
-        self.record("t2", current, reviewer="pool-c:engine-a@high")
+        self.record("t2", current, reviewer="pool-c:engine-a-review@high")
         self.record("d1", current, "--delta-from", previous)
         self.record("t3", previous, "--finding-class", "follow-up", result="findings")
         for risk in ("low", "medium", "high"):
@@ -621,7 +621,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"--base {self.range[1]} --head {self.range[3]}", self.record(rc=1))
         self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
                  "--author", "pool-b:engine-b@high", "--author-role", "implementer")
-        self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a", rc=1))
+        self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a-review", rc=1))
         self.assertIn("clean tree", self.record("--dirty", rc=1))
         self.assertIn("pass a distinct full old head SHA", self.record("--rebase-from", "", rc=1))
         self.assertIn("is not an ancestor", self.record("--rebase-from", f"{self.head}..{self.base}", rc=1))

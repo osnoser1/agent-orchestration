@@ -45,6 +45,8 @@ def _review_identity(core, a, assets_path):
     catalog = load_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, assets_path)
     reviewed = _review_model(core, catalog, "reviewer", a.reviewer, selection)
     implemented = _review_model(core, catalog, "implementer", a.implementer)
+    if not _policy.independent(implemented, reviewed):
+        raise ValueError("run select --role reviewer with a different model and rerun review-round")
     if a.report and not _review_report(a.report):
         raise ValueError("pass the reviewer's report link with --report URL")
     if a.report:

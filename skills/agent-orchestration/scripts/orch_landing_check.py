@@ -336,7 +336,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             )
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
-            classified = core._review_resolution_rows(rows, options, implementer_runs)
+            invalid_runs = core._sibling_module("orch_review_policy").disqualified_runs(core, rows, model_catalog)
+            classified = core._review_resolution_rows(rows, options, implementer_runs.union(invalid_runs))
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
                 _, rebase_errors = core._checked_range_diffs(classified, repo_dir, model_catalog, author_for, options,
@@ -418,6 +419,8 @@ def _landing_review_approval(
             ))
         }
         if not attested:
+            if signal.startswith("status:review/cross-family/"):
+                return gate.hold("signal-status", core._sibling_module("orch_landing_policy").status_refresh(core, preflight.replay))
             if single_family and not same_family_allowed and any(row.get("author_family") == single_family for row in ready):
                 action = cap_recovery or "defer until discovery exposes another family and verify the review attestation"
                 return gate.hold("attestation-family", f"hold landing; {action}")
@@ -462,7 +465,10 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
             reviewed.add(examined)
         family = core._receipt_family(catalog, row)
         same_family = family == author_family
-        if (not family or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
+        reviewer = core.resolve_implementer(catalog, row["model"]) if family else None
+        if (not core._sibling_module("orch_review_policy").independent(author_model, reviewer)
+                or (same_family and row.get("relation") != "same-family")
+                or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
                 or row.get("relation") not in (None, core._review_relation(author_family, family))
                 or row.get("author_family") != author_family
                 or row.get("implementer") != author_model["id"] or row.get("dirty") is not False
@@ -495,7 +501,7 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
         author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy, ref_key=ref_key)
     author_family = core._receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
-        if required:
+        if required or signal.startswith("status:review/cross-family/"):
             raise ValueError(f"record scope --base {reviewed[0]} --ref {ref} "
                              f"--author P:M@E --author-role ROLE at {reviewed[1]}")
         return
@@ -513,13 +519,6 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
               f"run {core._shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
         return {"author": author, "review": qualifying}
     if not required and signal == "none":
-        if available is None:
-            author_id = core.resolve_implementer(catalog, author["model"])["id"]
-            fallback = next((row for row in reversed(ready) if core._receipt_family(catalog, row) == author_family
-                             and row.get("implementer") == author_id), None)
-            if fallback:
-                emit(f"review receipt: same-family fallback ({author_family}); run {core._shown(str(fallback.get('run_id')), 100)}; head {head}")
-                return {"author": author, "review": fallback}
         return None
     allow_exception = signal == "none" and options["allow_authorized_exception"]
     if allow_exception and isinstance(approvals, list):
@@ -575,6 +574,7 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
         return None
     model = core.resolve_implementer(catalog, evidence["model"]) if isinstance(evidence.get("model"), str) else None
     if (not reviewer or not implementer or not model or model["id"] != review.get("model")
+            or not core._sibling_module("orch_review_policy").independent(implementer[1], reviewer[1])
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
             or reviewer[1]["family"] == implementer[1]["family"] != same_family):
@@ -585,6 +585,8 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
         author = core._process_choice(policy, "Review-attest", core._preference(assets, "review.attest"), "reviewer")
         valid = (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"
                  and bool(review.get("report")) and evidence.get("report") == review["report"])
+    if valid and signal.startswith("status:review/cross-family/"):
+        valid = core._sibling_module("orch_landing_policy").valid_status(core, evidence, review, head)
     if valid:
         return {"signal": evidence, "reviewer": reviewer_attempt, "implementer": implementer_attempt}
     return None

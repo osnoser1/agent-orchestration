@@ -22,10 +22,10 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
         self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
-        self.review("same", "pool-c", "engine-a")
+        self.review("same", "pool-c", "engine-a-review")
         self.assertIn("review receipt: same-family family-a -> family-a", self.land())
 
-    def test_same_model_fresh_runs_are_independent_but_implementer_run_is_not(self):
+    def test_same_model_fresh_runs_cannot_approve(self):
         self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
@@ -35,8 +35,8 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
                               ("same-setting", "pool-a:engine-a@high")):
             with self.subTest(reviewer=reviewer):
                 self.ledger.write_text(initial)
-                self.record(run, self.head, reviewer=reviewer)
-                self.assertIn("review receipt: same-family", self.land("--available", "pool-a:engine-a,pool-b:engine-b"))
+                self.assertIn("different model", self.record(run, self.head, reviewer=reviewer, rc=1))
+                self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3)
 
     def test_implementer_run_cannot_be_a_fresh_review(self):
         self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
@@ -50,6 +50,6 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
                          "--effective", "pool-a:engine-a@high", "--provider", "pool-a", "--model", "engine-a",
                          "--effort", "high", "--complexity", "standard", "--risk", "high", "--ref", self.ref,
                          "--repo-dir", str(self.checkout), *repo_args)
-                self.record("worker", self.head, reviewer="pool-a:engine-a@high")
+                self.record("worker", self.head, reviewer="pool-a:engine-a-review@high")
                 self.assertIn("hold landing", self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3))
 

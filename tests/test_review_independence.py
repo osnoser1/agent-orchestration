@@ -1,0 +1,157 @@
+"""Independent model identity, opt-in path risk and trusted status evidence."""
+
+import json
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+from tests._isolation import isolate_module, run_cli
+from tests._landing_adapter_fixture import LandingAdapterFixture
+from tests._orch_test_support import orch
+from tests.test_land_receipts import ReceiptFixture, SKILL
+
+setUpModule = isolate_module
+
+
+class Risk(ReceiptFixture, unittest.TestCase):
+    def test_class_only(self):
+        self.policy.write_text('- Repo-name: example\n- High risk: class:auto-activating\n'
+                               '- Review-options: {"cross_family_high_risk": true}\n')
+        path = self.checkout / ".github/workflows/build.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text("name: build\n")
+        self.git("add", str(path))
+        self.advance("workflow")
+        self.land(risk="low", rc=3)
+        self.review("outside", "pool-b", "engine-b")
+        self.assertIn("cross-family", self.land(risk="low"))
+
+    def test_class_path_matrix_and_explicit_overrides(self):
+        classify = orch._sibling_module("orch_landing_policy")._landing_high_risk
+        rules = [{"kind": "class", "value": "auto-activating"}]
+        for path in (".gitlab-ci.yml", ".forgejo/workflows/check.yml", ".claude/settings.local.json",
+                     ".codex/hooks.json", ".pi/extensions/x.ts", ".husky/pre-push", ".githooks/pre-commit",
+                     ".pre-commit-config.yaml", "lefthook-local.yml", ".pi/tests/helper.ts", ".codex/README.md",
+                     "docs/hooks.md", "tests/workflow.yml", "release.sh", "manifest.json"):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                file = self.checkout / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("changed")
+                self.git("add", path)
+                self.git("commit", "-qm", "path")
+                args = Namespace(base=base, head=self.git("rev-parse", "HEAD"), risk="low")
+                self.assertEqual(classify(orch, args, self.checkout, {"High risk": rules}),
+                                 not any(word in path for word in ("tests", "docs", "README", "release", "manifest")))
+                self.assertFalse(classify(orch, args, self.checkout, {}))
+                explicit = [*rules, {"kind": "glob", "value": path}]
+                self.assertTrue(classify(orch, args, self.checkout, {"High risk": explicit}))
+                args.risk = "high"
+                self.assertTrue(classify(orch, args, self.checkout, {}))
+
+    def test_warning_only_for_inactive_class(self):
+        self.policy.write_text("- High risk: class:auto-activating\n")
+        self.assertIn('"cross_family_high_risk": true', self.cli("policy", "--repo", str(self.checkout)))
+        result = run_cli(SKILL / "scripts/orch.py", "check", "--catalog", str(self.catalog),
+                         cwd=self.checkout, env=self.env, capture_output=True, text=True)
+        self.assertIn('"cross_family_high_risk": true', result.stdout)
+        self.policy.write_text(self.policy.read_text() + '- Review-options: {"cross_family_high_risk": true}\n')
+        self.assertNotIn("warning:", self.cli("policy", "--repo", str(self.checkout)))
+
+
+class Status(LandingAdapterFixture, unittest.TestCase):
+    def test_pointer(self):
+        path, evidence = self.review_attestation("status:review/cross-family/<PR>")
+        evidence["signal"] = "status:review/cross-family/7"
+        evidence["run_id"] = evidence["author_run_id"] = "policy-update"
+        options = ("--attestation", str(path))
+        row = next(row for row in map(json.loads, self.ledger.read_text().splitlines())
+                   if row.get("run_id") == "policy-update" and row.get("event") == "review-round")
+        status = dict(context="review/cross-family/7", state="success", head=self.head,
+                      producer="reviewer", run_id="policy-update",
+                      description="v1 review=" + orch._sibling_module("orch_landing_policy").status_digest(orch, row))
+        for change in (dict(state="failure"), dict(head=self.head[:12]), dict(producer="other"),
+                       dict(run_id="other"), dict(description="x" * 141), dict(description="v1 review=" + "0" * 64)):
+            evidence["statuses"] = [dict(status, **change), status]
+            path.write_text(json.dumps(evidence))
+            self.live_attestation.write_text(path.read_text())
+            self.assertIn("land-check", self.prepare(*options, rc=3))
+        evidence["statuses"] = [dict(status, context="other"), status]
+        path.write_text(json.dumps(evidence))
+        self.live_attestation.write_text(path.read_text())
+        self.prepare(*options)
+        self.execute("merge", *options)
+        calls = list(map(json.loads, self.calls.read_text().splitlines()))
+        self.assertEqual(sum("attestation" in call for call in calls[-4:] if call["operation"] == "read"), 1)
+        self.assertEqual(calls[-1]["attestation"], evidence)
+
+    def test_status_requires_trusted_producer_and_attempts(self):
+        path, evidence = self.review_attestation("status:review/cross-family/<PR>")
+        evidence.update(signal="status:review/cross-family/7", run_id="policy-update", author_run_id="policy-update")
+        options = ("--attestation", str(path))
+        self.assertIn("orch.py land-check", self.prepare(*options, rc=3))
+        path.write_text(json.dumps(evidence))
+        self.assertIn("orch.py land-check", self.prepare(*options, rc=3))
+        self.live_attestation.write_text(path.read_text())
+        self.assertIn("orch.py land-check", self.prepare(*options, rc=3))
+
+    def test_orchestrator_needs_explicit_relay_permission(self):
+        path, evidence = self.review_attestation("status:review/cross-family/<PR>")
+        report = "https://example.invalid/reports/7"
+        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
+        row = next(r for r in rows if r.get("run_id") == "policy-update" and r.get("event") == "review-round")
+        row["report"] = report
+        self.ledger.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        digest = orch._sibling_module("orch_landing_policy").status_digest(orch, row)
+        status = dict(context="review/cross-family/7", state="success", head=self.head, producer="orchestrator",
+                      run_id=row["run_id"], description="v1 review=" + digest)
+        evidence.update(signal="status:review/cross-family/7", run_id=row["run_id"], posted_by="orchestrator",
+                        report=report, statuses=[status])
+        evidence.pop("author_run_id")
+        path.write_text(json.dumps(evidence))
+        self.live_attestation.write_text(path.read_text())
+        options = ("--attestation", str(path))
+        self.prepare(*options, rc=3)
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "preferences: {review: {attest: orchestrator-with-run-id}}\n")
+        self.prepare(*options)
+        self.set_forge(next_head="a" * 40)
+        self.execute("merge", *options, rc=3)
+        self.assertNotIn("merge", self.operations())
+
+    def test_signal_config(self):
+        validate = orch._sibling_module("orch_landing_policy")._review_signal
+        for value in ("none", "label:review", "status:independent", "status:review/cross-family/<PR>"):
+            self.assertEqual(validate(value), value)
+        for value in ("status:review/cross-family/", "label:<PR>", "status:review/cross-family/<pr>"):
+            self.assertIsNone(validate(value))
+
+
+class Identity(ReceiptFixture, unittest.TestCase):
+    def test_aliases_do_not_approve(self):
+        self.policy.write_text("- Repo-name: example\n")
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text("preferences: {review: {cross_family_high_risk: true}}\n")
+        self.scope()
+        self.review("fresh", "pool-a", "engine-a-review")
+        original = list(map(json.loads, self.ledger.read_text().splitlines()))
+        for model, effort in (("vendor/ENGINE.A", "low"), ("engine-a-2026-01-14", "medium"),
+                              ("engine-a-latest", "high"), ("engine-a-20260114", "xhigh"),
+                              ("engine-a", "max"), ("coordinator+pool/engine-a-review", "high")):
+            with self.subTest(model=model, effort=effort):
+                self.ledger.write_text("".join(json.dumps(row) + "\n" for row in original))
+                candidate = {"model": {"id": f"pool-a:{model}@{effort}", "family": "family-a"}, "score": 60}
+                pick = orch._sibling_module("orch_dispatch_reviewer")._pick_reviewer
+                self.assertIsNone(pick(orch, [candidate], [candidate], {"id": "engine-a", "family": "family-a"}, 50))
+                self.record("alias", self.head, reviewer=f"pool-a:{model}@{effort}", rc=1)
+                historical = dict(original[-1], model=model, effort=effort)
+                self.ledger.write_text("".join(json.dumps(row) + "\n" for row in [*original[:-1], historical]))
+                self.assertNotIn("to verify landing", self.land("--plan"))
+                self.land(rc=3)
+
+    def test_snapshot_collision_even_across_catalog_families(self):
+        policy = orch._sibling_module("orch_review_policy")
+        author = {"id": "pool:vendor/model-1.2-latest", "family": "one"}
+        other = {"id": "other/model-1-2-2026-03-04", "family": "two"}
+        self.assertFalse(policy.independent(author, other))
+        self.assertFalse(policy.independent(author, dict(other, id="alias", aliases=["MODEL-1-2"])))
+        self.assertTrue(policy.independent(author, dict(other, id="model-1-3")))

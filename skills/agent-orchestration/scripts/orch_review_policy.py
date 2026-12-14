@@ -1,5 +1,7 @@
 """Review outcome and options."""
 
+import re
+
 DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
@@ -81,3 +83,51 @@ def _review_outcome(core, record, rounds, options):
                           and set(counts).issubset(REVIEW_NONBLOCKING_CLASSES)):
                 return "nonblocking"
     return "redesign" if at_cap else "continue"
+
+
+def _identity_keys(model):
+    """Compare resolved catalog entries conservatively, even across vendor catalogs."""
+    keys = set()
+    for raw in (model["id"], *(model.get("aliases") or ())):
+        name = re.sub(r"\s*@\s*\S+$", "", raw.strip().casefold())
+        if re.search(r"[+,;&|@]|\s+(?:and|with)\s+", name):
+            return set()
+        leaf = re.split("[:/]", name)[-1].replace(".", "-")
+        keys.add(re.sub(r"-(?:latest|20\d\d-?\d\d-?\d\d)$", "", leaf))
+    return keys
+
+
+def independent(author, reviewer):
+    if not author or not reviewer:
+        return False
+    left, right = _identity_keys(author), _identity_keys(reviewer)
+    return bool(left and right and left.isdisjoint(right))
+
+
+def auto_activating(policy):
+    return {"kind": "class", "value": "auto-activating"} in policy.get("High risk", ())
+
+
+def warn_inactive(core, assets, policy):
+    if not auto_activating(policy):
+        return
+    options = _review_options(core, assets, policy)
+    if not options["cross_family_high_risk"]:
+        harness = getattr(assets, "harness", None)
+        scope = f".by_harness.{harness}" if harness and options["scoped_cross_family_requirement"] is False else ""
+        print('warning: class:auto-activating needs review.cross_family_high_risk; '
+              f'set "cross_family_high_risk": true in Review-options{scope}')
+
+
+def disqualified_runs(core, rows, catalog):
+    """Historical rounds cannot resolve findings through an alias or undeclared fallback."""
+    for row in rows:
+        if not isinstance(row.get("implementer"), str) or not isinstance(row.get("model"), str):
+            continue
+        models = catalog()
+        author = core.resolve_implementer(models, row["implementer"])
+        reviewer = core.resolve_implementer(models, row["model"])
+        if (not independent(author, reviewer) or
+                (author["family"] == reviewer["family"] and row.get("relation") != "same-family")):
+            if isinstance(row.get("run_id"), str):
+                yield row["run_id"]

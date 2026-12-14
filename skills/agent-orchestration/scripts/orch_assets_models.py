@@ -195,7 +195,13 @@ def resolve_implementer(catalog, impl_id):
     """Catalog model for `--implementer`: a model id, name, or alias, optionally prefixed `provider:` or `provider/`
     and suffixed `@ effort` as select prints it. Longer candidates win, so a slash model id beats its last segment."""
     base = re.sub(r"\s*@\s*\S+$", "", impl_id.strip())
-    return _catalog_model_resolver(catalog)(base)[0]
+    if "@" in base or re.search(r"[+,;&|]|\s+(?:and|with)\s+", impl_id, re.I):
+        return None
+    resolve = _catalog_model_resolver(catalog)
+    model, ambiguous = resolve(base)
+    if model or ambiguous:
+        return model
+    return resolve(model_snapshot_base(base.casefold().removesuffix("-latest")))[0]
 
 
 def suggest_review_model(catalog, value):

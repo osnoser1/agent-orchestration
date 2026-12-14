@@ -1,0 +1,2 @@
+preferences:
+  review: {signal: 'status:review/cross-family/<PR>'}
