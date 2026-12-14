@@ -1,7 +1,15 @@
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -193,6 +201,7 @@ function main(): void {
       if (inputDigest() !== before)
         throw new Error("Native build inputs changed; rerun the build.");
       copyFileSync(binary, resolve(output));
+      chmodSync(resolve(output), 0o755);
       console.log(`${target}: ${statSync(binary).size} bytes`);
     } else if (inputDigest() !== before) {
       throw new Error("Native coverage inputs changed; rerun the check.");

@@ -150,8 +150,9 @@ def _encode_event(row, order=None):
 DECISION_BYTES = 2 * 1024 * 1024
 USAGE_BYTES = 32 * 1024 * 1024
 OPTIMISTIC_ATTEMPTS = 2
-_Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days",
-                       defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90))
+WRITES_ENABLED = False
+_Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days index",
+                       defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90, None))
 _store_factory = None
 _repair = None
 _options = ContextVar("ledger_options", default=_Settings)
@@ -168,6 +169,7 @@ def ledger_settings(*, load=None, **overrides):
 
 def ledger_preference_fields(core, assets):
     return (
+        *core._sibling_module("orch_projection").fields(core, assets),
         ("ledger.repo_aliases", core._preference(assets, "ledger.repo_aliases"), core._repo_alias_map, "map of old names to canonical repo names"),
         ("ledger.daily_min_ratio", core._preference(assets, "ledger.daily_min_ratio"), core._RATIO, "number in [0, 1]"),
         ("ledger.daily_min_baseline_rows", core._preference(assets, "ledger.daily_min_baseline_rows"), core._POSITIVE_INT, "positive integer"),
@@ -190,7 +192,7 @@ def ledger_preference_fields(core, assets):
     )
 
 
-def command_settings(core, args):
+def command_settings(core, args, *, native_entry=None):
     @lru_cache(maxsize=1)
     def load():
         # All harnesses writing the same files must agree on the storage settings.
@@ -200,11 +202,15 @@ def command_settings(core, args):
         def limit(value, default, minimum=0):
             return value if type(value) is int and value >= minimum else default
 
+        @lru_cache(maxsize=1)
+        def index():
+            return core._sibling_module("orch_projection").resolve_index(core, assets, native_entry)
+
         return _Settings(layout, limit(core._preference(assets, "ledger.rotate_bytes"), DECISION_BYTES),
                          limit(core._preference(assets, "ledger.usage_rotate_bytes"), USAGE_BYTES),
                          limit(core._preference(assets, "ledger.optimistic_attempts"), OPTIMISTIC_ATTEMPTS, 1),
                          core._preference(assets, "ledger.retention_enabled") is True,
-                         limit(core._preference(assets, "ledger.retention_days"), 90, 1))
+                         limit(core._preference(assets, "ledger.retention_days"), 90, 1), index)
 
     return ledger_settings(load=load)
 
@@ -674,7 +680,7 @@ def _repo_alias_map(value):
 
 def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     current = {}
-    for _, row in backend(path).iter_entries(strict=strict):
+    for _, row in backend(path).attempt_rows(ref, role, strict=strict):
         if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
                 or _alias_repo(row.get("repo"), aliases) != repo):
             continue

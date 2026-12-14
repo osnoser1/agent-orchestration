@@ -18,6 +18,7 @@ class StorageBackend(Protocol):
     def iter_entries(self, *, shard=None, strict=False, validate=False): ...
     def iter_decisions(self, *, shard=None): ...
     def query_ref(self, ref, *, shard=None): ...
+    def attempt_rows(self, ref, role, *, strict): ...
     def query_window(self, since, until, *, shard=None): ...
     def has_idempotency_key(self, key, *, shard=None): ...
 
@@ -75,6 +76,34 @@ def _usage_batch(entries, recorded, available, timestamp, has_identity=lambda ke
         matched += used_mapping
         unknown += entry["role"] == "unknown" and "ref" not in entry
     return rows, (len(rows), already_recorded, input_duplicates, matched, unknown, over_limit)
+
+
+def _decision_fold(row, companion, matches, latest_field):
+    def projected(reply):
+        if reply.get("found"):
+            print("warning: ledger row dropped because its idempotency_key already exists; "
+                  "remove the key from copied rows or use a new key", file=sys.stderr)
+            return [], False
+        latest = None
+        for _, existing in reply.get("rows", ()):
+            if matches(existing):
+                latest = existing
+        if latest is not None and (latest_field is None or latest.get(latest_field) == row[latest_field]):
+            return [], False
+        return [row, companion] if companion else [row], True
+    return projected
+
+
+def _decision_query(row, key, decisions_only, dedup_keys, latest_field):
+    query = None
+    if isinstance(key, str) and key and not dedup_keys:
+        query = dict(kind="identity", key=key)
+    elif not key and decisions_only and "_ledger_order" not in (*dedup_keys, latest_field):
+        if "ref" in dedup_keys and isinstance(row.get("ref"), str):
+            query = dict(kind="raw", ref=row["ref"])
+        elif "event" in dedup_keys and isinstance(row.get("event"), str) and row["event"] not in TELEMETRY:
+            query = dict(kind="event", event=row["event"])
+    return query
 
 
 def _open_optional(stack, path):
@@ -223,15 +252,24 @@ class JsonlStore(StorageBackend):
         self.usage = self.path + ".usage.jsonl"
         self.order = self.path + ".order"
         self.settings = settings
+        self._locked_scan = self._fallback = None
+
+    def projection(self):
+        resolve = self.settings().index
+        return resolve() if resolve else None
+
+    def _source_lines(self, path):
+        lines = self.ledger._ledger_lines(path)
+        return self._locked_scan.count_fallback(lines) if self._locked_scan else lines
 
     def ordered(self):
         return os.path.exists(self.order) or os.path.exists(self.usage)
 
     def lines(self):
         if not self.ordered():
-            yield from self.ledger._ledger_lines(self.path)
+            yield from self._source_lines(self.path)
             return
-        streams = (_ordered(self.ledger._ledger_lines(path)) for path in (self.path, self.usage))
+        streams = (_ordered(self._source_lines(path)) for path in (self.path, self.usage))
         for _, line in merge(*streams, key=lambda item: item[0]):
             yield line
 
@@ -241,15 +279,26 @@ class JsonlStore(StorageBackend):
 
     def iter_decisions(self, *, shard=None):
         _local(shard)
-        for pos, row in self.ledger._decode_lines(self.ledger._ledger_lines(self.path), True, False):
+        for pos, row in self.ledger._decode_lines(self._source_lines(self.path), True, False):
             if row.get("event") not in TELEMETRY:
                 row.pop("_ledger_order", None)
                 yield pos, row
 
     def query_ref(self, ref, *, shard=None):
+        _local(shard)
+        projection = self.projection()
+        rows = projection.execute(self, dict(kind="ref", key=ref)) if projection else None
+        if rows is not None:
+            yield from rows
+            return
         for pos, row in self.iter_decisions(shard=shard):
             if self.ledger._ledger_ref_key(row.get("ref")) == ref:
                 yield pos, row
+
+    def attempt_rows(self, ref, role, *, strict):
+        projection = self.projection()
+        rows = projection.execute(self, dict(kind="attempt", ref=ref, role=role)) if projection else None
+        return rows if rows is not None else self.iter_entries(strict=strict)
 
     def query_window(self, since, until, *, shard=None):
         for pos, row in self.iter_entries(shard=shard, strict=True):
@@ -291,7 +340,11 @@ class JsonlStore(StorageBackend):
     @contextmanager
     def both_locks(self):
         with self.ledger._file_lock(self.path + ".lock"), self.ledger._file_lock(self.usage + ".lock"):
-            yield
+            try:
+                self._locked_scan = self._fallback
+                yield
+            finally:
+                self._locked_scan = None
 
     def _switch_locked(self, desired):
         # Both locks exclude even reservations on the other stream during repair.
@@ -467,9 +520,31 @@ class JsonlStore(StorageBackend):
         """An exact string match must occur literally or use JSON escapes."""
         needle = max((row[k] for k in keys if isinstance(row[k], str)), key=len, default="")
         for path in ((self.path,) if decisions_only else (self.path, self.usage)):
-            lines = (item for item in self.ledger._ledger_lines(path) if needle in item[2] or "\\" in item[2])
+            lines = (item for item in self._source_lines(path) if needle in item[2] or "\\" in item[2])
             for _, candidate in self.ledger._decode_lines(lines, True, False):
                 yield candidate
+
+    def _indexed(self, query, telemetry, prepare, paired=False):
+        settings = self.settings()
+        projection = self.projection()
+        if not projection or not projection.native:
+            return None
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self._host_id()
+        split = telemetry and settings.layout == "split"
+        target = self.usage if split else self.path
+        limit = settings.usage_rotate_bytes if split else settings.rotate_bytes
+
+        def commit(reply, mode):
+            rows, result = prepare(reply)
+            if rows:
+                self._write(target, rows, mode, limit, paired)
+            return bool(rows), result
+
+        result = projection.execute(self, query, commit)
+        if result is None:
+            self._fallback = projection
+        return result
 
     def append_decision(self, row, *, shard=None, dedup_keys=(), latest_field=None, dedup_events=None, companion=None):
         _local(shard)
@@ -496,7 +571,15 @@ class JsonlStore(StorageBackend):
                     return [], False
             return [row, companion] if companion else [row], True
 
-        if key := row.get("idempotency_key"):
+        key = row.get("idempotency_key")
+        query = self.ledger.WRITES_ENABLED and _decision_query(row, key, decisions_only, dedup_keys, latest_field)
+        if query:
+            fold = _decision_fold(row, companion, matches, latest_field)
+            result = self._indexed(query, telemetry, fold, bool(companion))
+            if result is not None:
+                return result
+
+        if key:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             self._host_id()
             settings = self.settings()
@@ -540,7 +623,7 @@ class JsonlStore(StorageBackend):
         """
         lines = 0
         for path in (self.path, self.usage):
-            for item in self.ledger._ledger_lines(path):
+            for item in self._source_lines(path):
                 lines += 1
                 if key in item[2] or "\\" in item[2]:
                     for _, row in self.ledger._decode_lines((item,), True, False):
@@ -551,6 +634,23 @@ class JsonlStore(StorageBackend):
     def append_usage(self, entries, limit, timestamp, *, shard=None):
         _local(shard)
         wanted = {entry["run_key"] for entry, _ in entries} if isinstance(entries, (list, tuple)) else None
+        if self.ledger.WRITES_ENABLED and wanted and all(isinstance(key, str) for key in wanted):
+            identities = [row["idempotency_key"] for row, _ in entries if row.get("idempotency_key")]
+
+            def projected(reply):
+                recent = {row.get("run_key") for row in self._recent()
+                          if row.get("event") == "usage" and isinstance(row.get("run_key"), str)}
+                if wanted <= recent:
+                    return [], (0, len(entries), 0, 0, 0, False)
+                return _usage_batch(entries, set(reply["recorded"]), limit - reply["total"], timestamp,
+                                    set(reply["identities"]).__contains__)
+
+            projection = self.projection()
+            if projection and projection.native and all(isinstance(key, str) for key in identities):
+                query = dict(kind="usage", keys=list(wanted), identities=identities)
+                result = self._indexed(query, True, projected)
+                if result is not None:
+                    return result
         explicit_identity = False
 
         def observe():

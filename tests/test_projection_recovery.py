@@ -2,6 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -382,8 +383,13 @@ class TestRecovery(unittest.TestCase):
                 os.killpg(pgid, 0)
             except ProcessLookupError:
                 return
+            except PermissionError:
+                # macOS reports EPERM while the last group member is an exiting zombie.
+                pass
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(pgid, signal.SIGKILL)
                 self.fail(f"Orphaned helper group {pgid} still alive five seconds after EOF")
             time.sleep(min(0.01, remaining))
 
@@ -413,6 +419,40 @@ class TestRecovery(unittest.TestCase):
         self.current().unlink()
         self.assertEqual(self.driver.run("one")["backend"], "scanner")
         self.assertIn("permanent lock", self.driver.warning)
+
+    def test_header_contention(self):
+        script = """
+        import { DatabaseSync } from "node:sqlite"
+        import { Worker } from "node:worker_threads"
+        const db = new DatabaseSync(process.argv[1])
+        db.exec("BEGIN EXCLUSIVE")
+        const child = new Worker(`import { openProjection } from "./engine/src/projection/sqlite.ts";
+          import { parentPort, workerData } from "node:worker_threads";
+          parentPort.postMessage("ready");
+          const writer = openProjection(workerData);
+          if (writer.prepare("PRAGMA busy_timeout").get().timeout !== 0) throw Error("writer timeout");
+          writer.close()`, {eval: true, workerData: process.argv[1]})
+        child.once("message", () => setTimeout(() => db.close(), 50))
+        """
+        subprocess.run([NODE, "-e", script, self.path], cwd=ROOT, check=True, timeout=10)
+
+    def test_order_replaced_after_build(self):
+        self.driver.mode = b"S"
+        self.driver.scan("seed", True)
+        builder = Driver(self.path, self.fixture, TEST_PHASE="closed")
+        builder.mode = b"S"
+        calls = []
+
+        def reset(name, proc):
+            if name == "closed":
+                calls.append(name)
+                if len(calls) == 1:
+                    Path(builder.store.order).write_bytes(b"S")
+
+        builder.phase = reset
+        result = builder.run("seed")
+        self.assertEqual((result["backend"], result["found"]), ("sqlite", True), builder.warning)
+        self.assertEqual((len(calls), builder.failures), (2, 0))
 
     def test_validate_overflow_retries_outside_locks(self):
         builder = Driver(self.path, self.fixture, TEST_PHASE="staged")
@@ -450,7 +490,7 @@ class TestRecovery(unittest.TestCase):
                         except subprocess.TimeoutExpired:
                             os.killpg(result.pid, signal.SIGKILL)
                             raise
-                    if target == "parent":
+                    if target in ("parent", "group"):
                         self.wait_for_orphan(result.pid)
                     self.assertEqual(result.returncode, 72 if target == "helper" else -signal.SIGKILL)
                     published = pointer(self.driver.cache) is not None

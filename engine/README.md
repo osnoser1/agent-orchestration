@@ -75,7 +75,7 @@ Python tests skip on hosts where the sandbox is unavailable.
 
 ## Private hybrid diagnostic
 
-All public commands entered through `orch.py` stay in Python. Only the
+All public commands entered through `orch.py` stay in Python. The
 in-process dispatcher diagnostic `_shadow(["_review_summary"], assets, policy)`
 can select the TS review fold. It takes the caller's loaded assets and trusted
 review scope. There is no CLI or RPC registration. A mixed RPC batch always
@@ -102,3 +102,43 @@ Run `python3 tools/repo.py perf` at the repository root for interleaved
 Python and hybrid timings. The median margin defaults to 2 ms
 (`--hybrid-margin-ms`). The hook floor still applies. The explicit proxy
 and standalone TS fold timings include startup and are informational.
+
+## Ledger point reads and the write promotion gate
+
+Python owns both ledger locks, layout switches, rotation and every JSONL append.
+A private helper can replay the current generation and return candidates under
+those locks. Python checks the source revision and the returned byte ranges,
+then applies the existing predicates. A failed preparation goes back to the
+scanner. Once an append starts, a missing finish reply never retries it.
+
+The Python engine is the default. Hybrid and TS can use an executable
+`orch-native` beside `orch.py` or an absolute native build supplied by the
+embedding caller. The helper must be a regular, executable host binary owned
+by the user or root with no group or other write access. The development
+fallback uses only the checkout's pinned Node for `query_ref`. Attempt lookups
+use native code or the scanner. Node never prepares an append. Installed
+writes still use the scanner because the integrated latency gate remains open.
+
+`preferences.ledger.index` defaults to true when eligible. A false value, a
+Python engine pin or `AO_LEDGER_INDEX=0` disables index work on the next
+command and leaves existing files untouched. An empty override inherits and
+`1` requests eligible reads. Invalid values warn once and scan. The positive
+integer settings under `preferences.ledger` are `index_timeout_ms` (5000),
+`index_retry_min_us` (50), `index_retry_max_us` (500) and
+`index_rebuild_attempts` (2). The minimum cannot exceed the maximum.
+
+The private generation directory is
+`${XDG_CACHE_HOME:-~/.cache}/agent-orchestration/ledger/<sha256>/v1`,
+keyed by the resolved ledger path. Keep the permanent SQLite lock files
+beside the ledger in place. Re-enabling the index checks the current boot,
+generation and source manifest before using candidates.
+
+Run the integration suite from the repository root with
+`ORCH_BIN=/absolute/path/to/orch python3 -m unittest tests.test_index_settings tests.test_index_handoff`.
+For the offline promotion benchmark, run
+`nice -n 19 python3 -I tools/performance.py --ledger-index /absolute/path/to/orch <release-tag>`.
+It exercises the candidate write route in a temporary home, compares both
+scanners on the same two-million-row fixtures and fails on silent fallback.
+Each pair of timings gives the median and nearest-rank p95 in milliseconds.
+The calibration factor is 5.11 ms divided by the median of 31 Python startup
+samples. The cold build uses a separate 300-second admission allowance.
