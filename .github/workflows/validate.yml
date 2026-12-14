@@ -87,7 +87,7 @@ jobs:
           if [ -n "$BASE_REF" ]; then
             python3 -I tools/repo.py check --base "origin/$BASE_REF"
           elif [ -n "$MERGE_GROUP_BASE" ]; then
-            python3 -I tools/repo.py check --base "$MERGE_GROUP_BASE"
+            python3 -I tools/repo.py check --base "$MERGE_GROUP_BASE" --merge-group
           else
             python3 -I tools/repo.py check
           fi

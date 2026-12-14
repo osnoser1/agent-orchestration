@@ -87,6 +87,12 @@ To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores
 
 Run `python3 tools/repo.py check --base origin/main` and the other checks in [AGENTS.md](AGENTS.md), then run `agentskills validate skills/agent-orchestration` (install `skills-ref`) and `npx skills add . --list`. The installer should list only `agent-orchestration`. Verify PR bodies with `python3 tools/repo.py check-pr --base origin/main --body-file pr.md`. Plan a release from pending change fragments with `python3 tools/repo.py release`.
 
+Run an authorized `python3 tools/repo.py release --publish` as a background job when the GitHub default branch uses a merge queue. It opens the release PR, enqueues its verified head once required checks pass, and tags and publishes the merged commit. If changes ahead invalidate the release inputs and cause an ejection, it cuts and queues a replacement. Fragments added ahead remain pending for the next release.
+
+The command has a 900-second wait budget by default. Use `--wait-seconds N` to change the budget or `--wait-seconds 0` to skip waiting. Follow the final `action:` line from the same clone. The command stores progress in the local Git setting `orchestration.activeRelease`, reuses the PR, tag and release when present, and retries once after an unrelated merge-group check failure. After publication, the final line reports any fragments that landed ahead and their highest bump level.
+
+On branches without a merge queue, land the release PR through the repository's usual route, update your checkout and rerun `release --publish` to tag and publish.
+
 For a CLI latency investigation, run `python3 tools/repo.py perf` and include the relevant timings in the PR. Run `repo.py perf --suite` for test timings. It reports unweighted discovered tests and warns above 20; override that threshold with `--missing-weight-warning N`. Refresh the CI CPU weights from a successful full `validate` run for the commit being measured. Use `python3 -I tools/performance.py --record-weights-from-ci RUN_ID` from the repository root and review `tools/suite-weights.json`. The `--record-weights` fallback records local CPU seconds; do not commit those as the CI weight contract.
 
 The CLI performance workflow runs daily at 05:17 UTC on `main`. It compares the CLI against the latest release tag on the first-parent history and fails if a latency guard trips. For a pre-merge check, run the workflow manually on the candidate branch and set its base input (default `origin/main`), or run `python3 tools/repo.py perf --base REF` locally.

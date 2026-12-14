@@ -121,6 +121,7 @@ from .repo_self_test import (
     _git_repo as _git_repo,
     _write as _write,
     cmd_self_test,
+    release_queue_scenario,
     write_fixture as write_fixture,
 )
 from .repo_versions import (
@@ -155,6 +156,7 @@ def cmd_behaviour(args, out=print, *, cli=None):
     try:
         if not args.live:
             results = behaviour.replay(root, cli)
+            results.append(("queue-safe-release", release_queue_scenario()))
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
             outcomes = behaviour.replay_happy_paths(root, cli)
@@ -281,6 +283,7 @@ def build_parser():
 
     c = add("check", "run repo-wide rules", "check --base origin/main")
     c.add_argument("--base", help="git ref (e.g. origin/main): guarded changes since the merge-base need a fragment")
+    c.add_argument("--merge-group", action="store_true", help="validate a CI merge-group candidate against --base")
     c.add_argument("--self-test", action="store_true", help="assert every rule fires on a broken fixture tree")
     lint = add("lint", "run Ruff and repository conflict guards", "lint --base origin/main")
     lint.add_argument("--base", help="PR base ref for aggregate and baseline checks")
@@ -326,7 +329,10 @@ def build_parser():
     f.add_argument("--harness", choices=("claude", "codex", "t3"), help="replay one harness (default: all fixtures)")
     f.add_argument("--harness-version", metavar="VERSION", help="report unverified when the fixture version differs")
     r = add("release", "plan or publish a release from pending fragments", "release  # dry run before authorized --publish")
-    r.add_argument("--publish", action="store_true", help="write and publish the release commit or PR (default: dry run)")
+    r.add_argument("--publish", action="store_true",
+                   help="publish the release; on GitHub merge-queue branches also enqueue, wait and tag (default: dry run)")
+    r.add_argument("--wait-seconds", type=int, default=repo_release.DEFAULT_RELEASE_WAIT, metavar="N",
+                   help=f"queue wait budget (default: {repo_release.DEFAULT_RELEASE_WAIT}; 0 skips waiting); rerun to resume")
     r.add_argument("--perf-runs", metavar="N", type=int, default=repo_release.DEFAULT_RELEASE_PERF_RUNS,
                    help=f"dry-run timing samples per command per revision (default: {repo_release.DEFAULT_RELEASE_PERF_RUNS}; 0 skips)")
     return ap
@@ -352,6 +358,10 @@ def main(argv=None):
         check, kwargs = cmd_check, {}
         if a.cmd == "check-pr":
             check, kwargs = cmd_check_pr, dict(body_file=a.body_file, orch_line_warning=a.orch_line_warning)
+        elif a.merge_group:
+            if not a.base:
+                parser.error("--merge-group requires --base")
+            kwargs["merge_group"] = True
         return load_repo_tool("repo_lint").run_with_lint(a, root, cmd_lint, check, kwargs)
     if a.cmd == "load":
         return cmd_load(os.path.abspath(a.root), full=a.full)
@@ -365,7 +375,9 @@ def main(argv=None):
         return cmd_conformance(a)
     if a.perf_runs < 0:
         parser.error("--perf-runs must be non-negative")
-    return cmd_release(os.path.abspath(a.root), a.publish, full=a.full, perf_runs=a.perf_runs)
+    if a.wait_seconds < 0:
+        parser.error("--wait-seconds must be non-negative")
+    return cmd_release(os.path.abspath(a.root), a.publish, full=a.full, perf_runs=a.perf_runs, wait_seconds=a.wait_seconds)
 
 
 if __name__ == "__main__":

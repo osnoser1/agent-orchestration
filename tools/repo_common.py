@@ -110,13 +110,15 @@ class Report:
         return f"error: {len(errors)} problem(s); action: {hints}{retry}"
 
 
-def sh(argv, cwd):
+def sh(argv, cwd, *, timeout=None):
     """Run a command; return (returncode, output): stdout, plus stderr when it fails. Missing binaries return 127."""
     try:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
-        p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=timeout)
     except OSError as exc:
         return 127, str(exc)
+    except subprocess.TimeoutExpired:
+        return 124, f"{argv[0]} timed out after {timeout} seconds"
     output = p.stdout if p.returncode == 0 else p.stdout + p.stderr
     return p.returncode, os.fsdecode(output)
 
