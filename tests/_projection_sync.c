@@ -14,6 +14,8 @@ extern int control_nocancel(int, int, ...) __asm__("_fcntl$NOCANCEL");
 
 #ifdef WITNESS
 __attribute__((constructor)) static void witness(void) {
+    /* Keep the trace in this helper. Its sysctl child may use a different ABI. */
+    if (unsetenv("DYLD_INSERT_LIBRARIES") != 0) _exit(90);
     int fd = open(getenv("SYNC_WITNESS"), O_CREAT | O_WRONLY, 0600);
     if (fd < 0 || fsync(fd) < 0) _exit(91);
     data_sync(fd);
