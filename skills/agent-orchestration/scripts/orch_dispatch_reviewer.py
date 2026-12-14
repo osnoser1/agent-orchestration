@@ -183,7 +183,9 @@ def _eval_select_reviewer(
         pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
         lines.extend(core._note_lines([
             note for note in notes if note.startswith(pacing_prefix)
-            or (core._FULL and (": unreadable groups;" in note or ": unreadable policy;" in note))
+            or (core._FULL and (": unreadable groups;" in note or ": unreadable policy;" in note
+                                or ": not independent of the implementer" in note
+                                or ": coordinator, cannot review" in note))
         ]))
         target = None
         if not pick[2]:
@@ -300,7 +302,7 @@ def _eval_select_reviewer(
         "kind": "stop",
         "lines": lines,
         "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
-                   if reasons["exhausted"] or reasons.get("self_exhausted")
+                   if reasons["exhausted"] or reasons.get("self_excluded")
                    else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),
         "candidate": None,
         "provider": None,
