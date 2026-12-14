@@ -75,8 +75,8 @@ def commands():
 SKILL_PATH = "skills/agent-orchestration"
 ENTRY = Path(SKILL_PATH) / "scripts/orch.py"
 DEFAULT_BASE = "origin/main"
-CI_WEIGHT_REFRESH = ("after the first CI run, refresh weights with python3 -I tools/performance.py "
-                     "--record-weights-from-ci <run-id of a green run of this PR>")
+CI_WEIGHT_REFRESH = ("after a full validate run, refresh weights with python3 -I tools/performance.py "
+                     "--record-weights-from-ci <run-id of a green full validate run for this commit>")
 
 
 def measure_sample(orch, inputs, name, argv, *, engine=None):

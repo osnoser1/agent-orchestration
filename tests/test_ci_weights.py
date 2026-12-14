@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from tools import ci_weights
 
-CI_REFRESH = 'python3 -I tools/performance.py --record-weights-from-ci <run-id of a green run of this PR>'
+CI_REFRESH = 'python3 -I tools/performance.py --record-weights-from-ci <run-id of a green full validate run for this commit>'
 
 
 class CITimings(unittest.TestCase):
@@ -31,7 +31,7 @@ class CITimings(unittest.TestCase):
             self.assertEqual(len(warnings), 2)
             self.assertTrue(any('slow' in line for line in warnings))
             self.assertTrue(any('large' in line for line in warnings))
-            self.assertTrue(all(CI_REFRESH in line and 'after the first CI run' in line for line in warnings))
+            self.assertTrue(all(CI_REFRESH in line and 'after a full validate run' in line for line in warnings))
             weights.write_text('[]', encoding='utf-8')
             self.assertEqual(performance.report_suite(tmp, 90, lambda _: None, lambda _: result), 0)
             weights.unlink()
@@ -74,7 +74,7 @@ class WeightAdvisory(unittest.TestCase):
                 repo_checks.check_test_weights(root, report, 'main', git)
             self.assertFalse(report.errors)
             self.assertIn(CI_REFRESH, '\n'.join(report.render()))
-            self.assertIn('after the first CI run', '\n'.join(report.render()))
+            self.assertIn('after a full validate run', '\n'.join(report.render()))
         for case in (self._check_merge_base_failure, self._check_discovery_timeout, self._check_unweighted_cpu_floor):
             with self.subTest(case=case.__name__):
                 case()
@@ -120,4 +120,4 @@ class WeightAdvisory(unittest.TestCase):
             self.assertEqual(len(warnings), 1)
             self.assertIn('above', warnings[0])
             self.assertIn(CI_REFRESH, warnings[0])
-            self.assertIn('after the first CI run', warnings[0])
+            self.assertIn('after a full validate run', warnings[0])

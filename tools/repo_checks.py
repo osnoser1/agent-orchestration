@@ -34,8 +34,8 @@ from .repo_versions import check_base, check_versions
 PYTHON_FLOOR = (3, 10)
 _PYTHON_FLOOR_TEXT = ".".join(map(str, PYTHON_FLOOR)) + "+"
 _ORCH_CLI = ORCH_SCRIPTS + "orch_cli.py"
-_CI_WEIGHT_REFRESH = ("after the first CI run, refresh weights with python3 -I tools/performance.py "
-                      "--record-weights-from-ci <run-id of a green run of this PR>")
+_CI_WEIGHT_REFRESH = ("after a full validate run, refresh weights with python3 -I tools/performance.py "
+                      "--record-weights-from-ci <run-id of a green full validate run for this commit>")
 
 
 def check_python_floor_declarations(root, texts, cli_description, report):
