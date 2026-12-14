@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.92.4
+
+- Exclude the implementer's model before counting gated reviewer offers, avoiding spending or threshold prompts that cannot unlock an independent review.
+
 ## 0.92.3
 
 - Let an independent review resolve verified blocking findings with `--resolves` when only policy-permitted follow-ups or accepted risks remain.
