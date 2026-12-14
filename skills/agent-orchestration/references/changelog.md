@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.92.3
+
+- Let an independent review resolve verified blocking findings with `--resolves` when only policy-permitted follow-ups or accepted risks remain.
+- Have `land-check` suggest amending an eligible delta review when it verified fixes but omitted their run IDs.
+- Keep the native ledger handoff gate active, defer SQLite loading, and document index settings.
+
 ## 0.92.2
 
 - Add optional ledger point reads with a recoverable local index. Set AO_LEDGER_INDEX=0 to use the JSONL scanner. Writes continue to use the existing Python store.
