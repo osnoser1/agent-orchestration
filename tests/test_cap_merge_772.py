@@ -61,6 +61,40 @@ class CapMerge(ReceiptFixture, unittest.TestCase):
         self.update(self.base, self.git("rev-parse", "HEAD"))
         self.land(rc=3)
 
+    def test_second_target_merge_uses_the_reviewed_merge_as_source(self):
+        first, second = behaviour.fixture_automatic_merges(self.checkout, self.env, *self.old, 2)
+        self.git("checkout", "--detach", first[1])
+        self.update(*first)
+        self.record("first", self.head, "--merge-from", "..".join(self.old))
+        self.assertIn("land now", self.land())
+        self.git("checkout", "--detach", second[1])
+        self.update(*second)
+        for chaining in ("true", "false"):
+            with self.subTest(chaining=chaining):
+                self.policy.write_text(f'- Repo-name: example\n- Review-options: {{"chain_automatic_merges":{chaining}}}\n')
+                action = self.land(rc=3)
+                self.assertIn("--merge-from " + "..".join(first), action)
+                self.assertNotIn("--rebase-from", action)
+        self.record("second", self.head, "--merge-from", "..".join(first))
+        self.assertIn("land now", self.land())
+
+    def test_nonqualifying_receipt_allows_another_reviewer(self):
+        self.ledger.write_text("")
+        self.record("initial", self.head, result="findings")
+        self.review_limit(1)
+        self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref, *self.range)
+        self.cli("dispatch-check", "--final-review", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--role", "reviewer", "--expected", "pool-b:engine-b@high", "--worker-run", "final")
+        self.scope()
+        self.record("final", self.head)
+        self.update(*self.merge())
+        source = ("--merge-from", "..".join(self.old))
+        self.record("same-family", self.head, *source, reviewer="pool-a:engine-a-review@high")
+        self.land(rc=3)
+        self.assertIn("dispatch reviewer pool-b/engine-b", self.select("--final-review", *self.range))
+        self.record("cross-family", self.head, *source)
+        self.assertIn("land now", self.land())
+
     def test_rebase_update_can_select_a_reviewer(self):
         tip, _ = self.merge()
         self.git("checkout", "--detach", self.old[1])
