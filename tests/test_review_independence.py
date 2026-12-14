@@ -203,15 +203,37 @@ class Identity(ReceiptFixture, unittest.TestCase):
                                   "--implementer", "engine-a", "--available", f"pool-b:{mid}", rc=2)
                 self.assertNotIn("dispatch reviewer", output)
 
+        author, reviewer = self.regional_catalog(content)
+        self.assertIn("no independent reviewer", self.cli(
+            "select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+            "--implementer", author, "--available", f"pool-a:{reviewer}", rc=2))
+        self.assertIn(f'aliases: ["{reviewer}"] on {author}', self.cli("check"))
+
+    def regional_catalog(self, content):
+        author = "us.anthropic.engine-a-20260114-v1:0"
+        reviewer = "eu.anthropic.engine-a-20260114-v1:0"
+        content = content.replace("id: engine-a", f'id: "{author}"').replace("name: Engine A", "name: Engine A US")
+        content = content.replace("id: engine-peer", f'id: "{reviewer}"').replace("name: Engine Peer", "name: Engine A EU")
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
+        return author, reviewer
+
     def test_routed_models_and_quantization(self):
         independent = orch._sibling_module("orch_review_policy").independent
         for left, right in (("google-ai:engine-a", "vertex-ai:engine-a"),
+                            ("engine-a:custom-v2", "engine-a:custom-v3"),
+                            ("engine-a:free-tier", "engine-a:batch-mode"),
+                            ("pool:engine-a:custom-v2", "pool:engine-a:custom-v3"),
+                            ("openrouter:engine-a:team-ft", "openrouter:engine-a:prod-ft"),
+                            ("us.meta.llama3-1-70b-instruct-v1:0", "eu.meta.llama3-1-70b-instruct-v1:0"),
+                            ("apac.anthropic.engine-a-20260114-v1:0", "global.anthropic.engine-a-20260114-v1:0"),
+                            ("google-ai:engine-a", "google-ai:engine-b"),
                             ("qwen3:30b-a3b-q4_K_M", "qwen3:30b-a3b-q8_0"),
                             ("grok:beta-2", "o3:beta-2")):
             with self.subTest(left=left):
                 self.assertFalse(independent({"id": left}, {"id": right}))
         for left, right in (("pool:provider:engine-a", "pool:provider:engine-b"),
-                            ("google-ai:engine-a", "google-ai:engine-b"),
+                            ("qwen3:30b", "qwen3:8b"),
                             ("qwen3:30b-a3b-q4_K_M", "qwen3:32b-a3b-q8_0"),
                             ("engine-a", "wrap-engine-ab-extra"),
                             ("qwen3:30b-a3b-q4_custom", "qwen3:30b-a3b-q8_custom")):
@@ -224,9 +246,27 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.catalog = self.root / "catalog.yaml"
         self.catalog.write_text(content)
         output = self.cli("check")
-        self.assertEqual(output.count("warning:"), 2)
-        self.assertIn('aliases: ["pool:provider:engine-a"] on engine-a', output)
-        self.assertIn('aliases: ["wrap-engine-a-extra"]', output)
+        self.assertEqual(output.count("warning:"), 1)
+        self.assertIn('aliases: ["pool:provider:engine-a", "wrap-engine-a-extra"] on engine-a', output)
+        self.assertIn("rename", output)
+
+    def test_check_caps_overlapping_id_warnings(self):
+        content = self.catalog.read_text()
+        entry = content[content.index("  - id: engine-a"):content.index("  - id: engine-b")]
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content + "".join(
+            entry.replace("engine-a", f"unit-{i}{suffix}") for i in range(orch.CAP + 1) for suffix in ("", "-extra")))
+        self.assertIn("1 more (rerun with --full)", self.cli("check"))
+        self.assertEqual(self.cli("check", "--full").count("overlapping IDs"), orch.CAP + 1)
+
+    def test_low_author_does_not_prompt_for_threshold_override(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("providers:\n  - id: pool-a\n    status: low\n")
+        output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                          "--implementer", "engine-a", "--available", "pool-a:engine-a",
+                          "--fail-on-low", "--full", rc=2)
+        self.assertIn("no independent reviewer available", output)
+        self.assertIn("pool-a:engine-a: not independent", output)
 
     def test_gated_author_cannot_unlock_a_review(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
@@ -271,7 +311,7 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.assertIn("independent", self.land(risk="low", rc=3))
 
-    def test_regional_self_review_cannot_be_recorded_or_used_for_landing(self):
+    def test_bare_and_regional_self_review_cannot_be_recorded_or_used_for_landing(self):
         self.policy.write_text("- Repo-name: example\n")
         self.scope()
         self.review("old", "pool-a", "engine-peer")
@@ -280,6 +320,22 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.catalog = self.root / "catalog.yaml"
         self.catalog.write_text(content)
         self.assertIn("different model", self.record("new", self.head, reviewer=f"pool-a:{mid}@high", rc=1))
+        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
+        rows[-1]["model"] = mid
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("independent", self.land(risk="low", rc=3))
+
+    def test_regional_self_review_cannot_be_recorded_or_used_for_landing(self):
+        self.policy.write_text("- Repo-name: example\n")
+        content = self.catalog.read_text()
+        author, mid = self.regional_catalog(content)
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.base, "--ref", self.ref,
+                 "--author", f"pool-a:{author}@high", "--author-role", "implementer")
+        args = ("--implementer", author, "--reviewer", f"pool-a:{mid}@high")
+        self.assertIn("different model", self.record("new", self.head, *args, reviewer=None, rc=1))
+        self.catalog.write_text(self.catalog.read_text().replace(mid, "engine-peer").replace("Engine A EU", "Engine Peer"))
+        self.record("old", self.head, "--implementer", author, "--reviewer", "pool-a:engine-peer@high", reviewer=None)
+        self.regional_catalog(content)
         rows = list(map(json.loads, self.ledger.read_text().splitlines()))
         rows[-1]["model"] = mid
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))

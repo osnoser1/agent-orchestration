@@ -172,6 +172,7 @@ rc: 0
 role: reviewer · hard/high · tier T4 (implementer gpt-6-2-sol)
 requested: antigravity:gemini-4-neon@high (service_tier=default)
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
+  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 payload: <TMP>/payload.json
@@ -234,8 +235,10 @@ requested: claudeAgent_secondary_01:claude-opus-5-5@xhigh (service_tier=default)
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable
+  note: spent:gpt-6-2-sol: not independent of the implementer
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
+  note: openai-api:gpt-6-2-sol: not independent of the implementer
 payload: <TMP>/payload.json
 log: orch.py log --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider claudeAgent_secondary_01 --model claude-opus-5-5 --effort xhigh --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested claudeAgent_secondary_01:claude-opus-5-5@xhigh --ref golden-reviewer-launch
 action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection

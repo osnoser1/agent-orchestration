@@ -1785,6 +1785,7 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): openai / gpt-6-2-sol
+  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
@@ -1809,6 +1810,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
+  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
@@ -1832,6 +1834,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
+  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
@@ -1855,6 +1858,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
+  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
@@ -1878,6 +1882,8 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): openai / gpt-6-2-sol
+  note: spent:gpt-6-2-sol: not independent of the implementer
+  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
@@ -1901,6 +1907,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
+  note: spent:gpt-6-2-sol: not independent of the implementer
+  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
@@ -1923,6 +1931,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
+  note: spent:gpt-6-2-sol: not independent of the implementer
+  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
@@ -1946,6 +1956,8 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
+  note: spent:gpt-6-2-sol: not independent of the implementer
+  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
@@ -1968,6 +1980,8 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent:claude-opus-5-5: not independent of the implementer
+  note: antigravity:claude-opus-5-5: not independent of the implementer
   note: claudeAgent:claude-sonnet-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
@@ -1992,6 +2006,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent:claude-opus-5-5: not independent of the implementer
+  note: antigravity:claude-opus-5-5: not independent of the implementer
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
@@ -2014,6 +2030,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent:claude-opus-5-5: not independent of the implementer
+  note: antigravity:claude-opus-5-5: not independent of the implementer
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
@@ -2037,6 +2055,8 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent:claude-opus-5-5: not independent of the implementer
+  note: antigravity:claude-opus-5-5: not independent of the implementer
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
@@ -2059,6 +2079,7 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium (service_tier=default) now
@@ -2082,6 +2103,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
 reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
 [note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report
@@ -2104,6 +2126,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
@@ -2127,6 +2150,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
+  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
 reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
 [note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report
@@ -2149,6 +2173,7 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): google / gemini-4-neon
+  note: antigravity:gemini-4-neon: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
@@ -2173,6 +2198,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
+  note: antigravity:gemini-4-neon: not independent of the implementer
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
@@ -2194,6 +2220,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): google / gemini-4-neon
+  note: antigravity:gemini-4-neon: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
@@ -2217,6 +2244,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
+  note: antigravity:gemini-4-neon: not independent of the implementer
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
@@ -2322,6 +2350,7 @@ action: dispatch reviewer codex/gpt-6-1-terra @ xhigh (service_tier=default) now
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
+  note: codex:gpt-6-2-sol: not independent of the implementer
 reviewer (T3, same family, different model, fresh context, below tier): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
 action: dispatch reviewer codex/gpt-6-1-terra @ xhigh (service_tier=default) now; use a fresh review context
 === select --role orchestrator --coordination 0 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z

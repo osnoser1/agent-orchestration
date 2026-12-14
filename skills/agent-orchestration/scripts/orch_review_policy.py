@@ -101,7 +101,8 @@ def _identity_key(leaf):
 
 def _identity_leaf(name, known):
     """Prefer known models. Strip only terminal Q2–Q8 _K[_S/M/L] or _0/1 encodings from numeric size tags."""
-    leaf = re.sub(r"-v\d+(?=:\d+$)", "", name.rsplit("/", 1)[-1])
+    leaf = re.sub(r"^(?:[a-z]+\.)+(?=[a-z][^.:]*-)", "", name.rsplit("/", 1)[-1])
+    leaf = re.sub(r"-v\d+(?=:\d+$)", "", leaf)
     model, *parts = leaf.split(":")
     if not parts or "/" in name:
         return model
@@ -132,6 +133,8 @@ def _identity_keys(model, known=()):
         if not key:
             return set()
         keys.add(key)
+        if ":" in name and "/" not in name and ":" not in key:
+            keys.update(_identity_key(part) for part in name.split(":") if "-" in part and re.search(r"[a-z]", part))
         if known:
             full = _models.norm(name)
             keys.update(k for k in known if _models.contains_tokens(full, k) or _models.contains_tokens(key, k))
@@ -147,18 +150,37 @@ def independent(author, reviewer):
     return _identity_keys(author, right).isdisjoint(right) and _identity_keys(reviewer, left).isdisjoint(left)
 
 
-def warn_wrapped_ids(catalog):
-    entries = [(model, _models.norm(model["id"]))
-               for model in catalog.get("models", []) if isinstance(model.get("id"), str)]
-    for model, key in entries:
-        for other, full in entries:
-            if not key or key == full or not _models.contains_tokens(full, key):
+def wrapped_id_notes(catalog):
+    """Index catalog IDs by token sequence and group matching routes by target."""
+    index = {}
+    routes = {}
+    for model in catalog.get("models", []):
+        mid = model.get("id")
+        if not isinstance(mid, str):
+            continue
+        key = _models.norm(mid)
+        if "." in mid and ":" in mid:
+            key = _identity_key(_identity_leaf(mid.casefold(), ()))
+        tokens = tuple(key.split("-"))
+        if tokens in index:
+            routes.setdefault(tokens, []).append(mid)
+        else:
+            index[tokens] = model
+    lengths = {len(tokens) for tokens in index}
+    for full, model in index.items():
+        for length in lengths:
+            if length >= len(full):
                 continue
-            aliases = list(model.get("aliases") or ())
-            if other["id"] not in aliases:
-                aliases.append(other["id"])
-            print(f'warning: {other["id"]} contains {model["id"]}; if these are routes to one model, '
-                  f'remove the separate {other["id"]} entry and set aliases: {json.dumps(aliases)} on {model["id"]}')
+            for start in range(len(full) - length + 1):
+                key = full[start:start + length]
+                if key in index:
+                    routes.setdefault(key, []).append(model["id"])
+    for key, matches in routes.items():
+        target = index[key]
+        aliases = list(dict.fromkeys([*(target.get("aliases") or ()), *matches]))
+        yield (f'overlapping IDs for {target["id"]}: {", ".join(dict.fromkeys(matches))}. '
+               f'For one model remove the separate routes and set aliases: {json.dumps(aliases)} on {target["id"]}. '
+               'For distinct models rename overlapping catalog IDs to use distinct tokens.')
 
 
 def auto_activating(policy):

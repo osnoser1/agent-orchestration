@@ -153,7 +153,6 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
-    core._sibling_module("orch_review_policy").warn_wrapped_ids(c)
     invalid, runtime_action, runtime_note = _check_runtime(core, loaded_assets)
     if invalid:
         core._action(runtime_action)
@@ -182,7 +181,8 @@ def check(core, a):
     items += check_install_staleness(core, now, lockfile_override=core._opt_str(a, "lockfile"))
     for line in _check_note_lines(core, items):
         print(line)
-    for note in core._capped([*harness_notes, *core._assets_check.model_policy_notes(core, c, loaded_assets, ap)]):
+    wrapped = core._sibling_module("orch_review_policy").wrapped_id_notes(c)
+    for note in core._capped([*harness_notes, *core._assets_check.model_policy_notes(core, c, loaded_assets, ap), *wrapped]):
         print("warning: " + note)
     if unlisted_approvals:
         print("warning: approvals reference providers absent from assets: " + ", ".join(core._capped(sorted(unlisted_approvals))))
