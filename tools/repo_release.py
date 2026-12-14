@@ -393,7 +393,7 @@ def queue_release_needs_recut(root, run, pr, active, base):
     if active["cut"] == base or not is_ancestor(root, run, active["cut"], base):
         return False
     reason = removed[-1]["reason"].upper() if removed and removed[-1]["reason"] else ""
-    if "CONFLICT" in reason or pr["mergeStateStatus"] == "DIRTY":
+    if "CONFLICT" in reason or reason.startswith("BASE_") or pr["mergeStateStatus"] == "DIRTY":
         return True
     if reason != "FAILED_CHECKS":
         return False
@@ -452,7 +452,8 @@ def queued_release(root, run, state, wait_seconds, out, full):
             return finish_queue_release(root, run, state, active["version"], pr["mergeCommit"]["oid"], base, out, full)
         status = "queued"
         if not pr["mergeQueueEntry"]:
-            if active.get("recut") or pr["timelineItems"]["nodes"]:
+            removed = pr["timelineItems"]["nodes"]
+            if active.get("recut") or removed or pr["mergeStateStatus"] == "DIRTY":
                 base = fetch_release_base(root, run, state["branch"])
                 if active.get("recut") or queue_release_needs_recut(root, run, pr, active, base):
                     if recut and time.monotonic() >= deadline:
@@ -464,7 +465,8 @@ def queued_release(root, run, state, wait_seconds, out, full):
                     active = start_queue_release(root, run, state, base)
                     recut = True
                     continue
-                reason = pr["timelineItems"]["nodes"][-1]["reason"] or "unknown"
+            if removed:
+                reason = removed[-1]["reason"] or "unknown"
                 raise ValueError(f"release PR {url} was removed from the merge queue ({reason}); inspect its merge-group checks")
             if pr["state"] != "OPEN":
                 raise ValueError(f"release PR {url} is {pr['state'].lower()}; reconcile it before publishing")
