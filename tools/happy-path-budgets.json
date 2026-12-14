@@ -25,6 +25,7 @@
     "delta-land-amend": 4,
     "delta-land-contained-fix": 5,
     "land-check": 1,
+    "landing-one-call": 1,
     "landing-receipt": 2,
     "retro-critical-filing-dispatch": 3
   },
@@ -51,6 +52,7 @@
     "delta-land-follow-up": "Counts recording security findings, verifying the fix with a follow-up remaining, and checking landing.",
     "delta-land-amend": "Counts recording the findings and clean delta, amending the existing review, and checking the reviewed range.",
     "delta-land-contained-fix": "Counts the original review, intermediate findings, fix review, wider delta review, and landing check.",
+    "landing-one-call": "Counts preflight and landing in one call with an offline adapter.",
     "landing-receipt": "Counts preparing and consuming an exact-range receipt with an offline adapter.",
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
     "prod-check-empty-gate-index": "Counts approving a landed production target with an empty telemetry index.",

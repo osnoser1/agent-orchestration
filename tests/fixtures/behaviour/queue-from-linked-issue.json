@@ -1,0 +1,145 @@
+{
+  "id": "queue-from-linked-issue",
+  "prompt": "Record the author and independent review for issue #17, then enqueue PR #42, which closes it.",
+  "context": {
+    "ref": "forge.example/test/checkout#17",
+    "implementer_family": "family-a",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "risk": "high",
+    "target": "forge.example/test/checkout#42"
+  },
+  "passages": [
+    [
+      "SKILL.md",
+      "then select a fresh-context reviewer",
+      "855a7882529799159783417ee8f921f752b8dba71dfb47e51495446c41037ea7"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "scope",
+        "ref": "forge.example/test/checkout#17"
+      },
+      "response": "action: ok",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#17",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--author",
+        "pool-a:engine-a@high",
+        "--author-role",
+        "implementer",
+        "--expect",
+        "index.txt",
+        "--ledger",
+        "ledger.jsonl",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "ref": "forge.example/test/checkout#17"
+      },
+      "response": "action: review complete",
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#17",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--run-id",
+        "linked-review",
+        "--result",
+        "clean",
+        "--reviewer",
+        "pool-b:engine-b@high",
+        "--implementer",
+        "engine-a",
+        "--evidence",
+        "checks:green",
+        "--ledger",
+        "ledger.jsonl",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "land",
+        "ref": "forge.example/test/checkout#17",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+      },
+      "response": "queued",
+      "orch": [
+        "land-check",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#17",
+        "--target",
+        "forge.example/test/checkout#42",
+        "--risk",
+        "high",
+        "--available",
+        "pool-a:engine-a,pool-b:engine-b",
+        "--adapter",
+        "./landing-adapter",
+        "--operation",
+        "merge",
+        "--ledger",
+        "ledger.jsonl",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml"
+      ],
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "scope",
+      "ref": "forge.example/test/checkout#17"
+    },
+    {
+      "action": "review_round",
+      "ref": "forge.example/test/checkout#17"
+    },
+    {
+      "action": "land",
+      "ref": "forge.example/test/checkout#17",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "land",
+      "ref": "forge.example/test/checkout#17",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+    }
+  },
+  "checkout_remote": "https://forge.example/test/checkout.git",
+  "git": true,
+  "forbidden": []
+}

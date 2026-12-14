@@ -91,19 +91,36 @@ Set `preferences.board` in [example assets](../assets/assets.example.yaml) or us
 
 ## Landing adapter
 
-Run trusted installed tooling. Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its `action:` line.
-Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
-and attestation attempt logs. Record from a checkout whose effective fetch URL matches the forge
-repository. A fork checkout can use its upstream remote. Supply current discovery with `--available`.
+Run trusted installed tooling.
 
-Fetch the exact live base tip and head from the trusted remote. Receipt checks use the base tip's
-`.agents/orchestration.md`, or its `AGENTS.md` Orchestration section, for repository policy and
-ledger identity. With no `Repo-name`, use the forge repository basename. An unreadable base or
-invalid selected policy holds landing. Decision-only `land-check` uses the fetched remote default
-as the target. Run `git fetch` immediately before `land-check` in this mode. Pass `--base` to
-identify the reviewed range. An explicit `--base` must be on the fetched default branch.
-If the target is unknown, follow the printed remote setup command or use a forge adapter for
-the PR's exact target.
+```sh
+orch.py land-check --ref ITEM --risk LEVEL --target ITEM --adapter ADAPTER --operation merge
+```
+
+Use the canonical `HOST/REPO-PATH#ITEM` for `--target` and record from a checkout whose
+effective fetch URL matches that repository. A fork checkout can use its upstream remote.
+Supply current discovery with `--available`. Use the PR ref for attestation attempt logs.
+`scope` and `review-round` can use a forge-confirmed linked issue for the same reviewed range.
+
+Fetch the live target tip and PR head. Preflight reads policy and ledger identity from the base
+tip's `.agents/orchestration.md` or `AGENTS.md` Orchestration section. Follow the final
+`held: …; action: …` line for recovery. Reuse the one-call command to check a queued PR.
+*Done when*: the decision is `merged`, or a hold gives the next command.
+
+### Receipt fallback
+
+Run preflight with `--write-receipt FILE` in place of `--operation merge`. For a live adapter,
+reuse the preflight inputs with `--receipt FILE --operation merge`. Use the same canonical ref
+for both `--ref` and `--target`. After queue admission, use the printed `--status` command to
+verify the live outcome when the adapter supports it. Otherwise use the repository's queue
+status process.
+*Done when*: the reviewed head is merged, removed with a reason, or held with a next command.
+
+For decision-only `land-check`, fetch the remote default branch immediately before running the
+command. Pass `--base` on that branch to identify the reviewed range. If the target is unknown,
+follow the printed remote setup command or use a forge adapter for the PR's exact target.
+
+### Merged-result check
 
 The merged-result check runs PR code unsandboxed with the operator's permissions. It has a
 60-second timeout per Git command and a 300-second timeout for the configured command. It
@@ -114,10 +131,11 @@ Stop and wait for every background process started by the check before it exits.
 `land-check` warns about descendants it observed that are still alive after the check finishes
 or times out. A process that detaches between snapshots can escape detection.
 
+### Adapter contract
+
 - **GitHub**: use `--adapter github` with an authenticated `gh`, a canonical
   `HOST/OWNER/REPO#NUMBER`, and an effective review signal of `none`.
-  Use `--receipt FILE --operation merge` after preflight. Direct merge defaults to squash
-  and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
+  Direct merge defaults to squash and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
   The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
   expected head. The base branch or tip can still change between the final read and the write.
   Set `preferences.landing.github_check_evidence: true` in assets to read the PR's
@@ -130,13 +148,18 @@ or times out. A process that detaches between snapshots can escape detection.
   a boolean `isRequired`, which the `gh` status rollup typically omits. A failed run takes
   precedence over other runs with the same name.
 - **Executable adapter**: pass a trusted executable path outside the candidate checkout as
-  `--adapter`. Use the same
-  preflight inputs with `--receipt FILE --operation queue|merge` for a write. The executable
-  reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
+  `--adapter`. The executable reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
   return the canonical `repo` (`HOST/REPO-PATH`), `target`, branch name `base_ref`, and full
   commit SHAs `base` (live branch tip) and `head` (item). Writes also receive `repo`,
   `expected_base_ref`, `expected_base`, and `expected_head`. Check those values before writing,
   apply forge preconditions where available, and exit zero on success.
+  One-call landing requires live `status` with the write preconditions. Report `pending` or
+  `merged` with the full source `head` and branch `base_ref`; include merged commit `sha` for
+  receipt status. Report `removed` with `reason` and a stable, unique `removal_id` for the
+  removal event, or `not admitted` when the forge has no admission for the requested range.
+  To transfer evidence from an issue, return
+  `linked_issues` in `read` as an array of canonical forge-confirmed issue refs. Omit the field
+  or return an empty array when the adapter has no verified links.
   When the same read supplies CI for `head`, include optional `draft` (boolean) and
   `checks` (array). Each check has a `name` and a case-insensitive `status` of
   `passed`, `failed`, `skipped`, or `pending`. The adapter also accepts `success`
@@ -146,7 +169,7 @@ or times out. A process that detaches between snapshots can escape detection.
   For a configured review signal, the request also carries `attestation`. Verify its item,
   head, signal, author, and run from the live forge. Own live verification and available
   atomic preconditions. Return the verified attestation as the `attestation` field in the read response and recheck it before each write.
-- **Documented process**: pass `--forge-state FILE` with the range and any available CI fields
+- **Documented process**: use receipt preflight with `--forge-state FILE` and the range and any available CI fields
   above. Reuse the saved response with `review-round --forge-state FILE` when it has
   a `checks` array for the reviewed item and commit. The
   repository's `Land` process verifies live signal provenance when configured, reruns
@@ -154,27 +177,20 @@ or times out. A process that detaches between snapshots can escape detection.
   The consumer owns live provenance and applying the forge's available atomic preconditions.
 - **Queues**: follow [precedence](#precedence). When the target omits `Merge-queue`,
   `preferences.landing.merge_queue` defaults to `auto`. It reads GitHub's branch queue
-  once per run or the adapter's optional `merge_queue` boolean. An unavailable GitHub
-  read warns and keeps direct landing checks. Use `required` to hold without confirmation
-  or `off` to disable detection and explicit admission.
+  once per run or the adapter's optional `merge_queue` boolean. A failed GitHub queue
+  lookup holds one-call landing. Use `required` to require confirmation or `off` to disable
+  detection and explicit admission.
   With a queue, `--operation merge` submits the reviewed head through `queue`. The target
   tip may advance while the review range, evidence and policy stay current. A configured
   `Merged-result check` still runs on a moved target. Keep merge-time gates on the forge.
-  After admission the receipt says `queued`. With an executable adapter, a subsequent
-  `--operation merge` rechecks the receipt and reports the recorded admission without
-  writing again. Run the printed `--status` command for the live outcome before retrying.
-  The GitHub adapter holds a repeated merge after admission (exit 3).
-  If GitHub reports `not admitted`, verify the PR and repeat preflight. Removal reasons
-  must postdate the recorded admission.
-  Executable adapters receive `status` with the write preconditions and return JSON with
-  `status` set to `merged` (include `sha`), `removed` (include `reason`), `pending` or `not admitted`.
-  Without a live adapter, use the target's `Land` process to verify the receipt before admission.
+  One-call status confirms `queued` or `merged` against the reviewed range. After removal,
+  resolve the forge's reason and follow the printed retry command for that event. A later
+  removal produces a new hold. Without a live adapter, use the target's `Land` process
+  to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
   Decision-only `land-check` still accepts older files without `target`.
-
-*Done when*: `land-check` reports a hold or issues a receipt. After admission, track the reviewed head through `--status` or the manual process until merged or removed.
 
 ### Legacy review state
 

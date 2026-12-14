@@ -20,8 +20,12 @@ state = dict(repo="forge.example/test/checkout", target=request["target"], merge
              base=commit("HEAD^"), head=commit("HEAD"))
 if legacy:
     del state["merge_queue"]
+if queue:
+    state["linked_issues"] = ["forge.example/test/checkout#17"]
 if request["operation"] == "read":
     print(json.dumps(state))
+elif request["operation"] == "status":
+    print(json.dumps({"status": "not admitted"}))
 else:
     expected = "queue" if queue else "merge"
     if legacy:

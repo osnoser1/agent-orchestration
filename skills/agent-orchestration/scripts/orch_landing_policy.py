@@ -62,6 +62,16 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     gate = (gate_factory or core._Gate)(a, gate_id, core._opt_str(a, "target") or a.ref, root=repo_dir)
     if core._opt_str(a, "entry") is not None and not clearing:
         return gate.hold("followup-arguments", "hold landing; use --entry with --clear-followup")
+    if core._landing_preflight._one_call(a):
+        digest = core._landing_fingerprint(a.target)
+        a._admission_path = os.path.realpath(gate.path) + f".landing-{digest}.json"
+        if clearing:
+            options = ("--clear-followup", a.clear_followup, *(("--entry", a.entry) if a.entry else ()))
+            if a.adapter or a.forge_state:
+                a._landing_recovery = core._sibling_module("orch_landing_once").receipt_preflight(core, a, *options)
+            else:
+                a._landing_recovery = core._land_check_command(a, *options, omit=("operation", "target"))
+            return gate.hold("followup-arguments", "hold landing; clear the follow-up in a separate preflight")
     if clearing and core._opt_str(a, "operation"):
         return gate.hold("followup-arguments", "hold landing; clear a stale follow-up during preflight before consuming a receipt")
     blocking_followups = []
@@ -198,7 +208,9 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     try:
         required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
         reason = "merge-queue"
-        queue = core._landing_preflight.queue_enabled(core, a, preflight, assets, target_policy)
+        queue = not vars(a).get("_observed_landing") and core._landing_preflight.queue_enabled(
+            core, a, preflight, assets, target_policy,
+        )
     except ValueError as exc:
         return gate.hold(reason, f"hold landing; {exc}")
     return _LandingPolicy(

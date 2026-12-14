@@ -247,6 +247,10 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
             raise ValueError("supply a readable --forge-state JSON file") from None
     elif a.adapter == "github":
         module = core._sibling_module("orch_landing")
+        if _one_call(a):
+            request["one_call"] = True
+            if operation == "read" and (vars(a).get("_observed_landing") or (None,))[0] == "merged":
+                request["merged"] = True
         if operation == "status":
             request["admitted"] = current["decision"] == "queued"
             request["enqueued_at"] = current.get("enqueued_at")
@@ -265,13 +269,19 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
     if attestation is not None:
         if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
             raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
-    if (not isinstance(current, dict) or set(current) - {"draft", "checks", "merge_queue"} != _RANGE_FIELDS
+    if (not isinstance(current, dict) or set(current) - {"draft", "checks", "merge_queue", "linked_issues"} != _RANGE_FIELDS
             or not all(isinstance(current[key], str) and current[key] for key in _RANGE_FIELDS)
             or not isinstance(current.get("merge_queue", False), bool)
             or current["target"] != a.target
             or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
             or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
         raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    issues = current.get("linked_issues", [])
+    if not isinstance(issues, list) or any(not isinstance(ref, str) or not core.ForgeItem.parse(ref) for ref in issues):
+        path = a.forge_state or a.adapter
+        if _one_call(a) and path:
+            a._landing_recovery = '"${EDITOR:-vi}" ' + core.shlex.quote(path)
+        raise ValueError("make the forge adapter return linked_issues as canonical HOST/REPO-PATH#ITEM strings")
     return current
 
 
@@ -284,8 +294,56 @@ def _validate_adapter(a, repo_dir):
         a.adapter = adapter
 
 
+def _one_call(a):
+    options = vars(a)
+    return options.get("operation") == "merge" and not (options.get("receipt") or options.get("write_receipt"))
+
+
+def _read_landing_range(core, a, repo_dir, one_call):
+    if one_call:
+        once = core._sibling_module("orch_landing_once")
+        target = core.ForgeItem.parse(a.target)
+        if target is None:
+            raise ValueError("pass a canonical --target HOST/REPO-PATH#ITEM")
+        _landing_checkout(core, repo_dir, target.repo)
+        if a.adapter == "github":
+            live_head, live_branch, a._linked_issues = once._github_landing_state(core, a)
+    try:
+        current: ForgeRange = _landing_forge_call(core, a, "read")
+    except ValueError:
+        if one_call and a.adapter == "github":
+            once._github_landing_state(core, a)
+        raise
+    item = core.ForgeItem.parse(current["target"])
+    if not item or item.repo != current["repo"]:
+        raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
+    _landing_checkout(core, repo_dir, item.repo)
+    if one_call:
+        if a.adapter == "github":
+            if (live_head, live_branch) != (current["head"], current["base_ref"]):
+                raise ValueError("PR head or target changed while reading the live range")
+        else:
+            once._adapter_admission(core, a, current)
+            a._linked_issues = tuple(current.get("linked_issues", ()))
+        key = core._sibling_module("orch_forge").landing_ref_key(core, item.ref, issues=a._linked_issues)
+        if key(a.ref) != key(item.ref):
+            raise ValueError("use the PR ref or a forge-confirmed linked issue with --ref")
+    elif a.ref != item.ref:
+        raise ValueError("use the same canonical forge item for --ref and --target")
+    return item, current
+
+
 def _prepare_landing(core, a, repo_dir):
-    if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
+    one_call = _one_call(a)
+    if one_call and not (a.adapter and a.target):
+        once = core._sibling_module("orch_landing_once")
+        if not a.target:
+            once.missing_target(core, a, repo_dir)
+        else:
+            a._landing_recovery = once.receipt_preflight(core, a)
+        raise ValueError("one-call landing needs a live adapter and a canonical --target")
+    if not one_call and (not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt)
+                         or bool(a.receipt) != bool(a.operation)):
         raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
     if a.forge_state and a.receipt:
         raise ValueError("use a live --adapter for --receipt and --operation")
@@ -303,13 +361,7 @@ def _prepare_landing(core, a, repo_dir):
         if (not isinstance(saved, dict) or type(saved.get("version")) is not int
                 or saved["version"] != 1 or saved.get("decision") not in ("land", "queued")):
             raise ValueError("supply an approved receipt from land-check --write-receipt")
-    current: ForgeRange = _landing_forge_call(core, a, "read")
-    item = core.ForgeItem.parse(current["target"])
-    if not item or item.repo != current["repo"]:
-        raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
-    _landing_checkout(core, repo_dir, item.repo)
-    if a.ref != item.ref:
-        raise ValueError("use the same canonical forge item for --ref and --target")
+    item, current = _read_landing_range(core, a, repo_dir, one_call)
     coordinates = dict(repo=item.repo, target=item.ref, base_tip=current["base"],
                        base_ref=current["base_ref"], head=current["head"], ref=item.ref, risk=a.risk)
     if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()
@@ -317,6 +369,11 @@ def _prepare_landing(core, a, repo_dir):
         raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
     base = _landing_merge_base(core, repo_dir, current["base"], current["head"])
     if not base:
+        if one_call:
+            remote = next(core._checkout_forge_remotes(repo_dir, item.repo), "origin")
+            refs = ((current["base"], f"refs/pull/{item.item_id}/head")
+                    if a.adapter == "github" and vars(a).get("_observed_landing") else ())
+            a._landing_recovery = core.shlex.join(("git", "-C", repo_dir, "fetch", remote, *refs))
         raise ValueError("fetch both forge commits and ensure they have a unique merge base")
     if any(value is not None and value.lower() != live for value, live in
            ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):
@@ -328,9 +385,13 @@ def _prepare_landing(core, a, repo_dir):
 
 def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation, gate):
     _, current, coordinates, saved = prepared
+    use_queue = inputs.get("enqueue") is True
+    if _one_call(a):
+        return core._sibling_module("orch_landing_once")._execute_one_call(
+            core, a, current, use_queue, adapter_attestation, gate,
+        )
     decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
                                      policy=core._landing_fingerprint(inputs), evidence=core._landing_fingerprint(evidence))
-    use_queue = inputs.get("enqueue") is True
     if use_queue:
         decision["queue"] = True
     suffix = action.removeprefix("land now")
@@ -627,6 +688,13 @@ def _detected_queue(core, a, preflight):
         cache[key] = core._sibling_module("orch_landing").github_queue(preflight.item, branch)
         preflight.replay._branch_queues = cache
         if cache[key] is None:
+            if _one_call(a):
+                query = core._sibling_module("orch_landing").GITHUB_QUEUE_QUERY
+                host, owner, name = preflight.item.repo.split("/")
+                a._landing_recovery = core.shlex.join(("gh", "api", "--hostname", host, "graphql",
+                                                      "-f", f"query={query}", "-f", f"owner={owner}",
+                                                      "-f", f"name={name}", "-f", f"branch={branch}"))
+                raise ValueError("verify GitHub queue availability before landing")
             retry = core._land_check_command(preflight.replay, "--write-receipt", a.write_receipt or a.receipt,
                                              omit=("write_receipt", "receipt", "operation"))
             print(f"warning: GitHub queue detection unavailable. Retry detection with {retry}")

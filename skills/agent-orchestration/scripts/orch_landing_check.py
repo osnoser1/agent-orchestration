@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import os
-import re
+from contextlib import redirect_stdout
 from functools import partial
 from typing import NamedTuple, Optional, TYPE_CHECKING
 
@@ -65,6 +66,61 @@ def land_check_cmd(core, a):
         return core._sibling_module("orch_review_plan").land_plan_cmd(
             core, a, _landing_inputs, _landing_policy, _review_evidence_with_cap, _landing_review_approval,
         )
+    if core._landing_preflight._one_call(a):
+        return _land_one_call(core, a)
+    return _check_landing(core, a)
+
+
+def _land_one_call(core, a):
+    forge = core._sibling_module("orch_landing_once")
+    if not a.target and (item := core.ForgeItem.parse(a.ref)):
+        a.target = item.ref
+    a._landing_recovery = None
+    a._observed_landing = None
+    manual = not (a.adapter or a.forge_state or a.clear_followup)
+    output = io.StringIO()
+    with redirect_stdout(output):
+        try:
+            if manual:
+                local = type(a)(**{**vars(a), "operation": None, "target": None})
+                result = _check_landing(core, local)
+            else:
+                result = _check_landing(core, a)
+        except forge._LandingSettled as settled:
+            print(str(settled))
+            result = 0
+    lines = output.getvalue().splitlines()
+    if lines and lines[-1] in ("queued", "merged") and result == 0:
+        print(output.getvalue(), end="")
+        return 0
+    detail = lines.pop().removeprefix("action: ").removeprefix("hold landing; ") if lines else "landing preflight failed"
+    for line in lines:
+        print(line)
+    retry = vars(a).get("_landing_recovery")
+    if (observed := vars(a).get("_observed_landing")) and not detail.startswith("removed from the merge queue"):
+        status, head = observed
+        if not retry and a.head == head:
+            retry = core._review_fix_command(a, core._default_repo_dir(a.repo or "."), a.repo_name, a.target, a.base, head)
+        detail = f"{status} head {head} could not be confirmed against the reviewed range; {detail}"
+    if manual:
+        retry = core._land_check_command(a, omit=("operation", "target"))
+        if result == 0:
+            if land := vars(local).get("_manual_land"):
+                retry = " ".join(land.split())
+            detail = "no live forge adapter; use the repository landing process after local preflight"
+    if not retry:
+        if detail.startswith("live review range ") and "; rerun with " in detail:
+            detail, retry = detail.split("; rerun with ", 1)
+        elif detail.startswith("use the PR ref") and a.target:
+            retry = core._land_check_command(a, "--ref", a.target, omit=("ref",))
+        else:
+            retry = core._land_check_command(a, "--plan", omit=("operation", "adapter", "forge_state", "target", "merge_method"))
+    detail = " ".join(detail.split()).replace("; action:", ", action:")
+    print(f"held: {detail}; action: {retry}")
+    return 3
+
+
+def _check_landing(core, a):
     preflight = _landing_inputs(core, a)
     if isinstance(preflight, int):
         return preflight
@@ -80,6 +136,8 @@ def land_check_cmd(core, a):
     approval = _landing_review_approval(core, a, preflight, policy, evidence, cap_recovery)
     if isinstance(approval, int):
         return approval
+    if vars(a).get("_observed_landing"):
+        return core._sibling_module("orch_landing_once").confirm_reviewed_status(core, a, preflight, policy, approval)
     return _approved_landing(core, a, preflight, policy, evidence, approval, cap_recovery, cap_final)
 
 
@@ -113,6 +171,7 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
             for sha in evidence.chain["merges"]:
                 print(f"advisory: chained merge {sha}")
         if prepared is None:
+            a._manual_land = policy.target_policy.get("Land")
             gate.passed()
             if policy.queue:
                 core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.target_policy)
@@ -227,25 +286,69 @@ def _review_evidence_with_cap(core, a, preflight, policy):
                                  if (kind, state) != ("review-cap", "land")):
         print(advisory)
     cap = core._sibling_module("orch_review_cap")
+    if preflight.item and core._landing_preflight._one_call(a):
+        try:
+            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy)
+        except (OSError, UnicodeError, ValueError):
+            return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
+        for issue in issues:
+            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), entries)
+            if stopped:
+                return stopped, recovery, final
     stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, entries)
     return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
 
 
 def _github_receipt_key(core, ref):
-    """Match GitHub owner changes within a ledger repo, including historical slugs."""
-    item = core.ForgeItem.parse(ref.lower()) if ref else None
-    if (not item or not item.repo.startswith("github.com/") or item.repo.count("/") != 2
-            or not re.fullmatch(r"[1-9][0-9]*", item.item_id)):
-        return None
-    name = re.escape(item.repo.rsplit("/", 1)[-1])
-    pattern = re.compile(rf"github\.com(?:/[a-z0-9_.-]+/|-[a-z0-9_.-]+-){name}#{item.item_id}", re.ASCII | re.I)
+    return core._forge.github_receipt_key(core, ref)
 
-    def key(core, label):
-        if isinstance(label, str) and pattern.fullmatch(label):
-            return item.ref
-        return None
 
-    return key if key(core, ref) else None
+def _one_call_evidence_keys(core, a, policy):
+    forge = core._sibling_module("orch_forge")
+    pr = forge.landing_ref_key(core, policy.ref)
+    issues = []
+    path = policy.ledger_path
+    scoped_labels = {
+        row.get("ref") for _, row in core._ledger.backend(path).iter_entries(strict=True)
+        if row.get("event") == "implementation" and (row.get("base"), row.get("head")) == (a.base, a.head)
+        and isinstance(row.get("ref"), str)
+        and core._repo_identity.matches_row(core, row, {policy.repo}, policy.aliases)
+    } if a._linked_issues else set()
+    for issue in a._linked_issues:
+        issue_key = forge.landing_ref_key(core, issue)
+        if any(issue_key(label) == issue for label in scoped_labels):
+            issues.append(issue)
+    joined = forge.landing_ref_key(core, policy.ref, issues=issues) if issues else pr
+
+    def pr_key(_, label):
+        return pr(label)
+
+    def joined_key(_, label):
+        return joined(label)
+
+    return (pr_key, joined_key if issues else pr_key), issues
+
+
+def _set_review_recovery(a, exc, cap_recovery):
+    if not cap_recovery and exc.args and (steps := getattr(exc.args[0], "steps", ())):
+        a._landing_recovery = " && ".join(steps)
+
+
+def _landing_rows(core, a, policy, strict, names, *, key, pr_key, legacy, hold_only=False):
+    ref = policy.ref
+
+    def included(row):
+        if pr_key and pr_key(core, row.get("ref")) != pr_key(core, ref):
+            if (row.get("base"), row.get("head")) != (a.base, a.head):
+                return False
+        return (not hold_only or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
+                or core._review_outcome(row, policy.options["max_rounds"], policy.options) not in ("clean", "nonblocking"))
+
+    return core._review_rows(
+        policy.ledger_path, policy.repo, key(ref) if key else ref, aliases=policy.aliases, strict=strict, ref_key=key,
+        validate=policy.required, legacy=legacy,
+        defer_range_diff_validation=True, names=names, row_filter=included,
+    )
 
 
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
@@ -269,17 +372,17 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     strict = policy.signal != "none" or core._opt_str(a, "base") is not None
     catalog = None
 
-    author_receipts = None
-    ref_key = _github_receipt_key(core, ref) if preflight.item else None
+    author_receipts = {}
+    pr_key = ref_key = _github_receipt_key(core, ref) if preflight.item else None
     key = partial(ref_key, core) if ref_key else None
 
     def author_for(base, head):
-        nonlocal author_receipts
-        if author_receipts is None:
-            author_receipts = core._sibling_module("orch_scope")._implementation_receipts(
-                core, policy.ledger_path, repo, ref, policy.aliases, legacy=preflight.item is None, ref_key=ref_key,
+        range_key = ref_key if (base, head) == (a.base, a.head) else pr_key
+        if range_key not in author_receipts:
+            author_receipts[range_key] = core._sibling_module("orch_scope")._implementation_receipts(
+                core, policy.ledger_path, repo, ref, policy.aliases, legacy=preflight.item is None, ref_key=range_key,
             )
-        return author_receipts(base, head)
+        return author_receipts[range_key](base, head)
 
     def model_catalog():
         nonlocal catalog
@@ -311,15 +414,11 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     rebase_errors = {}
     chain = {}
     try:
-        def read_rows(names, *, hold_only=False):
-            return core._review_rows(
-                policy.ledger_path, repo, key(ref) if key else ref, aliases=policy.aliases, strict=strict, ref_key=key,
-                validate=policy.required, legacy=preflight.item is None, defer_range_diff_validation=True,
-                names=names, row_filter=(lambda row: not hold_only
-                    or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
-                    or core._review_outcome(row, options["max_rounds"], options) not in ("clean", "nonblocking")),
-            )
-
+        if keys := vars(a).get("_landing_ref_keys"):
+            pr_key, ref_key = keys
+            key = partial(ref_key, core)
+        read_rows = partial(_landing_rows, core, a, policy, strict, key=key, pr_key=pr_key if pr_key is not ref_key else None,
+                            legacy=preflight.item is None)
         trusted_rows = read_rows(policy.trusted_names)
         all_rows = read_rows(policy.names, hold_only=True)
         implementer_runs, range_author_runs = set(), set()
@@ -361,11 +460,13 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     except ValueError as exc:
         if not cap_recovery and (core._opt_bool(a, "plan") or core._preference(policy.assets, "review.chain_plan") == "advisory"):
             core._sibling_module("orch_review_plan").review_advisory(core, gate, preflight.replay, exc)
+        _set_review_recovery(a, exc, cap_recovery)
         return gate.hold("review-evidence", f"hold landing; {cap_recovery or exc}")
     if reviews and not ready and not policy.required and policy.signal == "none":
         command = core._review_fix_command(a, repo_dir, repo, ref, core._opt_str(a, "base"), head)
         return gate.hold("review-identity", f"hold landing; obtain an independent review and record it with {command}")
     gate.inputs.update(rows=rows, reviewed_head=head)
+    a._landing_ref_keys = (pr_key, ref_key)
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready, chain=chain,
     )
@@ -447,6 +548,10 @@ def _landing_review_approval(
         except (OSError, UnicodeError):
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
+            if core._landing_preflight._one_call(a) and not cap_recovery and str(exc).startswith("record scope "):
+                scope = core._sibling_module("orch_scope")._committed_scope_command
+                review = core._review_fix_command(a, preflight.repo_dir, policy.repo, policy.ref, a.base, a.head)
+                a._landing_recovery = scope(core, a, preflight.repo_dir, policy.ref, a.base, a.head) + " && " + review
             gate.hold("review-required")
             core._action(f"hold landing; {cap_recovery or exc}")
             return 3
@@ -498,6 +603,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
                 if chain and "review_run" in chain else (base, head))
     source = vars(a).get("cap_source")
     ref_key = None if legacy else _github_receipt_key(core, ref)
+    if keys := vars(a).get("_landing_ref_keys"):
+        ref_key = keys[1] if reviewed == (base, head) else keys[0]
     if source:
         ref_key = core._sibling_module("orch_review_cap").cap_ref_key
     author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy, ref_key=ref_key)
