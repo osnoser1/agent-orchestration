@@ -12,8 +12,12 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+      exclude:
+        - '@swarm-ax/swarmready'
     groups:
       oxlint:
         patterns:
           - oxlint
           - '@oxlint/plugins'
+          - '@swarm-ax/swarmready'
+          - tsrs

@@ -1,7 +1,7 @@
 {
   "name": "agent-orchestration",
   "description": "Quota-aware orchestration skill for coding agents",
-  "owner": { "name": "osnoser1" },
+  "owner": { "name": "swarm-ax" },
   "plugins": [
     {
       "name": "agent-orchestration",

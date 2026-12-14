@@ -215,6 +215,9 @@ importers:
       '@oxlint/plugins':
         specifier: 1.97.0
         version: 1.97.0
+      '@swarm-ax/swarmready':
+        specifier: 0.2.1
+        version: 0.2.1(@oxlint/plugins@1.97.0)(oxlint@1.97.0)
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -587,6 +590,13 @@ packages:
 
   '@scriptc/runtime-win32-x64-msvc@0.5.2':
     resolution: {integrity: sha512-hd4w7/gQGf84aY9LS5AvAxB0ZcLyIXmGmlorFJRwRl0/zEXqTVSmr24mEnp09DAPvoRo+DWt7SvEoMksXOQ+lw==}
+
+  '@swarm-ax/swarmready@0.2.1':
+    resolution: {integrity: sha512-pI7dZlyZ7hRmgpEuZfp1cnRwsKcnlNh96YBRTA//6sCzg57FqEENpFRYPBvJvOnSNfV/LTbTCbcHfsBEJIaZqw==}
+    engines: {node: '>=22.17.0'}
+    peerDependencies:
+      '@oxlint/plugins': ~1.97.0
+      oxlint: ~1.97.0
 
   '@tsrs/darwin-arm64@7.1.0-rc.3':
     resolution: {integrity: sha512-VqaX+IVxA2LZB1A8jdT033uvbGm4CnXecCGWrtN/Rfudb3pTAGP4GgXg+EEOG3sIHHESIpBTv+CfW2euSQhrUA==}
@@ -1029,6 +1039,11 @@ snapshots:
 
   '@scriptc/runtime-win32-x64-msvc@0.5.2':
     optional: true
+
+  '@swarm-ax/swarmready@0.2.1(@oxlint/plugins@1.97.0)(oxlint@1.97.0)':
+    dependencies:
+      '@oxlint/plugins': 1.97.0
+      oxlint: 1.97.0
 
   '@tsrs/darwin-arm64@7.1.0-rc.3':
     optional: true

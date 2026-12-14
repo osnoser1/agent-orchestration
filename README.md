@@ -19,7 +19,7 @@ Works in multi-provider harnesses and inside single-provider harnesses. Models a
 Use the current [Node.js LTS](https://nodejs.org/en/about/previous-releases) for the installer, which itself needs Node.js 22.20 or later ([`skills`](https://github.com/vercel-labs/skills)).
 
 ```bash
-npx skills add osnoser1/agent-orchestration --skill agent-orchestration -g
+npx skills add swarm-ax/agent-orchestration --skill agent-orchestration -g
 npx skills update agent-orchestration
 npx skills remove agent-orchestration
 ```
@@ -29,11 +29,11 @@ For project-level installs, omit `-g`.
 | Harness | User-level path | Native install option | Config-dir override |
 |---|---|---|---|
 | Antigravity | `~/.gemini/antigravity/skills/` (or `~/.agents/skills/`) | Copy `skills/agent-orchestration/` or pass `-a antigravity` | — (project `.agents/skills/`) |
-| Claude Code | `~/.claude/skills/` | `/plugin marketplace add osnoser1/agent-orchestration` then `/plugin install agent-orchestration@agent-orchestration` | `CLAUDE_CONFIG_DIR` (symlink `~/.agents/skills/agent-orchestration` into `$CLAUDE_CONFIG_DIR/skills/`) |
-| Codex CLI | `~/.agents/skills/` | `codex plugin marketplace add osnoser1/agent-orchestration` then `codex plugin add agent-orchestration@agent-orchestration` (also ships `agents/openai.yaml`) | `CODEX_HOME` |
+| Claude Code | `~/.claude/skills/` | `/plugin marketplace add swarm-ax/agent-orchestration` then `/plugin install agent-orchestration@agent-orchestration` | `CLAUDE_CONFIG_DIR` (symlink `~/.agents/skills/agent-orchestration` into `$CLAUDE_CONFIG_DIR/skills/`) |
+| Codex CLI | `~/.agents/skills/` | `codex plugin marketplace add swarm-ax/agent-orchestration` then `codex plugin add agent-orchestration@agent-orchestration` (also ships `agents/openai.yaml`) | `CODEX_HOME` |
 | Gemini CLI | `~/.gemini/skills/` (or `~/.agents/skills/`) | `gemini skills install` or pass `-a gemini-cli` | — (project `.gemini/skills/`) |
 | T3 Code | Inherits linked provider harness skill paths | Uses each linked provider's skill install | Per-provider (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) |
-| Others via `skills` | Harness-specific path managed by `npx skills` | `npx skills add osnoser1/agent-orchestration --skill agent-orchestration -g -a <harness>` | Per-harness |
+| Others via `skills` | Harness-specific path managed by `npx skills` | `npx skills add swarm-ax/agent-orchestration --skill agent-orchestration -g -a <harness>` | Per-harness |
 
 ## Automatic quota tracking
 
@@ -41,7 +41,7 @@ Copy the example assets file (override the path with `$AGENT_ORCHESTRATION_ASSET
 
 ```bash
 mkdir -p ~/.config/agent-orchestration
-curl -fsSL https://raw.githubusercontent.com/osnoser1/agent-orchestration/main/skills/agent-orchestration/assets/assets.example.yaml \
+curl -fsSL https://raw.githubusercontent.com/swarm-ax/agent-orchestration/main/skills/agent-orchestration/assets/assets.example.yaml \
   -o ~/.config/agent-orchestration/assets.yaml
 ```
 
@@ -85,7 +85,7 @@ To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores
 
 Run `python3 tools/repo.py check --base origin/main` and the other checks in [AGENTS.md](AGENTS.md), then run `agentskills validate skills/agent-orchestration` (install `skills-ref`) and `npx skills add . --list`. The installer should list only `agent-orchestration`. Verify PR bodies with `python3 tools/repo.py check-pr --base origin/main --body-file pr.md`. Plan a release from pending change fragments with `python3 tools/repo.py release`.
 
-Run `python3 tools/repo.py perf` and include its summary in the PR. Run `repo.py perf --suite` for test timings. It reports unweighted discovered tests and warns above 20; override that threshold with `--missing-weight-warning N`. To refresh the CPU weights used to balance CI shards, run `python3 -I tools/performance.py --record-weights` from the repository root and review the resulting `tools/suite-weights.json`.
+Run `python3 tools/repo.py perf` and include its summary in the PR. Run `repo.py perf --suite` for test timings. It reports unweighted discovered tests and warns above 20; override that threshold with `--missing-weight-warning N`. After the first CI run, refresh the CI CPU weights with `python3 -I tools/performance.py --record-weights-from-ci <run-id of a green run of this PR>` from the repository root and review `tools/suite-weights.json`. The `--record-weights` fallback records local CPU seconds; do not commit those as the CI weight contract.
 
 The performance guard measures selection on 200,000-row ledgers with warmed caches, including a single active file that grows between reads. For ledgers that have always used a single stream, selection stores archive and active-file summaries together in `<ledger-path>.selection-cache.json`. The reader resumes after the last cached newline when the active file identity and both byte anchors agree. The reader rescans the active file on the 32nd cached read, when the last full scan is over 24 hours old, or when the clock goes backwards. After external edits that mix middle-of-file rewrites with growth, delete `<ledger-path>.selection-cache.json` to force an immediate rebuild. Use `AO_LEDGER_CACHE=0 orch.py select …` with your usual arguments to bypass cache reads and writes for one run.
 

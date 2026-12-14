@@ -56,6 +56,11 @@ def _review_options(core, assets, policy):
                                                       core._preference(assets, "review.allow_authorized_exception"), False, core._BOOL),
     }
 
+def same_family_allowed(required, options, explicit, families, family):
+    return not (required and (options["scoped_cross_family_requirement"] is True
+                              or (explicit and families != {family})))
+
+
 def _review_outcome(core, record, rounds, options):
     if record.get("cap_decision") == "close-and-redesign":
         return "redesign"

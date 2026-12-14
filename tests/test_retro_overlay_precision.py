@@ -305,7 +305,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                     with self.subTest(command=args):
                         self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
 
-    def test_unrelated_flow_and_plain_scalars_keep_exemption(self):
+    def _check_unrelated_flow_and_plain_scalars(self, group):
         overlays = (
             *(f"  demo:\n    preferences:\n      retro: {{cap_exempt_severity: critical}}\n"
               f"      evidence:\n        note: {value}\n      owner_language: en\n" for value in (
@@ -322,7 +322,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
             "  other: {preferences: {language: en,\n      tone: x}}\n",
         )
-        for overlay in overlays:
+        for overlay in overlays[group::4]:
             with self.subTest(overlay=overlay):
                 self.assets.write_text("version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
                                        "harnesses:\n" + overlay, encoding="utf-8")
@@ -333,3 +333,15 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                         out = self.cli("--harness", "demo", *args, flags=flags)
                         if args[0] == "retro-check":
                             self.assertIn("exempt from the daily cap", out)
+
+    def test_unrelated_flow_and_plain_scalars_group_0(self):
+        self._check_unrelated_flow_and_plain_scalars(0)
+
+    def test_unrelated_flow_and_plain_scalars_group_1(self):
+        self._check_unrelated_flow_and_plain_scalars(1)
+
+    def test_unrelated_flow_and_plain_scalars_group_2(self):
+        self._check_unrelated_flow_and_plain_scalars(2)
+
+    def test_unrelated_flow_and_plain_scalars_group_3(self):
+        self._check_unrelated_flow_and_plain_scalars(3)

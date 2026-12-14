@@ -1,6 +1,6 @@
 # Improvement loop and retrospectives
 
-Use the local decision ledger to turn orchestration friction observed during retrospectives into upstream fixes on `osnoser1/agent-orchestration`. Route all skill changes upstream and pull them back via `npx skills update` rather than patching installed copies inside consumer repositories.
+Use the local decision ledger to turn orchestration friction observed during retrospectives into upstream fixes on `swarm-ax/agent-orchestration`. Route all skill changes upstream and pull them back via `npx skills update` rather than patching installed copies inside consumer repositories.
 
 ## Decision ledger (`scripts/orch.py log`)
 
@@ -109,7 +109,7 @@ The first final completion, clean implementation review, stall, or idle gap clos
 
 Read the per-stratum lines for counts and coverage. A recorded attempt has a completion. Review or stall evidence can supply a derived outcome. Worker run identities link tokens, and coverage requires counts for every linked turn. Advisories count recorded and derived outcomes with missing selector fields.
 
-Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks and full reviews that verify a rebase after the review cap. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
+Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks and full reviews that verify a target merge or rebase after the review cap. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
 
 ## Filing retrospective findings upstream
 
@@ -134,7 +134,7 @@ Summarize relevant ledger evidence in the draft using the issue template's priva
 
 Answer the template's **Generality** question with the rule for other provider and subscription mixes. Use placeholders for accounts and plans.
 
-When filing an upstream finding, propose an enforceable fix (an `orch.py check` rule, a test, CI, or a pinned rule in `osnoser1/agent-orchestration`) before a wording change.
+When filing an upstream finding, propose an enforceable fix (an `orch.py check` rule, a test, CI, or a pinned rule in `swarm-ax/agent-orchestration`) before a wording change.
 
 ## Keeping installs current
 

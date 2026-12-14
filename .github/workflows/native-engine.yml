@@ -1,9 +1,7 @@
 name: Native engine
 on:
+  merge_group:
   pull_request:
-    paths:
-      - ".github/workflows/native-engine.yml"
-      - "engine/**"
   push:
     branches: [main]
     paths:
@@ -28,20 +26,51 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          persist-credentials: false
+      - name: Check whether the PR changes suite paths
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -z "$PR_BASE" ] || [ -z "$PR_HEAD" ]; then
+            echo "::warning::PR base or head SHA is missing; running the full suite."
+            exit 0
+          fi
+          # Match the push path list above. Only a successful empty diff opts out.
+          if git diff --quiet --no-renames "$PR_BASE...$PR_HEAD" -- \
+            '.github/workflows/native-engine.yml' \
+            'engine/'
+          then
+            echo 'run_suite=false' >> "$GITHUB_OUTPUT"
+            echo 'No suite paths changed.'
+          else
+            status=$?
+            if [ "$status" -ne 1 ]; then
+              echo "::warning::Could not compare PR paths (git diff exited $status); running the full suite."
+            fi
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.changes.outputs.run_suite != 'false'
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.changes.outputs.run_suite != 'false'
         with:
           package_json_file: engine/package.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.changes.outputs.run_suite != 'false'
         with:
           python-version: "3.12"
       - run: bash scripts/worktree-setup.sh
+        if: steps.changes.outputs.run_suite != 'false'
       - name: Install cross-build and oracle tools
-        if: runner.os == 'Linux'
+        if: steps.changes.outputs.run_suite != 'false' && runner.os == 'Linux'
         run: |
           python3 -m venv "$RUNNER_TEMP/native-tools"
           "$RUNNER_TEMP/native-tools/bin/pip" install ziglang==0.16.0
@@ -51,9 +80,10 @@ jobs:
           dpkg-deb -x bubblewrap_*.deb "$PWD"
           printf '%s\n' "$PWD/bin" "$PWD/usr/bin" >> "$GITHUB_PATH"
       - name: Install pinned cross-target runtime packs
-        if: runner.os == 'Linux'
+        if: steps.changes.outputs.run_suite != 'false' && runner.os == 'Linux'
         run: pnpm -C engine setup:cross
       - name: Build and smoke native executable
+        if: steps.changes.outputs.run_suite != 'false'
         shell: bash
         env:
           AO_REQUIRE_ENGINE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
@@ -71,7 +101,7 @@ jobs:
           python3 -m unittest -v tests.test_engine_oracle
           ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_command_api.TestCommandApi.test_hook_probe
       - name: Cross-build and verify the other five POSIX targets
-        if: runner.os == 'Linux'
+        if: steps.changes.outputs.run_suite != 'false' && runner.os == 'Linux'
         shell: bash
         working-directory: engine
         run: |

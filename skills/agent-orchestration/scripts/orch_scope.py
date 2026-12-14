@@ -58,11 +58,15 @@ def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTH
     return command + f' --author "${author}" --author-role "${author}_ROLE"'
 
 
-def _scope_receipts(core, path, repo, ref, aliases, legacy):
+def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implementation",), ref_key=None):
+    expected = ref_key(core, ref) if ref_key else ref
     for _, row in core._ledger.backend(path).iter_entries(strict=True):
-        if (row.get("event") == "implementation" and core._alias_repo(row.get("repo"), aliases) == repo
-                and (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref):
-            yield {**row, "ref": ref} if legacy else row
+        if row.get("event") not in events or not core._repo_identity.matches_row(core, row, {repo}, aliases):
+            continue
+        label = row.get("ref")
+        actual = ref_key(core, label) if ref_key else (core._ledger_ref_key(label) if legacy else label)
+        if actual == expected:
+            yield {**row, "ref": ref} if legacy or ref_key else row
 
 
 def _unique_scope_receipt(rows):
@@ -71,8 +75,8 @@ def _unique_scope_receipt(rows):
     return rows[0] if rows else {}
 
 
-def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legacy=False):
-    rows = [row for row in _scope_receipts(core, path, repo, ref, aliases, legacy)
+def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legacy=False, ref_key=None):
+    rows = [row for row in _scope_receipts(core, path, repo, ref, aliases, legacy, ref_key=ref_key)
             if (row.get("base"), row.get("head")) == (base, head)]
     return _unique_scope_receipt(rows)
 

@@ -1,5 +1,20 @@
 # Orchestrator changelog
 
+## 0.90.1
+
+- Require one fresh full review when a target merge or rebase preserves the PR patch after the review cap. Route changed patches to redesign with the affected paths. Follow the printed commands to bind the reviewer and verify the updated head without spending a fix round.
+- Review a merge and subsequent fixes together at the current head.
+
+## 0.90.0
+
+- Recognize runtime preferences in check and warn when the development engine is unavailable. All commands still run in Python. Upgrade every installation before adding runtime keys so older checks do not suggest removing a Python rollback pin.
+- Resume mixed-version ledger repairs in order, verify pending copies against published rows, and keep backup files out of segment repairs.
+- Route receipt-backed merges through the target branch's merge queue and check admission outcomes with `land-check --status`. Upgrade before setting `preferences.landing.merge_queue` or returning `merge_queue` from an adapter.
+- On targets already declaring `Merge-queue: on`, regenerate old receipts and ensure the adapter supports `queue`. Even without new settings, `--operation merge` now sends `queue` to the adapter.
+- After admission, repeating `--operation merge` with an executable adapter rechecks the receipt without writing. If only the target tip advanced, this now exits 0 instead of 3. Use `--status` for the outcome and enforce merge-time gates on the forge.
+- Move the repository to `swarm-ax/agent-orchestration` and update hard-coded slugs.
+- Migrate engine lint to `@swarm-ax/swarmready@0.2.1`, chosen for its SLSA v1 npm provenance, and update the Claude plugin owner and author to `swarm-ax`.
+
 ## 0.89.0
 
 - Perf gate: when the base already sits at a command's absolute budget, fail only on a regression beyond the noise allowance, and print an advisory that the command is over budget, instead of failing every PR on jitter.

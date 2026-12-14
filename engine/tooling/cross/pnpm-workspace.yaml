@@ -1,1 +1,3 @@
 virtualStoreType: global
+minimumReleaseAgeExclude:
+  - "@swarm-ax/swarmready"

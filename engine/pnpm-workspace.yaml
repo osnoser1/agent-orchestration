@@ -1,5 +1,7 @@
 engineStrict: true
 virtualStoreType: global
+minimumReleaseAgeExclude:
+  - "@swarm-ax/swarmready"
 allowBuilds:
   node@runtime:26.15.0: true
   scriptc@0.5.2: true
