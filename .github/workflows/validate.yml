@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/16", "2/16", "3/16", "4/16", "5/16", "6/16", "7/16", "8/16", "9/16", "10/16", "11/16", "12/16", "13/16", "14/16", "15/16", "16/16"]
+        shard: ["1/24", "2/24", "3/24", "4/24", "5/24", "6/24", "7/24", "8/24", "9/24", "10/24", "11/24", "12/24", "13/24", "14/24", "15/24", "16/24", "17/24", "18/24", "19/24", "20/24", "21/24", "22/24", "23/24", "24/24"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -30,6 +30,7 @@ jobs:
       - run: python3 -I tools/repo.py perf --suite --full --suite-seconds 90 --shard "$AO_SUITE_SHARD"
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
+          AO_SUITE_CI_TIMINGS: "1"
 
   python_floor:
     name: Python 3.10 compatibility

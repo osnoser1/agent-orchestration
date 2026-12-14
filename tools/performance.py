@@ -1,7 +1,8 @@
 """Offline CLI timings and a profiled unittest budget for repo.py perf.
 
 Refresh test weights from the repository root with:
-    python3 -I tools/performance.py --record-weights
+    python3 -I tools/performance.py --record-weights-from-ci RUN_ID
+The --record-weights fallback records local CPU seconds; do not commit those as CI weights.
 """
 
 from hashlib import sha256
@@ -74,6 +75,8 @@ def commands():
 SKILL_PATH = "skills/agent-orchestration"
 ENTRY = Path(SKILL_PATH) / "scripts/orch.py"
 DEFAULT_BASE = "origin/main"
+CI_WEIGHT_REFRESH = ("after the first CI run, refresh weights with python3 -I tools/performance.py "
+                     "--record-weights-from-ci <run-id of a green run of this PR>")
 
 
 def measure_sample(orch, inputs, name, argv):
@@ -390,6 +393,8 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
     started = perf_counter()
     result = run(root)
     wall = perf_counter() - started
+    if os.environ.get("AO_SUITE_CI_TIMINGS") == "1" and "timings" in result:
+        out("suite-weights-json: " + json.dumps(result["timings"], sort_keys=True, separators=(",", ":")))
     cpu = result["cpu"]
     metric = result["metric"]
     child_cpu = metric == "suite CPU"
@@ -403,7 +408,20 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
         missing = result["missing_weights"]
         out(f"weights: {missing} of {result['discovered']} discovered tests have no recorded weight")
         if missing > missing_weight_warning:
-            out("warning: refresh weights with python3 -I tools/performance.py --record-weights")
+            out(f"warning: {CI_WEIGHT_REFRESH}")
+    if "timings" in result:
+        try:
+            weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            weights = {}
+        if not isinstance(weights, dict):
+            weights = {}
+        for name, cpu_time in sorted(result["timings"].items()):
+            weight = weights.get(name)
+            recorded = type(weight) in (int, float)
+            if cpu_time > (max(3 * weight, weight + 10) if recorded else 10):
+                label = f"weight {weight:.2f} s" if recorded else "unweighted"
+                out(f"warning: {name} used {cpu_time:.2f} s CPU ({label}); investigate the test or {CI_WEIGHT_REFRESH}")
     out(f"CPU breakdown: {test_cpu:.2f} s in tests, {outside_cpu:.2f} s outside tests")
     slowest = result["slow_cpu"] if failed and child_cpu else result["slow_wall"]
     for elapsed, measured_cpu, name in slowest:
@@ -524,7 +542,9 @@ def suite_shard(suite, index, count):
 def run_suite(root, index, count, *, full=False):
     # A distinct interpreter includes discovery, import and shutdown costs for this shard.
     argv = [sys.executable, "-I", __file__, str(index), str(count)]
-    result = subprocess.run(argv, cwd=root, capture_output=True, text=True)
+    env = dict(os.environ)
+    env.pop("AO_SUITE_CI_TIMINGS", None)
+    result = subprocess.run(argv, cwd=root, capture_output=True, text=True, env=env)
     if result.returncode:
         if full:
             print(result.stderr, file=sys.stderr, end="")
@@ -570,6 +590,7 @@ def profile_suite(index, count, weights_path=None):
                 if tmp.exists():
                     tmp.unlink()
     print(json.dumps({
+        "timings": {name: round(cpu, 6) for _, cpu, name in result.timings},
         "cpu": suite_cpu() - cpu,
         "metric": "suite CPU" if getrusage is not None else "parent CPU",
         "count": result.testsRun,
@@ -584,6 +605,21 @@ def profile_suite(index, count, weights_path=None):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--record-weights-from-ci":
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ci_weights", Path(__file__).with_name("ci_weights.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        try:
+            count = module.refresh(sys.argv[2], Path(__file__).with_name("suite-weights.json"),
+                            lambda: (case.id() for case in test_cases(unittest.defaultTestLoader.discover("tests"))))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            sys.exit(f"error: cannot refresh weights: {exc}")
+        print(f"recorded {count} CI test weights; review tools/suite-weights.json")
+        sys.exit(0)
+    if sys.argv[1:] == ["--list-tests"]:
+        print(json.dumps([case.id() for case in test_cases(unittest.defaultTestLoader.discover("tests"))]))
+        sys.exit(0)
     if sys.argv[1:] == ["--record-weights"]:
         sys.exit(profile_suite(1, 1, Path(__file__).with_name("suite-weights.json")))
     sys.exit(profile_suite(*map(int, sys.argv[1:])))
