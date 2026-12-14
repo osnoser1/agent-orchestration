@@ -278,7 +278,8 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
     if review_author and m and not core._sibling_module("orch_review_policy").independent(review_author, m):
         reasons["self_excluded"] = True
         if core._FULL:
-            notes.append(f"{pair}: not independent of the implementer")
+            notes.append(f"{pair}: " + ("coordinator, cannot review" if m.get("coordinator") is True
+                                        else "not independent of the implementer"))
         return None
     policy = core.model_policy(p, mid, m, avoid=avoid)
     if p.get("pay_per_use") or policy == "avoid":

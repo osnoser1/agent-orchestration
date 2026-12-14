@@ -100,7 +100,8 @@ def _identity_key(leaf):
 
 
 def _identity_leaf(name, known):
-    """Prefer known models. Strip only terminal Q2–Q8 _K[_S/M/L] or _0/1 encodings from numeric size tags."""
+    """Prefer known models. Key numeric size tags as model:size, stripping only a terminal
+    Q2–Q8 _K[_S/M/L] or _0/1 encoding, FP16 or BF16; other tag suffixes stay distinct."""
     leaf = re.sub(r"^(?:[a-z]+\.)+(?=[a-z][^.:]*-)", "", name.rsplit("/", 1)[-1])
     leaf = re.sub(r"-v\d+(?=:\d+$)", "", leaf)
     model, *parts = leaf.split(":")
@@ -110,7 +111,7 @@ def _identity_leaf(name, known):
         if _identity_key(part) in known:
             return part
     if re.match(r"^\d+(?:\.\d+)?b(?:-|$)", parts[-1]):
-        return re.sub(r"-q[2-8]_(?:k(?:_[sml])?|[01])$", "", leaf)
+        return re.sub(r"-(?:q[2-8]_(?:k(?:_[sml])?|[01])|(?:bf|fp)16)$", "", ":".join([model, *parts][-2:]))
     for part in reversed(parts):
         key = _identity_key(part)
         if "-" in key and re.search(r"[a-z]", key):
@@ -134,7 +135,7 @@ def _identity_keys(model, known=()):
             return set()
         keys.add(key)
         if ":" in name and "/" not in name and ":" not in key:
-            keys.update(_identity_key(part) for part in name.split(":") if "-" in part and re.search(r"[a-z]", part))
+            keys.update(k for part in name.split(":") if "-" in (k := _identity_key(part)) and re.search(r"[a-z]", k))
         if known:
             full = _models.norm(name)
             keys.update(k for k in known if _models.contains_tokens(full, k) or _models.contains_tokens(key, k))
@@ -179,8 +180,8 @@ def wrapped_id_notes(catalog):
         target = index[key]
         aliases = list(dict.fromkeys([*(target.get("aliases") or ()), *matches]))
         yield (f'overlapping IDs for {target["id"]}: {", ".join(dict.fromkeys(matches))}. '
-               f'For one model remove the separate routes and set aliases: {json.dumps(aliases)} on {target["id"]}. '
-               'For distinct models rename overlapping catalog IDs to use distinct tokens.')
+               f'Review independence counts them as {target["id"]}, with no override. '
+               f'For routes to one model remove the separate entries and set aliases: {json.dumps(aliases)} on {target["id"]}.')
 
 
 def auto_activating(policy):

@@ -179,6 +179,10 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.assertIn("different model", self.record("new", self.head, rc=1))
         for risk in ("low", "high"):
             self.land(risk=risk, rc=3)
+        output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+                          "--implementer", "engine-a", "--available", "pool-b:engine-b", "--full", rc=2)
+        self.assertIn("pool-b:engine-b: coordinator, cannot review", output)
+        self.assertNotIn("not independent", output)
 
     def test_selection_rejects_catalog_identity_collisions(self):
         policy = orch._sibling_module("orch_review_policy")
@@ -209,18 +213,49 @@ class Identity(ReceiptFixture, unittest.TestCase):
             "--implementer", author, "--available", f"pool-a:{reviewer}", rc=2))
         self.assertIn(f'aliases: ["{reviewer}"] on {author}', self.cli("check"))
 
-    def regional_catalog(self, content):
-        author = "us.anthropic.engine-a-20260114-v1:0"
-        reviewer = "eu.anthropic.engine-a-20260114-v1:0"
-        content = content.replace("id: engine-a", f'id: "{author}"').replace("name: Engine A", "name: Engine A US")
-        content = content.replace("id: engine-peer", f'id: "{reviewer}"').replace("name: Engine Peer", "name: Engine A EU")
+    def paired_catalog(self, content, author, reviewer, names):
+        content = content.replace("id: engine-a", f'id: "{author}"').replace("name: Engine A", f"name: {names[0]}")
+        content = content.replace("id: engine-peer", f'id: "{reviewer}"').replace("name: Engine Peer", f"name: {names[1]}")
         self.catalog = self.root / "catalog.yaml"
         self.catalog.write_text(content)
         return author, reviewer
 
+    def regional_catalog(self, content):
+        return self.paired_catalog(content, "us.anthropic.engine-a-20260114-v1:0",
+                                   "eu.anthropic.engine-a-20260114-v1:0", ("Engine A US", "Engine A EU"))
+
+    def assert_held_at_every_gate(self, author, mid, names):
+        self.policy.write_text("- Repo-name: example\n")
+        content = self.catalog.read_text()
+        self.paired_catalog(content, author, mid, names)
+        self.assertIn("no independent reviewer", self.cli(
+            "select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
+            "--implementer", author, "--available", f"pool-a:{mid}", rc=2))
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.base, "--ref", self.ref,
+                 "--author", f"pool-a:{author}@high", "--author-role", "implementer")
+        args = ("--implementer", author, "--reviewer", f"pool-a:{mid}@high")
+        self.assertIn("different model", self.record("new", self.head, *args, reviewer=None, rc=1))
+        self.paired_catalog(content, author, "engine-peer", (names[0], "Engine Peer"))
+        self.record("old", self.head, "--implementer", author, "--reviewer", "pool-a:engine-peer@high", reviewer=None)
+        self.paired_catalog(content, author, mid, names)
+        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
+        rows[-1]["model"] = mid
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("independent", self.land(risk="low", rc=3))
+
     def test_routed_models_and_quantization(self):
         independent = orch._sibling_module("orch_review_policy").independent
-        for left, right in (("google-ai:engine-a", "vertex-ai:engine-a"),
+        entry = lambda value: {"id": value} if isinstance(value, str) else {"id": value[0], "name": value[1]}
+        for left, right in ((("ollama:gpt-oss:120b", "GPT-OSS 120B Ollama"), ("lmstudio:gpt-oss:120b", "GPT-OSS 120B LM Studio")),
+                            (("pool:gpt-oss:120b", "OSS pool"), ("gpt-oss:120b", "OSS local")),
+                            ("gpt-oss:120b-fp16", "gpt-oss:120b-bf16"),
+                            ("gpt-oss:120b-fp16", "gpt-oss:120b-iq4_xs"),
+                            ("gpt-oss:120b-bf16", "gpt-oss:120b-iq4_xs"),
+                            ("google-ai:gemma3:27b", "vertex-ai:gemma3:27b"),
+                            ("qwen2.5:team-ft", "qwen2.5:prod-ft"),
+                            ("llama3.1:team-ft", "llama3.1:prod-ft"),
+                            ("engine_a:custom-v2", "engine_a:custom-v3"),
+                            ("google-ai:engine-a", "vertex-ai:engine-a"),
                             ("engine-a:custom-v2", "engine-a:custom-v3"),
                             ("engine-a:free-tier", "engine-a:batch-mode"),
                             ("pool:engine-a:custom-v2", "pool:engine-a:custom-v3"),
@@ -230,14 +265,15 @@ class Identity(ReceiptFixture, unittest.TestCase):
                             ("google-ai:engine-a", "google-ai:engine-b"),
                             ("qwen3:30b-a3b-q4_K_M", "qwen3:30b-a3b-q8_0"),
                             ("grok:beta-2", "o3:beta-2")):
-            with self.subTest(left=left):
-                self.assertFalse(independent({"id": left}, {"id": right}))
+            with self.subTest(left=left, right=right):
+                self.assertFalse(independent(entry(left), entry(right)))
         for left, right in (("pool:provider:engine-a", "pool:provider:engine-b"),
                             ("qwen3:30b", "qwen3:8b"),
+                            ("gpt-oss:20b", "gpt-oss:120b"),
                             ("qwen3:30b-a3b-q4_K_M", "qwen3:32b-a3b-q8_0"),
                             ("engine-a", "wrap-engine-ab-extra"),
                             ("qwen3:30b-a3b-q4_custom", "qwen3:30b-a3b-q8_custom")):
-            with self.subTest(left=left):
+            with self.subTest(left=left, right=right):
                 self.assertTrue(independent({"id": left, "family": "one"}, {"id": right, "family": "two"}))
 
     def test_check_suggests_aliases_for_wrapped_ids(self):
@@ -248,7 +284,8 @@ class Identity(ReceiptFixture, unittest.TestCase):
         output = self.cli("check")
         self.assertEqual(output.count("warning:"), 1)
         self.assertIn('aliases: ["pool:provider:engine-a", "wrap-engine-a-extra"] on engine-a', output)
-        self.assertIn("rename", output)
+        self.assertIn("counts them as engine-a, with no override", output)
+        self.assertNotIn("rename", output)
 
     def test_check_caps_overlapping_id_warnings(self):
         content = self.catalog.read_text()
@@ -326,20 +363,12 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.assertIn("independent", self.land(risk="low", rc=3))
 
     def test_regional_self_review_cannot_be_recorded_or_used_for_landing(self):
-        self.policy.write_text("- Repo-name: example\n")
-        content = self.catalog.read_text()
-        author, mid = self.regional_catalog(content)
-        self.cli("scope", "--repo", str(self.checkout), "--base", self.base, "--ref", self.ref,
-                 "--author", f"pool-a:{author}@high", "--author-role", "implementer")
-        args = ("--implementer", author, "--reviewer", f"pool-a:{mid}@high")
-        self.assertIn("different model", self.record("new", self.head, *args, reviewer=None, rc=1))
-        self.catalog.write_text(self.catalog.read_text().replace(mid, "engine-peer").replace("Engine A EU", "Engine Peer"))
-        self.record("old", self.head, "--implementer", author, "--reviewer", "pool-a:engine-peer@high", reviewer=None)
-        self.regional_catalog(content)
-        rows = list(map(json.loads, self.ledger.read_text().splitlines()))
-        rows[-1]["model"] = mid
-        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
-        self.assertIn("independent", self.land(risk="low", rc=3))
+        self.assert_held_at_every_gate("us.anthropic.engine-a-20260114-v1:0", "eu.anthropic.engine-a-20260114-v1:0",
+                                       ("Engine A US", "Engine A EU"))
+
+    def test_routed_size_tag_self_review_is_held_at_every_gate(self):
+        self.assert_held_at_every_gate("ollama:gpt-oss:120b", "lmstudio:gpt-oss:120b",
+                                       ("GPT-OSS 120B Ollama", "GPT-OSS 120B LM Studio"))
 
     def test_exhausted_self_does_not_hide_paid_peer(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
