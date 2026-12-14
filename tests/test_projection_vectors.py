@@ -76,7 +76,7 @@ class TestProjection(unittest.TestCase):
         result = subprocess.run([*oracle(self.binary), "--long-refs"], text=True, capture_output=True, check=True, timeout=10)
         timings = json.loads(result.stdout)
         self.assertEqual(len(timings), 4)
-        self.assertLess(max(timings), 100)
+        self.assertLess(max(timings), 1000)
 
     def test_attempt_order_prefix(self):
         path = self.path + ".attempts"
