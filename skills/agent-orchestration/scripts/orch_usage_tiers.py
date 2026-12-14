@@ -6,11 +6,13 @@ from datetime import timedelta
 from functools import lru_cache
 
 
-def _emergency_access(core, catalog, assets, model, provider, now):
+def _emergency_access(core, catalog, assets, model, provider, now, *, allow_approved=True):
     """Whether a model is eligible and which emergency efforts still need approval."""
     emergency = core._emergency_efforts(catalog)
     if model is None:
         return False, emergency
+    if not allow_approved:
+        return model.get("cost") != "emergency", emergency
     model_id = model["id"]
     pool = core._pool_id(assets, provider)
 

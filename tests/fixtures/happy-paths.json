@@ -1,6 +1,14 @@
 {
   "workflows": [
     {
+      "steps": {
+        "escalate-and-verify-switch": [
+          {"orch": ["escalate", "--role", "implementer", "--ref", "api", "--current", "pool-b:vendor/engine-b@medium", "--cause", "rework", "--available", "pool-b:vendor/engine-b", "--complexity", "standard", "--risk", "low", "--run-id", "escalated-api", "--repo-name", "example", "--assets", "pools.yaml", "--catalog", "effort-catalog.yaml", "--ledger", "escalated-api.jsonl"], "response": "action: switch the implementer in place to pool-b/vendor/engine-b @ high (references/harnesses.md, Switch model in place); verify with orch.py dispatch-check --selection escalated-api --ref api --resumed --assets pools.yaml --catalog effort-catalog.yaml --ledger escalated-api.jsonl --observed \"$DISPATCH_OBSERVATION\"; continue and re-review after the change"},
+          {"orch": ["dispatch-check", "--selection", "escalated-api", "--ref", "api", "--resumed", "--assets", "pools.yaml", "--catalog", "effort-catalog.yaml", "--ledger", "escalated-api.jsonl", "--harness", "t3", "--observed", "default-tier-observation.json"], "response": "action: none; dispatch verified"}
+        ]
+      }
+    },
+    {
       "git": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
       "automatic_merges": [["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "117c66c7a1b54f057446a677f04082d23e40d96f"]],

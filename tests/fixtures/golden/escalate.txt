@@ -18,11 +18,11 @@ error: --current does not match current discovery
 action: fix --current or run select with current discovery and rerun escalate
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@xhigh --cause rework --available codex:gpt-6-2-sol --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
-action: ask the user once (only emergency models or efforts are higher: codex:gpt-6-2-sol@max); once approved, rerun this escalate with --approved --to codex:gpt-6-2-sol@max
+action: ask the user once (only emergency models or efforts are higher: codex:gpt-6-2-sol@max); once approved, ensure preferences.approved_emergency includes an active grant for gpt-6-2-sol@max, rerun this escalate with --approved --to codex:gpt-6-2-sol@max, then verify the switch with dispatch-check --selection using the printed ID
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@xhigh --cause rework --available codex:gpt-6-2-sol --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 3
   note: codex:gpt-6-2-sol: pace unavailable
-action: ask the user once (only emergency models or efforts are higher: codex:gpt-6-2-sol@max); once approved, rerun this escalate with --approved --to codex:gpt-6-2-sol@max
+action: ask the user once (only emergency models or efforts are higher: codex:gpt-6-2-sol@max); once approved, ensure preferences.approved_emergency includes an active grant for gpt-6-2-sol@max, rerun this escalate with --approved --to codex:gpt-6-2-sol@max, then verify the switch with dispatch-check --selection using the printed ID
 === escalate --role implementer --ref item-9 --current claudeAgent:claude-fable-5-2@high --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 1
 error: --current does not match current discovery

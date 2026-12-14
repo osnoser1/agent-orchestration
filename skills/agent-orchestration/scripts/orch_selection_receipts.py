@@ -9,11 +9,11 @@ def _valid_id(core, value):
 
 
 _SELECTION_EVENTS = ("select", "select-receipt", "dispatch-check")
-_ID_IN_USE = "rerun select with a fresh --run-id (or --run-id auto); this ID already exists in the ledger"
+_ID_IN_USE = "pass a fresh --run-id (or --run-id auto); this ID already exists in the ledger"
 
 
-def selection_inputs(core, a, path):
-    raw_id = core._opt_str(a, "run_id")
+def selection_inputs(core, a, path, *, default_id=None):
+    raw_id = core._opt_str(a, "run_id", default_id)
     run_id = uuid4().hex if raw_id == "auto" else raw_id
     if run_id is not None:
         if not _valid_id(core, run_id):
@@ -57,25 +57,9 @@ def _candidate_details(core, result, role):
 
 
 def record(core, a, gate, result, run_id, rubric):
-    candidate = result["candidate"]
-    rung = _receipt_rung(core, candidate)
     repo = core._log_repo(a, core._repo_aliases(gate.assets), gate.root)
-    role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else core.DEFAULT_SELECT_ROLE)
-    candidates, scores = _candidate_details(core, result, role)
-    row = {
-        "event": "select-receipt", "ts": gate.now.isoformat(timespec="seconds"),
-        "repo": repo, "ref": core._ledger_ref_key(core._opt_str(a, "ref")), "run_id": run_id,
-        "role": role, "complexity": core._opt_str(a, "complexity"), "risk": core._opt_str(a, "risk"), "rubric": rubric,
-        "rung": rung, "service_tier": candidate["service_tier"], "candidates": candidates,
-        "provider_instance": core._pool_id(gate.assets, candidate["provider"]),
-        "score_breakdown": scores, "provisional": result["provisional"],
-    }
-    if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
-        row.update(base=a.base, head=a.head, review_families=getattr(a, "review_families", []))
-    if surface_rule := core._opt_str(a, "surface_rule"):
-        row["surface_rule"] = surface_rule
-    if not core._append_ledger(gate.path, row, ("run_id",), dedup_events=_SELECTION_EVENTS):
-        raise ValueError(_ID_IN_USE)
+    row = receipt_row(core, a, gate.assets, gate.now, repo, result, run_id, rubric)
+    append(core, gate.path, row)
     action = result["action"].replace("; mark it provisional (log --provisional)", "")
     separator = "=" if run_id.startswith("-") else " "
     command = f"orch.py dispatch-check --selection{separator}{shlex.quote(run_id)}"
@@ -86,6 +70,31 @@ def record(core, a, gate, result, run_id, rubric):
             return f"{action}; bind its run with {command} --observed {shlex.quote(run_id + '.json')}"
         return f'{action}; bind its run with {command} --observed "$DISPATCH_OBSERVATION"'
     return f"{action}; bind its run with {command} ..."
+
+
+def receipt_row(core, a, assets, now, repo, result, run_id, rubric):
+    candidate = result["candidate"]
+    rung = _receipt_rung(core, candidate)
+    role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else core.DEFAULT_SELECT_ROLE)
+    candidates, scores = _candidate_details(core, result, role)
+    row = {
+        "event": "select-receipt", "ts": now.isoformat(timespec="seconds"),
+        "repo": repo, "ref": core._ledger_ref_key(core._opt_str(a, "ref")), "run_id": run_id,
+        "role": role, "complexity": core._opt_str(a, "complexity"), "risk": core._opt_str(a, "risk"), "rubric": rubric,
+        "rung": rung, "service_tier": candidate["service_tier"], "candidates": candidates,
+        "provider_instance": core._pool_id(assets, candidate["provider"]),
+        "score_breakdown": scores, "provisional": result["provisional"],
+    }
+    if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
+        row.update(base=a.base, head=a.head, review_families=getattr(a, "review_families", []))
+    if surface_rule := core._opt_str(a, "surface_rule"):
+        row["surface_rule"] = surface_rule
+    return row
+
+
+def append(core, path, row, *, companion=None):
+    if not core._append_ledger(path, row, ("run_id",), dedup_events=_SELECTION_EVENTS, companion=companion):
+        raise ValueError(_ID_IN_USE)
 
 
 def _ttl(core, assets):
@@ -211,7 +220,9 @@ def _valid_receipt(core, row):
         and valid_rung(row.get("rung")) and isinstance(candidates, list) and all(map(valid_rung, candidates))
         and candidates and candidates[0] == row["rung"] and len(set(candidates)) == len(candidates)
         and isinstance(scores, dict) and set(scores) == set(candidates)
-        and all(isinstance(value, dict) and type(value.get("capability")) in (int, float)
+        and all(isinstance(value, dict) and "capability" in value
+                and (type(value["capability"]) in (int, float)
+                     or row.get("escalation") is True and value["capability"] is None)
                 and ("measured_cost" not in value or isinstance(value["measured_cost"], list)
                      and all(type(m) in (int, float) for m in value["measured_cost"])) for value in scores.values())
     )

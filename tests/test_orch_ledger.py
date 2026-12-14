@@ -164,8 +164,9 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
             current="Codex:gpt-6-2-sol@medium", cause="rework", available="Codex:gpt-6-2-sol", findings=None, complexity="standard", risk="low",
             coordination=None, implementer=None, dry_run=False, repo="demo", full=False, approved=False, to=None))
         self.assertEqual(rc, 0, out)
-        row = self.rows()[0]
+        receipt, row = self.rows()
         self.assertEqual((row["from"], row["to"]), ("Codex:gpt-6-2-sol@medium", "Codex:gpt-6-2-sol@high"))
+        self.assertEqual((receipt["event"], receipt["rung"]), ("select-receipt", row["to"]))
 
     def test_history_by_groups_old_lowercase_and_new_verbatim_rows(self):
         sol = {"model": "gpt-6-2-sol", "effort": "medium"}
