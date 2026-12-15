@@ -140,11 +140,13 @@ class ReviewCapTests(RetroWorkspace):
         self.assertEqual(self.orch(*filing)[0], 0)
         self.assertEqual(self.orch("dispatch-check", *ref, "--final-review", "--role", "reviewer", "--worker-run",
                                    "final", "--expected", "pool-a:gpt-6-2-sol@high")[0], 0)
+        self.assets.write_text('preferences: {review: {followup_target: "#123"}}\n')
         rc, out = self.orch("review-round", *ref, *old_range, "--run-id", "final", "--result", "findings", "--finding-class", "other=2",
                             "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5",
                             "--evidence", "tests:passed")
         self.assertEqual(rc, 0, out)
-        self.assertIn("file 2 follow-up issue(s)", out)
+        self.assertIn("group 2 follow-up finding(s)", out)
+        self.assertIn("comment on #123 for minor findings", out)
         (self.root / "change.txt").write_text("Changed after review\n")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "Update")
         changed = self.git("rev-parse", "HEAD")

@@ -1,5 +1,16 @@
 # Orchestrator changelog
 
+## 0.94.0
+
+- Advise when a retro is due on landing and item completion.
+- Direct review follow-ups to an existing topic or configured aggregate target by verifiable cause.
+- Hold blocking findings open when a review cites an empty delta, and point to the merge resolution or a full review that can verify the fix.
+- Protect engine lint rules from inline suppressions, reject internal index re-exports, and check for dead code and dependencies in CI.
+- Add an opt-in local daemon for engine JSON-RPC calls with direct execution when the socket is unavailable.
+- Preserve full pull request history when preparing native engine tests, and clarify index requirements and native build instructions.
+- Let `review-round --merge-from` reuse a full review when a different author fixes the findings and an independent delta review resolves them under the configured review policy.
+- Balance tests without recorded CI weights by placing them on the lightest shard using estimated CPU costs.
+
 ## 0.93.0
 
 - Run `land-check --operation merge` with a live adapter to check review evidence and land in one call. It accepts equivalent PR refs and exact-range evidence for forge-linked issues, reports queue or merge status, and keeps the split receipt flow available.

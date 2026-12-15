@@ -32,5 +32,5 @@
   "skills/agent-orchestration/references/fallbacks.md": "owner-decision",
   "skills/agent-orchestration/references/quota-errors.md": "owner-decision"}
 - Retro land: `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --adapter github --write-receipt FILE`
-- Review-options: {"changelog_fragment_dir": "changes"}
+- Review-options: {"changelog_fragment_dir": "changes", "followup_target": "#861"}
 - High risk: .github/workflows/**; tools/pinned-rules.json; class:release publishing; class:changes to quota or selection rules

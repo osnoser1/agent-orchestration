@@ -35,6 +35,18 @@ def _review_nonblocking_classes(value):
         return False
     return "follow-up" in value and len(set(value)) == len(value)
 
+def valid_followup_target(value):
+    return isinstance(value, str) and bool(value.strip()) and not any(ord(c) < 32 for c in value)
+
+
+def followup_disposition(count, accepted, options):
+    target = options.get("followup_target")
+    destination = (f"otherwise comment on {target} for minor findings" if target else
+                   "otherwise file one issue per verifiable cause")
+    return (f"group {count} follow-up finding(s) by cause; search topic issue; "
+            f"{destination}; add {accepted} line(s) to Accepted risk")
+
+
 def _review_options(core, assets, policy):
     project = core._map(policy.get("Review-options"))
     scoped = core._map(core._map(project.get("by_harness")).get(getattr(assets, "harness", None)))
@@ -45,6 +57,7 @@ def _review_options(core, assets, policy):
     global_requirement = core._process_option(project, "cross_family_high_risk",
                                          core._preference(assets, "review.cross_family_high_risk"), False, core._BOOL)
     return {
+        "followup_target": core._process_option(project, "followup_target", core._preference(assets, "review.followup_target"), None, valid_followup_target),
         "chain_automatic_merges": project.get("chain_automatic_merges", True),
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
         "round_counting": core._process_option(project, "round_counting", core._preference(assets, "review.round_counting"),

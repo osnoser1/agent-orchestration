@@ -159,7 +159,7 @@ def _land(core, a, root, repo, ref, row, options):
     counts = row.get("finding_classes") or {}
     accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
     followups = (
-        f"file {sum(counts.values()) - accepted} follow-up issue(s) and add {accepted} line(s) to Accepted risk, then "
+        core._sibling_module("orch_review_policy").followup_disposition(sum(counts.values()) - accepted, accepted, options) + ", then "
         if counts else ""
     )
     retry_ci = f'rerun the failing checks on {row["head"]}, then ' if row.get("red_ci") else ""

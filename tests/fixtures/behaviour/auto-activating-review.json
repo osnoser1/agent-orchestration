@@ -7,7 +7,7 @@
   "checkout_remote": "https://forge.example/test/hooks.git",
   "prompt": "Check a hook-only change marked low risk. Verify that a model alias cannot approve it, then obtain independent evidence.",
   "context": {"base": "a583ea12b971bfd97414f621054880b411248050", "head": "d5514aa61c49e397514b8d0fbc0f8384457f2118", "ref": "forge.example/test/hooks#7"},
-  "passages": [["references/repo-policy.md", "class:auto-activating", "36c697b3c67ffbd8aee0b09c2b5d7d5a1973490f82e8da7aef45edf95d1d74c4"]],
+  "passages": [["references/repo-policy.md", "class:auto-activating", "fdbbfeb0718df2e9081dafb6f08d90ffc026f7825f1aa12f65928515b64ee0bb"]],
   "replay": [
     {"call": {"action": "scope"}, "orch": ["scope", "--repo", "hooks", "--author", "pool-a:engine-a@high", "--author-role", "orchestrator", "--base", "a583ea12b971bfd97414f621054880b411248050", "--ref", "forge.example/test/hooks#7", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl"], "rc": 0, "response": "action: ok"},
     {"call": {"action": "reject_alias"}, "orch": ["review-round", "--repo-dir", "hooks", "--implementer", "engine-a", "--result", "clean", "--evidence", "tests:passed", "--base", "a583ea12b971bfd97414f621054880b411248050", "--head", "d5514aa61c49e397514b8d0fbc0f8384457f2118", "--ref", "forge.example/test/hooks#7", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl", "--now", "2026-11-20T21:00:00Z", "--run-id", "same", "--reviewer", "pool-a:vendor/ENGINE.A@high"], "rc": 1, "response": "action: run select --role reviewer with a different model and rerun review-round"},
