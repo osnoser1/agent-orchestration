@@ -61,6 +61,13 @@ elif args[0] == "graphql":
         if state.get("graphql_error"):
             print(json.dumps(dict(errors=[dict(message="Queue permission denied\\nRetry after restoring access")])))
             sys.exit()
+        if state.get("lost_response"):
+            if state["lost_response"] == "admitted":
+                state["status"] = {"mergeQueueEntry": {"id": "E", "enqueuedAt": "2026-01-02T00:00:00Z"}}
+            state.pop("lost_response")
+            path.write_text(json.dumps(state))
+            print("gh: Bad Gateway (HTTP 502)", file=sys.stderr)
+            sys.exit(1)
         if "closingIssuesReferences" in state.get("status", {}):
             state["status"]["mergeQueueEntry"] = {"id": "E"}
             path.write_text(json.dumps(state))
@@ -78,7 +85,11 @@ elif args[0] == "graphql":
                 contexts = {"nodes": state["required_checks_next"]}
             elif "required_checks_next" in state:
                 contexts["pageInfo"] = {"hasNextPage": True, "endCursor": "next"}
-            status["commits"] = {"nodes": [{"commit": {"statusCheckRollup": {"contexts": contexts}}}]}
+            commit = {"statusCheckRollup": {"contexts": contexts}}
+            if "commit { oid " in args[2]:
+                field = "rollup_oid_next" if "cursor=next" in args else "rollup_oid"
+                commit["oid"] = state.get(field, state["head"])
+            status["commits"] = {"nodes": [{"commit": commit}]}
         if "closingIssuesReferences" in args[2]:
             kinds = {"RemovedFromMergeQueueEvent": "REMOVED_FROM_MERGE_QUEUE_EVENT",
                      "HeadRefForcePushedEvent": "HEAD_REF_FORCE_PUSHED_EVENT",
@@ -326,6 +337,49 @@ else:
         self.assertRegex(out, r"retry with orch\.py land-check .*--operation merge .*--receipt")
         self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
         self.assertNotIn('"PUT"', self.github_calls.read_text())
+
+    def test_ambiguous_enqueue_recovers_from_status_before_any_retry(self):
+        self.install_github_double()
+        execute = ("--receipt", str(self.receipt), "--operation", "merge")
+        for outcome in ("admitted", "not admitted"):
+            with self.subTest(outcome=outcome):
+                self.github_calls.unlink(missing_ok=True)
+                self.set_forge(pr_base=self.base, queue={"id": "Q"}, lost_response=outcome)
+                self.github_gate("--write-receipt", str(self.receipt))
+                self.assertIn("Bad Gateway", self.github_gate(*execute, rc=3))
+                self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
+                before = len(self.github_calls.read_text().splitlines())
+                self.assertIn("action: queued", self.github_gate(*execute))
+                receipt = json.loads(self.receipt.read_text())
+                self.assertEqual(receipt["decision"], "queued")
+                self.assertEqual(receipt["enqueued_at"], "2026-01-02T00:00:00Z")
+                calls = self.github_calls.read_text().splitlines()[before:]
+                status = next(index for index, call in enumerate(calls) if "statusCheckRollup" in call)
+                writes = [index for index, call in enumerate(calls) if "enqueuePullRequest(" in call]
+                self.assertEqual(len(writes), int(outcome == "not admitted"))
+                self.assertTrue(all(index > status for index in writes))
+
+    def test_rollup_for_another_commit_holds_on_every_page(self):
+        self.install_github_double()
+        options = ("--receipt", str(self.receipt))
+        for rollup in ({"rollup_oid": self.base}, {"required_checks_next": [], "rollup_oid_next": self.base}):
+            with self.subTest(rollup=rollup):
+                self.github_calls.unlink(missing_ok=True)
+                self.set_forge(pr_base=self.base, queue={"id": "Q"}, **rollup)
+                self.github_gate("--write-receipt", str(self.receipt))
+                out = self.github_gate(*options, "--operation", "merge", rc=3)
+                self.assertIn("required checks are unknown: check-rollup commit differs", out)
+                command = f"verify required checks on {self.head} with gh pr checks 7 --repo forge.example/team/example --web"
+                self.assertIn(command, out)
+                self.assertIn("then use the repository's Land process", out)
+                self.assertIn("Land: ", out)
+                self.assertNotIn("retry with", out)
+                status = self.github_gate(*options, "--status")
+                self.assertIn("required checks are unknown", status)
+                self.assertIn("action: not admitted", status)
+                self.assertIn(command, status)
+                self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
+                self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
 
     def test_required_checks_wait_then_queue_with_same_receipt(self):
         self.install_github_double()

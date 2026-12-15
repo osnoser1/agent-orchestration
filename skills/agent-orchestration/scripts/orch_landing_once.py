@@ -146,6 +146,8 @@ def _execute_one_call(core, a, current, use_queue, attestation, gate):
     except ValueError as exc:
         detail = str(exc)
         pending = isinstance(exc, module.PendingRequiredChecks)
+        if isinstance(exc, module.UnknownRequiredChecks):
+            a._landing_recovery = exc.command
         if attempted and not pending:
             try:
                 if a.adapter == "github":
