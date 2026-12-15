@@ -59,9 +59,11 @@ The command maps changed Python modules to the inputs their rules read and
 tries every pair of relevant input values on the applicable seeds. It varies
 ref spelling, run identity, report and dispatch order, and whether the cap is
 reached. Each event invokes a fresh CLI against the same ledger, including
-when a dispatch is retried. For an unclassified orchestration module, the
-command warns and tries all dimensions. Add the module to `MODULES` in
-`tools/gate_fuzz.py`, or to `EXEMPT` if it sits outside these paths.
+when a dispatch is retried. The command profiles seed replays on both
+trees and reuses their results within the sweep. A changed module reached
+by either tree gets all dimensions unless `MODULES` narrows that set.
+When a changed module goes unobserved, the command names it and still
+runs all dimensions.
 
 Exit 1 prints one counterexample as JSON on stdout and diagnostics on
 stderr, preferring exit-code or action changes across the sweep. A replay
@@ -72,6 +74,8 @@ expectations from the side that completed the event. Review the expectations
 and save the story here to replay it with `gate-diff`.
 
 Exit 0 lists the seeds exercised without a difference, or reports that the
-diff has no relevant modules. Exit 2 reports a setup problem. In PR CI,
-nonzero exits and timeouts appear as warnings. The job summary includes any
-available counterexample JSON.
+diff has no changed orchestration modules. If both trees stop at the same
+prefix, the command names the affected variants. In the absence of a
+counterexample, an incomplete sweep returns exit 2, the same status as a
+setup problem. In PR CI, nonzero exits and timeouts appear as warnings.
+The job summary includes any available counterexample JSON.

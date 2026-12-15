@@ -1,7 +1,7 @@
 """Generate pairwise gate stories for changed rule modules and reduce a divergence.
 
-The module map lists each rule's input dependencies. Newly discovered modules
-run all dimensions until classified.
+Seed probes measure which modules both archived CLIs reach. The module map
+narrows dimensions only for observed rules with known input dependencies.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -25,38 +25,15 @@ ORDER = "order"
 PHASE = "phase"
 ALL = (REF, RUN, ORDER, PHASE)
 MODULES = {
-    **dict.fromkeys(("orch", "orch_cli", "orch_cli_options", "orch_command_dispatcher",
-                     "orch_core", "orch_core_compat", "orch_ledger", "orch_ledger_log", "orch_ledger_writes",
-                     "orch_store", "orch_gate_state", "orch_gate_policy", "orch_assets", "orch_assets_models",
-                     "orch_assets_yaml", "orch_capacity", "orch_decisions", "orch_dispatch_below_tier",
-                     "orch_dispatch_candidates", "orch_dispatch_launch", "orch_instance_limits", "orch_gate_defer",
-                     "orch_idempotency", "orch_json", "orch_projection", "orch_quota_pacing", "orch_quota_probes",
-                     "orch_ranking", "orch_outcomes", "orch_selection_history", "orch_protocol_advisories",
-                     "orch_retro", "orch_retro_upstream", "orch_friction_signal", "orch_handback",
-                     "orch_backlog", "orch_calibration_report", "orch_policy", "orch_policy_parser",
-                     "orch_policy_schema", "orch_native_entry"), ALL),
     **dict.fromkeys(("orch_repo_identity", "orch_item_refs", "orch_review_identity_reporting",
                      "orch_forge", "orch_scope", "orch_landing", "orch_landing_once"), (REF,)),
     "orch_harness": (RUN,),
     **dict.fromkeys(("orch_selection_receipts", "orch_dispatch_reviewer", "orch_dispatch_select",
                      "orch_review_candidate"), (REF, RUN, ORDER)),
-    **dict.fromkeys(("orch_review_cap", "orch_review_rounds", "orch_review_receipts",
-                     "orch_dispatch_check", "orch_landing_check", "orch_landing_policy",
-                     "orch_landing_followups", "orch_review_inputs", "orch_review_plan",
-                     "orch_review_report", "orch_review_shadow"), ALL),
     **dict.fromkeys(("orch_cap_update", "orch_review_policy", "orch_review_containment",
                      "orch_review_ranges", "orch_review_deltas", "orch_review_range_evidence",
                      "orch_landing_preflight", "orch_merge_review"), (REF, ORDER, PHASE)),
 }
-
-EXEMPT = frozenset("""
-    orch_approvals orch_assets_check orch_assets_check_diagnostics orch_assets_check_selection orch_assets_edit
-    orch_board orch_brief_bridge orch_calibration orch_calibration_cache orch_check orch_codex_schedule
-    orch_dispatch_orchestrator orch_dispatch_quota orch_escalation orch_exhaust orch_failure orch_followups
-    orch_hook orch_item orch_item_dispatch orch_item_handoff orch_item_lifecycle orch_launch_reporting
-    orch_ledger_repair orch_ledger_reports orch_pause orch_plans orch_private_terms orch_probe orch_reset
-    orch_retro_report orch_snapshot orch_tick orch_usage orch_usage_commands orch_usage_reports orch_usage_tiers
-""".split())
 
 EMPTY_DELTA = "empty-delta-blocking-resolution"
 CAPPED_REBASE = "capped-rebase-resolution"
@@ -71,6 +48,7 @@ EXTRA_SEEDS = {
 }
 
 REPLAY_ERROR = "replay_error"
+PROFILE = Path(__file__).with_name("gate_profile.py")
 REVIEW = "reviewer-replacement"
 OBSERVE = "percent-encoded-run"
 ALIASES = "alias-switch"
@@ -84,14 +62,11 @@ RUNS = ("final", RAW_RUN, ENCODED_RUN, "initial")
 ORDERS = ("interposed", "seed", "late-negative", "retry")
 
 
-def dimensions(root, start, changed):
+def changed_modules(root, start, changed):
     scripts = gates.SKILL / "scripts"
     tracked = gates.git(root, "diff", "--name-only", "--no-renames", "-z", start, "--", str(scripts))
     paths = {Path(os.fsdecode(path)) for path in tracked.split(b"\0") if path}
-    modules = sorted({path.stem for path in paths | changed if path.parent == scripts and path.match("orch*.py")}
-                     - EXEMPT)
-    unknown = sorted(set(modules) - MODULES.keys())
-    return modules, {dimension for module in modules for dimension in MODULES.get(module, ALL)}, unknown
+    return sorted({path.stem for path in paths | changed if path.parent == scripts and path.match("orch*.py")})
 
 
 def pairwise(domains):
@@ -200,16 +175,46 @@ class Divergence:
         return 1 if self.field == REPLAY_ERROR else 2
 
 
-def replay_prefixes(root, tree, story):
+def replay_prefixes(root, tree, story, *, invoke=None):
     try:
-        return gates.replay_story(root, tree, story)
+        return gates.replay_story(root, tree, story, invoke=invoke)
     except gates.StoryReplayError as exc:
         return [*exc.rows, {REPLAY_ERROR: exc.detail}]
 
 
-def first_divergence(root, old, new, story):
-    before = replay_prefixes(root, old, story)
-    after = replay_prefixes(root, new, story)
+def seed_profiles(root, trees):
+    """Cache seed prefix results per archived tree and story for this run."""
+    seeds = {path.stem: read_seed(root, path.stem) for path in sorted((root / gates.STORIES).glob("*.json"))}
+    if not seeds:
+        raise ValueError(f"add a seed story under {gates.STORIES}")
+
+    def profile(case):
+        tree, (name, story) = case
+        modules = set()
+
+        def invoke(script, *args, cwd, **kwargs):
+            report = cwd / "gate-profile.txt"
+            report.unlink(missing_ok=True)
+            result = gates.behaviour.call_orch(PROFILE, str(script), str(report), *args, cwd=cwd, **kwargs)
+            for line in report.read_text().splitlines():
+                path = Path(line)
+                if path.parent == Path("scripts") and path.match("orch*.py"):
+                    modules.add(path.stem)
+            return result
+
+        rows = replay_prefixes(root, tree, story, invoke=invoke)
+        return (tree, json.dumps(story, sort_keys=True)), name, rows, modules
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(profile, product(trees, seeds.items())))
+    cache, reached = {}, {}
+    for key, name, rows, modules in results:
+        cache[key] = rows
+        reached.setdefault(name, set()).update(modules)
+    return cache, reached
+
+
+def first_divergence(before, after):
     best = None
     for index, (left, right) in enumerate(zip(before, after)):
         if REPLAY_ERROR in left or REPLAY_ERROR in right:
@@ -281,25 +286,54 @@ def as_regression(story, divergence):
 
 def evaluate_variants(root, base, temp, diagnostics):
     old, new, start, _, changed = gates.stage_trees(root, base, temp)
-    modules, active, unknown = dimensions(root, start, changed)
-    for module in unknown:
-        diagnostics(f"warning: gate-fuzz: unmapped module {module}; running all dimensions; "
-                    f"action: add {module} to MODULES or EXEMPT in tools/gate_fuzz.py")
+    modules = changed_modules(root, start, changed)
+    if not modules:
+        return modules, set(), 0, [], None
+    cache, reached = seed_profiles(root, (old, new))
+    observed = set().union(*reached.values())
+    unseen = sorted(set(modules) - observed)
+    active = {dim for module in modules for dim in (MODULES.get(module, ALL) if module in observed else ALL)}
+    if unseen:
+        diagnostics(f"warning: gate-fuzz: seed probes did not reach {', '.join(unseen)}; running all dimensions; "
+                    f"action: add a story reaching those modules under {gates.STORIES}")
     extra_seeds = {name for module in modules for name in EXTRA_SEEDS.get(module, ())}
-    if unknown:
-        extra_seeds.update((EMPTY_DELTA, CAPPED_REBASE))
-    cases = list(variants(root, active, sorted(extra_seeds)))
-    probe = partial(first_divergence, root, old, new)
+    unrestricted = set(modules) - MODULES.keys()
+    extra_seeds.update(name for name, covered in reached.items() if unseen or covered & unrestricted)
+    cases_by_input = {}
+    for name, levels, story in variants(root, active, sorted(extra_seeds)):
+        cases_by_input.setdefault((name, json.dumps(story, sort_keys=True)), (name, levels, story))
+    cases = list(cases_by_input.values())
+
+    def compare(story):
+        key = json.dumps(story, sort_keys=True)
+        return tuple(cache[(tree, key)] if (tree, key) in cache else replay_prefixes(root, tree, story)
+                     for tree in (old, new))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = pool.map(probe, (story for _, _, story in cases))
-        failure = min(((case, result) for case, result in zip(cases, results, strict=True) if result),
-                      key=lambda entry: entry[1].priority, default=None)
+        replays = list(pool.map(compare, (story for _, _, story in cases)))
+    complete, stopped, failure = 0, [], None
+    for case, (before, after) in zip(cases, replays, strict=True):
+        name, levels, story = case
+        base_error = before[-1].get(REPLAY_ERROR)
+        branch_error = after[-1].get(REPLAY_ERROR)
+        if base_error is None and branch_error is None:
+            complete += 1
+        elif base_error is not None and branch_error is not None and len(before) == len(after):
+            stopped.append((f"{name} {levels} prefix {len(before)}", base_error))
+        if (result := first_divergence(before, after)) and (failure is None or result.priority < failure[1].priority):
+            failure = case, result
+    if stopped:
+        affected = ", ".join(name for name, _ in stopped)
+        diagnostics(f"warning: gate-fuzz: {len(stopped)} of {len(cases)} variants stopped on both trees "
+                    f"({affected}); first error: {stopped[0][1]!r}; action: fix the shared replay failure "
+                    f"using python3 tools/repo.py gate-diff --base {shlex.quote(base)} --root {shlex.quote(str(root))}")
+    if failure is None and complete != len(cases):
+        raise ValueError(f"comparison incomplete: {complete} of {len(cases)} variants reached the end on both trees")
     seeds = sorted({name for name, _, _ in cases})
     if failure is None:
         return modules, active, len(cases), seeds, None
     (name, levels, story), result = failure
-    reduced, witness = shrink(story, result, probe)
+    reduced, witness = shrink(story, result, lambda candidate: first_divergence(*compare(candidate)))
     return modules, active, len(cases), seeds, (name, levels, len(story["events"]), reduced, witness)
 
 
@@ -329,7 +363,7 @@ def run(root, base, *, output=None, out=print, diagnostics=None):
             with output.open("x", encoding="utf-8") as stream:
                 stream.write(payload)
             source = str(output)
-        diagnostics(f"warning: gate-fuzz: {name} {levels}, {count} variants, "
+        diagnostics(f"warning: gate-fuzz: {name} {levels}, {count} variants, modules {', '.join(modules)}, "
                     f"{original} -> {len(story['events'])} events; "
                     f"prefix {witness.index + 1} ({story['events'][-1]['event']}) changed {witness.field}: "
                     f"{witness.values[0]!r} -> {witness.values[1]!r}; "

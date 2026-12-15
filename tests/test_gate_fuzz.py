@@ -42,16 +42,12 @@ class GateFuzzTests(unittest.TestCase):
         scripts = gate_diff.SKILL / "scripts"
         paths = (str(scripts / "orch_scope.py") + "\0" + str(scripts / "orch_board.py") + "\0").encode()
         with patch.object(gate_diff, "git", return_value=paths):
-            names, dimensions, unknown = gate_fuzz.dimensions(ROOT, "base", {scripts / "orch_selection_receipts.py"})
-        self.assertEqual(names, ["orch_scope", "orch_selection_receipts"])
-        self.assertEqual(dimensions, {gate_fuzz.REF, gate_fuzz.RUN, gate_fuzz.ORDER})
-        self.assertEqual(unknown, [])
+            names = gate_fuzz.changed_modules(ROOT, "base", {scripts / "orch_selection_receipts.py"})
+        self.assertEqual(names, ["orch_board", "orch_scope", "orch_selection_receipts"])
 
-    def test_every_orch_module_is_classified(self):
+    def test_dimension_overrides_name_existing_modules(self):
         present = {path.stem for path in (ROOT / gate_diff.SKILL / "scripts").glob("orch*.py")}
-        self.assertEqual(present, gate_fuzz.MODULES.keys() | gate_fuzz.EXEMPT)
-        self.assertFalse(gate_fuzz.MODULES.keys() & gate_fuzz.EXEMPT)
-        self.assertLessEqual(gate_fuzz.EXTRA_SEEDS.keys(), gate_fuzz.MODULES.keys())
+        self.assertLessEqual(gate_fuzz.MODULES.keys() | gate_fuzz.EXTRA_SEEDS.keys(), present)
 
     def test_unknown_module_warns_and_runs_all_dimensions(self):
         scripts = gate_diff.SKILL / "scripts"
@@ -59,15 +55,15 @@ class GateFuzzTests(unittest.TestCase):
         trees = (ROOT / "base", ROOT / "branch", "base", "head", {scripts / "orch_unclassified.py"})
         with (patch.object(gate_diff, "stage_trees", return_value=trees),
               patch.object(gate_diff, "git", return_value=b""),
-              patch.object(gate_fuzz, "first_divergence", return_value=None) as probe):
+              patch.object(gate_fuzz, "seed_profiles", return_value=({}, {gate_fuzz.EMPTY_DELTA: {"orch_scope"}})),
+              patch.object(gate_fuzz, "replay_prefixes", side_effect=lambda root, tree, story: [{}] * len(story["events"]))):
             self.assertEqual(gate_fuzz.run(ROOT, "HEAD", out=lines.append, diagnostics=diagnostics.append), 0)
         self.assertIn("dimensions order, phase, ref, run", lines[0])
-        self.assertIn("seeds alias-switch, capped-rebase-resolution, empty-delta-blocking-resolution", lines[0])
-        self.assertIn("action: add orch_unclassified to MODULES or EXEMPT in tools/gate_fuzz.py", diagnostics[0])
-        self.assertGreater(probe.call_count, 1)
+        self.assertIn("empty-delta-blocking-resolution", lines[0])
+        self.assertIn("seed probes did not reach orch_unclassified", diagnostics[0])
 
     def test_decision_preferred_across_variants_and_prefixes(self):
-        def replay(_root, tree, story):
+        def replay(_root, tree, story, **kwargs):
             if tree.name == "base":
                 return [{"rc": 0, "action": "ok", "text": "before"}, {"rc": 3, "action": "hold"}]
             return [{"rc": 0, "action": "ok", "text": "after"},
@@ -77,13 +73,83 @@ class GateFuzzTests(unittest.TestCase):
         cases = [("field", {}, {"events": events}), ("decision", {}, {"events": events, "decision": True})]
         trees = (ROOT / "base", ROOT / "branch", "base", "head", set())
         with (patch.object(gate_diff, "stage_trees", return_value=trees),
-              patch.object(gate_diff, "git", return_value=b""),
+              patch.object(gate_fuzz, "changed_modules", return_value=["orch_scope"]),
+              patch.object(gate_fuzz, "seed_profiles", return_value=({}, {gate_fuzz.REVIEW: {"orch_scope"}})),
               patch.object(gate_diff, "replay_story", side_effect=replay),
               patch.object(gate_fuzz, "variants", return_value=cases),
               patch.object(gate_fuzz, "shrink", side_effect=lambda story, result, _: (story, result))):
             _, _, _, _, failure = gate_fuzz.evaluate_variants(ROOT, "HEAD", ROOT, self.fail)
         self.assertEqual(failure[0], "decision")
         self.assertEqual((failure[-1].index, failure[-1].field, failure[-1].values), (1, "rc", (3, 0)))
+
+    def test_seed_profiles_are_reused_and_duplicate_histories_count_once(self):
+        old, new = ROOT / "base", ROOT / "branch"
+        story = {"events": [{"event": "report"}]}
+        before, after = [{"rc": 0, "action": "ok"}], [{"rc": 3, "action": "hold"}]
+        profiles = {
+            (old, json.dumps(story, sort_keys=True)): before,
+            (new, json.dumps(story, sort_keys=True)): after,
+        }
+        cases = [("seed", {}, story), ("seed", {"ref": "same history"}, story)]
+        with (patch.object(gate_diff, "stage_trees", return_value=(old, new, "base", "head", set())),
+              patch.object(gate_fuzz, "changed_modules", return_value=["orch_pause"]),
+              patch.object(gate_fuzz, "seed_profiles", return_value=(profiles, {"seed": {"orch_pause"}})) as measure,
+              patch.object(gate_fuzz, "variants", return_value=cases) as vary,
+              patch.object(gate_fuzz, "replay_prefixes", side_effect=AssertionError("seed was already replayed"))):
+            _, _, count, _, failure = gate_fuzz.evaluate_variants(ROOT, "HEAD", ROOT, self.fail)
+        measure.assert_called_once_with(ROOT, (old, new))
+        vary.assert_called_once_with(ROOT, set(gate_fuzz.ALL), ["seed"])
+        self.assertEqual(count, 1)
+        self.assertEqual(failure[-1].values, (0, 3))
+
+    def test_seed_profiles_keep_coverage_from_both_trees(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        story_dir = root / gate_diff.STORIES
+        story_dir.mkdir(parents=True)
+        story = {"events": [{"event": "scope"}]}
+        (story_dir / "seed.json").write_text(json.dumps(story))
+        old, new = root / "base", root / "branch"
+        old.mkdir()
+        new.mkdir()
+
+        def replay(_root, tree, _story, *, invoke):
+            invoke(tree / gate_diff.SKILL / "scripts/orch.py", cwd=tree)
+            return [{"action": tree.name}]
+
+        def profile(_tool, script, report, **kwargs):
+            self.assertEqual(kwargs["cwd"], Path(script).parents[3])
+            Path(report).write_text(f"scripts/orch_{kwargs['cwd'].name}.py\n")
+
+        with (patch.object(gate_fuzz, "replay_prefixes", side_effect=replay),
+              patch.object(gate_diff.behaviour, "call_orch", side_effect=profile)):
+            cache, reached = gate_fuzz.seed_profiles(root, (old, new))
+        key = json.dumps(story, sort_keys=True)
+        self.assertEqual(cache, {(old, key): [{"action": "base"}], (new, key): [{"action": "branch"}]})
+        self.assertEqual(reached, {"seed": {"orch_base", "orch_branch"}})
+
+    def test_both_failed_variants_never_count_as_completed(self):
+        trees = (ROOT / "base", ROOT / "branch", "base", "head", set())
+        broken = {"events": [{"event": "dispatch"}, {"event": "report"}]}
+        clean = {"events": [{"event": "scope"}]}
+
+        def replay(_root, _tree, story):
+            if story == broken:
+                return [{gate_fuzz.REPLAY_ERROR: "crashed"}]
+            return [{"action": "ok"}]
+
+        for complete in (0, 1):
+            with self.subTest(complete=complete):
+                cases = [("broken", {"ref": "alias"}, broken)] + [("clean", {}, clean)] * complete
+                lines, diagnostics = [], []
+                with (patch.object(gate_diff, "stage_trees", return_value=trees),
+                      patch.object(gate_fuzz, "changed_modules", return_value=["orch_scope"]),
+                      patch.object(gate_fuzz, "seed_profiles", return_value=({}, {gate_fuzz.REVIEW: {"orch_scope"}})),
+                      patch.object(gate_fuzz, "variants", return_value=cases),
+                      patch.object(gate_fuzz, "replay_prefixes", side_effect=replay)):
+                    self.assertEqual(gate_fuzz.run(ROOT, "HEAD", out=lines.append, diagnostics=diagnostics.append), 2)
+                self.assertEqual(lines, [])
+                self.assertIn("broken {'ref': 'alias'} prefix 1", diagnostics[0])
+                self.assertIn(f"{complete} of {len(cases)} variants reached the end", diagnostics[-1])
 
     def test_shrink_preserves_non_decision_values(self):
         story = {"events": [{"event": "scope"}, {"event": "land-check"}]}
@@ -122,8 +188,7 @@ class GateFuzzTests(unittest.TestCase):
         right = gate_diff.observe(0, "action: ok", action, [dict(row, ts="tomorrow", idempotency_key="two")])
         self.assertEqual(left, right)
         right = gate_diff.observe(0, "action: ok", action, [dict(row, author="other")])
-        with patch.object(gate_diff, "replay_story", side_effect=([left], [right])):
-            result = gate_fuzz.first_divergence(ROOT, ROOT / "base", ROOT / "branch", {})
+        result = gate_fuzz.first_divergence([left], [right])
         self.assertEqual(result.field, "ledger_delta")
         self.assertEqual(result.values[0], [{"event": "scope", "ref": "EX-7", "author": "seed"}])
 
@@ -152,10 +217,14 @@ class GateFuzzIntegration(unittest.TestCase):
         self.git("add", str(gate_diff.SKILL))
         self.git("commit", "-qm", "baseline")
 
-    def run_counterexample(self):
+    def fuzz(self):
         lines, diagnostics = [], []
         with patch.object(gate_diff.behaviour, "call_orch", run_cli):
             code = gate_fuzz.run(self.root, "HEAD", out=lines.append, diagnostics=diagnostics.append)
+        return code, lines, diagnostics
+
+    def run_counterexample(self):
+        code, lines, diagnostics = self.fuzz()
         self.assertEqual(code, 1, diagnostics)
         return json.loads(lines[0]), diagnostics
 
@@ -182,3 +251,29 @@ class GateFuzzIntegration(unittest.TestCase):
         self.assertIn("changed rc: 1 -> 0", diagnostics[-1])
         committed = ROOT / gate_diff.STORIES / "interposed-reviewer-report.json"
         self.assertEqual(story, json.loads(committed.read_text()))
+
+    def test_shared_history_crash_cannot_pass_the_binding_mutation(self):
+        signature = "def history(core, path, repo, ref, assets, entries=None):\n"
+        guard = ' or decision.get("worker_run") != row["run_id"]'
+        crashing = self.original.replace(signature, signature + '    raise RuntimeError("shared history crash")\n')
+        self.assertNotEqual(crashing, self.original)
+        self.rule.write_text(crashing)
+        self.commit_baseline()
+        self.assertIn(guard, crashing)
+        self.rule.write_text(crashing.replace(guard, ""))
+        code, lines, diagnostics = self.fuzz()
+        self.assertEqual((code, lines), (2, []), diagnostics)
+        self.assertIn("stopped on both trees", diagnostics[0])
+        self.assertIn("shared history crash", diagnostics[0])
+
+    def test_seed_profiles_map_pause_module_before_holding_every_ref(self):
+        self.commit_baseline()
+        rule = self.rule.with_name("orch_pause.py")
+        source = rule.read_text()
+        signature = "def work_hold(core, a, ap, *, ref=None, thread=None, path=None):\n"
+        self.assertEqual(source.count(signature), 1)
+        rule.write_text(source.replace(signature, signature + '    return "hold every ref"\n'))
+        story, diagnostics = self.run_counterexample()
+        self.assertFalse(any("seed probes did not reach orch_pause" in line for line in diagnostics))
+        self.assertIn("modules orch_pause", diagnostics[-1])
+        self.assertEqual(story["events"][-1]["event"], "dispatch")

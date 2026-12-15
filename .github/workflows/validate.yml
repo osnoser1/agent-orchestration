@@ -99,8 +99,15 @@ jobs:
           story="$RUNNER_TEMP/gate-fuzz-counterexample.json"
           rc=0
           timeout --kill-after=5s 110s python3 -I tools/repo.py gate-fuzz --base "origin/$BASE_REF" --output "$story" || rc=$?
+          case "$rc" in
+            0) ;;
+            1) reason="Gate fuzz found a counterexample." ;;
+            2) reason="Gate fuzz reported a setup error or an incomplete comparison." ;;
+            124|137) reason="Gate fuzz timed out." ;;
+            *) reason="Gate fuzz exited unexpectedly ($rc)." ;;
+          esac
           if [ "$rc" -ne 0 ]; then
-            printf '::warning::Gate fuzz exited %s. See this step and rerun python3 -I tools/repo.py gate-fuzz --base %q\n' "$rc" "origin/$BASE_REF"
+            printf '::warning::%s See this step and rerun python3 -I tools/repo.py gate-fuzz --base %q\n' "$reason" "origin/$BASE_REF"
           fi
           if [ "$rc" -eq 1 ] && [ -s "$story" ]; then
             {

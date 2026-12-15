@@ -59,8 +59,9 @@ def stage_trees(root, base, temp):
 
 
 class History:
-    def __init__(self, root, cwd, story):
+    def __init__(self, root, cwd, story, *, invoke=None):
         self.cwd = cwd
+        self.call_orch = invoke or behaviour.call_orch
         self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0",
                         AO_HOST_ID="gate-story-host")
         self.inputs = inputs = root / behaviour.FIXTURES / "inputs"
@@ -187,8 +188,8 @@ class History:
         return args
 
     def invoke(self, script, args):
-        return behaviour.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
-                                   text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
+        return self.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
+                              text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
 
     def base_arguments(self, script, args, required, existing):
         command = args[:3] if args[0] == "--harness" else args[:1]
@@ -296,12 +297,12 @@ class StoryReplayError(ValueError):
         self.detail = detail
 
 
-def replay_story(root, tree, story, *, existing=False):
+def replay_story(root, tree, story, *, existing=False, invoke=None):
     """Use a stable workspace name for commands that infer the repo from cwd."""
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
         workspace = Path(folder).resolve() / "workspace"
         workspace.mkdir()
-        history = History(root, workspace, story)
+        history = History(root, workspace, story, invoke=invoke)
         rows = []
         for event in story["events"]:
             try:
