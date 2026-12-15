@@ -159,7 +159,11 @@ def cmd_behaviour(args, out=print, *, cli=None):
         if not args.live:
             results = behaviour.replay(root, cli)
             results.append(("queue-safe-release", release_queue_scenario()))
-            results.append(("pr-recovery-once", pr_recovery_scenario()))
+            recovery = pr_recovery_scenario()
+            if recovery == "skip":
+                out("warning: CI recovery contract skipped; action: install Node.js 22.17+ and rerun python3 tools/repo.py behaviour")
+            else:
+                results.append(("pr-recovery-once", recovery))
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
             outcomes = behaviour.replay_happy_paths(root, cli, skipped=out)

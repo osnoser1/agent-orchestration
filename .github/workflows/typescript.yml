@@ -34,6 +34,8 @@ jobs:
             '.claude/settings.json' \
             '.codex/config.toml' \
             '.github/workflows/typescript.yml' \
+            '.github/swarmready/' \
+            '.swarmready/' \
             '.nvmrc' \
             'engine/' \
             'tools/added-comments/' \
@@ -62,6 +64,28 @@ jobs:
           package_json_file: engine/package.json
       - run: bash ../scripts/worktree-setup.sh
         if: steps.changes.outputs.run_suite != 'false'
+      - name: Check vendored CI recovery
+        if: steps.changes.outputs.run_suite != 'false'
+        run: |
+          cmp node_modules/@swarm-ax/swarmready/dist/ci-recovery/classifier.js ../.github/swarmready/ci-recovery/classifier.js
+          cmp node_modules/@swarm-ax/swarmready/dist/ci-recovery/github.js ../.github/swarmready/ci-recovery/github.js
+          cmp node_modules/@swarm-ax/swarmready/LICENSE ../.github/swarmready/ci-recovery/LICENSE
+          node ../.github/swarmready/ci-recovery/contract.test.mjs
+      - name: Ratchet Oxlint configuration
+        if: steps.changes.outputs.run_suite != 'false'
+        env:
+          CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: |
+          # Provisional pending swarm-ax/swarmready#306: surface fragments for cross-family review.
+          fragments=$(git -C .. diff --no-renames --diff-filter=A --name-only "$CANDIDATE_BASE...HEAD" -- .swarmready/config-ratchet/ .swarmready/oxlint-nested/)
+          if [ -n "$fragments" ]; then
+            printf '### Policy exceptions requiring cross-family review\n\n' >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r fragment; do
+              printf '    %s\n' "$fragment" >> "$GITHUB_STEP_SUMMARY"
+            done <<< "$fragments"
+          fi
+          pnpm exec swarmready-config-ratchet --base "$CANDIDATE_BASE" --config engine/.oxlintrc.json
+          pnpm check:oxlint-config
       - run: pnpm check:runtime
         if: steps.changes.outputs.run_suite != 'false'
       - run: pnpm format:check
@@ -80,21 +104,3 @@ jobs:
         if: steps.changes.outputs.run_suite != 'false'
       - run: pnpm test
         if: steps.changes.outputs.run_suite != 'false'
-
-  recovery:
-    needs: [typescript]
-    if: >-
-      failure() && github.run_attempt == 1 &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.AO_PR_RECOVERY != 'off'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: gh workflow run pr-recovery.yml -f run_id="$RUN_ID"
