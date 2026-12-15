@@ -144,7 +144,7 @@ def github_landing(request, merge_method):
     step = "read the pull request"
     try:
         if operation == "status":
-            return _github_status(host, slug, number, request)
+            return _github_status(host, slug, number, request, allow_status_fallback=True)
         pull = _gh(host, resource)
         base = pull["base"]
         base_repo = base["repo"]["full_name"]
@@ -303,25 +303,29 @@ def github_queue(item, branch):
     return None
 
 
-def _status_snapshot(host, slug, number, cursor=None):
+def _status_snapshot(host, slug, number, cursor=None, *, include_checks=True):
     owner, name = slug.split("/")
-    data = _graphql(host, """
-        query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
-          repository(owner:$owner, name:$name) {
-            pullRequest(number:$number) {
-              headRefOid baseRefName merged mergeCommit { oid } mergeQueueEntry { id } mergeStateStatus
+    cursor_parameter = ", $cursor:String" if include_checks else ""
+    rollup = """
               commits(last:1) { nodes { commit { statusCheckRollup {
                 contexts(first:100, after:$cursor) { pageInfo { endCursor hasNextPage } nodes {
                   ... on CheckRun { name conclusion isRequired(pullRequestNumber:$number) }
                   ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
                 } }
-              } } } }
+              } } } }""" if include_checks else ""
+    query = """
+        query($owner:String!, $name:String!, $number:Int!%s) {
+          repository(owner:$owner, name:$name) {
+            pullRequest(number:$number) {
+              headRefOid baseRefName merged mergeCommit { oid } mergeQueueEntry { id } mergeStateStatus
+              %s
               timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) {
                 nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
               }
             }
           }
-        }""", expose_errors=True, owner=owner, name=name, number=int(number),
+        }""" % (cursor_parameter, rollup)
+    data = _graphql(host, query, expose_errors=True, owner=owner, name=name, number=int(number),
                     **({"cursor": cursor} if cursor else {}))
     return data["repository"]["pullRequest"]
 
@@ -332,9 +336,18 @@ def _check_contexts(pull):
     return rollup["contexts"] if rollup else {"nodes": []}
 
 
-def _github_status(host, slug, number, request):
-    pull = _status_snapshot(host, slug, number)
-    return _queue_status(pull, request, lambda cursor: _status_snapshot(host, slug, number, cursor))
+def _github_status(host, slug, number, request, *, allow_status_fallback=False):
+    def snapshot(cursor=None):
+        return _status_snapshot(host, slug, number, cursor)
+
+    try:
+        return _queue_status(snapshot(), request, snapshot)
+    except (ValueError, subprocess.CalledProcessError) as exc:
+        if not allow_status_fallback:
+            raise
+        pull = _status_snapshot(host, slug, number, include_checks=False)
+        result = _queue_status(pull, request, snapshot)
+        return dict(result, checks_error=_command_error(exc))
 
 
 def _queue_status(pull, request, next_page):

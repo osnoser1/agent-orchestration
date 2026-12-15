@@ -346,6 +346,43 @@ else:
         self.set_forge(pr_base=self.base, queue={"id": "Q"})
         self.assertIn("action: queued", self.github_gate(*execute))
 
+    def test_status_of_queued_pr_degrades_when_checks_are_unreadable(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"})
+        self.github_gate("--write-receipt", str(self.receipt))
+        args = ("--receipt", str(self.receipt))
+        self.github_gate(*args, "--operation", "merge")
+
+        for state, expected in [
+            ({"mergeQueueEntry": {"id": "E"}}, "pending; recheck with"),
+            ({"merged": True, "mergeCommit": {"oid": self.base}}, f"merged at {self.base}"),
+            ({}, "no queue entry and GitHub supplied no reason"),
+        ]:
+            with self.subTest(state=state):
+                self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=state, checks_unavailable=True)
+                out = self.github_gate(*args, "--status")
+                self.assertIn(expected, out)
+                self.assertIn("GitHub checks unreadable: gh: denied access to checks", out)
+
+        self.github_gate("--write-receipt", str(self.receipt))
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, checks_unavailable=True,
+                       status={"mergeQueueEntry": {"id": "E"}})
+        out = self.github_gate(*args, "--status")
+        self.assertIn("pending; recheck with", out)
+        self.assertIn("GitHub checks unreadable: gh: denied access to checks", out)
+
+    def test_required_check_wait_records_a_gate_without_friction(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, required_checks=[
+            {"name": "Build", "conclusion": None, "isRequired": True},
+        ])
+        self.github_gate("--write-receipt", str(self.receipt))
+        before = len(self.ledger.read_text().splitlines())
+        self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
+        events = [json.loads(line) for line in self.ledger.read_text().splitlines()[before:]]
+        self.assertEqual([row["reason"] for row in events if row["event"] == "gate"], ["checks-pending"])
+        self.assertFalse(any(row["event"] == "friction" for row in events))
+
     def test_queue_check_read_failure_names_the_precheck(self):
         self.install_github_double()
         self.set_forge(pr_base=self.base, queue={"id": "Q"}, checks_unavailable=True)

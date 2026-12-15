@@ -140,14 +140,17 @@ or times out. A process that detaches between snapshots can escape detection.
   The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
   expected head. The base branch or tip can still change between the final read and the write.
   Set `preferences.landing.github_check_evidence: true` in assets to read the PR's
-  GraphQL check rollup as advisory evidence for its exact head. The default (`false`) adds
-  zero requests. Opting in adds one read per eligible `land-check` invocation, including merge
-  with a receipt. Clearing a follow-up reuses the result.
+  GraphQL check rollup as advisory evidence for its exact head. The preference defaults to
+  `false`. Opting in adds one read per eligible `land-check` invocation. Clearing a
+  follow-up reuses the result.
   `CI at <head>` lists passed, failed, skipped, and pending checks. An `advisory: CI failed`
-  line names failures. An unavailable or stale rollup produces an advisory. Landing decisions
-  are independent of this evidence. Checks include `required` only when the source provides
-  a boolean `isRequired`, which the `gh` status rollup typically omits. A failed run takes
+  line names failures. An unavailable or stale rollup produces an advisory. Advisory checks
+  include `required` when the source provides a boolean `isRequired`. A failed run takes
   precedence over other runs with the same name.
+  Queue admission uses a separate status and check-rollup read before enqueue. Give the
+  token access to check runs and commit statuses. The query retrieves up to 100 contexts
+  per page. If `--status` cannot read the rollup, it reads queue status alone and notes
+  the missing check evidence.
 - **Executable adapter**: pass a trusted executable path outside the candidate checkout as
   `--adapter`. The executable reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
   return the canonical `repo` (`HOST/REPO-PATH`), `target`, branch name `base_ref`, and full
@@ -157,7 +160,8 @@ or times out. A process that detaches between snapshots can escape detection.
   One-call landing requires live `status` with the write preconditions. Report `pending` or
   `merged` with the full source `head` and branch `base_ref`; include merged commit `sha` for
   receipt status. Report `removed` with `reason` and a stable, unique `removal_id` for the
-  removal event, or `not admitted` when the forge has no admission for the requested range.
+  removal event, or `not admitted` with an optional `reason` when the forge has no
+  admission for the requested range. Report write errors on stderr and exit nonzero.
   To transfer evidence from an issue, return
   `linked_issues` in `read` as an array of canonical forge-confirmed issue refs. Omit the field
   or return an empty array when the adapter has no verified links.
@@ -184,9 +188,15 @@ or times out. A process that detaches between snapshots can escape detection.
   With a queue, `--operation merge` submits the reviewed head through `queue`. The target
   tip may advance while the review range, evidence and policy stay current. A configured
   `Merged-result check` still runs on a moved target. Keep merge-time gates on the forge.
-  One-call status confirms `queued` or `merged` against the reviewed range. After removal,
-  resolve the forge's reason and follow the printed retry command for that event. A later
-  removal produces a new hold. Without a live adapter, use the target's `Land` process
+  A pending check marked `required: true` by the adapter holds admission. Wait for the
+  named checks on the reviewed head, then use the printed retry command. Failed reads
+  and rejected writes report the cause and a recovery command.
+  One-call status confirms `queued` or `merged` against the reviewed range. Receipt status
+  reports `pending`, `merged`, `removed`, or `not admitted`. For GitHub, a missing admission
+  names pending required checks or the merge state. When admission is missing for a
+  queued receipt, refresh it with `--write-receipt`. After removal, resolve the forge's
+  reason and follow the retry command for that event. A later removal produces a new hold.
+  Without a live adapter, use the target's `Land` process
   to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`

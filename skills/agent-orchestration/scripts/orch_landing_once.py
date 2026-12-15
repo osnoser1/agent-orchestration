@@ -158,7 +158,7 @@ def _execute_one_call(core, a, current, use_queue, attestation, gate):
         if not vars(a).get("_landing_recovery"):
             a._landing_recovery = core._landing_preflight._landing_retry(core, a, exc)
         gate.inputs = None
-        return gate.hold("receipt-or-forge", f"hold landing; {detail}")
+        return gate.hold("checks-pending" if pending else "receipt-or-forge", f"hold landing; {detail}")
     _save_admission(core, a, current)
     gate.passed()
     print("queued" if use_queue else "merged")

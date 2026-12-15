@@ -462,7 +462,9 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     except ValueError as exc:
         gate.inputs = None
         retry = _landing_retry(core, a, exc)
-        return gate.hold("receipt-or-forge", f"hold landing; {exc}" + (f"; retry with {retry}" if retry else ""))
+        pending = isinstance(exc, core._sibling_module("orch_landing").PendingRequiredChecks)
+        return gate.hold("checks-pending" if pending else "receipt-or-forge",
+                         f"hold landing; {exc}" + (f"; retry with {retry}" if retry else ""))
     gate.passed()
     core._action(final_action)
     return 0
@@ -744,6 +746,8 @@ def queue_status(core, a):
         state = dict(saved, base=saved["base_tip"])
         result = _landing_forge_call(core, a, "status", state)
         status = result.get("status") if isinstance(result, dict) else None
+        if a.adapter == "github" and (error := result.get("checks_error")):
+            print(f"note: GitHub checks unreadable: {error}")
         if status == "merged" and isinstance(result.get("sha"), str) and core.COMMIT_SHA.fullmatch(result["sha"]):
             sha = result["sha"]
             command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
@@ -754,7 +758,7 @@ def queue_status(core, a):
             if a.adapter == "github" and (pending := result.get("pending_checks")):
                 reason = f"required checks pending on {state['head']} ({', '.join(pending)})"
             retry = core._land_check_command(a, "--operation", "merge", omit=("head", "base"))
-            if result.get("range_changed") is True and a.adapter == "github":
+            if saved["decision"] == "queued" or (a.adapter == "github" and result.get("range_changed") is True):
                 retry = core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
             core._action(f"not admitted; {reason or 'the adapter reports no queue entry'}; run {retry}")
         elif status == "pending":
