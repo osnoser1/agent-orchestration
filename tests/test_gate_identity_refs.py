@@ -49,7 +49,7 @@ class RefIdentity(unittest.TestCase):
         local = stored("A/B " + "x" * 90)
         other = stored("A-B " + "x" * 90)
         self.assertEqual(local["ref"], other["ref"])
-        self.assertEqual(refs.classify_refs(orch, local, other), "distinct")
+        self.assertEqual(refs.classify_refs(orch, local, other), "unresolved")
         self.assertEqual(refs.classify_refs(orch, stored("EX-7"), {"repo": "example", "ref": "EX-7"}), "same")
         self.assertEqual(refs.classify_refs(orch, stored("EX-7"), stored("EX-7", namespace="other")), "distinct")
         self.assertNotIn("private", json.dumps(stored("/private/path/EX-7")))
@@ -67,13 +67,32 @@ class RefIdentity(unittest.TestCase):
             self.assertEqual(fact["proof"], {"fetch": "forge.test/me/example"})
             self.assertEqual((fact["kind"], fact["item_id"]), ("pr", "7"))
 
+    def test_identical_unproven_claims_are_unresolved(self):
+        for label in ("PR-7", "example#7", "team/example#7", "github.com/team/example#7"):
+            self.assertEqual(refs.classify_refs(orch, stored(label), stored(label)), "unresolved")
+
+    def test_unverified_kind_survives_missing_remote(self):
+        for route, kind in (("issues", "issue"), ("pull", "pr"), ("-/merge_requests", "pr")):
+            fact = stored(f"https://forge.test/team/example/{route}/7")["ref_identity"]
+            self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", kind))
+
+    def test_unverified_kind_is_stored_only_when_the_input_states_it(self):
+        for label, kind in (("pr 7", "pr"), ("PR#7", "pr"), ("#7", "unknown"), ("7", "unknown"),
+                            ("example#7", "unknown"), ("team/example#7", "unknown"),
+                            ("gitlab.com/g/r#7", "unknown"), ("https://github.com/team/example/tree/main", "unknown"),
+                            ("https:-github.com-team-example-pull-7", "unknown")):
+            fact = stored(label)["ref_identity"]
+            self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", kind), label)
+        repo = "gitlab.com/g/r"
+        self.assertEqual(stored(f"https://{repo}/-/merge_requests/7", repo)["ref_identity"]["kind"], "pr")
+
     def test_legacy_local_spellings_are_candidates_only(self):
         for label in ("feature/login", "EX 7", "JIRA-12 fix", "ABC-1+2", "release/2.0"):
             new = stored(label)
             old = {"repo": "example", "ref": new["ref"]}
             self.assertEqual(refs.classify_refs(orch, old, new), "unresolved")
             self.assertEqual(refs.classify_refs(orch, new, old), "unresolved")
-            self.assertEqual(refs.classify_refs(orch, stored(old["ref"]), new), "distinct")
+            self.assertEqual(refs.classify_refs(orch, stored(old["ref"]), new), "unresolved")
 
     def test_command_decodes_constant_target_once(self):
         from argparse import Namespace
@@ -211,6 +230,103 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         for reader in ("peers", "cap"):
             self.assertIn({"reader": reader, "current": "same", "shadow": "unresolved"}, fresh["ref_shadow"])
 
+    def test_named_project_accepts_exact_cwd_remote(self):
+        repo = "github.com/team/example"
+        self.git("remote", "add", "origin", f"https://{repo}.git")
+        for command, event, options in (
+            ("review-round", "review-round", ["--repo-name", "example", "--result", "findings"]),
+            ("select", "select-receipt", ["--repo", "example", "--role", "reviewer", "--implementer", "engine-a",
+                                          "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b"]),
+        ):
+            result = run_cli(SKILL / "scripts/orch.py", command, *options, "--ref", repo + "#7",
+                             "--run-id", command, "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+                             cwd=self.checkout, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.rows(event)[-1]["ref_identity"]["proof"], {"fetch": repo})
+
+    def test_default_checkout_writes_what_the_explicit_checkout_writes(self):
+        repo = "github.com/team/example"
+        self.git("remote", "add", "origin", f"https://{repo}.git")
+        scope = ["scope", "--base", self.base, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator"]
+        review = ["review-round", "--result", "findings", "--evidence", "checks:green", "--implementer", "engine-a",
+                  "--reviewer", "pool-b:engine-b@high", *self.range]
+        log = ["log", "--event", "friction", "--note", "slow checks", "--category", "automated-checks", "--severity", "P3"]
+        for event, command, checkout in (("implementation", scope, ["--repo", "."]),
+                                         ("review-round", review, ["--repo-dir", "."]),
+                                         ("friction", log, ["--repo-dir", "."])):
+            facts = []
+            for index, flags in enumerate(([], checkout)):
+                self.ledger = self.root / f"{event}-{index}.jsonl"
+                run = ["--run-id", f"r{index}"] if event == "review-round" else []
+                result = run_cli(SKILL / "scripts/orch.py", *command, *flags, *run, "--ref", "team/example#7",
+                                 "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+                                 cwd=self.checkout, env=self.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                facts.append(self.rows(event)[-1]["ref_identity"])
+            default, explicit = facts
+            self.assertEqual(default, explicit, event)
+            self.assertEqual(default["proof"], {"fetch": repo}, event)
+
+    def test_default_fork_only_checkout_stays_unproven(self):
+        self.git("remote", "add", "origin", "https://github.com/me/example.git")
+        for index, label in enumerate(("team/example#7", "github.com/team/example#7")):
+            result = run_cli(SKILL / "scripts/orch.py", "review-round", "--run-id", f"r{index}", "--ref", label,
+                             "--result", "findings", "--evidence", "checks:green", "--implementer", "engine-a",
+                             "--reviewer", "pool-b:engine-b@high", *self.range, "--catalog", str(self.catalog),
+                             "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
+                             capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("proof", self.rows("review-round")[-1]["ref_identity"])
+
+    def test_project_name_never_selects_a_directory(self):
+        self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
+        (self.checkout / "example").mkdir()
+        result = run_cli(SKILL / "scripts/orch.py", "select", "--role", "reviewer", "--ref", "me/unrelated#7",
+                         "--repo", "example", "--run-id", "pick", "--implementer", "engine-a",
+                         "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b",
+                         "--catalog", str(self.catalog), "--ledger", str(self.ledger), cwd=self.checkout,
+                         env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("proof", self.rows("select-receipt")[-1]["ref_identity"])
+
+    def test_escalate_binds_the_current_checkout_only_without_a_project_name(self):
+        repo = "github.com/me/unrelated"
+        self.git("remote", "add", "origin", f"https://{repo}.git")
+        for name, flags in (("named", ["--repo-name", "other"]), ("default", [])):
+            self.ledger = self.root / f"{name}.jsonl"
+            result = run_cli(SKILL / "scripts/orch.py", "escalate", "--role", "implementer", *flags,
+                             "--ref", "me/unrelated#7", "--current", "pool-a:engine-a@medium", "--cause", "rework",
+                             "--available", "pool-a:engine-a,pool-b:engine-b", "--complexity", "hard",
+                             "--risk", "high", "--run-id", "probe", "--catalog", str(self.catalog),
+                             "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
+                             capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for event in ("select-receipt", "escalate"):
+                fact = self.rows(event)[-1]["ref_identity"]
+                if flags:
+                    self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", "unknown"), event)
+                else:
+                    self.assertEqual(fact["proof"], {"fetch": repo}, event)
+
+    def test_land_check_name_keeps_its_checkout_default(self):
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.ref = "team/example#7"
+        self.scope()
+        self.record("r1", self.head)
+        for name, flags in (("example", []), ("example", ["--repo", "."]), ("other", [])):
+            size = self.ledger.stat().st_size
+            result = run_cli(SKILL / "scripts/orch.py", "land-check", "--repo-name", name, *flags, "--ref", self.ref,
+                             "--risk", "low", *self.range, "--catalog", str(self.catalog),
+                             "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
+                             capture_output=True, text=True)
+            self.assertNotIn("advisory:", result.stdout, flags)
+            rows = [json.loads(line) for line in self.ledger.read_bytes()[size:].splitlines()]
+            for row in rows:
+                self.assertNotIn("ref_shadow", row, flags)
+                if name == "other":
+                    self.assertNotIn("ref_identity", row)
+        self.assertIn("map other to example", result.stdout)
+
     def test_selection_cannot_borrow_an_unrelated_checkout(self):
         self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
         for index, label in enumerate(("PR-7", "me/unrelated#7")):
@@ -223,6 +339,15 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             row = self.rows("select-receipt")[-1]
             self.assertEqual(row["repo"], "example")
             self.assertNotIn("proof", row["ref_identity"])
+
+    def test_checkout_commit_keeps_local_identity_across_project_rename(self):
+        self.policy.write_text("- Repo-name: old-name\n")
+        self.record("blocker", self.head, "--finding-class", "security", result="findings")
+        self.policy.write_text("- Repo-name: new-name\n")
+        self.advance("new patch")
+        output = self.record("fresh", self.head)
+        self.assertEqual([row["repo"] for row in self.rows("review-round")], ["old-name", "new-name"])
+        self.assertNotIn("shadow=distinct", output)
 
     def test_alias_keeps_security_history_across_project_rename(self):
         self.policy.write_text("- Repo-name: old-name\n")

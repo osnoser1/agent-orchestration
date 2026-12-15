@@ -1,0 +1,43 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "example#7",
+  "max_rounds": 1,
+  "events": [
+    {
+      "event": "scope",
+      "expect": {
+        "action": "ok",
+        "ledger_delta": [
+          {
+            "event": "implementation",
+            "repo": "example",
+            "ref": "example#7",
+            "base": "{B}",
+            "head": "{H}",
+            "role": "orchestrator",
+            "provider": "pool-a",
+            "model": "engine-a",
+            "effort": "high",
+            "family": "family-a",
+            "ref_identity": {
+              "version": 1,
+              "kind": "unverified",
+              "item_id": "7",
+              "claim": "example",
+              "item_kind": "unknown"
+            },
+            "host_id": "gate-story-host"
+          }
+        ],
+        "rc": 0
+      }
+    }
+  ]
+}

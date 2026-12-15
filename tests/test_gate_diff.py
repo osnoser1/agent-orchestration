@@ -209,6 +209,17 @@ class GateDiff(unittest.TestCase):
             history.follow({"command": "select"})
         self.assertEqual(history.follow({"command": "select", "run": "stable"}), ["select", "--run-id", "stable"])
 
+    def test_checkout_cwd_drops_only_the_checkout_option(self):
+        history = gates.History.__new__(gates.History)
+        history.ref, history.base, history.head, history.names = "EX-7", "base", "head", {}
+        args = history.arguments({"event": "report", "cwd": "checkout", "run": "r1", "result": "clean"})
+        self.assertNotIn("--repo-dir", args)
+        self.assertEqual(args[args.index("--ledger") + 1], "../ledger.jsonl")
+        for event in ({"event": "scope", "cwd": "other"}, {"event": "follow", "cwd": "checkout"},
+                      {"event": "land-check", "cwd": "checkout", "forge_target": "x"}):
+            with self.assertRaisesRegex(ValueError, "cwd"):
+                history.arguments(event)
+
     def test_missing_follow_command_with_required_flag(self):
         history = gates.History.__new__(gates.History)
         history.ref, history.base, history.head = "EX-7", "base", "head"

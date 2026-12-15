@@ -46,6 +46,7 @@ def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
         for _, row in rows:
             if any(isinstance(value := row.get(field), str) and value in present for field in fields) and isinstance(row.get("repo"), str):
                 names.add(core._repo_key(row["repo"]))
+    core._refs.checkout_names(names)
     return rows
 
 

@@ -64,6 +64,13 @@
               "local_id": "PR-7",
               "external": "unverified"
             },
+            "ref_shadow": [
+              {
+                "reader": "checkout",
+                "current": "same",
+                "shadow": "unresolved"
+              }
+            ],
             "host_id": "gate-story-host"
           },
           {
@@ -72,6 +79,18 @@
             "ref": "example/PR-7",
             "reason": "continue",
             "component": "skill:agent-orchestration",
+            "ref_shadow": [
+              {
+                "reader": "checkout",
+                "current": "same",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "cap",
+                "current": "same",
+                "shadow": "unresolved"
+              }
+            ],
             "host_id": "gate-story-host"
           }
         ]
@@ -119,6 +138,7 @@
             "ref_identity": {
               "version": 1,
               "kind": "unverified",
+              "item_kind": "unknown",
               "item_id": "7",
               "claim": "github.com/team/example"
             },

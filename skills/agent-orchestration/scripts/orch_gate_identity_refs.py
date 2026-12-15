@@ -25,7 +25,10 @@ def _repository(repo):
 
 
 def _claim(core, value):
-    """Return repository spelling, kind and item. Never clean a URL into a local ID."""
+    """Return repository spelling, kind and item. Never clean a URL into a local ID.
+
+    The kind is None unless the input states it (a URL route or a `pr N` spelling).
+    """
     if "://" in value:
         try:
             url = urlsplit(value)
@@ -37,14 +40,14 @@ def _claim(core, value):
                     return repo, "issue" if route[2].lower() == "issues" else "pr", route[3]
         except ValueError:
             pass
-        return "", "unverified", ""
+        return "", None, ""
     if short := _SHORT.fullmatch(value):
-        return "", "pr", short[1]
+        return "", "pr" if value[:2].lower() == "pr" else None, short[1]
     repo, sep, item = value.rpartition("#")
     if sep and repo and _ITEM.fullmatch(item):
-        return repo.removesuffix(".git"), "pr", item
+        return repo.removesuffix(".git"), None, item
     if "#" in value or re.match(r"https?:-", value, re.I):
-        return "", "unverified", ""
+        return "", None, ""
     return None
 
 
@@ -66,8 +69,8 @@ def _local_identity(repo, value):
     return dict(version=1, kind="local", namespace=repo, local_id=value)
 
 
-def _unverified(value, item):
-    return dict(version=1, kind="unverified", item_id=item, claim=value)
+def _unverified(value, item, kind="unknown"):
+    return dict(version=1, kind="unverified", item_kind=kind, item_id=item, claim=value)
 
 
 def resolve_ref(core, value, namespace, remotes):
@@ -83,7 +86,7 @@ def _resolve_input(value, claim, namespace, remotes):
     if re.fullmatch(r"PR-[1-9][0-9]*", value, re.I):
         return dict(_local_identity(namespace, value), external="unverified")
     if "/" not in name:
-        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item)
+        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item, kind or "unknown")
     for repo in remotes:
         if not (repo := _repository(repo)):
             continue
@@ -93,8 +96,8 @@ def _resolve_input(value, claim, namespace, remotes):
             candidates.add(repo)
     if len(candidates) == 1:
         repo = candidates.pop()
-        return _forge(repo, kind, item, {"fetch": repo})
-    return _unverified(name if _REPO.fullmatch(name) else "", item)
+        return _forge(repo, kind or "pr", item, {"fetch": repo})
+    return _unverified(name if _REPO.fullmatch(name) else "", item, kind or "unknown")
 
 
 def _decode(core, row):
@@ -125,7 +128,7 @@ def _decode(core, row):
     if claim := _claim(core, value):
         name, kind, item = claim
         if repo := (name if "://" in value else _qualified(name)):
-            return kind, repo, item
+            return kind or "pr", repo, item
         return None
     if len(value) == 64:
         return None
@@ -140,22 +143,24 @@ def classify_refs(core, left, right, *, aliases=None):
 
 
 def _compare_refs(core, first, second, aliases):
-    if first is None or second is None:
+    if first is None or second is None or "claim" in (first[0], second[0]):
         return "unresolved"
     if first == second:
         return "same"
-    if first[0] in ("local", "legacy", "claim") and second[0] in ("local", "legacy", "claim"):
+    if first[0] in ("local", "legacy") and second[0] in ("local", "legacy"):
         if aliases and aliases.get(first[1], first[1]) == aliases.get(second[1], second[1]):
             second = second[0], first[1], second[2]
         if first == second:
             return "same"
+        if first[1] == second[1] and first[2] != second[2] and core._clean_ref(first[2]) == core._clean_ref(second[2]):
+            return "unresolved"
         if first[1] == second[1] and {first[0], second[0]} == {"local", "legacy"}:
             legacy, local = (first, second) if first[0] == "legacy" else (second, first)
             if legacy[2] == local[2]:
                 return "same"
             if legacy[2] == core._clean_ref(local[2]):
                 return "unresolved"
-    return "unresolved" if "claim" in (first[0], second[0]) else "distinct"
+    return "distinct"
 
 
 def inherited_ref(core, row):
@@ -170,16 +175,29 @@ def inherited_ref(core, row):
     return _local_identity(row.get("repo"), value)
 
 
+def project_name(core, args):
+    """Return the project named by any CLI option: --repo-name, or --repo where it is not the checkout."""
+    names = [core._opt_str(args, "repo_name")]
+    if not getattr(args, "_checkout_option", False):
+        names.append(core._opt_str(args, "repo"))
+    return next((name for name in names if name), None)
+
+
 class Change:
     def __init__(self, core, args):
         self.core = core
         self.raw = (core._opt_str(args, "target") if args.cmd == "land-check" else None) or core._opt_str(args, "ref")
-        repo = core._opt_str(args, "repo")
-        root = core._opt_str(args, "repo_dir")
-        if not root and repo and args.cmd in ("scope", "land-check", "failure"):
-            root = repo
-        self.root = os.path.expanduser(root) if root else (None if repo else ".")
+        # The parser marks a command whose --repo is the checkout (metavar DIR). Elsewhere --repo
+        # names the project, even when a directory of that name exists.
+        checkout = getattr(args, "_checkout_option", False)
+        root = core._opt_str(args, "repo_dir") or (core._opt_str(args, "repo") if checkout else None)
+        # The current directory is the checkout when no project is named, and for a command whose
+        # checkout option defaults to it: such a command holds before writing when --repo-name differs.
+        self.explicit = bool(root) or checkout or not project_name(core, args)
+        self.root = os.path.expanduser(root or ".")
+        self.checkout_names = set()
         self.differences = []
+        self.reported = False
         self._target = None
         self.admission = args.cmd in ("review-round", "scope", "land-check", "dispatch-check", "select", "escalate", "launch")
         self.claim = _claim(core, self.raw.strip()) if self.raw else None
@@ -197,7 +215,8 @@ class Change:
     def fact(self):
         if not self.raw:
             return None
-        remotes = self.remotes if self.claim and "/" in self.claim[0] else ()
+        named = self.claim and "/" in self.claim[0]
+        remotes = self.remotes if named and (self.explicit or "://" in self.raw or _qualified(self.claim[0])) else ()
         return _resolve_input(self.raw.strip(), self.claim, None, remotes)
 
     def target(self, namespace):
@@ -237,6 +256,12 @@ def change_input(core, args):
         yield
     finally:
         _current.reset(token)
+
+
+def checkout_names(names):
+    """Keep local project continuity established by policy history and commit evidence."""
+    if change := _current.get():
+        change.checkout_names.update(names)
 
 
 def input_remote(core, root, repo):
@@ -281,7 +306,10 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if row.get("component") == change.core._ledger.SKILL_COMPONENT:
         return admitted
     decoded, item = target or change.target(namespace)
-    answer = _compare_refs(change.core, _decode(change.core, row), decoded, aliases)
+    prior = _decode(change.core, row)
+    if prior and decoded and prior[1] in change.checkout_names and decoded[1] in change.checkout_names:
+        aliases = {**(aliases or {}), prior[1]: decoded[1], decoded[1]: decoded[1]}
+    answer = _compare_refs(change.core, prior, decoded, aliases)
     old = "same" if admitted else "distinct"
     if answer == "unresolved" and not admitted:
         if not item or item != _candidate_number(change.core, row):
@@ -289,13 +317,17 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if answer != old:
         diff = {"reader": reader, "current": old, "shadow": answer}
         if diff not in change.differences:
-            if not change.differences:
+            # A repeated short claim (including the just-written round) adds no actionable
+            # information to compact output. Keep the disagreement in the ledger.
+            repeated = prior and prior[0] == "claim" and prior == decoded
+            if not change.reported and not repeated:
+                change.reported = True
                 label = change.raw.strip()
                 if not label.isprintable() or "@" in label or re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:[\\/])", label):
                     label = "item"
                 if "://" in change.raw:
-                    name, kind, item = change.claim
-                    label = f"{name}#{item}" if name else kind
+                    name, _, item = change.claim
+                    label = f"{name}#{item}" if name else "unverified"
                 print(f"advisory: {change.core._shown(label, 160)} ({reader}) current={old} shadow={answer}")
             change.differences.append(diff)
     return admitted
