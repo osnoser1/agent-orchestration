@@ -225,6 +225,44 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
     return core._sibling_module("orch_review_plan").Advice(action, *((scope_command,) if scope_command else steps), replan=bool(scope_command))
 
 
+def _empty_delta_merge_review(core, a, repo_dir, row):
+    base, head = row["base"], row["head"]
+    rc, parents = core._git(repo_dir, "--no-replace-objects", "rev-list", "--first-parent", "--merges",
+                            "--max-count=1", "--parents", f"{base}..{head}")
+    commits = parents.split()
+    if rc or len(commits) != 3 or commits[2] != base or not all(core.COMMIT_SHA.fullmatch(sha) for sha in commits):
+        return None
+    merge, old_head, _ = commits
+    rc, old_base = core._git(repo_dir, "--no-replace-objects", "merge-base", old_head, base)
+    old_base = old_base.strip()
+    if rc or not core.COMMIT_SHA.fullmatch(old_base) or old_base == old_head:
+        return None
+    show = core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, merge, "--"))
+    record = core._rebase_review_command(a, repo_dir, row["repo"], row["ref"], (old_base, old_head),
+                                         base, merge, None, merge=True)
+    advice = core._sibling_module("orch_review_plan").Advice(
+        f"review the merge resolution with {show}; record with {record}", show, record,
+    )
+    source = (old_base, old_head) if core._review_deltas._delta_diff_status(core, repo_dir, merge, head) == 0 else None
+    return advice, source
+
+
+def _covered_merge_source(core, repo_dir, examined, source, verified):
+    """A full review can verify the original findings using an already reviewed merge."""
+    base, head = examined
+    for review in verified:
+        if (review.get("scope") != "merge-resolution" or review.get("result") != "clean"
+                or (review["old_base"], review["old_head"]) != source or review["base"] != base):
+            continue
+        merge = review["head"]
+        if merge == head or (
+            core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", merge, head)[0] == 0
+            and core._review_deltas._delta_diff_status(core, repo_dir, merge, head) == 0
+        ):
+            return True
+    return False
+
+
 def _rebased_resolution(core, repo_dir, bound, clean, head):
     if not any(row.get("scope") == "merge-resolution" and row.get("result") == "clean" for _, row in bound):
         return None

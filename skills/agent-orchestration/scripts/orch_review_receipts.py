@@ -22,7 +22,7 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
     earlier = rows[:n - 1]
     resolution_history = earlier
     delta = effective.get("delta_from")
-    if range_diff or (explicit and delta and any(row.get("scope") == "merge-resolution" for row in earlier)):
+    if range_diff or (explicit and any(row.get("scope") == "merge-resolution" for row in earlier)):
         author_for = core._sibling_module("orch_scope")._implementation_receipts(
             core, path, effective["repo"], effective["ref"], aliases,
         )
@@ -31,7 +31,7 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
             path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",),
         )
         allow_same_family = _range_same_family_allowed(core, command_args, options, catalog)
-        checked = core._review_resolution_rows(earlier, options, implementer_runs)
+        checked = core._review_resolution_rows(earlier, options, implementer_runs, repo_dir)
         evidence = checked if range_diff else [*checked, effective]
         verified, errors = core._checked_range_diffs(
             evidence, repo_dir, catalog, author_for, options, allow_same_family=allow_same_family,
@@ -61,10 +61,10 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
                 core, command_args, repo_dir, effective["repo"], effective["ref"], requested, exc.diagnostic,
             ) from exc
     if explicit:
-        _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry, resolution_history)
+        _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry, resolution_history, command_args)
 
 
-def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, history):
+def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, history, command_args):
     run_id = row["run_id"]
     cap = core._sibling_module("orch_review_cap")
     counts = [count for count, _ in cap.numbered_rounds([*rows[:n - 1], row], options)]
@@ -105,6 +105,34 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
         current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
         if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:
             continue
+        if not delta and core._review_rounds._has_blocking_findings(prior):
+            covered_merge_source = core._sibling_module("orch_merge_review")._covered_merge_source
+            if covered_merge_source(core, repo_dir, examined, previous_range, history):
+                continue
         command = retry(prior, [run], fix=True)
         raise ValueError(f"{flag} is outside review {run_id}'s range; verify the fixes in a review of "
                          f"{prior['base']}..{prior['head']} and record it with {command}")
+    if delta and (advice := empty_delta_resolution_action(
+        core, command_args, repo_dir, row, [targets[run][1] for run in runs],
+    )):
+        raise ValueError(f"hold review; {advice}")
+
+
+def empty_delta_resolution_action(core, args, repo_dir, row, targets):
+    blocking = [target["run_id"] for target in targets if core._review_rounds._has_blocking_findings(target)]
+    if not blocking:
+        return None
+    base, head, delta = row["base"], row["head"], row["delta_from"]
+    status = core._review_deltas._delta_diff_status(core, repo_dir, delta, head)
+    if status == 1:
+        return None
+    reason = f"delta {delta}..{head} is empty" if status == 0 else f"cannot read delta {delta}..{head}"
+    merge = core._sibling_module("orch_merge_review")._empty_delta_merge_review(core, args, repo_dir, row) if status == 0 else None
+    advice, source = merge if merge else (None, None)
+    ranges = {(base, delta), (base, head)}
+    resolves = [target["run_id"] for target in targets if (target["base"], target["head"]) in ranges
+                or ((target["base"], target["head"]) == source and target["run_id"] in blocking)]
+    full = core._review_fix_command(args, repo_dir, row["repo"], row["ref"], base, head, resolves=resolves)
+    review = f"{advice}; then " if advice else ""
+    message = f"{reason}; cannot resolve {', '.join(blocking)} from this delta; {review}verify the fixes with a full review: {full}"
+    return core._sibling_module("orch_review_plan").Advice(message, *(advice.steps if advice else ()), full)

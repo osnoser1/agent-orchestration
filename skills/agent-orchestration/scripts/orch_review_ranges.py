@@ -440,6 +440,9 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, r
     if runs is None:
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
         return core._sibling_module("orch_review_plan").Advice(f"restore the review of {delta} or review the full range and record with {command}", command)
+    targets = [prior for _, prior in bound if prior.get("run_id") in runs and core._review_rounds._resolution_target(core, prior)]
+    if advice := core._sibling_module("orch_review_receipts").empty_delta_resolution_action(core, a, repo_dir, row, targets):
+        return advice
     rebase = (row["old_base"], row["old_head"]) if row.get("scope") == "range-diff" else None
     command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
                                   delta=delta, rebase=rebase, resolves=runs)

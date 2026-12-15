@@ -113,6 +113,8 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                                record_delta, merge_prefix, evidence):
     cutoffs = dict.fromkeys((n for n, _ in matching), cutoff)
     delta_resolutions = {}
+    full_fixes = [(m, prior) for m, prior in matching if prior.get("resolves") and not prior.get("delta_from")
+                  and not core._has_range_diff(prior)]
     # Edges only point to earlier rows. Visit each row after collecting coverage from later rows.
     for n, row in reversed(bound):
         if n not in cutoffs:
@@ -130,7 +132,14 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                         source_reviews.append((m, prior))
             source_reviews = _after_final_review(core, source_reviews, source)
             unresolved = core._review_deltas._landing_delta_reviews(core, bound, source_reviews, options, rebase_errors, record_delta=record_delta, evidence=evidence)
-            fixes = delta_resolutions.get(n, set()) if row["scope"] == "merge-resolution" else set()
+            fixes = set()
+            if row["scope"] == "merge-resolution":
+                fixes.update(delta_resolutions.get(n, ()))
+                covered = core._sibling_module("orch_merge_review")._covered_merge_source
+                for m, fix in full_fixes:
+                    if m > n and covered(core, evidence.repo_dir, (fix["base"], fix["head"]), source, (row,)):
+                        fixes.update(run for _, prior in unresolved if (run := prior.get("run_id")) in fix["resolves"]
+                                     and (prior["base"], prior["head"]) == source)
             findings.update((m, prior) for m, prior in unresolved
                             if prior.get("run_id") not in fixes
                             and core._review_outcome(prior, m, options) not in ("clean", "nonblocking"))

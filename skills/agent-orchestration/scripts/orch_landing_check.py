@@ -436,7 +436,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
             invalid_runs = core._sibling_module("orch_review_policy").disqualified_runs(core, rows, model_catalog)
-            classified = core._review_resolution_rows(rows, options, implementer_runs.union(invalid_runs))
+            classified = core._review_resolution_rows(rows, options, implementer_runs.union(invalid_runs), repo_dir)
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
                 _, rebase_errors = core._checked_range_diffs(classified, repo_dir, model_catalog, author_for, options,

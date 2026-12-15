@@ -85,6 +85,11 @@ def _delta_commits(core, repo_dir, start, end):
     return set(commits.splitlines())
 
 
+def _delta_diff_status(core, repo_dir, start, end):
+    return core._git(repo_dir, "--no-replace-objects", "diff", "--quiet", "--no-ext-diff", "--no-textconv",
+                     "--ignore-submodules=none", start, end, "--")[0]
+
+
 def _intermediate_delta_ranges(core, repo_dir, rows, base, start, end):
     candidates = {row.get("head") for row in rows if row.get("base") == base and row.get("dirty") is False
                   and row.get("head") not in (start, end) and row.get("result") in core.REVIEW_RESULTS[1:]}

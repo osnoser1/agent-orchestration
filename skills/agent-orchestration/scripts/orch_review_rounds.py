@@ -325,7 +325,12 @@ def _resolution_target(core, row):
             and row.get("dirty") is False and row.get("result") in REVIEW_RESULTS[1:] and _review_row_shape(core, row))
 
 
-def _review_resolution_rows(core, rows, options, implementer_runs):
+def _has_blocking_findings(row):
+    counts = row.get("finding_classes")
+    return isinstance(counts, dict) and not set(REVIEW_BLOCKING_CLASSES).isdisjoint(counts)
+
+
+def _review_resolution_rows(core, rows, options, implementer_runs, repo_dir):
     """Use only recorded resolutions from eligible reviews of earlier findings."""
     earlier = {}
     checked = []
@@ -339,6 +344,10 @@ def _review_resolution_rows(core, rows, options, implementer_runs):
                 target_run for target_run in row["resolves"] if target_run in earlier
                 and not _resolution_issue(core, row, *earlier[target_run], options)
             ] if independent else []
+            if row.get("delta_from"):
+                blocking = {target_run for target_run in row["resolves"] if _has_blocking_findings(earlier[target_run][0])}
+                if blocking and core._review_deltas._delta_diff_status(core, repo_dir, row["delta_from"], row["head"]) != 1:
+                    row["resolves"] = [target_run for target_run in row["resolves"] if target_run not in blocking]
         checked.append(row)
         if isinstance(run, str) and _resolution_target(core, row):
             earlier[run] = (row, n)
