@@ -357,6 +357,7 @@ _EXPORTS = (
     ("_retro_module", "orch_retro", (
         'RETRO_BYPASS',
         'RETRO_CAP_EXEMPT',
+        'RETRO_CAP_EXEMPT_DEFAULT',
         '_friction_line_ids',
     ), (
         '_retro_config',
@@ -364,7 +365,7 @@ _EXPORTS = (
         '_retro_state',
         '_live_retro_start',
         '_retro_running',
-        '_retro_filing_events',
+        '_retro_events',
         '_retro_linked_rows',
         '_retro_due',
         '_retro_gap',

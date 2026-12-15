@@ -1,0 +1,9 @@
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-1","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-2","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-3","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-4","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-5","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-6","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-7","severity":"P3","category":"tooling"}
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"item-8","severity":"P1","category":"tooling"}
+{"event":"retro","repo":"example-retro","ts":"2026-11-20T20:00:00Z","phase":"start","claim":"claim-r"}

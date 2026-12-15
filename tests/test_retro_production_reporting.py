@@ -197,7 +197,7 @@ class ProductionReportingRetroTests(RetroWorkspace):
         for key in ("Prod", "Prod-changes", "Prod-window-override", "Owner-language", "Report-acks", "Retro"):
             self.assertIn(key + ":", out)
 
-    def test_filing_cap_counts_dispatch_and_keeps_open_issue_rows_claimed(self):
+    def test_filing_after_dispatch_cap_keeps_open_issue_rows_claimed(self):
         self.assets.write_text("preferences: {retro: {max_groups_per_day: 1}}\n", encoding="utf-8")
         self.friction(ref="PR-1")
         self.friction(ref="PR-2")
@@ -212,11 +212,12 @@ class ProductionReportingRetroTests(RetroWorkspace):
                 self.assertEqual(self.ledger.read_bytes(), reservation)
         self.assertIn("ok: linked", self.orch(*base, "--file", "group-one", "--issue", "#11")[1])
         self.assertIn("already linked", self.orch(*base, "--file", "group-two", "--rows", "1", "--severity", "P3")[1])
-        self.assertIn("action: hold", self.orch(*base, "--file", "group-two", "--rows", "2", "--severity", "P3")[1])
         self.assertIn("action: dispatch #11", self.orch("retro-check", "--repo", "app", "--dispatch", "#11")[1])
         self.assertIn("action: hold", self.orch("retro-check", "--repo", "app", "--dispatch", "#12")[1])
-        self.assertEqual(self.orch("log", "--event", "retro", "--repo", "app", "--claim", claim, "--defer-rows", "2")[0], 0)
+        self.assertIn("action: file group-two", self.orch(*base, "--file", "group-two", "--rows", "2", "--severity", "P3")[1])
+        self.assertIn("ok: linked", self.orch(*base, "--file", "group-two", "--issue", "#12")[1])
+        self.assertEqual(self.orch("log", "--event", "retro", "--repo", "app", "--claim", claim)[0], 0)
         rc, out = self.orch("retro-check", "--repo", "app", "--full")
         self.assertEqual(rc, 0, out)
-        self.assertIn("row 2:", out)
+        self.assertNotIn("row 2:", out)
         self.assertNotIn("row 1:", out)
