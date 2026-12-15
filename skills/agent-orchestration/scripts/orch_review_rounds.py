@@ -541,6 +541,8 @@ def _load_selection(core, a):
                 raise ValueError(f"run {dispatch}, then run {retry}")
             a.run_id = bound["worker_run"]
             if bound.get("risk") == "high":
+                if core._opt_str(a, "risk") in ("low", "medium"):
+                    print("risk promoted to high by the bound reviewer selection")
                 a.risk = "high"
             a.reviewer = bound.get("effective") or bound["rung"]
         except (OSError, ValueError) as exc:

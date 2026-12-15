@@ -22,11 +22,11 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
         self.policy.write_text(low if high else policy)
         self.advance("Reviewed change")
 
-    def select(self, high):
+    def select(self, high, span=slice(None)):
         self.prepare(high)
         output = self.cli("select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,
                           "--run-id", "pick", "--implementer", "engine-a", "--available", "pool-b:engine-b",
-                          "--complexity", "hard", "--risk", "low", *self.range)
+                          "--complexity", "hard", "--risk", "low", *self.range[span])
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         receipt = next(row for row in rows if row["event"] == "select-receipt")
         self.assertEqual(receipt["risk"], "high" if high else "low")
@@ -34,6 +34,12 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
 
     def test_select_removed(self):
         self.select(True)
+
+    def test_select_defaults_to_checkout_head(self):
+        self.select(True, slice(2))
+
+    def test_select_infers_base_from_target(self):
+        self.select(True, slice(2, None))
 
     def test_select_added(self):
         self.select(False)

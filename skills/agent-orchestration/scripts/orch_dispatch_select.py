@@ -511,14 +511,18 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
 
 def _selection_hold(core, a, gate, ref, history):
-    pinned = core._opt_str(a, "base") and core._opt_str(a, "head")
+    pinned = core._opt_str(a, "base") or core._opt_str(a, "head")
     if pinned:
         reader = core._sibling_module("orch_review_inputs")
         root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
-        policy = reader.review_policy(core, a, root)
-        a.head = core._review_commit(root, a.head)
+        policy = reader.review_policy(core, a, root, ranged=True)
+        a.head = core._review_commit(root, a.head or "HEAD")
         if not a.head:
             raise ValueError("pass the full reviewed commit SHA with --head and rerun select")
+        if not a.base:
+            a.base = core._landing_preflight.resolve_review_base(core, root, a.head, target_tip=a._target_tip).base
+            if not a.base:
+                raise ValueError("fetch the target history and pass the reviewed merge-base with --base")
         reader.resolve_dispatch_base(core, a)
         reader.promote(core, a, root, policy, a.base, a.head)
     if not ref and not pinned:
@@ -538,7 +542,7 @@ def _selection_hold(core, a, gate, ref, history):
 
 def select(core, a):
     core._begin(a)
-    if not core._opt_str(a, "base") and not core._opt_str(a, "ref"):
+    if not any(core._opt_str(a, key) for key in ("base", "head", "ref")):
         core._project_options()
     try:
         plan = core._selection_plan(a)
