@@ -556,8 +556,10 @@ _COMMAND_HANDLERS = {
 
 
 def _parse_command(argv, *, prog=None):
-    parsed = _cli_module.build_parser(_core_globals, lazy=True, prog=prog).parse_args(argv)
-    parsed._identity_argv = tuple(argv)
+    parser = _cli_module.build_parser(_core_globals, lazy=True, prog=prog)
+    parsed = parser.parse_args(argv)
+    # Retry advice quotes the arguments after the parser removed URL credentials.
+    parsed._identity_argv = tuple(parser._input_args)
     return parsed
 
 
