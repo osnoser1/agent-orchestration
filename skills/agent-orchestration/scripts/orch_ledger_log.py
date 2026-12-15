@@ -67,6 +67,10 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
         return None
     key = core._forge.review_ref_key(core, clean_ref) if clean_ref and core.ForgeItem.parse(clean_ref) else None
     attempt = core._ledger_attempt(ledger_path, repo, clean_ref, role, aliases, ref_key=key) if clean_ref else {}
+    if event == "complete" and key is None and clean_ref and ref.strip() != clean_ref and core._opt_str(a, "repo"):
+        exact = core._ledger_attempt(ledger_path, repo, ref.strip(), role, aliases)
+        if exact.get("select"):
+            clean_ref, attempt = ref.strip(), exact
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
     return (raw_tier, raw_surface, surface_rule, fclass, specified_role, role, handback, rubric,
             clean_ref, assets, repo, prior_select, prior_complete)
