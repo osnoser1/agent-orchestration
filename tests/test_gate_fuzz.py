@@ -101,6 +101,31 @@ class GateFuzzTests(unittest.TestCase):
         self.assertEqual(failure[0], "decision")
         self.assertEqual((failure[-1].index, failure[-1].field, failure[-1].values), (1, "rc", (3, 0)))
 
+    def test_additive_variant_does_not_mask_later_ledger_counterexample(self):
+        row = {"event": "review-round", "decision": "accept"}
+        before = [{"action": "ok", "ledger_delta": [row]}]
+        additive = [{"action": "ok", "ledger_delta": [dict(row, ref_shadow=[])]}]
+        substantive = [{"action": "ok", "ledger_delta": [dict(row, decision="block", ref_shadow=[])]}]
+        events = [{"event": "report"}]
+        cases = [("additive", {}, {"events": events}), ("substantive", {}, {"events": events, "changed": True})]
+        trees = (ROOT / "base", ROOT / "branch", "base", "head", set())
+
+        def replay(_root, tree, story):
+            if tree.name == "base":
+                return before
+            return substantive if story.get("changed") else additive
+
+        with (patch.object(gate_diff, "stage_trees", return_value=trees),
+              patch.object(gate_fuzz, "changed_modules", return_value=["orch_scope"]),
+              patch.object(gate_fuzz, "seed_profiles", return_value=({}, {gate_fuzz.REVIEW: {"orch_scope"}})),
+              patch.object(gate_fuzz, "replay_prefixes", side_effect=replay),
+              patch.object(gate_fuzz, "variants", return_value=cases)):
+            _, _, count, _, failure = gate_fuzz.evaluate_variants(ROOT, "HEAD", ROOT, self.fail)
+        self.assertEqual(count, 2)
+        self.assertEqual(failure[0], "substantive")
+        self.assertEqual(failure[-1].field, "ledger_delta")
+        self.assertEqual(failure[-1].values, (before[0]["ledger_delta"], substantive[0]["ledger_delta"]))
+
     def test_seed_profiles_are_reused_and_duplicate_histories_count_once(self):
         old, new = ROOT / "base", ROOT / "branch"
         story = {"events": [{"event": "report"}]}
