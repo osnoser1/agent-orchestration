@@ -165,7 +165,7 @@ def bindings(core, entries):
     return _resolve(core, corrections, matches)
 
 
-def _decoded(view, start, end, needle):
+def _rows_matching(view, start, end, needle):
     """Decision rows whose line holds the needle or a JSON escape that could spell it."""
     heads = set()
     for text in (needle, b"\\u"):
@@ -192,12 +192,12 @@ def _decoded(view, start, end, needle):
 
 def _scan_corrections(view, start, end):
     return [[pos, row["row_digest"], row.get("identity")]
-            for pos, row in _decoded(view, start, end, b'"identity-correction"')
+            for pos, row in _rows_matching(view, start, end, b'"identity-correction"')
             if row.get("event") == EVENT and isinstance(row.get("row_digest"), str)]
 
 
 def _scan_matches(core, view, start, end, wanted, found):
-    for pos, row in _decoded(view, start, end, b'"ref"'):
+    for pos, row in _rows_matching(view, start, end, b'"ref"'):
         if uncertain(core, row) and (key := digest(row)) in wanted and len(found.setdefault(key, [])) < 2:
             found[key].append([pos, row])
     return found
@@ -222,7 +222,7 @@ def _complete(core, view, end, entry, wanted, start, rules):
         _scan_matches(core, view, start, end, set(wanted), entry["matches"])
 
 
-def _read_cache(path, version):
+def _read_index(path, version):
     try:
         with open(path, encoding="utf-8") as stream:
             cache = json.load(stream)
@@ -256,7 +256,7 @@ def load_bindings(core, path):
     cache_path = path + ".identity-cache.json"
     enabled = os.getenv("AO_LEDGER_CACHE") != "0"
     version, rules = _INDEX_FORMAT, core._ledger.installed_skill_version()
-    previous = _read_cache(cache_path, version) if enabled else {}
+    previous = _read_index(cache_path, version) if enabled else {}
     archives_before, active_before = previous.get("archives", {}), previous.get("active")
     segments = []
     with ExitStack() as stack:

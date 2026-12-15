@@ -31,7 +31,7 @@ def _count_rows(counts, reader, *args, **kwargs):
 def _measure(invoke):
     counts = Counter()
     with ExitStack() as stack:
-        for module, symbol in ((HISTORY, "_parsed_rows"), (orch._ledger, "_ledger_lines"), (CORRECTIONS, "_decoded")):
+        for module, symbol in ((HISTORY, "_parsed_rows"), (orch._ledger, "_ledger_lines"), (CORRECTIONS, "_rows_matching")):
             original = getattr(module, symbol)
             stack.enter_context(patch.object(module, symbol, side_effect=lambda *args, reader=original, **kw:
                                              _count_rows(counts, reader, *args, **kw)))
