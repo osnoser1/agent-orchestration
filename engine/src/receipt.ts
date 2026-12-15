@@ -261,7 +261,14 @@ function intake(request: Intake): object {
         throw new Error();
       if (request.designBlock && receipt.STATUS !== "BLOCKED") throw new Error();
       if (request.expectPr && receipt.STATUS === "DONE" && receipt.PR === null) throw new Error();
-      ({ check, observed } = verifyHead(receipt, request));
+      ({ check, observed } = verifyHead(
+        { HEAD: receipt.HEAD, PR: receipt.PR, STATUS: receipt.STATUS },
+        {
+          checkout: request.checkout,
+          expectedRepo: request.expectedRepo,
+          expectedPr: request.expectedPr,
+        },
+      ));
     }
   } catch {
     receipt = null;

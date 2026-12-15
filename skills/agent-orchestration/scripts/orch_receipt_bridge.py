@@ -14,7 +14,8 @@ REPORT_LIMIT = 16 * 1024 * 1024
 _SUCCESSFUL_CHECKS = {"checkout", "forge", "no-head"}
 _REJECTED_CHECKS = {
     "invalid": "ask the child to correct its orch-receipt fields and rerun handback",
-    "wrong-pr": "ask for a receipt for the pull request bound to --ref, then rerun handback",
+    "wrong-pr": ("ask for a receipt for the bound PR, or pass the intended PR URL as --ref "
+                 "if the item binding is wrong, then rerun handback"),
     "closed-pr": "provide an open pull request for delivery, then rerun handback",
     "wrong-repo": "correct the receipt PR or set --repo to its qualified repository and rerun handback",
     "head-mismatch": "ask the child for a receipt matching the current PR or checkout head, then rerun handback",
@@ -27,24 +28,6 @@ def read_report(path):
         return sys.stdin.buffer.read(REPORT_LIMIT + 1)
     with Path(path).expanduser().open("rb") as stream:
         return stream.read(REPORT_LIMIT + 1)
-
-
-def sidecar_path(core, a, root):
-    if a.receipt:
-        return a.receipt
-    dot_git = Path(root) / ".git"
-    if not any(key in os.environ for key in ("GIT_DIR", "GIT_COMMON_DIR")):
-        if dot_git.is_dir():
-            sidecar = dot_git / "orch-receipt.json"
-            return sidecar if sidecar.is_file() else None
-        if not dot_git.is_file():
-            return None
-    rc, name = core._git(root, "rev-parse", "--git-path", "orch-receipt.json")
-    if rc == 0:
-        sidecar = Path(root) / name.strip()
-        if sidecar.is_file():
-            return sidecar
-    return None
 
 
 def missing_receipt():
@@ -147,14 +130,14 @@ def _valid_intake(result, check):
             (check in _SUCCESSFUL_CHECKS and status in ("DONE", "BLOCKED", "ESCALATE", "INCOMPLETE")))
 
 
-def intake(core, a, raw, declared, root, expected, repo, ref, path, assets, *, sidecar, validate):
+def intake(core, a, raw, declared, root, expected, repo, ref, path, assets, *, validate):
     request = _base_request(core, path, assets)
     request.update(mode="intake", raw=base64.b64encode(raw).decode("ascii"), declared=declared,
                    checkout=str(root), expectedRepo=expected, expectPr=a.expect_pr, designBlock=a.design_block)
     if target := _expected_pr(core, a, expected, repo, ref, path):
         request["expectedRepo"], request["expectedPr"] = target
-    if sidecar is not None:
-        request["sidecar"] = _read_sidecar(core, sidecar)
+    if a.receipt is not None:
+        request["sidecar"] = _read_sidecar(core, a.receipt)
         if request["sidecar"] is None:
             return 1, None
     result = _invoke(core, request)

@@ -29,7 +29,8 @@ class ReceiptCLI(unittest.TestCase):
                         "commit", "--allow-empty", "-qm", "fixture")
 
     def change_git(self, *args):
-        subprocess.run(["git", *args], env=self.env, cwd=self.root, check=True, capture_output=True)
+        return subprocess.run(["git", *args], env=self.env, cwd=self.root, check=True,
+                              capture_output=True, text=True).stdout.strip()
 
     def handback(self, text, ref="task", *flags):
         self.report.write_text(text)
@@ -38,12 +39,12 @@ class ReceiptCLI(unittest.TestCase):
                        env=self.env, capture_output=True, text=True, timeout=30)
 
     @staticmethod
-    def receipt(url=None, head="1" * 40):
-        return {"STATUS": "DONE", "PR": url, "HEAD": head, "CHECKS": "", "OBSTACLES": [],
+    def receipt(url=None, head="1" * 40, status="DONE"):
+        return {"STATUS": status, "PR": url, "HEAD": head, "CHECKS": "", "OBSTACLES": [],
                 "VERIFICATION": [], "SUMMARY": ""}
 
-    def block(self, url=None, head="1" * 40):
-        return "STATUS: DONE\n```orch-receipt\n" + json.dumps(self.receipt(url, head)) + "\n```\n"
+    def block(self, url=None, head="1" * 40, status="DONE"):
+        return f"STATUS: {status}\n```orch-receipt\n" + json.dumps(self.receipt(url, head, status)) + "\n```\n"
 
     def test_large_receipts_verify_and_oversized_reports_hold(self):
         for size, wrapped in ((60_000, False), (1_000_000, False), (10_000_000, False), (250_000, True)):
@@ -78,12 +79,67 @@ class ReceiptCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout.splitlines()[0])["check"], "closed-pr")
 
-    def test_implicit_sidecar_and_engine_failure(self):
+    def test_stale_sidecar_does_not_hold_correct_inline_receipt(self):
         sidecar = self.root / ".git/orch-receipt.json"
-        sidecar.write_text(json.dumps(self.receipt()))
-        out = self.handback("STATUS: DONE\n")
-        self.assertEqual(json.loads(out.stdout.splitlines()[0])["check"], "head-mismatch")
-        sidecar.unlink()
+        sidecar.write_text(json.dumps(self.receipt(head=self.change_git("rev-parse", "HEAD"))))
+        self.change_git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "--allow-empty", "-qm", "next item")
+        report = self.block(head=self.change_git("rev-parse", "HEAD"))
+        out = self.handback(report, "next-item", "--repo-dir", str(self.root))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(json.loads(out.stdout.splitlines()[0])["check"], "checkout")
+        explicit = self.handback(report, "next-item", "--receipt", str(sidecar))
+        self.assertEqual(explicit.returncode, 1)
+        self.assertEqual(json.loads(explicit.stdout.splitlines()[0])["check"], "invalid")
+
+    def test_stale_sidecar_does_not_hold_legacy_blocked_report(self):
+        sidecar = self.root / ".git/orch-receipt.json"
+        sidecar.write_text(json.dumps(self.receipt(head=self.change_git("rev-parse", "HEAD"))))
+        out = self.handback("STATUS: BLOCKED\nNeeds a decision.\n")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("receipt action:", out.stdout)
+        self.assertIn("--outcome incomplete", out.stdout)
+        self.assertFalse(self.ledger.exists())
+
+    def test_stale_sidecar_does_not_verify_another_item(self):
+        sidecar = self.root / ".git/orch-receipt.json"
+        sidecar.write_text(json.dumps(self.receipt(head=self.change_git("rev-parse", "HEAD"))))
+        out = self.handback("STATUS: DONE\n", "other-item")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("receipt action:", out.stdout)
+        self.assertIn("action: review the result for other-item", out.stdout)
+        self.assertFalse(self.ledger.exists())
+
+    def test_design_block_without_pr_routes_for_bound_pr_ref(self):
+        url = "https://github.com/team/project/pull/943"
+        assets = self.root / "assets.yaml"
+        assets.write_text("preferences: {handback: {auto_classify: false}}\n")
+        out = self.handback(self.block(head=None, status="BLOCKED"), url,
+                            "--design-block", "--run-id", "blocked",
+                            "--effective", "codex:gpt-6-2-sol@medium", "--assets", str(assets))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(json.loads(out.stdout.splitlines()[0])["check"], "no-head")
+        self.assertIn("--outcome blocked-design", out.stdout)
+
+    def test_item_bound_to_pr_can_report_without_pr_delivery(self):
+        url = "https://github.com/team/project/pull/943"
+        self.ledger.write_text(json.dumps({"event": "select", "ref": "task", "repo": "project",
+                                           "pr_url": url}) + "\n")
+        for status, head, check in (
+            ("BLOCKED", None, "no-head"),
+            ("ESCALATE", None, "no-head"),
+            ("INCOMPLETE", self.change_git("rev-parse", "HEAD"), "checkout"),
+            ("DONE", None, "wrong-pr"),
+        ):
+            with self.subTest(status=status):
+                out = self.handback(self.block(head=head, status=status))
+                expected = 1 if status == "DONE" else 0
+                self.assertEqual(out.returncode, expected, out.stdout + out.stderr)
+                self.assertEqual(json.loads(out.stdout.splitlines()[0])["check"], check)
+                if status == "ESCALATE":
+                    self.assertIn("route the escalation using the receipt summary", out.stdout)
+
+    def test_engine_failure_holds_instead_of_falling_back(self):
         broken = self.root / "broken.jsonl"
         archive = broken.with_suffix(".jsonl.receipts")
         archive.mkdir()

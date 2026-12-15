@@ -8,8 +8,7 @@ import shlex
 import stat
 
 
-CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.10+).
-  orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
+CLI_DESCRIPTION = """  orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
@@ -47,7 +46,8 @@ CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestratio
   orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--repair] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py backlog --repo NAME [--plan PLAN] | orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
-  orch.py snapshot  --from t3|codex <input>... [--out F] | orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
+  orch.py snapshot  --from t3|codex <input>... [--out F]
+  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--revision SHA] [--remote NAME] [--observation-until ISO]
@@ -59,7 +59,7 @@ Exit codes (only the final `action:` line carries the decision):
   3  quota, escalation, conversation authorization, landing or production hold, or a dispatch mismatch
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
-Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`. Use `--idempotency-key KEY` to replay a mutation result.
+Optional dependency-free helper (Python 3.10+). Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`. Use `--idempotency-key KEY` to replay a mutation result.
 """
 
 

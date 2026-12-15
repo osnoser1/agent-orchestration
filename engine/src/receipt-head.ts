@@ -8,7 +8,11 @@ export const prPattern = pythonRegex(
   "i",
 );
 
-type HeadRequest = { checkout: string; expectedRepo?: string; expectedPr?: string };
+type HeadRequest = {
+  checkout: string;
+  expectedRepo: string | undefined;
+  expectedPr: string | undefined;
+};
 type HeadResult = { check: string; observed?: string };
 
 function observe(command: string, args: string[], cwd: string): string {
@@ -71,7 +75,11 @@ export function verifyHead(
   const [, declaredRepo = "", declaredNumber = ""] = receipt.PR?.match(prPattern) ?? [];
   const repo = declaredRepo.toLowerCase();
   const expectedRepo = request.expectedRepo?.toLowerCase() ?? "";
-  if (request.expectedPr !== undefined && declaredNumber !== request.expectedPr) {
+  if (
+    request.expectedPr !== undefined &&
+    (receipt.PR !== null || receipt.STATUS === "DONE") &&
+    declaredNumber !== request.expectedPr
+  ) {
     return { check: "wrong-pr" };
   }
   if (repo && !matchesRepo(repo, expectedRepo)) return { check: "wrong-repo" };

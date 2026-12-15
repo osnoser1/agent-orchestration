@@ -320,11 +320,10 @@ def handback_cmd(core, a):
 
 
 def _receipt_intake(core, a, bridge, raw, texts, declared, root, expected, repo, ref, path, assets):
-    sidecar = bridge.sidecar_path(core, a, root)
-    if sidecar is None and not any("orch-receipt" in text for text in texts):
+    if a.receipt is None and not any("orch-receipt" in text for text in texts):
         bridge.missing_receipt()
         return None, None
-    return bridge.intake(core, a, raw, declared, root, expected, repo, ref, path, assets, sidecar=sidecar,
+    return bridge.intake(core, a, raw, declared, root, expected, repo, ref, path, assets,
                          validate=lambda: not report_invalid_values(core, a))
 
 

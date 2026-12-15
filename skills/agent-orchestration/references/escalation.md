@@ -44,9 +44,11 @@ End the report with one fenced `orch-receipt` block containing a JSON object wit
 | `VERIFICATION` | Array of objects with `command` (string) and `exit_code` (integer) |
 | `SUMMARY` | String of up to eight lines |
 
-Paste the block into the report. In a shared checkout, optionally save the same object to the path printed by `git rev-parse --git-path orch-receipt.json`; handback looks there in the selected checkout. Use `--receipt FILE` for an explicit path. The report and sidecar each have a 16 MiB limit. Keep secrets out of receipt fields.
+Paste the block into the report. To submit a saved JSON object, pass it explicitly with `--receipt FILE`. The report and sidecar each have a 16 MiB limit. Keep secrets out of receipt fields.
 
-`handback` binds the receipt to the PR named by the ref or recorded for the item, when available. For GitHub delivery it checks the current PR head and requires an open PR for `DONE`. For other forges or commit-only work, pass the worker checkout with `--repo-dir` to verify its current `HEAD`.
+Use the PR URL as `--ref` to identify a PR directly. A short ref such as `#943` is ambiguous between an issue and a PR. For an item ref, handback uses a PR already recorded for the item when available. If the item points to the wrong PR, rerun with the intended PR URL as `--ref` to verify that PR directly.
+
+For GitHub delivery, handback checks the current PR head and requires an open PR for `DONE`. For other forges or commit-only work, pass the worker checkout with `--repo-dir` to verify its current `HEAD`. A bound item can still report `BLOCKED`, `ESCALATE`, or `INCOMPLETE` with `PR: null`.
 
 ### Archived reports and fallback
 
