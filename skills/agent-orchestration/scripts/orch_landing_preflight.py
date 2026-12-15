@@ -746,8 +746,9 @@ def queue_status(core, a):
         state = dict(saved, base=saved["base_tip"])
         result = _landing_forge_call(core, a, "status", state)
         status = result.get("status") if isinstance(result, dict) else None
-        if a.adapter == "github" and (error := result.get("checks_error")):
-            print(f"note: GitHub checks unreadable: {error}")
+        checks_error = result.get("checks_error") if a.adapter == "github" else None
+        if checks_error:
+            print(f"note: GitHub checks unreadable: {checks_error}")
         if status == "merged" and isinstance(result.get("sha"), str) and core.COMMIT_SHA.fullmatch(result["sha"]):
             sha = result["sha"]
             command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
@@ -757,10 +758,14 @@ def queue_status(core, a):
             reason = module._forge_message(result.get("reason")) if isinstance(result.get("reason"), str) else ""
             if a.adapter == "github" and (pending := result.get("pending_checks")):
                 reason = f"required checks pending on {state['head']} ({', '.join(pending)})"
-            retry = core._land_check_command(a, "--operation", "merge", omit=("head", "base"))
-            if saved["decision"] == "queued" or (a.adapter == "github" and result.get("range_changed") is True):
-                retry = core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
-            core._action(f"not admitted; {reason or 'the adapter reports no queue entry'}; run {retry}")
+            if checks_error:
+                recovery = ("grant the token read access to check runs and commit statuses, then recheck with "
+                            + _status_command(core, a))
+            elif saved["decision"] == "queued" or (a.adapter == "github" and result.get("range_changed") is True):
+                recovery = "run " + core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
+            else:
+                recovery = "run " + core._land_check_command(a, "--operation", "merge", omit=("head", "base"))
+            core._action(f"not admitted; {reason or 'the adapter reports no queue entry'}; {recovery}")
         elif status == "pending":
             core._action("pending; recheck with " + _status_command(core, a))
         elif status == "removed" and isinstance(result.get("reason"), str) and result["reason"].strip():

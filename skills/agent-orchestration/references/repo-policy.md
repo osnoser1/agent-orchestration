@@ -145,8 +145,9 @@ or times out. A process that detaches between snapshots can escape detection.
   follow-up reuses the result.
   `CI at <head>` lists passed, failed, skipped, and pending checks. An `advisory: CI failed`
   line names failures. An unavailable or stale rollup produces an advisory. Advisory checks
-  include `required` when the source provides a boolean `isRequired`. A failed run takes
-  precedence over other runs with the same name.
+  include `required` when the source provides a boolean `isRequired`, which the `gh`
+  status rollup typically omits. A failed run takes precedence over other runs with the
+  same name.
   Queue admission uses a separate status and check-rollup read before enqueue. Give the
   token access to check runs and commit statuses. The query retrieves up to 100 contexts
   per page. If `--status` cannot read the rollup, it reads queue status alone and notes
@@ -188,16 +189,10 @@ or times out. A process that detaches between snapshots can escape detection.
   With a queue, `--operation merge` submits the reviewed head through `queue`. The target
   tip may advance while the review range, evidence and policy stay current. A configured
   `Merged-result check` still runs on a moved target. Keep merge-time gates on the forge.
-  A pending check marked `required: true` by the adapter holds admission. Wait for the
-  named checks on the reviewed head, then use the printed retry command. Failed reads
-  and rejected writes report the cause and a recovery command.
-  One-call status confirms `queued` or `merged` against the reviewed range. Receipt status
-  reports `pending`, `merged`, `removed`, or `not admitted`. For GitHub, a missing admission
-  names pending required checks or the merge state. When admission is missing for a
-  queued receipt, refresh it with `--write-receipt`. After removal, resolve the forge's
-  reason and follow the retry command for that event. A later removal produces a new hold.
-  Without a live adapter, use the target's `Land` process
-  to verify the receipt before admission.
+  A pending check marked `required: true` by the adapter holds admission. Follow the
+  printed command. GitHub receipt status identifies pending required checks, the merge
+  state, or a removal reason when available. Without a live adapter, use the target's
+  `Land` process to verify the receipt before admission.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.

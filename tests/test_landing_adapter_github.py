@@ -67,7 +67,7 @@ elif args[0] == "graphql":
         print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E", enqueuedAt="2026-01-02T00:00:00Z"))))))
     elif "timelineItems" in args[2] or "closingIssuesReferences" in args[2]:
         if state.get("checks_unavailable") and "statusCheckRollup" in args[2]:
-            print("gh: denied access to checks", file=sys.stderr)
+            print(state.get("checks_error", "gh: denied access to checks"), file=sys.stderr)
             sys.exit(1)
         status = dict(headRefOid=state["head"], baseRefName=state["base_ref"], merged=False,
                       mergeQueueEntry=None, mergeStateStatus="BLOCKED", timelineItems={"nodes": []})
@@ -370,6 +370,22 @@ else:
         out = self.github_gate(*args, "--status")
         self.assertIn("pending; recheck with", out)
         self.assertIn("GitHub checks unreadable: gh: denied access to checks", out)
+
+    def test_not_admitted_with_inaccessible_checks_guides_token_recovery(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"})
+        self.github_gate("--write-receipt", str(self.receipt))
+        error = "gh: Resource not accessible by integration (HTTP 403)"
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, checks_unavailable=True, checks_error=error)
+
+        out = self.github_gate("--receipt", str(self.receipt), "--status")
+        self.assertIn(f"note: GitHub checks unreadable: {error}", out)
+        action = out.splitlines()[-1]
+        self.assertIn("not admitted; no queue entry (merge state BLOCKED)", action)
+        self.assertIn("grant the token read access to check runs and commit statuses", action)
+        self.assertIn("recheck with orch.py land-check --status", action)
+        self.assertNotIn("--operation merge", out)
+        self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
 
     def test_required_check_wait_records_a_gate_without_friction(self):
         self.install_github_double()
