@@ -28,6 +28,22 @@ function valid(value: unknown): value is Cursor {
   );
 }
 
+// As in strip_url_credentials, split userinfo at the last @ in the authority.
+// Event routing never needs a URL query or fragment, even outside forge routes.
+function publicLabel(value: string) {
+  const url = value.trim();
+  const start = url.indexOf("://");
+  if (start < 0 && !url.startsWith("//")) return value;
+  const offset = start < 0 ? 2 : start + 3;
+  const route = url.split("?", 1)[0]?.split("#", 1)[0] ?? "";
+  const slash = route.indexOf("/", offset);
+  const end = slash < 0 ? route.length : slash;
+  const authority = route.slice(offset, end);
+  return (
+    route.slice(0, offset) + authority.slice(authority.lastIndexOf("@") + 1) + route.slice(end)
+  );
+}
+
 // Keep only the command and bounded routing labels. Never retain the request or result.
 function routing(params: unknown): Invalidation {
   if (!record(params) || typeof params.command !== "string") return { kind: "mutate", repo: null };
@@ -49,7 +65,7 @@ function routing(params: unknown): Invalidation {
         value.length <= 256 &&
         !value.startsWith("-")
       )
-        result = value;
+        result = publicLabel(value);
     }
     return result;
   }
@@ -93,8 +109,7 @@ export class EventBus {
         item.method !== "mutate" ||
         !isRpcResponse(result) ||
         result.id !== item.id ||
-        !("result" in result) ||
-        result.result.status !== 0
+        !("result" in result)
       )
         continue;
       this.publish(routing(item.params));
@@ -113,6 +128,7 @@ export class EventBus {
 
   async read(
     cursor: Cursor,
+    signal?: AbortSignal,
   ): Promise<
     | { epoch: string; events: Event[]; next_seq: number; oldest_seq: number; truncated: boolean }
     | undefined
@@ -134,28 +150,35 @@ export class EventBus {
     };
     const initial = snapshot();
     const wait = Math.min(cursor.wait_ms ?? 0, 4000);
-    if (!wait || initial.truncated || initial.events.length) return initial;
+    if (signal?.aborted === true || !wait || initial.truncated || initial.events.length)
+      return initial;
     if (this.waiters.size >= 64) return undefined;
     await new Promise<void>((resolve) => {
       const wake = (event?: Event) => {
         if (event && !matches(event)) return;
         clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
         this.waiters.delete(wake);
         resolve();
       };
+      const cancel = () => wake();
+      signal?.addEventListener("abort", cancel, { once: true });
       const timer = setTimeout(wake, wait);
       this.waiters.add(wake);
     });
     return snapshot();
   }
 
-  async reply(params: unknown, budget = Infinity): Promise<object> {
+  async reply(params: unknown, budget = Infinity, signal?: AbortSignal): Promise<object> {
     if (!valid(params)) return { error: { code: -32602, message: "Invalid event cursor" } };
     const remaining = Math.max(0, budget - 100);
-    const result = await this.read({
-      ...params,
-      wait_ms: Math.min(params.wait_ms ?? 0, remaining),
-    });
+    const result = await this.read(
+      {
+        ...params,
+        wait_ms: Math.min(params.wait_ms ?? 0, remaining),
+      },
+      signal,
+    );
     return result ? { result } : { error: { code: -32002, message: "Too many event waiters" } };
   }
 }

@@ -160,22 +160,27 @@ The daemon keeps the last `preferences.daemon.event_capacity` events in memory
 (default 4096, range 1–65536). Each event contains a sequence number `seq`
 starting at 1, UTC timestamp `at`, command name `kind`, `repo` (null if
 unknown) and optional `ref`. Only the routing flags `--repo` and `--ref`
-supply labels, up to 256 characters each. Keep secrets out of these labels.
+supply labels, up to 256 characters each. For URLs, the daemon removes user
+information, query and fragment before storing the label. A repo label
+reflects the supplied flag and may differ from the ledger identity.
 Use optional `repo` (a string or null) and `kinds` (an array of strings)
 for exact matches. Invalid cursors return -32602.
 
-Each successful `mutate` step (status 0), alone or in a JSON-RPC batch,
-invalidates state. A replayed success can invalidate it again. Queries,
-notifications without a worker reply, failures and expired requests produce
-no events. Local writes, including sandbox fallbacks and `AO_NO_DAEMON=1`,
-bypass the bus. Reconcile periodically even when a cursor remains current.
+Each `mutate` item with a worker `result` invalidates state, alone or in a
+JSON-RPC batch. This includes nonzero statuses such as a recorded gate hold,
+late results and results after a client disconnect. An invalidation can also
+follow a replay or a command that wrote nothing. Queries, JSON-RPC errors,
+notifications without a reply and crashes before a reply produce no events.
+Local writes, including sandbox fallbacks and `AO_NO_DAEMON=1`, bypass the
+bus. Reconcile periodically even when a cursor remains current.
 
 `wait_ms` defaults to zero. With no matches or gaps, a positive integer waits
 up to 4000 ms within the five-second request budget. Idle exit and shutdown
 answer pending reads with the current snapshot. At most 64 readers can wait
 across both transports. Error -32002 means retry later with the same cursor.
-HTTP allows 256 concurrent connections and limits headers and bodies to five
-seconds. SIGHUP, SIGINT and SIGTERM remove the socket and HTTP discovery file.
+Disconnecting releases the waiting slot. HTTP limits headers, requests and
+idle sockets to five seconds. SIGHUP, SIGINT and SIGTERM remove the socket
+and HTTP discovery file.
 
 ## Private hybrid diagnostic
 

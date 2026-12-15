@@ -504,7 +504,7 @@ await test("slow HTTP headers expire and the server still accepts requests", asy
   assert.equal((await send(data)).status, 200);
 });
 
-await test("a worker reply after the HTTP deadline cannot publish", async (t) => {
+await test("a worker reply after the HTTP deadline still publishes", async (t) => {
   const { dir, start } = isolate(t);
   const source = dir + "/engine/src/daemon-client.ts";
   writeFileSync(
@@ -538,5 +538,5 @@ with socket.socket(socket.AF_UNIX) as s:
   socket.write("ab");
   const { remote } = await client(dir);
   assert.ok((await remote(query(2))) !== undefined);
-  assert.equal(page(await remote(events())).next_seq, 0);
+  assert.equal(page(await remote(events())).next_seq, 1);
 });

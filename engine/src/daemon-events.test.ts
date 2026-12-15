@@ -16,6 +16,7 @@ await test("a gap or restart requires a refresh, even for an empty filter", asyn
   );
   assert.equal(gap.oldest_seq, 2);
   assert.equal(gap.truncated, true);
+  assert.equal((await bus.read({ since_seq: 9 }))?.truncated, true);
   const filtered = await bus.read({ since_seq: 1, repo: "b", kinds: ["log"] });
   assert.ok(filtered);
   assert.equal(filtered.truncated, false);
@@ -56,7 +57,7 @@ await test("interleaved reads return exactly the retained suffix in sequence ord
   );
 });
 
-await test("mixed batches publish only successful mutation replies without payloads", async () => {
+await test("mixed batches publish all mutation results without payloads", async () => {
   const bus = new EventBus(10);
   const request = {
     jsonrpc: "2.0",
@@ -67,7 +68,8 @@ await test("mixed batches publish only successful mutation replies without paylo
   const success = { jsonrpc: "2.0", id: 1, result: { status: 0, stderr: "", stdout: "private" } };
   const items = [
     request,
-    { jsonrpc: "2.0", method: "query" },
+    { jsonrpc: "2.0", method: "mutate", params: request.params },
+    { method: "mutate" },
     { ...request, method: "query" },
     request,
     request,
@@ -77,6 +79,7 @@ await test("mixed batches publish only successful mutation replies without paylo
     items,
     JSON.stringify([
       success,
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
       success,
       { ...success, result: { ...success.result, status: 1 } },
       { id: 1, error: { code: -32602 } },
@@ -89,7 +92,8 @@ await test("mixed batches publish only successful mutation replies without paylo
     result.events.map(({ seq, kind, repo, ref }) => ({ seq, kind, repo, ref })),
     [
       { seq: 1, kind: "log", repo: "a/b", ref: "topic" },
-      { seq: 2, kind: "mutate", repo: null, ref: undefined },
+      { seq: 2, kind: "log", repo: "a/b", ref: "topic" },
+      { seq: 3, kind: "mutate", repo: null, ref: undefined },
     ],
   );
   assert.ok(!JSON.stringify(result).includes("private"));
@@ -101,10 +105,49 @@ await test("bad cursors fail before consuming a waiter", async () => {
     null,
     {},
     { since_seq: -1 },
+    { since_seq: 0, wait_ms: -1 },
     { since_seq: 0, wait_ms: 1.5 },
     { since_seq: 0, kinds: [1] },
   ])
     assert.deepEqual(await bus.reply(params), {
       error: { code: -32602, message: "Invalid event cursor" },
     });
+});
+
+await test("routing stops at -- and drops oversized labels and mismatched replies", async () => {
+  const bus = new EventBus(3);
+  const item = {
+    method: "mutate",
+    id: 1,
+    params: { command: "log", argv: ["--ref", "a".repeat(257), "--", "--repo", "ignored"] },
+  };
+  const result = { jsonrpc: "2.0", id: 1, result: { status: 0, stdout: "", stderr: "" } };
+  bus.committed(item, JSON.stringify({ ...result, id: 2 }));
+  bus.committed(item, JSON.stringify(result));
+  const page = await bus.read({ since_seq: 0 });
+  assert.equal(page?.next_seq, 1);
+  assert.equal(page.events[0]?.repo, null);
+  assert.equal(page.events[0].ref, undefined);
+});
+
+await test("4500 ms waits cap at 4000 ms and leave response budget", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [budget, limit] of [
+    [5000, 4000],
+    [500, 400],
+  ] as const) {
+    const bus = new EventBus(1);
+    let answered = false;
+    const pending = bus.reply({ since_seq: 0, wait_ms: 4500 }, budget).then((reply) => {
+      answered = true;
+      return reply;
+    });
+    t.mock.timers.tick(limit - 1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(answered, false);
+    t.mock.timers.tick(1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(answered, true);
+    assert.ok("result" in (await pending));
+  }
 });

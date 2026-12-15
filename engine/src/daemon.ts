@@ -80,7 +80,8 @@ type Respond = (
   context: string,
   skew?: boolean,
   request?: Frame,
-  remaining?: () => number,
+  signal?: AbortSignal,
+  budget?: number,
 ) => Promise<string>;
 function responder(
   path: string,
@@ -89,8 +90,7 @@ function responder(
   events: EventBus,
   dispatch: (line: string) => Promise<string>,
 ): Respond {
-  return async (line, context, skew = false, request = frame(line), remaining) => {
-    const deadline = performance.now() + deadlineMs;
+  return async (line, context, skew = false, request = frame(line), signal, budget) => {
     const header = { jsonrpc: "2.0", id: request.id ?? null };
     if (skew)
       return JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } });
@@ -98,7 +98,7 @@ function responder(
       return "id" in request
         ? JSON.stringify({
             ...header,
-            ...(await events.reply(request.params, remaining?.() ?? deadlineMs)),
+            ...(await events.reply(request.params, budget ?? deadlineMs, signal)),
           })
         : "";
     }
@@ -123,7 +123,7 @@ function responder(
       return "id" in request ? JSON.stringify({ ...header, result }) : "";
     }
     const reply = await dispatch(context + "\t" + line);
-    if ((remaining?.() ?? deadline - performance.now()) > 0) events.committed(request, reply);
+    events.committed(request, reply);
     return reply;
   };
 }
@@ -136,6 +136,8 @@ async function serve(
 ) {
   let context: string | undefined;
   let acknowledge = false;
+  const closed = new AbortController();
+  socket.once("close", () => closed.abort());
   for await (const line of frames(socket, maxRequest)) {
     const request = frame(line);
     if (context === undefined || request.method === "daemon.hello") {
@@ -148,7 +150,7 @@ async function serve(
     }
     const control = controlFrame(request);
     if (control) acknowledge = request.cwd !== undefined;
-    const reply = await respond(line, context, false, request);
+    const reply = await respond(line, context, false, request, closed.signal);
     if (reply || (acknowledge && !control)) socket.write(reply + "\n");
   }
 }

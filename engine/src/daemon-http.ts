@@ -13,7 +13,8 @@ type Handle = (
   context: string,
   skew: boolean,
   request: undefined,
-  remaining: () => number,
+  signal: AbortSignal,
+  budget: number,
 ) => Promise<string>;
 
 function authorized(req: IncomingMessage, expected: Buffer): boolean {
@@ -72,8 +73,15 @@ async function answer(
       .end('{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}\n');
     return;
   }
-  const reply = await respond(singleLine(raw), "null", skew, undefined, () =>
-    res.destroyed ? 0 : deadline - performance.now(),
+  const closed = new AbortController();
+  res.once("close", () => closed.abort());
+  const reply = await respond(
+    singleLine(raw),
+    "null",
+    skew,
+    undefined,
+    closed.signal,
+    deadline - performance.now(),
   );
   if (!skew && !validReply(raw, reply)) throw new Error("Invalid dispatcher reply");
   if (reply === "") res.writeHead(202).end();
@@ -100,7 +108,6 @@ export async function startHttp(
       });
     },
   );
-  server.maxConnections = 256;
   server.setTimeout(deadlineMs);
   server.listen(port, "127.0.0.1");
   try {
