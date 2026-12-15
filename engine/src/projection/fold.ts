@@ -1,11 +1,8 @@
 import { Buffer, isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
-import { basename } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 
-import { pythonRegex } from "../parity/regex.ts";
-import { schema } from "./schema.ts";
-import { count, digest } from "./sqlite.ts";
+import { cleanRef } from "./clean-ref.ts";
+import type { digest } from "./sqlite.ts";
 
 export type Source = {
   id: number;
@@ -16,54 +13,7 @@ export type Source = {
   stamp: string;
   bytes: Buffer;
 };
-export type Snapshot = {
-  ledger: string;
-  generation: string;
-  revision: string;
-  boot: { kind: string; value: string };
-  order: { mode: "S" | "M" | null; identity: string; offset: number; anchor: string } | null;
-  sources: Source[];
-};
-
 export class ScannerRequired extends Error {}
-
-const whitespace = pythonRegex("^\\s\\Z");
-const pathPrefix = pythonRegex("^(?:[/~\\\\]|\\.\\.?/|[A-Za-z]:)");
-const disallowed = pythonRegex("[^A-Za-z0-9._#:-]+");
-
-function stripSpace(ref: string) {
-  let start = 0;
-  for (const char of ref) {
-    if (!whitespace.test(char)) break;
-    start += char.length;
-  }
-  let end = ref.length;
-  while (end > start) {
-    const last = ref.charCodeAt(end - 1);
-    const previous = end - (last >= 0xdc00 && last <= 0xdfff ? 2 : 1);
-    if (!whitespace.test(ref.slice(previous, end))) break;
-    end = previous;
-  }
-  return ref.slice(start, end);
-}
-
-function pathLabel(label: string) {
-  let end = label.length;
-  while (end > 0 && (label.charCodeAt(end - 1) === 47 || label.charCodeAt(end - 1) === 92)) end--;
-  return basename(label.slice(0, end));
-}
-
-export function cleanRef(ref: string | null): string | null {
-  if (ref === null) return null;
-  const label = stripSpace(ref);
-  if (!label) return null;
-  const key = (pathPrefix.test(label) ? pathLabel(label) : label).split(disallowed).join("-");
-  let start = 0;
-  let end = key.length;
-  while (start < end && key.charCodeAt(start) === 45) start++;
-  while (end > start && key.charCodeAt(end - 1) === 45) end--;
-  return key.slice(start, Math.min(end, start + 64)) || "item";
-}
 
 export type Entry = Record<string, unknown>;
 export function isEntry(value: unknown): value is Entry {
@@ -157,78 +107,15 @@ export function indexLine(
   return 0;
 }
 
-function indexSource(
-  sql: ReturnType<typeof inserts>,
-  source: Source,
-  ordinal: number,
-  hash: typeof digest,
-) {
-  const { id, stream, path, dev, ino, stamp, bytes } = source;
-  if (typeof dev !== "string" || typeof ino !== "string")
-    throw new ScannerRequired("Lossless file identity required");
-  count(id);
-  let lines = 0;
-  let usage = 0;
-  let start = 0;
-  while (start < bytes.length) {
-    let end = start;
-    while (end < bytes.length && bytes[end] !== 10 && bytes[end] !== 13) end++;
-    usage += indexLine(sql, source, { line: lines++, start, end }, hash);
-    start = end + (bytes[end] === 13 && bytes[end + 1] === 10 ? 2 : 1);
-  }
-  const anchor = bytes.length
-    ? createHash("sha256").update(bytes.subarray(-4096)).digest("hex")
-    : "";
-  sql.segment.run(id, stream, ordinal, path, dev, ino, bytes.length, anchor, lines, stamp, usage);
-  return { lines, usage };
-}
-
-export type View = {
-  generation: string;
-  revision: string;
-  segments: Map<number, { bytes: Buffer; base: number }>;
+const columns = "SELECT segment,line,byte_start,byte_len FROM decisions WHERE ";
+export const points = {
+  ref: columns + "ref_key IS ?",
+  attempt: columns + "ref_raw=? AND role=? AND event IN ('select','complete')",
+  raw: columns + "ref_raw=?",
+  repo: columns + "repo_raw=? AND ref_raw=?",
+  event: columns + "event=?",
+  trace: columns + "trace_id=?",
+  identity: "SELECT 1 FROM identities WHERE key=? LIMIT 1",
+  usage: "SELECT segment,byte_start,byte_len FROM usage_run_keys WHERE digest=?",
+  meta: "SELECT generation,revision,usage_count FROM meta WHERE singleton=1",
 };
-export function rebuild(db: DatabaseSync, snapshot: Snapshot, hash = digest): View {
-  const { ledger, generation, revision, boot, order } = snapshot;
-  const segments = new Map<number, { bytes: Buffer; base: number }>();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.exec(schema);
-    db.exec(
-      "DELETE FROM meta; DELETE FROM segments; DELETE FROM decisions; DELETE FROM usage_run_keys; DELETE FROM identities",
-    );
-    const sql = inserts(db);
-    let total = 0;
-    let base = 0;
-    const ordinal = { decision: 0, usage: 0 };
-    for (const source of snapshot.sources) {
-      const bytes = Buffer.from(source.bytes);
-      const { lines, usage } = indexSource(
-        sql,
-        { ...source, bytes },
-        ordinal[source.stream]++,
-        hash,
-      );
-      segments.set(source.id, { bytes, base });
-      if (source.stream === "decision") base = count(base + lines);
-      total = count(total + usage);
-    }
-    db.prepare("INSERT INTO meta VALUES(1,1,?,?,?,?,?,?,?,?,?,?)").run(
-      ledger,
-      boot.kind,
-      boot.value,
-      generation,
-      order?.mode ?? null,
-      order?.identity ?? null,
-      count(order?.offset ?? 0),
-      order?.anchor ?? null,
-      total,
-      revision,
-    );
-    db.exec("COMMIT");
-    return { generation, revision, segments };
-  } catch (error) {
-    if (db.isTransaction) db.exec("ROLLBACK");
-    throw error;
-  }
-}

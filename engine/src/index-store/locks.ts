@@ -34,7 +34,7 @@ export function retry<T>(limit: Deadline, operation: () => T): T {
     }
   }
 }
-export function privateFile(path: string): void {
+function privateFile(path: string): void {
   const s = lstatSync(path);
   if (!s.isFile() || s.nlink !== 1 || (s.mode & 0o077) !== 0 || s.uid !== process.getuid?.())
     throw new Error("Unsafe cache entry");

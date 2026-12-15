@@ -58,7 +58,7 @@ export function anchor(ledger: string, file: FileStamp, end: number): string {
     .digest("hex");
 }
 type Previous = Record<string, unknown>;
-export function prefix(ledger: string, file: FileStamp, old: Previous): number {
+function prefix(ledger: string, file: FileStamp, old: Previous): number {
   const offset = count(old.offset);
   if (file.size < offset || anchor(ledger, file, offset) !== old.anchor_hash) throw new Rebuild();
   if (

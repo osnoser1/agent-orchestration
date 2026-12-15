@@ -4,9 +4,9 @@ import { closeSync, fsyncSync, mkdtempSync, openSync, rmSync, statSync, writeSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Source } from "./fold.ts";
-import { refresh } from "./queries.ts";
-import { openProjection } from "./sqlite.ts";
+import type { Source } from "../src/projection/fold.ts";
+import { openProjection } from "../src/projection/sqlite.ts";
+import { refresh } from "./projection-queries.ts";
 
 function sample(operation: () => void) {
   const times: number[] = [];
