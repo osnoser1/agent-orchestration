@@ -1,6 +1,13 @@
 {
   "workflows": [
     {
+      "steps": {
+        "ref-credentials": [
+          {"orch": ["review-round", "--repo-name", "example", "--ref", "https://FAKE-TOKEN-1@forge.test/g/r/pull/7?access_token=FAKE-TOKEN-2", "--run-id", "credentials", "--result", "findings", "--ledger", "credentials.jsonl"], "response": "action: fix the findings and re-review the delta", "round": 1, "line_counts": {"credentials.jsonl": 2}}
+        ]
+      }
+    },
+    {
       "requires_pinned_engine": true,
       "steps": {
         "compiled-brief-default": [
