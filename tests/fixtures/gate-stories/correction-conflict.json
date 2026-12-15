@@ -61,26 +61,96 @@
       "expect": {
         "rc": 0,
         "budget": "2/3",
-        "ref_shadow": [
+        "ledger_delta": [
           {
-            "reader": "checkout",
-            "current": "distinct",
-            "shadow": "unresolved"
+            "repo": "example",
+            "ref": "github.com/team/example#7",
+            "run_id": "run1",
+            "event": "review-round",
+            "role": "reviewer",
+            "head": "{H}",
+            "provider": "pool-b",
+            "model": "engine-b",
+            "effort": "high",
+            "implementer": "engine-a",
+            "family": "family-b",
+            "author_family": "family-a",
+            "relation": "cross-family",
+            "base": "{B}",
+            "dirty": false,
+            "evidence": [
+              "checks:green"
+            ],
+            "result": "findings",
+            "finding_classes": {
+              "security": 1
+            },
+            "checkout_head": "{H}",
+            "patch_id": "407648ae49b3f7209a29bd83c269d7685cd88d62:395b31b775e8d98ea56379720497892529ad9f9f76512057593c65d8909797ea",
+            "exact_run": true,
+            "ref_identity": {
+              "version": 1,
+              "authority": "github.com",
+              "repo_path": "team/example",
+              "kind": "pr",
+              "item_id": "7",
+              "proof": {
+                "fetch": "github.com/team/example"
+              }
+            },
+            "ref_shadow": [
+              {
+                "reader": "checkout",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "review-round",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "peers",
+                "current": "same",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "cap",
+                "current": "same",
+                "shadow": "unresolved"
+              }
+            ],
+            "host_id": "gate-story-host"
           },
           {
-            "reader": "review-round",
-            "current": "distinct",
-            "shadow": "unresolved"
-          },
-          {
-            "reader": "peers",
-            "current": "same",
-            "shadow": "unresolved"
-          },
-          {
-            "reader": "cap",
-            "current": "same",
-            "shadow": "unresolved"
+            "event": "gate",
+            "gate": "review-round",
+            "ref": "example/github.com/team/example#7",
+            "reason": "continue",
+            "component": "skill:agent-orchestration",
+            "ref_shadow": [
+              {
+                "reader": "checkout",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "review-round",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "peers",
+                "current": "same",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "cap",
+                "current": "same",
+                "shadow": "unresolved"
+              }
+            ],
+            "host_id": "gate-story-host"
           }
         ]
       }

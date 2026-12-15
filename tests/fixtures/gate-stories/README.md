@@ -31,6 +31,10 @@ Generated review cycle IDs use symbols such
 as `{cycle-1}` throughout a replay so assertions can check which cycle a
 receipt belongs to.
 
+Set `initial_rows` to a list of ledger rows that the replay writes before the
+first event, such as legacy history or `identity-correction` rows. See
+[the correction case](correction-bind.json).
+
 For an outstanding issue, set `known_failure` on the story and pin each
 affected event's `known_actual` to the failing fields and values. Use dotted
 keys for nested fields and `{"$missing": true}` for an absent field. Only

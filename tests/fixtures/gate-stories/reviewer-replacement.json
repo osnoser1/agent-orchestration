@@ -9,8 +9,7 @@
   "max_rounds": 1,
   "events": [
     {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
-    {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings",
-      "gate_shadow": [{"reader": "checkout", "current": "same", "shadow": "unresolved"}]}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings"}},
     {"event": "cap", "expect": {"rc": 0, "action": "select", "decision": "final-review"}},
     {"event": "dispatch", "run": "final", "expect": {"rc": 0, "action": "record the unverified settings in the report", "worker_run": "final"}},
     {"event": "dispatch", "run": "replacement", "expect": {"rc": 3, "action": "cap"}},

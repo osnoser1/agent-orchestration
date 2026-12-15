@@ -316,14 +316,12 @@ def observe(rc, output, action, rows):
 
 def observe_receipts(decision, rows):
     for row in rows:
-        if row["event"] == "gate" and "ref_shadow" in row:
-            decision["gate_shadow"] = row["ref_shadow"]
         if row["event"] in ("review-round", "review-cap", "implementation", "select"):
             decision["identity"] = row["ref"]
             if "base" in row and "head" in row:
                 decision["range"] = row["base"] + ".." + row["head"]
             for field in ("result", "decision", "cap_decision", "worker_run", "evidence", "resolves",
-                          "finding_classes", "relation", "delta_from", "merge_from", "run_id", "ref_shadow"):
+                          "finding_classes", "relation", "delta_from", "merge_from", "run_id"):
                 if field in row:
                     decision[field] = row[field]
 
