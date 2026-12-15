@@ -12,6 +12,6 @@
     {"event": "cap", "expect": {"rc": 0, "action": "select", "decision": "final-review"}},
     {"event": "dispatch", "run": "final", "expect": {"rc": 0, "action": "record the unverified settings in the report", "worker_run": "final"}},
     {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0, "action": "land-check", "cap_decision": "land", "identity": "EX-7", "range": "{B}..{H}"}, "checkout": "B"},
-    {"event": "follow", "expect": {"rc": 0, "action": "land now", "used": "final"}, "command": "land-check"}
+    {"event": "follow", "expect": {"rc": 0, "action": "land now", "text": "land now", "used": "final"}, "command": "land-check"}
   ]
 }

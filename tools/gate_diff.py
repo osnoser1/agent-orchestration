@@ -50,10 +50,6 @@ def overlay_worktree(root, destination):
     return paths
 
 
-class UnsupportedFlag(ValueError):
-    """The base CLI explicitly rejected the event's declared prerequisite."""
-
-
 class History:
     def __init__(self, root, cwd, story):
         self.cwd = cwd
@@ -161,6 +157,8 @@ class History:
         if command == "select" and "--run-id" in args:
             index = args.index("--run-id") + 1
             if args[index] == "auto":
+                if not event.get("run"):
+                    raise ValueError("set run on the follow select event for --run-id auto")
                 args[index] = event["run"]
         for flag in ("--observed", "--from-report"):
             if flag in args:
@@ -175,23 +173,35 @@ class History:
                     path.write_text(event.get("report", "VERDICT: clean\n"))
         return args
 
-    def run(self, script, event):
+    def invoke(self, script, args):
+        return behaviour.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
+                                   text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
+
+    def base_arguments(self, script, args, required, existing):
+        command = args[:3] if args[0] == "--harness" else args[:1]
+        if existing:
+            help_result = self.invoke(script, [*command, "--help"])
+            if help_result.returncode:
+                raise ValueError(f"cannot read base help for {command[-1]}")
+            if required in re.findall(r"--[a-zA-Z0-9_-]+", help_result.stdout):
+                raise ValueError(f"base {command[-1]} already supports {required}; remove requires from this event")
+        return [arg for arg in args if arg != required]
+
+    def run(self, script, event, *, base=False, existing=False):
         args = self.arguments(event)
+        required = event.get("requires")
+        if required is not None:
+            if not re.fullmatch(r"--[a-z][a-z0-9-]*", required) or not args or args.count(required) != 1:
+                raise ValueError("set requires to one boolean flag present once in this event's arguments")
+            if base:
+                args = self.base_arguments(script, args, required, existing)
         if args is None:
             return {"action": "missing " + event["command"]}
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
-        result = behaviour.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
-                                     text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
+        result = self.invoke(script, args)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
-        required = event.get("requires")
-        if required is not None and (not re.fullmatch(r"--[a-z][a-z0-9-]*", required) or required not in args):
-            raise ValueError("set requires to a flag in this event's arguments")
-        if required and result.returncode == 2:
-            rejected = re.search(r"error: unrecognized arguments: (.+)", output)
-            if rejected and required in rejected[1].split():
-                raise UnsupportedFlag(required)
         if not actions or result.returncode not in (0, 1, 3):
             raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
@@ -218,7 +228,8 @@ def action_commands(action):
 
 
 def observe(rc, output, action, rows):
-    decision = {"rc": rc, "output": output.splitlines(), "action": action.split(";")[0], "next": action_commands(action)}
+    decision = {"rc": rc, "text": action, "output": output.splitlines(),
+                "action": action.split(";")[0], "next": action_commands(action)}
     decision["commands"] = list(decision["next"])
     select = decision["next"].get("select", [])
     decision["selection"] = select[select.index("--run-id") + 1] if "--run-id" in select else None
@@ -257,20 +268,17 @@ def observe_receipts(decision, rows):
                     decision[field] = row[field]
 
 
-def replay_story(root, tree, story):
+def replay_story(root, tree, story, *, existing=False):
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
         history = History(root, Path(folder).resolve(), story)
         rows = []
         for i, event in enumerate(story["events"], 1):
             try:
-                rows.append(history.run(tree / SKILL / "scripts/orch.py", event))
-            except UnsupportedFlag as exc:
-                if tree.name == "base":
-                    return rows, f"prefix {i} requires {exc}"
-                raise ValueError(f"branch prefix {i} lacks {exc}") from exc
+                rows.append(history.run(tree / SKILL / "scripts/orch.py", event,
+                                        base=tree.name == "base", existing=existing))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
                 raise ValueError(f"{tree.name} prefix {i}: {exc}") from exc
-        return rows, None
+        return rows
 
 
 MISSING = {"$missing": True}
@@ -304,20 +312,20 @@ def expectation_errors(event, old, new, prefix):
     pins = event.get("known_actual", {})
     if not isinstance(pins, dict):
         raise ValueError(f"{prefix} needs a known_actual object")
-    previous = {key: value for key, _, value in mismatches(expected, old)} if old is not None else {}
     known, failures = [], []
+    recovered = set(pins)
     for key, wanted, value in mismatches(expected, new):
+        recovered.discard(key)
         msg = f"{prefix} {key}: {wanted!r} -> {value!r}"
-        if (key in pins and key in previous and type(pins[key]) is type(value) is type(previous[key])
-                and pins[key] == value == previous[key]):
+        if key in pins and type(pins[key]) is type(value) and pins[key] == value and old == new:
             known.append(msg)
         else:
             failures.append(msg)
-    return known, failures
+    return known, failures, sorted(recovered)
 
 
 def compare_story(path, story, before, after, modules, *, advisory=False):
-    lines, failures, known = [], [], []
+    lines, failures, known, recovered = [], [], [], []
     marker = story.get("known_failure")
     if marker is not None and not re.fullmatch(r"#[1-9]\d*", marker):
         raise ValueError("known_failure must name an issue")
@@ -325,21 +333,25 @@ def compare_story(path, story, before, after, modules, *, advisory=False):
         raise ValueError("pair known_failure with known_actual on each affected event")
     first = None
     file = STORIES / path.name
-    for i, (event, new) in enumerate(zip(story["events"], after, strict=True), 1):
+    for i, (event, old, new) in enumerate(zip(story["events"], before, after, strict=True), 1):
         prefix = f"{path.stem} prefix {i} ({event['event']})"
-        old = before[i - 1] if i <= len(before) else None
-        if old is not None and (delta := ", ".join(differences(old, new))):
+        if delta := ", ".join(differences(old, new)):
             first = first or i
             lines.append(f"warning: {prefix}, first difference {first}, modules {modules}, base -> branch {delta}; "
                          f"action: assert the intended change in {file} at prefix {i} or restore the base decision in {SKILL}/scripts")
-        pinned, unexpected = expectation_errors(event, old, new, prefix)
+        pinned, unexpected, stale = expectation_errors(event, old, new, prefix)
+        if stale:
+            recovered.append(f"warning: {prefix} no longer fails {', '.join(stale)}; "
+                             f"action: drop those known_actual entries at prefix {i} in {file}")
         known.extend(pinned)
         if unexpected:
             failures.append(" | ".join(unexpected))
+    if known or failures:
+        lines.extend(recovered)
     if marker and not failures:
         if not known:
             lines.append(f"warning: {path.stem} now passes {marker}; action: drop known_failure and known_actual from {file}")
-        elif advisory:
+        elif advisory and not recovered:
             lines.append(marker)
         else:
             lines.append(f"warning: known failure {marker}: {' | '.join(known)}; "
@@ -358,7 +370,9 @@ def evaluate(root, base, temp, advisory):
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
     modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
     warnings, errors, unchanged = [], [], []
-    compare = partial(evaluate_story, root, old, new, modules, advisory)
+    names = git(root, "ls-tree", "-rz", "--name-only", start, "--", str(STORIES))
+    existing = {os.fsdecode(name) for name in names.split(b"\0") if name}
+    compare = partial(evaluate_story, root, old, new, modules, advisory, existing=existing)
     with ThreadPoolExecutor(max_workers=4) as pool:
         for lines, failures in pool.map(compare, stories):
             for line in lines:
@@ -369,17 +383,19 @@ def evaluate(root, base, temp, advisory):
     return len(stories), warnings, errors
 
 
-def evaluate_story(root, old, new, modules, advisory, path):
+def evaluate_story(root, old, new, modules, advisory, path, *, existing=()):
     try:
         story = json.loads(path.read_text())
         if not story["events"]:
             raise ValueError("empty history")
-        before, unsupported = replay_story(root, old, story)
-        after, _ = replay_story(root, new, story)
+        file = STORIES / path.name
+        before = replay_story(root, old, story, existing=str(file) in existing)
+        after = replay_story(root, new, story)
         lines, errors = compare_story(path, story, before, after, modules, advisory=advisory)
-        if unsupported:
-            lines.append(f"warning: {path.stem}: new behaviour, base cannot replay {unsupported}; "
-                         f"action: verify branch expectations in {STORIES / path.name} and remove requires once the base supports it")
+        for i, event in enumerate(story["events"], 1):
+            if flag := event.get("requires"):
+                lines.append(f"warning: {path.stem} prefix {i}: replayed base without {flag}; "
+                             f"action: remove requires at prefix {i} in {file} once the base supports {flag}")
         return lines, errors
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
         return [], [f"{path.name}: {exc}"]
@@ -395,6 +411,7 @@ def run(root, base, out=print, *, full=False, advisory=False):
     except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         count, warnings, errors = 0, [], [str(exc)]
         if isinstance(exc, subprocess.CalledProcessError) and "rev-parse" in exc.cmd:
+            errors = [f"cannot resolve revision {exc.cmd[-1].removesuffix('^{commit}')!r}"]
             action = f"use an existing --base ref or run git fetch origin && {retry}"
     lines = [f"{'warning' if advisory else 'error'}: gate-diff: {' '.join(msg.splitlines())}; action: {action}"
              for msg in errors] + warnings

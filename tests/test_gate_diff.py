@@ -69,14 +69,14 @@ class GateDiff(unittest.TestCase):
              "known_actual": {"interrupt.runId": gates.MISSING}},
         ]}
         original = [{"budget": "1/3"}, {"interrupt": {"stop": True}}]
-        for changed in (
-            [{"budget": "3/3"}, original[1]],
-            [original[0], {"interrupt": {"stop": False}}],
-            [original[0], {"interrupt": {"stop": True, "runId": "decoded"}}],
+        for field, changed in (
+            ("budget", [{"budget": "3/3"}, original[1]]),
+            ("interrupt.stop", [original[0], {"interrupt": {"stop": False}}]),
+            ("interrupt.runId", [original[0], {"interrupt": {"stop": True, "runId": "decoded"}}]),
         ):
             with self.subTest(changed=changed):
                 _, errors = gates.compare_story(Path("a.json"), story, original, changed, "rule.py")
-                self.assertEqual(len(errors), 1)
+                self.assertIn(field, " ".join(errors))
         passing = [original[0], {"interrupt": {"stop": True, "runId": "raw"}}]
         _, errors = gates.compare_story(Path("a.json"), story, passing, original, "rule.py")
         self.assertTrue(errors)
@@ -117,30 +117,44 @@ class GateDiff(unittest.TestCase):
             self.assertEqual({p.name: p.read_text() for p in (target / gates.SKILL).iterdir()},
                              {"a": "staged", "b": "unstaged", "d": "new"})
 
-    def test_declared_new_flag_only_excuses_base_rejection(self):
+    def test_new_flag_preserves_later_decisions_and_checks_existing_story_help(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for tree in ("base", "branch"):
                 script = root / tree / gates.SKILL / "scripts/orch.py"
                 script.parent.mkdir(parents=True)
                 option = 'p.add_argument("--new-option", action="store_true")' if tree == "branch" else ""
+                tail = "; review deferred" if tree == "branch" else ""
                 script.write_text(f'import argparse\np = argparse.ArgumentParser()\n{option}\n'
-                                  'p.add_argument("command")\np.parse_args()\nprint("action: ok")\n')
-            event = {"event": "report", "requires": "--new-option", "expect": {"rc": 0}}
-            path = root / "new.json"
+                                  'p.add_argument("--existing", action="store_true")\n'
+                                  'p.add_argument("command")\na = p.parse_args()\n'
+                                  f'print("action: ok" if a.command == "scope" else "action: land now{tail}")\n')
+            event = {"event": "scope", "requires": "--new-option", "expect": {"rc": 0}}
+            land = {"event": "land-check", "expect": {"action": "land now"}}
+            path = root / "existing.json"
 
             def evaluate():
                 path.write_text(json.dumps({"topology": {"merge_base": "B", "head": "H",
-                                "target": "refs/remotes/origin/main"}, "ref": "EX-7", "events": [event]}))
-                return gates.evaluate_story(ROOT, root / "base", root / "branch", "rule.py", False, path)
+                                "target": "refs/remotes/origin/main"}, "ref": "EX-7", "events": [event, land]}))
+                return gates.evaluate_story(ROOT, root / "base", root / "branch", "rule.py", False, path,
+                                            existing={str(gates.STORIES / path.name)})
+
+            def arguments(row):
+                return ["scope", row.get("requires", "--new-option")] if row["event"] == "scope" else ["land-check"]
 
             with patch.object(gates.behaviour, "call_orch", run_cli), patch.object(
-                    gates.History, "arguments", return_value=["review-round", "--new-option"]):
+                    gates.History, "arguments", side_effect=arguments):
                 lines, errors = evaluate()
                 self.assertFalse(errors, errors)
-                self.assertIn("new behaviour, base cannot replay prefix 1", lines[0])
-                event["expect"]["rc"] = 1
-                self.assertTrue(evaluate()[1])
+                self.assertIn("first difference 2", lines[0])
+                self.assertIn("review deferred", lines[0])
+                self.assertIn("replayed base without --new-option", lines[1])
+                land["expect"]["text"] = "land now"
+                self.assertIn("prefix 2", evaluate()[1][0])
+                event["requires"] = "--existing"
+                self.assertIn("remove requires", evaluate()[1][0])
+                event["requires"] = "--absent"
+                self.assertIn("branch prefix 1", evaluate()[1][0])
                 del event["requires"]
                 self.assertIn("base prefix 1", evaluate()[1][0])
                 lines = []
@@ -148,6 +162,33 @@ class GateDiff(unittest.TestCase):
                     self.assertEqual(gates.run(root, "HEAD", lines.append), 1)
                 self.assertEqual(len("\n".join(lines).splitlines()), 2)
                 self.assertTrue(all("action:" in line for line in lines))
+
+    def test_same_pinned_exit_different_recovery_holds(self):
+        story = {"known_failure": "#909", "events": [
+            {"event": "follow", "expect": {"rc": 0}, "known_actual": {"rc": 1}}]}
+        old, new = [{"rc": 1, "text": "retry"}], [{"rc": 1, "text": "redesign"}]
+        lines, errors = gates.compare_story(Path("a.json"), story, old, new, "rule.py", advisory=True)
+        self.assertTrue(errors)
+        self.assertIn("redesign", lines[0])
+        self.assertNotIn("#909", lines)
+
+    def test_partial_recovery_names_the_pin_to_remove(self):
+        story = {"known_failure": "#909", "events": [
+            {"event": "follow", "expect": {"rc": 0}, "known_actual": {"rc": 1}},
+            {"event": "report", "expect": {"rc": 0}, "known_actual": {"rc": 1}}]}
+        old, new = [{"rc": 1}, {"rc": 1}], [{"rc": 0}, {"rc": 1}]
+        lines, errors = gates.compare_story(Path("a.json"), story, old, new, "rule.py")
+        self.assertFalse(errors)
+        self.assertIn("prefix 1 (follow) no longer fails rc", lines[1])
+        self.assertIn("drop those known_actual entries", lines[1])
+
+    def test_follow_select_auto_needs_a_stable_run(self):
+        history = gates.History.__new__(gates.History)
+        history.risk = "low"
+        history.actions = {"select": ["select", "--run-id", "auto"]}
+        with self.assertRaisesRegex(ValueError, "set run on the follow select event"):
+            history.follow({"command": "select"})
+        self.assertEqual(history.follow({"command": "select", "run": "stable"}), ["select", "--run-id", "stable"])
 
     def test_optional_run_id_accepts_only_absence_or_original_value(self):
         expected = {"runId": {"$optional": "x%3Ay"}}
@@ -180,7 +221,7 @@ class GateDiff(unittest.TestCase):
                 (root / gates.STORIES / f"{issue}.json").write_text(json.dumps(story))
             lines = []
             with patch.object(gates, "archive"), patch.object(gates, "git", return_value=b""), patch.object(
-                    gates, "replay_story", return_value=([{"rc": 1}], None)):
+                    gates, "replay_story", return_value=[{"rc": 1}]):
                 self.assertEqual(gates.run(root, "HEAD", lines.append, advisory=True), 0)
             self.assertEqual(lines, ["note: gate-diff: 2 unchanged known failure(s) (#1, #2)"])
             warnings, errors = gates.compare_story(Path("a.json"), story, [{"rc": 1}], [{"rc": 0}], "", advisory=True)
