@@ -12,7 +12,7 @@ import {
   statSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 
 import { record, isRpcResponse } from "./contracts.ts";
@@ -21,6 +21,7 @@ import { assets, interpreter, socketPath } from "./daemon-path.ts";
 import { daemonReply } from "./dispatcher.ts";
 
 export { socketPath };
+export const runtimePath = (path: string): string => join(dirname(path), "orchd.runtime.json");
 export const engineRoot = realpathSync(new URL("../", import.meta.url));
 export function directoryId(path: string): string {
   const { dev, ino } = statSync(path, { bigint: true });
@@ -80,7 +81,7 @@ function hello(path: string): string {
   return greeting;
 }
 
-function validReply(raw: string, line: string): boolean {
+export function validReply(raw: string, line: string): boolean {
   const request: unknown = JSON.parse(raw);
   if (line === "")
     return Array.isArray(request)
@@ -96,10 +97,16 @@ function validReply(raw: string, line: string): boolean {
   );
 }
 
+export function singleLine(raw: string): string {
+  return raw.replaceAll("\n", " ").replaceAll("\r", " ");
+}
+
+export const deadlineMs = 5000;
+
 export async function remote(
   raw: string,
   connect = createConnection,
-  timeout = 5000,
+  timeout = deadlineMs,
 ): Promise<string | undefined> {
   let socket: Socket | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -112,7 +119,7 @@ export async function remote(
     socket = client;
     timer = setTimeout(() => client.destroy(new Error("Timeout")), timeout);
     const lines = frames(client);
-    client.write(greeting + "\n" + raw.replaceAll("\n", " ").replaceAll("\r", " ") + "\n");
+    client.write(greeting + "\n" + singleLine(raw) + "\n");
     const handshake: unknown = JSON.parse((await lines.next()).value ?? "");
     if (
       !record(handshake) ||
