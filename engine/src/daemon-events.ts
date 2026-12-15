@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { isRpcResponse, record } from "./contracts.ts";
+import { pythonRegex } from "./parity/regex.ts";
 
 type Invalidation = { repo: string | null; kind: string; ref?: string };
 type Event = Invalidation & { seq: number; at: string };
@@ -31,10 +32,13 @@ function valid(value: unknown): value is Cursor {
 // As strip_ref_list_credentials does, clean every URL in a ref list. Split each userinfo at
 // the last @ in its authority. Event routing never needs a query or fragment, even outside
 // forge routes: drop each one up to the whitespace, or the `,` `;` `)` before it, that ends it.
+// Splitting on a pattern and joining replaces every match.
+const queryOrFragment = pythonRegex(String.raw`[?#]\S*?(?=[),;]*(?:\s|$))`);
+const userinfo = pythonRegex(String.raw`//[^/?#\s]*@`);
 function publicLabel(value: string) {
   const url = value.trim();
   if (!url.includes("://") && !url.startsWith("//")) return value;
-  return url.replace(/[?#]\S*?(?=[),;]*(?:\s|$))/g, "").replace(/\/\/[^/?#\s]*@/g, "//");
+  return url.split(queryOrFragment).join("").split(userinfo).join("//");
 }
 
 // Keep only the command and bounded routing labels. Never retain the request or result.
