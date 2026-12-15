@@ -180,7 +180,9 @@ class History:
             args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
-                args += ["--adapter", "./landing-adapter", "--target", target, "--operation", "merge"]
+                args += ["--adapter", "./landing-adapter", "--target", target]
+                if not {"--write-receipt", "--status"}.intersection(event.get("args", [])):
+                    args += ["--operation", "merge"]
         else:
             raise ValueError(f"unknown event {kind}")
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]

@@ -83,8 +83,14 @@ class _LandingReviewApproval(NamedTuple):
 
 
 def land_check_cmd(core, a):
+    if core._opt_str(a, "queue_confirmation") and (
+            not a.receipt or a.operation != "merge" or a.adapter in (None, "github") or a.status or a.plan
+            or not a.head or not core.COMMIT_SHA.fullmatch(a.head)):
+        core._action("hold landing; use --queue-confirmation with --adapter EXECUTABLE --receipt FILE "
+                     "--operation merge --head FULL_SHA as printed by queue recovery")
+        return 3
     if core._opt_bool(a, "status"):
-        return core._landing_preflight.queue_status(core, a)
+        return core._sibling_module("orch_landing_queue_receipt").queue_status(core, a)
     if core._opt_bool(a, "plan"):
         return core._sibling_module("orch_review_plan").land_plan_cmd(
             core, a, _landing_inputs, _landing_policy, _review_evidence_with_cap, _landing_review_approval,

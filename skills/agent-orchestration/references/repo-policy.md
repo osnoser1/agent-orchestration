@@ -151,7 +151,8 @@ or times out. A process that detaches between snapshots can escape detection.
   Queue admission uses a separate status and check-rollup read before enqueue. Give the
   token access to check runs and commit statuses. The query retrieves up to 100 contexts
   per page. If `--status` cannot read the rollup, it reads queue status alone and notes
-  the missing check evidence.
+  the missing check evidence. If the rollup names a different commit, use the printed
+  checks command to verify the reviewed head and follow the repository's `Land` process.
 - **Executable adapter**: pass a trusted executable path outside the candidate checkout as
   `--adapter`. The executable reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
   return the canonical `repo` (`HOST/REPO-PATH`), `target`, branch name `base_ref`, and full
@@ -163,6 +164,15 @@ or times out. A process that detaches between snapshots can escape detection.
   receipt status. Report `removed` with `reason` and a stable, unique `removal_id` for the
   removal event, or `not admitted` with an optional `reason` when the forge has no
   admission for the requested range. Report write errors on stderr and exit nonzero.
+  **Receipt queue recovery.** An uncertain `queue` failure causes the next merge attempt
+  with that receipt to call `status` first. Surface a definite rejection as the forge's
+  HTTP 4xx response other than 408, or as a GraphQL rejection with a message and no
+  mutation result. If status cannot confirm the outcome, verify the printed target,
+  branch, and head in the forge queue and run the printed `--queue-confirmation`
+  command for what you observed. A pending confirmation records admission. An absent
+  entry permits one retry after you resolve any removal reason.
+  The `<receipt>.queue-<range-hash>.lock` file stays beside the receipt after admission
+  so concurrent invocations can use the same lock.
   To transfer evidence from an issue, return
   `linked_issues` in `read` as an array of canonical forge-confirmed issue refs. Omit the field
   or return an empty array when the adapter has no verified links.
