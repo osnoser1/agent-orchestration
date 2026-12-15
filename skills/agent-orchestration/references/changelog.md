@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.98.0
+
+- Serve local JSON-RPC over authenticated loopback HTTP with `daemon --foreground --http-port 0` or `preferences.daemon.http_port`. HTTP stays disabled by default.
+
 ## 0.97.4
 
 - Land-check reports pending required checks, enqueue errors, and the reason a pull request is missing from the merge queue, with a command to retry.
