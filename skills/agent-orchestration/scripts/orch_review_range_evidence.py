@@ -101,7 +101,26 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
         ))
     findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
                                               {n for n, _ in matching}, evidence))
-    return core._sibling_module("orch_review_containment").inherited_findings(core, evidence, delta_groups, findings, covers_range, full_review)
+    inherited = core._sibling_module("orch_review_containment").inherited_findings(
+        core, evidence, delta_groups, findings, covers_range, full_review,
+    )
+    if inherited and len(delta_groups) > 1:
+        return _unresolved_merge_findings(core, matching, evidence, inherited)
+    return inherited
+
+
+def _unresolved_merge_findings(core, matching, evidence, inherited):
+    merge = core._sibling_module("orch_merge_review")
+    pending = {row.get("run_id"): (row["base"], row["head"]) for row in inherited}
+    resolved = set()
+    for n, fix in matching:
+        runs = pending.keys() & set(fix.get("resolves", ()))
+        if not runs or fix.get("delta_from") or core._has_range_diff(fix):
+            continue
+        earlier = [row for m, row in evidence.verified if m < n]
+        sources = merge._reviewed_merge_sources(core, evidence.repo_dir, (fix["base"], fix["head"]), earlier)
+        resolved.update(run for run in runs if pending[run] in sources)
+    return [row for row in inherited if row.get("run_id") not in resolved]
 
 def _after_final_review(core, reviews, target):
     final = max((n for n, row in reviews if row.get("cap_decision") == "land"
@@ -113,8 +132,6 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                                record_delta, merge_prefix, evidence):
     cutoffs = dict.fromkeys((n for n, _ in matching), cutoff)
     delta_resolutions = {}
-    full_fixes = [(m, prior) for m, prior in matching if prior.get("resolves") and not prior.get("delta_from")
-                  and not core._has_range_diff(prior)]
     # Edges only point to earlier rows. Visit each row after collecting coverage from later rows.
     for n, row in reversed(bound):
         if n not in cutoffs:
@@ -132,14 +149,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                         source_reviews.append((m, prior))
             source_reviews = _after_final_review(core, source_reviews, source)
             unresolved = core._review_deltas._landing_delta_reviews(core, bound, source_reviews, options, rebase_errors, record_delta=record_delta, evidence=evidence)
-            fixes = set()
-            if row["scope"] == "merge-resolution":
-                fixes.update(delta_resolutions.get(n, ()))
-                covered = core._sibling_module("orch_merge_review")._covered_merge_source
-                for m, fix in full_fixes:
-                    if m > n and covered(core, evidence.repo_dir, (fix["base"], fix["head"]), source, (row,)):
-                        fixes.update(run for _, prior in unresolved if (run := prior.get("run_id")) in fix["resolves"]
-                                     and (prior["base"], prior["head"]) == source)
+            fixes = delta_resolutions.get(n, set()) if row["scope"] == "merge-resolution" else set()
             findings.update((m, prior) for m, prior in unresolved
                             if prior.get("run_id") not in fixes
                             and core._review_outcome(prior, m, options) not in ("clean", "nonblocking"))
@@ -292,10 +302,10 @@ def _report_text_only_ranges(core, text_ranges, base, head):
 
 def _review_decisions(core, reviews, options):
     ready, blocked = [], []
+    blocks_landing = core._sibling_module("orch_review_policy").blocks_landing
     for n, row in reviews:
-        if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-            if not row.get("_implementer_run"):
-                ready.append((n, row))
-        else:
+        if blocks_landing(core, row, n, options):
             blocked.append(row)
+        elif not row.get("_implementer_run"):
+            ready.append((n, row))
     return ready, blocked

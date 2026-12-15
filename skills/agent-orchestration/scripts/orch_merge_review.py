@@ -225,42 +225,67 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
     return core._sibling_module("orch_review_plan").Advice(action, *((scope_command,) if scope_command else steps), replan=bool(scope_command))
 
 
-def _empty_delta_merge_review(core, a, repo_dir, row):
-    base, head = row["base"], row["head"]
-    rc, parents = core._git(repo_dir, "--no-replace-objects", "rev-list", "--first-parent", "--merges",
-                            "--max-count=1", "--parents", f"{base}..{head}")
-    commits = parents.split()
-    if rc or len(commits) != 3 or commits[2] != base or not all(core.COMMIT_SHA.fullmatch(sha) for sha in commits):
-        return None
-    merge, old_head, _ = commits
-    rc, old_base = core._git(repo_dir, "--no-replace-objects", "merge-base", old_head, base)
-    old_base = old_base.strip()
-    if rc or not core.COMMIT_SHA.fullmatch(old_base) or old_base == old_head:
-        return None
+def _clean_merge_reviews(verified):
+    return [row for row in verified if row.get("scope") == "merge-resolution" and row.get("result") == "clean"]
+
+
+def _reviewed_merge_sources(core, repo_dir, current, verified):
+    """Follow verified merge edges back from the reviewed tree."""
+    base, head = current
+    edges = {}
+    for row in _clean_merge_reviews(verified):
+        destination = row["base"], row["head"]
+        edges.setdefault(destination, set()).add((row["old_base"], row["old_head"]))
+    pending = [destination for destination in edges if destination[0] == base
+               and _same_tree_merge_tail(core, repo_dir, destination[1], head)]
+    sources = set()
+    while pending:
+        new = edges.get(pending.pop(), set()) - sources
+        pending.extend(new)
+        sources.update(new)
+    return sources
+
+
+def _same_tree_merge_tail(core, repo_dir, merge, head):
+    deltas = core._review_deltas
+    return merge == head or (deltas._linear_delta(core, repo_dir, merge, head)
+                             and deltas._delta_diff_status(core, repo_dir, merge, head) == 0)
+
+
+def _pending_merge_resolutions(core, a, repo_dir, repo, ref, current, sources, verified):
+    if not sources:
+        return [], set()
+    clean = _clean_merge_reviews(verified)
+    reviewed = {(row["base"], row["head"]) for row in clean}
+    steps, covered = [], set()
+    for source in sorted(sources):
+        if source in covered:
+            continue
+        try:
+            route, _, _ = _merge_chain(core, repo_dir, source, current, allow_divergent=True)
+        except ValueError:
+            continue
+        if not route or route[-1][0] != current[0] or not _same_tree_merge_tail(core, repo_dir, route[-1][1], current[1]):
+            continue
+        missing = [(old, new) for old, new in zip([source, *route], route) if new not in reviewed]
+        planned = [{"scope": "merge-resolution", "result": "clean", "old_base": old[0], "old_head": old[1],
+                    "base": new[0], "head": new[1]} for old, new in missing]
+        future = _reviewed_merge_sources(core, repo_dir, current, [*clean, *planned])
+        if source in future:
+            steps.extend(_record_merge_resolution_advice(core, a, repo_dir, repo, ref, old, new) for old, new in missing)
+            reviewed.update(new for _, new in missing)
+            clean.extend(planned)
+            covered.update(future)
+    return steps, covered
+
+
+def _record_merge_resolution_advice(core, a, repo_dir, repo, ref, source, destination):
+    base, merge = destination
     show = core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, merge, "--"))
-    record = core._rebase_review_command(a, repo_dir, row["repo"], row["ref"], (old_base, old_head),
-                                         base, merge, None, merge=True)
-    advice = core._sibling_module("orch_review_plan").Advice(
+    record = core._rebase_review_command(a, repo_dir, repo, ref, source, base, merge, None, merge=True)
+    return core._sibling_module("orch_review_plan").Advice(
         f"review the merge resolution with {show}; record with {record}", show, record,
     )
-    source = (old_base, old_head) if core._review_deltas._delta_diff_status(core, repo_dir, merge, head) == 0 else None
-    return advice, source
-
-
-def _covered_merge_source(core, repo_dir, examined, source, verified):
-    """A full review can verify the original findings using an already reviewed merge."""
-    base, head = examined
-    for review in verified:
-        if (review.get("scope") != "merge-resolution" or review.get("result") != "clean"
-                or (review["old_base"], review["old_head"]) != source or review["base"] != base):
-            continue
-        merge = review["head"]
-        if merge == head or (
-            core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", merge, head)[0] == 0
-            and core._review_deltas._delta_diff_status(core, repo_dir, merge, head) == 0
-        ):
-            return True
-    return False
 
 
 def _rebased_resolution(core, repo_dir, bound, clean, head):

@@ -62,17 +62,8 @@
         "scope": "empty-delta"
       },
       "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "--head", "8420e230a58292f3c59a179acc9c210586381583", "--run-id", "empty", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--result", "clean", "--evidence", "checks:green", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "empty-delta.jsonl", "--delta-from", "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac", "--resolves", "finding"],
-      "response": "action: hold review; delta 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac..8420e230a58292f3c59a179acc9c210586381583 is empty; cannot resolve finding from this delta; review the merge resolution with git -C checkout --no-replace-objects show --remerge-diff --no-color --no-ext-diff --no-textconv --no-renames --binary --full-index --src-prefix=a/ --dst-prefix=b/ --unified=3 --submodule=short --ignore-submodules=none 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --; record with orch.py review-round --repo-dir checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --merge-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --assets pools.yaml --catalog catalog.yaml --ledger empty-delta.jsonl --implementer \"$IMPLEMENTER\" --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\"; then verify the fixes with a full review: orch.py review-round --repo-dir checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 8420e230a58292f3c59a179acc9c210586381583 --assets pools.yaml --catalog catalog.yaml --ledger empty-delta.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves finding --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
+      "response": "action: hold review; delta 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac..8420e230a58292f3c59a179acc9c210586381583 is empty; cannot resolve finding from this delta; verify the fixes with a full review: orch.py review-round --repo-dir checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 8420e230a58292f3c59a179acc9c210586381583 --assets pools.yaml --catalog catalog.yaml --ledger empty-delta.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves finding --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
       "rc": 1
-    },
-    {
-      "call": {
-        "action": "review_round",
-        "scope": "merge-resolution"
-      },
-      "orch": ["review-round", "--repo-dir", "checkout", "--repo", "checkout", "--ref", "EX-211", "--base", "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "--head", "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac", "--merge-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "empty-delta.jsonl", "--implementer", "engine-a", "--run-id", "merge-resolution", "--reviewer", "pool-b:engine-b@high", "--result", "clean", "--evidence", "checks:green"],
-      "response": "action: review complete",
-      "rc": 0
     },
     {
       "call": {
@@ -96,12 +87,7 @@
     {
       "action": "review_round",
       "scope": "empty-delta",
-      "decision": "action: hold review; delta 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac..8420e230a58292f3c59a179acc9c210586381583 is empty; cannot resolve finding from this delta; review the merge resolution with git -C checkout --no-replace-objects show --remerge-diff --no-color --no-ext-diff --no-textconv --no-renames --binary --full-index --src-prefix=a/ --dst-prefix=b/ --unified=3 --submodule=short --ignore-submodules=none 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --; record with orch.py review-round --repo-dir checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --merge-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --assets pools.yaml --catalog catalog.yaml --ledger empty-delta.jsonl --implementer \"$IMPLEMENTER\" --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\"; then verify the fixes with a full review: orch.py review-round --repo-dir checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 8420e230a58292f3c59a179acc9c210586381583 --assets pools.yaml --catalog catalog.yaml --ledger empty-delta.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves finding --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
-    },
-    {
-      "action": "review_round",
-      "scope": "merge-resolution",
-      "decision": "action: review complete"
+      "decision": "action: hold review; delta 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac..8420e230a58292f3c59a179acc9c210586381583 is empty; cannot resolve finding from this delta; verify the fixes with a full review: orch.py review-round --repo-dir checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 8420e230a58292f3c59a179acc9c210586381583 --assets pools.yaml --catalog catalog.yaml --ledger empty-delta.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves finding --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
     },
     {
       "action": "review_round",
