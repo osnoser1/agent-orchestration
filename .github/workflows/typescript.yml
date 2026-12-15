@@ -62,6 +62,11 @@ jobs:
           package_json_file: engine/package.json
       - run: bash ../scripts/worktree-setup.sh
         if: steps.changes.outputs.run_suite != 'false'
+      - name: Ratchet Oxlint configuration
+        if: steps.changes.outputs.run_suite != 'false'
+        env:
+          CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: pnpm exec swarmready-config-ratchet --base "$CANDIDATE_BASE" --config engine/.oxlintrc.json
       - run: pnpm check:runtime
         if: steps.changes.outputs.run_suite != 'false'
       - run: pnpm format:check

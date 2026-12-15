@@ -36,7 +36,36 @@
           "test-timing/no-wall-clock-assertions"
         ]
       }
-    ]
+    ],
+    "eslint/eqeqeq": "error",
+    "eslint/no-shadow": "error",
+    "eslint/no-warning-comments": "error",
+    "eslint/require-unicode-regexp": "error",
+    "import/no-commonjs": "error",
+    "import/no-cycle": "error",
+    "import/no-duplicates": "error",
+    "import/no-mutable-exports": "error",
+    "typescript/await-thenable": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-expect-error": "allow-with-description",
+        "minimumDescriptionLength": 10
+      }
+    ],
+    "typescript/consistent-type-exports": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/require-await": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/prefer-string-replace-all": "error"
   },
   "jsPlugins": ["./tooling/regex-rule.ts"],
   "overrides": [
