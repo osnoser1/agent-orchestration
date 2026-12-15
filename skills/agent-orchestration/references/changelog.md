@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.97.1
+
+- Record the item kind of an unverified reference when the input states it, and verify host-qualified references from named projects. Shadow comparisons now flag ambiguous claims and recognize checkout-backed project renames.
+
 ## 0.97.0
 
 - Record versioned change identities and report disagreements with existing review and landing matches. Admission decisions and retry commands stay unchanged.
