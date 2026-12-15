@@ -247,6 +247,17 @@ class RepoContract(unittest.TestCase):
             Case(["perf", "--runs", "0"], 2, CHECK_FINAL, rc=1, shows=("--runs must be positive",))
         )
 
+    def test_unit_shards_contract(self):
+        root = self.fixture(self.repo._git_repo)
+        self.repo._append(root, "README.md", "\nDocs change.\n")
+        command = (REPO, "unit-shards", "--root", root, "--base")
+        docs = run_cli(*command, "HEAD", cwd=root, capture_output=True, text=True)
+        self.assertEqual((docs.returncode, docs.stdout, docs.stderr), (0, "[]\n", ""))
+        invalid = run_cli(*command, "no-such-ref", cwd=root, capture_output=True, text=True)
+        self.assertEqual(invalid.returncode, 0)
+        self.assertEqual(json.loads(invalid.stdout), [f"{index}/24" for index in range(1, 25)])
+        self.assertIn("shard selection failed", invalid.stderr)
+
     def test_self_test_is_one_line_unless_full(self):
         (rc, lines), (_, full) = run(REPO, Case(["check", "--self-test"], 1, CHECK_FINAL))
         self.assertEqual((rc, len(lines)), (0, 1), lines)
