@@ -240,10 +240,10 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                 self.assertTrue("&&" in action or "setup command above, then the retry" in action)
 
     def test_noncanonical_ref_without_origin_has_exact_action(self):
-        self.git("remote", "remove", "origin")
         self.ref = "PR-2"
         self.scope()
         self.review("noncanonical", "pool-b", "engine-b")
+        self.git("remote", "remove", "origin")
         result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
                           "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
         retry = shlex.join(["orch.py", "land-check", "--repo", str(self.checkout), "--ref", self.ref,

@@ -441,8 +441,9 @@ if operation in ("status", "queue"):
             self.assertEqual([row["ref"] for row in rows[-3:]], [ref.replace("/", "-")] * 3)
             rc = 3 if orch.ForgeItem.parse(ref) else 0
             out = self.land(rc=rc)
-            self.assertIn(f"run legacy-{index}", out)
-            if rc:
+            if not rc:
+                self.assertIn(f"run legacy-{index}", out)
+            else:
                 self.assertIn("determine the target tip", out)
 
     def test_dirty_review_cannot_reuse_a_receipt(self):

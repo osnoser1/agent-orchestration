@@ -208,7 +208,7 @@ class RepoSelectorTests(unittest.TestCase):
             self.assertIn("pass a git checkout with --repo-dir", result.stdout)
             self.assertNotIn("repo_aliases", result.stdout)
 
-    def test_landing_with_base_checks_working_tree_repo_name(self):
+    def test_landing_with_base_checks_target_repo_name(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             env = behaviour.fixture_env(root)
@@ -216,22 +216,24 @@ class RepoSelectorTests(unittest.TestCase):
             checkout.mkdir()
             base, _ = behaviour.fixture_checkout(checkout, env)
             (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: declared\n")
+            behaviour.fixture_target(checkout, env, base)
             result = run_cli(ORCH, "land-check", "--ref", "EX-351", "--risk", "low", "--base", base,
                              "--repo-name", "other", cwd=checkout, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-            self.assertIn("map other to declared", result.stdout)
+            self.assertIn("map other to checkout", result.stdout)
 
-    def test_review_range_ignores_other_repository_local_options(self):
+    def test_review_range_uses_target_options_even_with_an_explicit_name(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             env = behaviour.fixture_env(root)
             (root / "AGENTS.md").write_text('## Orchestration\n- Repo-name: local\n- Review-options: {"max_rounds":1}\n')
             base, head = behaviour.fixture_checkout(root, env)
+            behaviour.fixture_target(root, env, base)
             result = run_cli(ORCH, "review-round", "--repo", "other", "--ref", "EX-351", "--run-id", "review",
                              "--result", "clean", "--base", base, "--head", head, "--evidence", "unit:passed",
                              "--ledger", str(root / "ledger.jsonl"), cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("round: 1/3", result.stdout)
+            self.assertIn("round: 1/1", result.stdout)
 
     def test_review_repo_name_alias_and_wrong_kind_correction(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -240,6 +242,7 @@ class RepoSelectorTests(unittest.TestCase):
             checkout = root / "checkout with spaces"
             checkout.mkdir()
             base, head = behaviour.fixture_checkout(checkout, env)
+            behaviour.fixture_target(checkout, env, base)
             args = ("review-round", "--ref", "EX-450", "--run-id", "review", "--result", "clean",
                     "--base", base, "--head", head, "--evidence", "unit:passed")
             def invoke(*flags):

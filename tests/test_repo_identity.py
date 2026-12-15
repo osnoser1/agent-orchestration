@@ -5,6 +5,8 @@ import unittest
 from tests._isolation import isolate_module
 from tests._orch_test_support import orch
 
+from tests._target_fixture import ReviewCheckout
+
 setUpModule = isolate_module
 
 
@@ -17,34 +19,24 @@ class RepoIdentityTests(unittest.TestCase):
         self.assertEqual(aliases["old-app"], "new-app")
 
 
-from tests.test_retro_stack import NOW, RetroWorkspace  # noqa: E402
+from tests.test_retro_stack import RetroWorkspace  # noqa: E402
 
 
-class IdentityLandingTests(RetroWorkspace):
-    def review_checkout(self):
-        checkout = self.root / "example"
-        checkout.mkdir()
-        self.git("init", "-q", cwd=checkout)
-        return checkout
-
-    def review_commit(self, checkout, text):
-        (checkout / "file.txt").write_text(text, encoding="utf-8")
-        self.git("add", "file.txt", cwd=checkout)
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
-                 "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
-        return self.git("rev-parse", "HEAD", cwd=checkout)
-
+class IdentityLandingTests(ReviewCheckout, RetroWorkspace):
     def test_landing_requires_a_readable_ledger_for_ranges_and_signals(self):
         self.ledger.write_bytes(b"\xff")
         args = ("land-check", "--ref", "PR-7", "--risk", "low")
         rc, out = self.orch(*args)
         self.assertEqual(rc, 3, out)
         self.assertIn("determine the target tip", out)
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        args += ("--repo", checkout)
         for signal in (False, True):
             with self.subTest(signal=signal):
                 if signal:
                     self.assets.write_text("preferences: {review: {signal: 'status:cross-review'}}\n")
-                flags = () if signal else ("--base", "a" * 40)
+                flags = () if signal else ("--base", base)
                 rc, out = self.orch(*args, *flags)
                 self.assertEqual(rc, 3, out)
                 self.assertIn("restore access to the review ledger", out)
@@ -164,7 +156,8 @@ class IdentityLandingTests(RetroWorkspace):
         clone = self.root / "fresh" / "web"
         clone.parent.mkdir()
         self.git("clone", "-q", "--no-local", str(checkout), str(clone), cwd=self.root)
-        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD", cwd=clone)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD^", cwd=clone)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=clone)
         self.git("remote", "set-url", "origin", "https://example.invalid/org/web.git", cwd=clone)
         rc, _ = orch._git(clone, "cat-file", "-e", old_head)
         self.assertNotEqual(rc, 0)
@@ -210,6 +203,8 @@ class IdentityLandingTests(RetroWorkspace):
                 clone = root / "fresh" / "web"
                 clone.parent.mkdir()
                 self.git("clone", "-q", "--no-local", "-b", "feature", str(remote), str(clone))
+                self.git("update-ref", "refs/remotes/origin/main", "HEAD^", cwd=clone)
+                self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=clone)
                 self.git("remote", "set-url", "origin", "https://example.invalid/org/web.git", cwd=clone)
                 self.assertNotEqual(orch._git(clone, "cat-file", "-e", old)[0], 0)
                 for risk in ("low", "medium", "high"):

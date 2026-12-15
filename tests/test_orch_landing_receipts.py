@@ -17,6 +17,7 @@ class TestLandingReceipts(ReceiptFixture, unittest.TestCase):
         self.git("add", str(self.policy))
         self.git("commit", "--quiet", "-m", "base policy")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", candidate)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]

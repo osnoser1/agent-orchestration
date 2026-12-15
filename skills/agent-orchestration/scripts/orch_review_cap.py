@@ -83,8 +83,9 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     allowed = [offer for offer in offers if not any(model["id"] in excluded or core.review_family(model) in blocked
                for model in core._exposed_review_models(catalog, assets, [offer]))]
     if not allowed:
-        retry = core._orch_command(a, "select", "--role", "reviewer", "--final-review", "--repo", repo,
-                                   "--repo-dir", root, "--ref", ref, "--available", "@available-models.txt",
+        final = ("--final-review",) if core._opt_bool(a, "final_review") else ()
+        retry = core._orch_command(a, "select", "--role", "reviewer", *final, "--repo", repo,
+                                   "--repo-dir", root, *(("--ref", ref) if ref else ()), "--available", "@available-models.txt",
                                    preserve=("base", "head", "implementer", "complexity", "risk", "run_id",
                                              "assets", "catalog", "ledger"))
         return f"save offers including an independent reviewer in available-models.txt and run {retry}"

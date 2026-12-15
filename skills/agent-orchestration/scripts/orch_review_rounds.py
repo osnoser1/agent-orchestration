@@ -290,8 +290,9 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         snapshot = None
         if event == "review-round":
             if not previous:
-                effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
-                                                         ci_lines.append))
+                context = _review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
+                                                  ci_lines.append)
+                effective = {**context, **effective}
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and core._runs.key(run_id) in implementer_runs:
@@ -539,6 +540,8 @@ def _load_selection(core, a):
                                            "--evidence", selection, preserve=("repo_dir", "implementer", "assets", "catalog", "ledger"))
                 raise ValueError(f"run {dispatch}, then run {retry}")
             a.run_id = bound["worker_run"]
+            if bound.get("risk") == "high":
+                a.risk = "high"
             a.reviewer = bound.get("effective") or bound["rung"]
         except (OSError, ValueError) as exc:
             core._action(str(exc))
@@ -616,7 +619,7 @@ def _review_round(core, a):
         return 1
     reader = core._sibling_module("orch_review_inputs")
     try:
-        policy = reader.review_policy(core, a, repo_dir) if a.base or a.repo_dir or not a.repo else {}
+        policy = reader.round_policy(core, a, repo_dir, aliases)
     except ValueError as exc:
         return _report_review_record_error(core, exc)
     repo = core._log_repo(a, aliases, repo_dir, policy=policy)
@@ -652,8 +655,7 @@ def _review_round(core, a):
             result, counts = _review_result(core, a)
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
-            row.update(core._review_range(a, repo_dir, result, counts))
-            reader.promote(core, a, repo_dir, policy, row.get("base"), row.get("head"))
+            row.update(reader.classified_range(core, a, repo_dir, policy, result, counts))
             if result is not None:
                 row["result"] = result
             if counts:

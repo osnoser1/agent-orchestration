@@ -71,10 +71,9 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
 
     def test_mode_only_and_submodule_changes_require_a_delta(self):
         self.review_limit(12)
-        self.policy.write_text(
+        self.configure_target(
             self.policy.read_text().replace('{"cross_family_high_risk": true}',
                                             '{"cross_family_high_risk": true, "text_only_paths": ["index.txt", "module"]}'),
-            encoding="utf-8",
         )
         original = prior = self.head
         self.scope()

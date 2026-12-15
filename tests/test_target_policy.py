@@ -16,7 +16,7 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
         low = policy.replace("index.txt", "other.txt")
         self.policy.write_text(policy if high else low)
         self.git("add", ".agents")
-        self.git("commit", "-m", "Target policy")
+        self.git("commit", "--allow-empty", "-m", "Target policy")
         self.base = self.git("rev-parse", "HEAD")
         behaviour.fixture_target(self.checkout, self.env, self.base)
         self.policy.write_text(low if high else policy)
@@ -40,8 +40,37 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
 
     def test_record_removed(self):
         self.prepare(True)
-        self.assertIn("risk promoted to high", self.record("review", self.head))
+        self.assertIn("risk promoted to high", self.record("review", self.head, "--risk", "low"))
+
+    def test_advanced_tip_classifies_an_older_review_range(self):
+        self.prepare(False)
+        self.advance_policy("- Repo-name: example\n- High risk: other.txt\n")
+        self.assertNotIn("risk promoted to high", self.record("review", self.head, "--risk", "low"))
+        self.advance_policy("- Repo-name: example\n- High risk: index.txt\n")
+        self.assertIn("risk promoted to high", self.record("later", self.head, "--risk", "low"))
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertEqual([row["risk"] for row in rows if row["event"] == "review-round"], ["low", "high"])
 
     def test_record_added(self):
         self.prepare(False)
-        self.assertNotIn("risk promoted to high", self.record("review", self.head))
+        self.assertNotIn("risk promoted to high", self.record("review", self.head, "--risk", "low"))
+
+    def test_promoted_selection_requires_another_family_under_scoped_policy(self):
+        self.prepare(True)
+        self.advance_policy('- Repo-name: example\n- High risk: index.txt\n'
+                            '- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n')
+        output = self.cli("--harness", "t3", "select", "--role", "reviewer", "--repo-dir", str(self.checkout),
+                          "--ref", self.ref, "--run-id", "pick", "--implementer", "engine-a", "--risk", "low",
+                          "--complexity", "hard", "--available", "pool-c:engine-z", *self.range, rc=3)
+        self.assertIn("independent reviewer", output)
+        self.assertNotIn("select-receipt", self.ledger.read_text())
+
+    def test_missing_target_stops_before_receipts(self):
+        self.prepare(True)
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        before = self.ledger.read_bytes()
+        self.assertIn("fetch", self.record("review", self.head, "--risk", "low", rc=1))
+        self.assertIn("fetch", self.cli("select", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                      "--role", "reviewer", "--implementer", "engine-a", "--risk", "low", "--complexity", "hard",
+                      "--available", "pool-b:engine-b", "--run-id", "pick", *self.range, rc=1))
+        self.assertEqual(self.ledger.read_bytes(), before)

@@ -208,6 +208,7 @@ def fixture_automatic_merges(cwd, env, base, head, count):
         fixture_git(cwd, env, "merge", "--no-ff", "--quiet", "-m", f"merge base update {index}", base)
         head = fixture_git(cwd, env, "rev-parse", "HEAD")
         updates.append([base, head])
+    fixture_target(cwd, env, base)
     return updates
 
 
@@ -232,7 +233,6 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
         head = expected
     if updates := case.get("automatic_merges"):
         actual = fixture_automatic_merges(checkout_dir, env, base, head, len(updates))
-        fixture_target(checkout_dir, env, actual[-1][0])
         if case.get("checkout_first_merge"):
             fixture_git(checkout_dir, env, "checkout", "--quiet", "--detach", actual[0][1])
         if actual != updates:

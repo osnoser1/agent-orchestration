@@ -15,7 +15,10 @@ class ExplicitLandingBase(ReceiptFixture, unittest.TestCase):
     def test_explicit_base_ahead_holds_until_the_target_is_fetched(self):
         self.base = self.head
         current = self.advance("Follow-up")
+        target = self.git("rev-parse", "origin/main")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.record("follow-up", current)
+        self.git("update-ref", "refs/remotes/origin/main", target)
         held = self.land(risk="low", rc=3)
         self.assertIn("ancestor of the fetched tip", held)
         retry = held.split(", then run ")[-1].strip()
@@ -29,7 +32,10 @@ class ExplicitLandingBase(ReceiptFixture, unittest.TestCase):
         self.record("r1", parent, "--finding-class", "regression-vs-base", result="findings")
         self.base = parent
         head = self.advance("Follow-up")
+        target = self.git("rev-parse", "origin/main")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.record("follow-up", head, "--finding-class", "follow-up")
+        self.git("update-ref", "refs/remotes/origin/main", target)
         self.git("branch", "target", tip)
         self.git("remote", "add", "origin", ".")
         self.git("config", "remote.origin.fetch", "+refs/heads/target:refs/remotes/origin/main")
@@ -57,5 +63,8 @@ class ExplicitLandingBase(ReceiptFixture, unittest.TestCase):
         self.git("checkout", "-q", "--detach", self.head)
         self.base = self.head
         current = self.advance("Follow-up")
+        target = self.git("rev-parse", "origin/main")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.record("review", current)
+        self.git("update-ref", "refs/remotes/origin/main", target)
         self.assertIn("ancestor of the fetched tip", self.land(rc=3))

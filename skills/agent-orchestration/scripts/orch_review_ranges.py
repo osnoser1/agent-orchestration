@@ -509,6 +509,10 @@ def _landing_matched_review(
                                               merge=row.get("scope") == "merge-resolution", delta=row.get("delta_from"))
             raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{error}; record with {command}", command))
         raise ValueError(f"re-review the full range {base}..{head}; {error}")
+    if not bound and numbered:
+        _, pending = _review_decisions(core, numbered, options)
+        for row in core._capped(pending):
+            print(f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}")
     if not bound:
         if fixed_repo:
             message = (f"record a full review of {base}..{head} for ledger repository {repo}; "

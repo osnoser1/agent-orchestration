@@ -510,8 +510,36 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
     )
 
 
+def _selection_hold(core, a, gate, ref, history):
+    pinned = core._opt_str(a, "base") and core._opt_str(a, "head")
+    if pinned:
+        reader = core._sibling_module("orch_review_inputs")
+        root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
+        policy = reader.review_policy(core, a, root)
+        a.head = core._review_commit(root, a.head)
+        if not a.head:
+            raise ValueError("pass the full reviewed commit SHA with --head and rerun select")
+        reader.resolve_dispatch_base(core, a)
+        reader.promote(core, a, root, policy, a.base, a.head)
+    if not ref and not pinned:
+        return None
+    cap = core._sibling_module("orch_review_cap")
+    role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
+    assets = core._assets_at(gate.ap)
+    if ref and (role in cap.WORKERS or core._opt_bool(a, "final_review")):
+        if hold := cap.dispatch_hold(core, a, gate.path, assets, ref, role, entries=history[1]()):
+            return hold
+    if (pinned and role == "reviewer" and core._opt_str(a, "implementer") and a.risk == "high"
+            and core._opt_str(a, "available") and not core._opt_str(a, "review_discovery")):
+        repo = core._log_repo(a, core._repo_aliases(assets), root)
+        return cap._filter_authors(core, a, assets, root, repo, ref, [a.implementer])
+    return None
+
+
 def select(core, a):
     core._begin(a)
+    if not core._opt_str(a, "base") and not core._opt_str(a, "ref"):
+        core._project_options()
     try:
         plan = core._selection_plan(a)
     except (OSError, ValueError) as exc:
@@ -524,20 +552,9 @@ def select(core, a):
     ref = core._opt_str(a, "ref")
     history = core._ranking_history(a, gate.ap, strict=bool(ref))
     try:
-        if core._opt_str(a, "base") and core._opt_str(a, "head"):
-            reader = core._sibling_module("orch_review_inputs")
-            root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
-            policy = reader.review_policy(core, a, root)
-            reader.resolve_dispatch_base(core, a)
-            reader.promote(core, a, root, policy, a.base, a.head)
-        if ref:
-            cap = core._sibling_module("orch_review_cap")
-            role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
-            if role in cap.WORKERS or core._opt_bool(a, "final_review"):
-                hold = cap.dispatch_hold(core, a, gate.path, core._assets_at(gate.ap), ref, role, entries=history[1]())
-                if hold:
-                    core._action(hold)
-                    return 3
+        if hold := _selection_hold(core, a, gate, ref, history):
+            core._action(hold)
+            return 3
         run_id, rubric = receipts.selection_inputs(core, a, gate.path)
     except (OSError, ValueError) as exc:
         core._action(str(exc) if type(exc) is ValueError else "restore ledger access and rerun select")

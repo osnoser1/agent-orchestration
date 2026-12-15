@@ -20,14 +20,14 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
                 self.assertIn("review receipt: same-family", self.land("--available", "pool-a:engine-z"))
 
     def test_no_discovery_reports_same_family_relation(self):
-        self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
+        self.configure_target("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
         self.review("same", "pool-c", "engine-z")
         self.assertIn("review receipt: same-family family-a -> family-a", self.land())
 
     def test_same_model_fresh_runs_cannot_approve(self):
-        self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
+        self.configure_target("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
         initial = self.ledger.read_text()
@@ -40,7 +40,7 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
                 self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3)
 
     def test_implementer_run_cannot_be_a_fresh_review(self):
-        self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
+        self.configure_target("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
         initial = self.ledger.read_text()
@@ -59,7 +59,7 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
 class LocalReview(ReceiptFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         self.local = self.assets.with_name("catalog.local.yaml")
         self.author = dict(id="engine-y", name="First", family="family-a", cost="normal",
@@ -120,7 +120,7 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
         self.scope()
         self.review("same", "pool-a", "engine-x")
         for required in (True, False):
-            self.policy.write_text("- Repo-name: example\n- Review-options: " +
+            self.configure_target("- Repo-name: example\n- Review-options: " +
                                    json.dumps({"cross_family_high_risk": required}) + "\n")
             self.assertIn("dispatch reviewer", self.select("engine-a", "engine-x", risk="high"))
             self.land("--available", "pool-a:engine-x,pool-b:engine-b", rc=3 if required else 0)

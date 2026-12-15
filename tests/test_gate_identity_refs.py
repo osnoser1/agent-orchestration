@@ -383,11 +383,14 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.ref = "PR-7"
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
         self.git("remote", "add", "upstream", "https://github.com/team/example.git")
+        self.git("update-ref", "refs/remotes/upstream/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
         self.ref = "github.com/team/example#7"
         self.advance("new patch")
         output = self.record("fresh", self.head)
         self.assertIn("round: 2/3", output)
         self.assertIn("advisory: github.com/team/example#7", output)
+        self.git("symbolic-ref", "--delete", "refs/remotes/upstream/HEAD")
         self.assertIn("hold landing", self.land(risk="low", rc=3))
         blocker, fresh = self.rows("review-round")
         self.assertNotIn("proof", blocker["ref_identity"])
@@ -518,7 +521,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
                 self.assertNotIn("ref_shadow", row, flags)
                 if name == "other":
                     self.assertNotIn("ref_identity", row)
-        self.assertIn("map other to example", result.stdout)
+        self.assertIn("determine the target tip", result.stdout)
 
     def test_selection_cannot_borrow_an_unrelated_checkout(self):
         self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
@@ -534,18 +537,18 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertNotIn("proof", row["ref_identity"])
 
     def test_checkout_commit_keeps_local_identity_across_project_rename(self):
-        self.policy.write_text("- Repo-name: old-name\n")
+        self.configure_target("- Repo-name: old-name\n")
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
-        self.policy.write_text("- Repo-name: new-name\n")
+        self.configure_target("- Repo-name: new-name\n")
         self.advance("new patch")
         output = self.record("fresh", self.head)
         self.assertEqual([row["repo"] for row in self.rows("review-round")], ["old-name", "new-name"])
         self.assertNotIn("shadow=distinct", output)
 
     def test_alias_keeps_security_history_across_project_rename(self):
-        self.policy.write_text("- Repo-name: old-name\n")
+        self.configure_target("- Repo-name: old-name\n")
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
-        self.policy.write_text("- Repo-name: new-name\n")
+        self.configure_target("- Repo-name: new-name\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             "preferences: {ledger: {repo_aliases: {old-name: new-name}}}\n")
         self.advance("new patch")

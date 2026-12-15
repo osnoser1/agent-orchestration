@@ -51,6 +51,37 @@ class _LandingPolicy(NamedTuple):
     queue: bool
     target_policy: dict
 
+def _missing_target(core, a, root, gate):
+    if core._opt_str(a, "repo_name") and core._git(root, "rev-parse", "--git-dir")[0]:
+        return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
+    item = core.ForgeItem.parse(a.ref)
+    _, names = core._git(root, "remote")
+    remote = next(core._checkout_forge_remotes(root, item.repo, names), None) if item else (
+        "origin" if "origin" in names.splitlines() else None)
+    cd = core.shlex.join(("cd", root))
+    retry = core._land_check_command(a, "--repo", root, omit=("repo",))
+    if remote:
+        quoted = core.shlex.quote(remote)
+        command = f"{cd} && git fetch {quoted} && git remote set-head {quoted} --auto"
+        print("hold landing; determine the target tip by fetching the default branch")
+    else:
+        print("hold landing; determine the target tip: add a matching remote or use a forge adapter")
+        if not item:
+            return gate.hold("target-tip-unknown", f"add an origin remote for the target repository and fetch its default branch, then {retry}")
+        name = "forge"
+        while name in names.splitlines():
+            name += "-upstream"
+        quoted = core.shlex.quote(name)
+        url = core.shlex.quote("https://" + item.repo + ".git")
+        command = f"{cd} && git remote add {quoted} {url} && git fetch {quoted} && git remote set-head {quoted} --auto"
+    action = f"({command}) && {retry}"
+    if len("action: " + action) > 350:
+        print(f"setup: ({command})")
+        print(f"retry: {retry}")
+        action = "run the setup command above, then the retry command above"
+    return gate.hold("target-tip-unknown", action)
+
+
 def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
     replay = argparse.Namespace(**vars(a))
@@ -89,6 +120,8 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
             core, a, repo_dir, tip=prepared.state["base"] if prepared else None, landing=True)
     except ValueError as exc:
         return gate.hold("preflight", f"hold landing; {exc}")
+    if not base_tip:
+        return _missing_target(core, replay, repo_dir, gate)
     item = prepared.item if prepared is not None else None
     return _LandingInputs(
         replay=replay, clearing=clearing, assets_path=ap, catalog_path=cpath, repo_dir=repo_dir, gate=gate,

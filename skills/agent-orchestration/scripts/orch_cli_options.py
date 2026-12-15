@@ -479,7 +479,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--ref", help="verified item URL or qualified item")
         p.add_argument("--dry-run", action="store_true", help="validate without appending a missing item kind")
     if n == "review-round":
-        p.add_argument("--risk", choices=["low", "medium", "high"], help="minimum risk of the reviewed range")
+        p.add_argument("--risk", choices=["low", "medium", "high"], help=argparse.SUPPRESS)
         p.add_argument("--selection", help=argparse.SUPPRESS)
         p.add_argument("--repo", "--repo-name", dest="repo", metavar="NAME", help="canonical repo name")
         p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")

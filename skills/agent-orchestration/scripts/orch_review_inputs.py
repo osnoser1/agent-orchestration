@@ -205,7 +205,7 @@ def _unverified_review_base(core, a, root, base, head, resolved, tip):
 
 def review_merge_base(core, a, root, base, head, *, required=True):
     result = core._landing_preflight.resolve_review_base(
-        core, root, head, supplied=base, discover_ref=core._opt_str(a, "ref") or "",
+        core, root, head, supplied=base, target_tip=getattr(a, "_target_tip", None), discover_ref=core._opt_str(a, "ref") or "",
     )
     if result.base:
         return result.base
@@ -227,8 +227,7 @@ def resolve_dispatch_base(core, a):
     if base and head:
         resolved = review_merge_base(core, a, root, base, head, required=False)
         print_review_base(base, resolved)
-        if resolved != base:
-            a.base = resolved
+        a.base = resolved
 
 
 def reviewed_range(core, a, repo_dir, result, counts):
@@ -270,26 +269,39 @@ def target_policy(core, a, root, *, tip=None, landing=False):
                 core, a, root, optional=core._opt_str(a, "base") is not None)
         else:
             ref = core._review_checkout_ref(root, core._opt_str(a, "ref") or "")
-            remotes, tips = core._landing_preflight._fetched_default_tips(core, root, core.ForgeItem.parse(ref))
+            _, tips = core._landing_preflight._fetched_default_tips(core, root, core.ForgeItem.parse(ref))
             if len(tips) == 1:
                 tip, remote = next(iter(tips.items()))
-            if tip and (base := core._opt_str(a, "base")):
+            if base := core._opt_str(a, "base"):
                 commit = core._review_commit(root, base)
-                if not commit or not core._landing_preflight.resolve_review_base(
-                        core, root, None, supplied=commit, target_tip=tip).on_target:
-                    raise ValueError(f"verify --base against the fetched target; run {core.shlex.join(('git', '-C', root, 'fetch', remote))} "
-                                     "and pass the target merge-base with --base")
+                if not commit:
+                    raise ValueError(f"cannot resolve base {base}; pass the full fetched commit SHA with --base")
+                head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+                resolved = core._landing_preflight.resolve_review_base(core, root, head, supplied=commit, target_tip=tip)
+                if not resolved.on_target:
+                    if head and core._opt_str(a, "run_id") and hasattr(a, "evidence"):
+                        raise ValueError(_unverified_review_base(core, a, root, commit, head, resolved.merge_base, tip))
+                    git = core.shlex.join(("git", "-C", root, "fetch", remote or "--all"))
+                    raise ValueError(f"cannot verify --base against the fetched target; run {git} and pass the target merge-base with --base")
     if not tip:
+        if landing:
+            return None, None, None
         git = core.shlex.join(("git", "-C", root))
         raise ValueError(f"cannot verify target policy; run {git} fetch origin and {git} remote set-head origin --auto")
     loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=tip)
+    if "Review-options" in loaded["invalid_fields"] and core._opt_bool(a, "text_only"):
+        raise ValueError(f"repair Review-options value {loaded['fields'].get('Review-options')!r} in {loaded['source_rel']}")
+    invalid = [key for key in core.REVIEW_GATE_FIELDS if key in loaded["invalid_fields"]]
+    if invalid:
+        raise ValueError(f"repair {', '.join(invalid)} in repo policy")
     if loaded["errors"]:
         raise ValueError("repair live base policy: " + core._shown(loaded["errors"][0], 180))
     return tip, remote, loaded
 
 
 def review_policy(core, a, root):
-    if not core._opt_str(a, "base") and core._git(root, "rev-parse", "--git-dir")[0]:
+    if not core._opt_str(a, "base") and (core._git(root, "rev-parse", "--git-dir")[0]
+                                         or (core._opt_bool(a, "self_review") and not core._review_commit(root, "HEAD"))):
         return core._project_options(root)
     if not hasattr(a, "_target_policy"):
         tip, _, loaded = target_policy(core, a, root)
@@ -298,9 +310,24 @@ def review_policy(core, a, root):
     return a._target_policy
 
 
+def round_policy(core, a, root, aliases):
+    if not a.base and not a.repo_dir and a.repo:
+        if core._log_repo(a, aliases, root) != core._log_repo(None, aliases, root, policy={}):
+            return {}
+    return review_policy(core, a, root)
+
+
 def promote(core, a, root, policy, base, head):
-    if core._opt_str(a, "risk") == "high":
+    if not base or not head or core._opt_str(a, "risk") == "high":
         return
-    if base and head and core._landing_check._landing_high_risk(core, a, root, policy, reviewed=(base, head)):
+    if core._landing_check._landing_high_risk(core, a, root, policy, reviewed=(base, head)):
         a.risk = "high"
         print("risk promoted to high by target High risk rules")
+
+
+def classified_range(core, a, root, policy, result, counts):
+    row = core._review_range(a, root, result, counts)
+    promote(core, a, root, policy, row.get("base"), row.get("head"))
+    if core._opt_str(a, "risk"):
+        row["risk"] = a.risk
+    return row

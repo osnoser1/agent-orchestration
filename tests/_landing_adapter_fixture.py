@@ -113,6 +113,7 @@ else:
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
         self.target["base"] = self.base
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.set_forge(head=self.head)
         self.scope()
 

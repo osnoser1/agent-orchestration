@@ -423,7 +423,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         _, _, second = self.merge_update(False, old_base=base, old_head=first, scope=False)
         before = self.ledger.read_text()
         out = self.record("partial", second, base=first, rc=1)
-        self.assertIn("recover the full range with orch.py land-check", out)
+        self.assertIn(f"--base {first} is outside the fetched target history", out)
         self.assertEqual(self.ledger.read_text(), before)
 
     def test_partial_receipt_cannot_hide_ineligible_manual_review(self):
@@ -518,7 +518,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         args = ["select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,
                 *self.range, "--risk", "high", "--complexity", "hard", "--implementer", "engine-a",
                 "--available", "pool-a:engine-z"]
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n', base=self.range[1])
         self.assertIn("independent reviewer", self.cli("--harness", "t3", *args, rc=3))
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":false}}}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":false}}}\n', base=self.range[1])
         self.assertIn("dispatch reviewer", self.cli("--harness", "t3", *args))
