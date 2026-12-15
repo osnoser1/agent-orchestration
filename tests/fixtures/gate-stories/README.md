@@ -45,3 +45,33 @@ replay path. Both CLIs must complete each event.
   `decision`, `cap_decision`, `budget` (used/limit), `identity`, `worker_run`,
   `range`, `mode`, `finding_classes`, `resolves`, `evidence`, `used` (receipt
   run), `close_and_redesign` or `interrupt` where emitted. Use symbolic ranges such as `{B}..{H}`.
+
+## Combination replay
+
+Run `python3 tools/repo.py gate-diff --base origin/main --combine` on committed
+changes. GitHub discovery reads same-repository open PR heads for the target
+and the available accumulated merge-group ref. The Git preference
+`gateCombine.includeForks` defaults to false. Set it to true with
+`git config gateCombine.includeForks true` to include fork PR heads.
+Automatic replay isolates each story and tree in a separate Bubblewrap
+environment with the system Python on Linux and no network. Use `--pr NUMBER`
+to focus sandboxed discovery on specific PRs. For trusted local
+refs, including on macOS or without a forge, pass `--with REF` for each
+candidate and optionally `--queue-ref REF`. `--head REF` pins the primary
+ref and uses local refs. `--story FILE.json` focuses a reproduction.
+
+The runner compares provisional Git trees and never updates a checkout, PR,
+or queue. Open branches qualify when their changed paths intersect the
+dependencies reached by the same story. Coverage comes from real Python
+imports and calls on the base and both sides of a pair, and includes synthetic input
+changes. Mark a story `"critical": true` to run it for every selected pair.
+The queue candidate runs the full selected suite. Cache entries are scoped
+to one run and reuse identical skill trees, policy inputs and story histories.
+
+Warnings identify solo failures, incompatible combinations, and transitions
+with competing proposals. Reduction preserves the same failure while trying
+smaller branch groups and event subsequences. A queue snapshot can be reduced
+to individual PRs when the captured PR heads reconstruct its tree. Otherwise
+its ref stays intact as one candidate. Combination replay always returns an
+advisory result. Add `self-review` events with a `run` ID to exercise the
+implementer's pass budget.

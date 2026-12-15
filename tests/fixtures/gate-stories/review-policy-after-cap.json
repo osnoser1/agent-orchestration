@@ -1,0 +1,13 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "blocking", "result": "findings",
+      "args": ["--finding-class", "security"], "expect": {"action": "cap"}},
+    {"event": "report", "ref": "EX-8", "run": "accepted", "result": "findings",
+      "args": ["--finding-class", "accepted-risk"], "expect": {"action": "group 0 follow-up finding(s) by cause"}}
+  ]
+}

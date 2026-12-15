@@ -1,0 +1,10 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "regression", "result": "regression",
+      "args": ["--finding-class", "regression-vs-base"], "expect": {"action": "stop-and-redesign"}}
+  ]
+}
