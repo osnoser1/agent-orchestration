@@ -45,6 +45,8 @@ class LaunchBriefTests(unittest.TestCase):
         spec = self.cwd / "dispatch.launch.yaml"
         spec.write_text(spec.read_text().replace("role: implementer", "role: reviewer\nimplementer: engine-a")
                         .replace("repo: .", "repo: checkout"))
+        catalog = self.cwd / "catalog.yaml"
+        catalog.write_text(catalog.read_text().replace("scores: {high: 65}", "scores: {high: 30}"))
         ledger = self.cwd / "brief.jsonl"
         prior = {"event": "review-round", "repo": "checkout", "ref": "EX-21", "base": base, "head": head,
                  "dirty": False, "result": "findings", "run_id": "earlier-review", "finding_classes": {"security": 1},
@@ -65,6 +67,21 @@ class LaunchBriefTests(unittest.TestCase):
         self.assertEqual(selection["brief_sha"], hashlib.sha256(payload.read_bytes()).hexdigest())
         self.assertEqual(selection["paths"], ["src/**"])
         self.assertIs(selection["provisional"], False)
+        common = ("--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", ledger.name)
+        manual = self.run_orch("select", "--full", "--role", "reviewer", "--implementer", "engine-a",
+                               "--available", "pool-b:engine-b", "--risk", "medium", "--complexity", "hard",
+                               "--repo", "checkout", "--ref", "EX-22", "--run-id", "manual-review", *common)
+        self.assertIn("below tier", manual.stdout)
+        observation = json.loads((ROOT / behaviour.FIXTURES / "inputs/dispatch-observation.json").read_text())
+        history = []
+        for ref, receipt in (("EX-21", "compiled-review"), ("EX-22", "manual-review")):
+            observation["runId"] = receipt + "-worker"
+            (self.cwd / "observed.json").write_text(json.dumps(observation))
+            self.run_orch("dispatch-check", "--harness", "t3", "--ref", ref, "--selection", receipt,
+                          "--observed", "observed.json", *common)
+            output = self.run_orch("history", "--role", "reviewer", "--ref", ref, *common).stdout
+            history.append(next(line.replace(ref, "ITEM") for line in output.splitlines() if line.startswith(ref + ":")))
+        self.assertEqual(history[0], history[1])
         self.run_orch("launch", "--check-brief", payload.name, "--brief-role", "reviewer")
         payload.write_text(text.replace("REVIEWED HEAD:", "UNRECOGNIZED HEAD:"))
         error = self.run_orch("launch", "--check-brief", payload.name, "--brief-role", "reviewer", rc=1)
@@ -79,12 +96,13 @@ class LaunchBriefTests(unittest.TestCase):
             with self.subTest(harness=harness):
                 args = ("launch", spec.name, "--no-probe", "--harness", harness, "--assets", "pools.yaml")
                 preview = self.run_orch(*args, "--print-brief")
-                self.run_orch(*args)
+                launched = self.run_orch(*args)
                 payload = json.loads((self.cwd / "dispatch.payload.json").read_text())
                 self.assertEqual(payload["message"], preview.stdout)
                 self.assertEqual(payload["modelSelection"]["instanceId"], "codex")
                 if harness == "codex":
                     self.assertEqual(payload["argv"][-1], preview.stdout)
+                    self.assertIn("record thread.started.thread_id", launched.stdout)
 
     def test_orchestrator_receipt_ref_matches_phase_header(self):
         spec = self.cwd / "dispatch.launch.yaml"

@@ -95,7 +95,7 @@ type BriefRequest = {
 };
 type CheckRequest = { mode: "check"; text: string; role?: Role };
 
-function sections(text: string, known: readonly string[]): Section[] {
+function sections(text: string, known: readonly string[], requireHeader = false): Section[] {
   const found: Section[] = [];
   let fence = "";
   for (const raw of text.split("\n")) {
@@ -108,6 +108,11 @@ function sections(text: string, known: readonly string[]): Section[] {
     const previous = found.at(-1);
     if (known.includes(name)) found.push({ name, text: body });
     else if (previous) previous.text += "\n" + line;
+    else if (requireHeader && line.trim()) {
+      throw new Error(
+        "move text before the first field into CONTEXT / KNOWN FACTS: and rerun launch",
+      );
+    }
   }
   return found;
 }
@@ -150,7 +155,7 @@ function checkBrief(text: string, role?: Role): string[] {
 }
 
 function authoredSections(req: BriefRequest, verification: string | undefined): Section[] {
-  const fields = sections(req.text, [...authorFields, ...generatedFields]);
+  const fields = sections(req.text, [...authorFields, ...generatedFields], true);
   const invalid = fields.filter((field) => !authorFields.includes(field.name));
   const duplicates = authorFields.filter(
     (name) => fields.filter((field) => field.name === name).length > 1,
@@ -160,7 +165,10 @@ function authoredSections(req: BriefRequest, verification: string | undefined): 
       fields,
       verification === undefined ? authored : authored.filter((name) => name !== "VERIFICATION"),
     ).map((name) => `add a non-empty ${name}: block`),
-    ...invalid.map(({ name }) => `remove the generated ${name}: field`),
+    ...invalid.map(
+      ({ name }) =>
+        `indent or quote a literal ${name}: line inside CONTEXT / KNOWN FACTS:, or remove the generated field`,
+    ),
     ...duplicates.map((name) => `keep one ${name}: block`),
   ];
   if (problems.length) throw new Error(problems.join("; "));
@@ -273,12 +281,8 @@ function selfReview(req: BriefRequest): string[] {
 }
 
 function compileBrief(req: BriefRequest): { brief: string; brief_sha: string } {
-  const verification =
-    req.policy.Verification ??
-    (req.review
-      ? `Run ${req.review.command} to refresh exact-head evidence. Follow REVIEW VERIFICATION and run the repository-required checks for this change.`
-      : undefined);
-  const inputs = authoredSections(req, verification);
+  const verification = req.policy.Verification?.trim() ?? "";
+  const inputs = authoredSections(req, verification || undefined);
   const brief =
     [
       ...(req.textPayload === true ? ["<!-- orch.py launch payload -->"] : []),

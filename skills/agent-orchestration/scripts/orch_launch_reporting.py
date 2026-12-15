@@ -95,7 +95,7 @@ def report_compiled_dispatch(core, a, gate, payload, out_path, plain, is_codex, 
         core._action("run launch without --print-brief to write a dispatch payload and record its selection" + review_tail)
         return 0
     invocation = ("send the text payload using the selected harness" if plain else
-                  "run command from the payload" if is_codex else "call t3_thread_launch with the payload")
+                  "run command from the payload, record thread.started.thread_id" if is_codex else "call t3_thread_launch with the payload")
     gate.passed()
     core._action(f"{invocation}; then run {verify}" + ("" if selection_id else " with the launch observation") + review_tail)
     return 0

@@ -6,11 +6,11 @@ Give each child one outcome. Set `brief_inputs` to a file relative to the launch
 
 ```text
 GOAL: <one outcome and its scope>
-CONTEXT / KNOWN FACTS: <paths, constraints, decisions, and evidence>
+CONTEXT / KNOWN FACTS: <paths, size budget, constraints, decisions, and evidence>
 VERIFICATION: <commands, expected results, and evidence to return>
 ```
 
-Paste the [cross-repo workspace block](harnesses.md#cross-repository-dispatch) as `WORKSPACE:` when available. Give reviewers the raw diff or an evidence pack. Supply `VERIFICATION:` for task-specific checks. If omitted, the compiler uses the repo's `Verification` policy or the review verification command and repository-required checks for reviewers. The authored block overrides either default.
+Paste the [cross-repo workspace block](harnesses.md#cross-repository-dispatch) as `WORKSPACE:` when available. Give reviewers the raw diff or an evidence pack. Supply concrete commands in `VERIFICATION:` unless the repo's `Verification` policy supplies them. An authored block overrides the policy.
 
 Run `orch.py launch SPEC` to generate the payload and selection receipt. For a preview, use `orch.py launch SPEC --print-brief --harness NAME`. A preview writes text on stdout and guidance on stderr. Generate the payload before dispatching and bind the observation with the printed `dispatch-check` command.
 
@@ -26,7 +26,7 @@ Run `orch.py launch SPEC` to generate the payload and selection receipt. For a p
 
 ## Hand-written briefs
 
-Fill the common line and your role's line. Use `FIELD: value` on its own line and add workspace, phase, or coordinator details when applicable.
+Fill the common line and your role's line. Use `FIELD: value` on its own line. State the size budget in `CONTEXT / KNOWN FACTS` and add workspace, phase, or coordinator details when applicable.
 
 - **All roles** — `GOAL`, `CONTEXT / KNOWN FACTS`, `VERIFICATION`, `OWNER_LANGUAGE`, `ACKS`, `SELECTION`, `SERVICE_TIER`, `CONSTRAINTS`, `WAITING`, `REPORT`, `IF BLOCKED`.
 - **Implementer** — `PUBLISH_MODE`, `LANDING`, `WORKER_SELF_REVIEW`, and `SELF_REVIEW_CAP` for cheap or full self-review.
@@ -53,6 +53,6 @@ Resolve owner language and acknowledgment policy with `orch.py report`. From a c
 
 ## Self-review and doc review
 
-The orchestrator owns independent review. For `cheap`, the worker runs tests and reads the diff. For `full`, use the review tools the harness allows, or review in-session when delegation is unavailable. For `none`, follow the brief's verification.
+The orchestrator owns independent review. For `cheap`, the worker runs tests and reads the diff. For `full`, use the review tools the harness allows, or review in-session when delegation is unavailable. For `none`, follow the brief's verification. If repo policy requires delegated review before publication and delegation is unavailable, publish with a hold and record the skipped review.
 
 For agent-facing docs, apply the target repo's writing guide, or `writing-for-agents` when absent. Run review → fix → re-review with at most three passes. Report each pass and list remaining gaps in `## Obstacles / not verified`.

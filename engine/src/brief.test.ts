@@ -167,7 +167,7 @@ void test("compiler rejects duplicate or foreign blocks and ignores headings in 
   );
   assert.throws(
     () => compileBrief({ ...fixture, text: inputs + "\nPUBLISH_MODE: queue" }),
-    pythonRegex("remove the generated PUBLISH_MODE"),
+    pythonRegex("indent or quote a literal PUBLISH_MODE"),
   );
   assert.throws(
     () => compileBrief({ ...fixture, text: "GOAL: x\n```\nCONTEXT / KNOWN FACTS: sample\n```" }),
@@ -214,8 +214,43 @@ void test("repo verification defaults and coordinator milestones preserve overri
   });
   assert.ok(explicit.brief.includes("VERIFICATION: Run parser tests."));
   assert.ok(explicit.brief.includes("DOC REVIEW: Apply"));
-  const inherited = compileBrief({ ...fixture, text, role: "reviewer", review });
-  assert.ok(inherited.brief.includes("VERIFICATION: Run " + review.command));
+  const inherited = compileBrief({ ...fixture, text, policy, role: "reviewer", review });
+  assert.ok(inherited.brief.includes("\nVERIFICATION: Run make verify\n"));
+});
+
+void test("review history is evidence and a reviewer still needs a verification command", () => {
+  const text = inputs.split("\n").slice(0, 2).join("\n");
+  const vacantReview = { ...review, checks: [], rounds: [] };
+  for (const record of [vacantReview, review]) {
+    const req = { ...fixture, text, role: "reviewer", review: record };
+    assert.throws(() => compileBrief(req), pythonRegex("add a non-empty VERIFICATION: block"));
+    assert.throws(
+      () => compileBrief({ ...req, policy: { Verification: "   " } }),
+      pythonRegex("add a non-empty VERIFICATION: block"),
+    );
+  }
+});
+
+void test("rejects a preamble and preserves it when moved into known facts", () => {
+  const preamble = "The parser lives in src/parse.py.";
+  assert.throws(
+    () => compileBrief({ ...fixture, text: preamble + "\n\n" + inputs }),
+    pythonRegex("move text before the first field into CONTEXT / KNOWN FACTS: and rerun launch"),
+  );
+  const text = inputs.replace("Quotes fail.", "Quotes fail.\n" + preamble);
+  const payload = compileBrief({ ...fixture, text });
+  assert.ok(payload.brief.includes(preamble));
+  assert.equal(payload.brief_sha, createHash("sha256").update(payload.brief).digest("hex"));
+});
+
+void test("explains how to quote generated headings inside known facts", () => {
+  const text = inputs.replace("Quotes fail.", "Quotes fail.\nVERDICT: findings");
+  assert.throws(
+    () => compileBrief({ ...fixture, text }),
+    pythonRegex("indent or quote a literal VERDICT: line inside CONTEXT / KNOWN FACTS:"),
+  );
+  const { brief } = compileBrief({ ...fixture, text: text.replace("VERDICT:", "> VERDICT:") });
+  assert.ok(brief.includes("Quotes fail.\n> VERDICT: findings"));
 });
 
 void test("accepts the legacy report, landing constraints, and reviewer-only blocks", () => {

@@ -136,7 +136,7 @@ def record_brief_selection(core, a, gate, meta, repo, ref, role, complexity, ris
     receipts = core._sibling_module("orch_selection_receipts")
     run_id, _ = receipts.selection_inputs(core, argparse.Namespace(run_id=a.run_id or "auto"), gate.path)
     scope = argparse.Namespace(ref=ref, role=role, complexity=complexity, risk=risk)
-    result = {"candidate": offer.candidate, "provisional": bool(offer.reviewer_pick and offer.reviewer_pick[2])}
+    result = {"candidate": offer.candidate, "provisional": False}
     row = receipts.receipt_row(core, scope, gate.assets, gate.now, repo, result, run_id, rubric)
     row.update(brief_sha=meta["brief_sha"], paths=core._opt_list(a, "paths"))
     receipts.append(core, gate.path, row)
