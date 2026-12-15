@@ -83,7 +83,14 @@ class History:
                 stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
         self.repo = cwd / "checkout"
         shutil.copytree(inputs / "checkout", self.repo)
+        policy = self.repo / ".agents/orchestration.md"
+        if "target_policy" in story:
+            policy.write_text(story["target_policy"], encoding="utf-8")
         self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
+        if "head_policy" in story:
+            policy.write_text(story["head_policy"], encoding="utf-8")
+            self.git("commit", "--amend", "--no-edit", "-a")
+            self.head = self.git("rev-parse", "HEAD")
         behaviour.fixture_target(self.repo, self.env, self.base)
         topology = story["topology"]
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
@@ -197,6 +204,8 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
+            if event.get("infer_base"):
+                span = span[2:]
             args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
@@ -205,6 +214,8 @@ class History:
                     args += ["--operation", "merge"]
         else:
             raise ValueError(f"unknown event {kind}")
+        if harness := event.get("harness"):
+            args = ["--harness", harness, *args]
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
 
     def follow(self, event):
