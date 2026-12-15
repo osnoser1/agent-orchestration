@@ -105,6 +105,9 @@ def _harness_issues(core, loaded_assets, errs):
     errs.extend(harness_errors)
     if core._has_scoped_legacy_item_refs(loaded_assets):
         errs.append(f"assets: {core._LEGACY_REFS_BASE_ONLY}")
+    identity = core._sibling_module("orch_gate_identity_refs")
+    if identity.has_scoped_transfers(core, loaded_assets):
+        errs.append(f"assets: {identity.TRANSFERS_BASE_ONLY}")
     if not harness_errors:
         for harness in core._map(loaded_assets.get("harnesses")):
             scoped = core._harness_config().effective_assets(loaded_assets, harness)
@@ -486,6 +489,9 @@ def _process_preference_errors(core, assets):
          "list of approved repository, item, range and approval links"),
         ("review.legacy_item_refs", core._preference(assets, "review.legacy_item_refs", {}),
          lambda value: core._legacy_item_refs(value) is not None, "map of canonical forge items to unique legacy repository and ref pairs"),
+        ("review.repo_transfers", core._preference(assets, "review.repo_transfers", {}),
+         lambda value: core._sibling_module("orch_gate_identity_refs").parse_transfers(core, value) is not None,
+         "map of old HOST/OWNER/REPO to the new repository on the same host, without chains"),
         ("review.signal", core._preference(assets, "review.signal", "none"), core._review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", core._preference(assets, "review.attest"), core._PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
         ("relative_reset_lag_minutes", core._preference(assets, "relative_reset_lag_minutes"), core._NONNEGATIVE_INT, "non-negative integer"),
@@ -519,6 +525,6 @@ def _process_preference_errors(core, assets):
                 "boolean" if isinstance(core.SURFACE_DEFAULTS[key], bool) else "positive integer")
                for key, value in core._surface_preferences(assets).items())
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
-            if (value is not None or key in ("review.signal", "review.legacy_item_refs",
+            if (value is not None or key in ("review.signal", "review.legacy_item_refs", "review.repo_transfers",
                                             "workspace.base", "workspace.branch_prefix", "workspace.pr_commands", "retro.default_lane", "retro.upstream_auto"))
             and not valid(value)] + core._sibling_module("orch_backlog").preference_errors(core, assets)

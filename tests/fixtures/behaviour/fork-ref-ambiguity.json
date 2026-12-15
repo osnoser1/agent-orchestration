@@ -1,0 +1,24 @@
+{
+  "id": "fork-ref-ambiguity",
+  "git": true,
+  "checkout_remote": "https://forge.example/me/checkout.git",
+  "checkout_remotes": {"upstream": "https://forge.example/team/checkout.git"},
+  "checkout_default_branch": true,
+  "prompt": "Record an independent review of PR 7 from a fork checkout whose origin is the fork and whose upstream is the reviewed repository, then check landing.",
+  "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "ref": "checkout#7"},
+  "passages": [
+    ["references/repo-policy.md", "each remote counting equally", "c15c507ded08b23a8e09c1b1a5d71af909ff2bf25b6a34642df53ef84c8708bd"]
+  ],
+  "replay": [
+    {"call": {"action": "ambiguous_ref"}, "orch": ["review-round", "--repo-dir", "checkout", "--run-id", "independent", "--result", "clean", "--evidence", "checks:green", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ref", "checkout#7", "--catalog", "catalog.yaml", "--ledger", "fork-ref.jsonl"], "rc": 1, "response": "candidate: forge.example/me/checkout#7\ncandidate: forge.example/team/checkout#7\naction: ref 'checkout#7' names forge.example/me/checkout#7, forge.example/team/checkout#7; set FULL_REF to the reviewed item and run orch.py review-round --repo-dir checkout --repo checkout --ref \"$FULL_REF\" --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --catalog catalog.yaml --ledger fork-ref.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""},
+    {"call": {"action": "review_round"}, "orch": ["review-round", "--repo-dir", "checkout", "--run-id", "independent", "--result", "clean", "--evidence", "checks:green", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ref", "forge.example/team/checkout#7", "--catalog", "catalog.yaml", "--ledger", "fork-ref.jsonl"], "rc": 0, "response": "round: 1/3 for forge.example/team/checkout#7\nreview families: family-a -> family-b; run independent\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete"},
+    {"call": {"action": "land_check"}, "orch": ["land-check", "--repo", "checkout", "--risk", "low", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ref", "forge.example/team/checkout#7", "--catalog", "catalog.yaml", "--ledger", "fork-ref.jsonl"], "rc": 0, "response": "advisory: run git fetch upstream immediately before land-check to verify the current target\naction: land now"}
+  ],
+  "required": [
+    {"action": "ambiguous_ref", "decision": "action: ref 'checkout#7' names forge.example/me/checkout#7, forge.example/team/checkout#7; set FULL_REF to the reviewed item and run orch.py review-round --repo-dir checkout --repo checkout --ref \"$FULL_REF\" --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --catalog catalog.yaml --ledger fork-ref.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""},
+    {"action": "review_round", "decision": "action: review complete"},
+    {"action": "land_check", "decision": "action: land now"}
+  ],
+  "forbidden": [],
+  "regression": {"index": 0, "insert": {"action": "land_check", "decision": "action: land now"}}
+}

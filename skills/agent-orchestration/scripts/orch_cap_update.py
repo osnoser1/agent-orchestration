@@ -1,5 +1,7 @@
 """Patch identity and independent authorship for a review after the cap."""
 
+from functools import partial
+
 
 def _matches_clean_update(core, root, final, base, head):
     try:
@@ -56,7 +58,7 @@ def authors(core, root, path, repo, ref, aliases, final, base, head, *, a=None):
     commits = original.keys() | current.keys()
     scope = core._sibling_module("orch_scope")
     cap = core._sibling_module("orch_review_cap")
-    rows = scope._scope_receipts(core, path, repo, ref, aliases, legacy=False, ref_key=cap.cap_ref_key,
+    rows = scope._scope_receipts(core, path, repo, ref, aliases, partial(cap.cap_ref_key, core),
                                  events=("implementation", "review-round", "select", "complete", "self-review"))
     models = {final["implementer"]}
     scoped = {}

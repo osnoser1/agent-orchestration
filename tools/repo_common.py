@@ -31,6 +31,7 @@ RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem
     "pointers": "point at an existing heading of that file (or fix the heading the pointer names)",
     "done-when": "add a `*Done when*: <checkable bound>` line to the section, or list a lookup section in tools/done-when-exempt.json",
     "hot-path": "use the shared reader or cached helper named at the call site",
+    "ref-identity": "compare refs through orch_gate_identity_refs matcher keys, or list the site in tools/repo_ref_guard.py EXCEPTIONS",
 }
 
 

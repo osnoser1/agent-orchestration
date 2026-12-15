@@ -191,6 +191,7 @@ preferences:
     allow_authorized_exception: false
     authorized_exceptions: []  # see references/review.md under Review receipts
     legacy_item_refs: {}  # see references/repo-policy.md under Legacy review state
+    repo_transfers: {}  # base-only; see references/repo-policy.md under Ref resolution and repository transfers
     max_rounds: 3
     round_counting: patch  # review counts each ordinary review
     on_cap: final-review
