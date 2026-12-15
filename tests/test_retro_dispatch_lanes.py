@@ -467,7 +467,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         self.assertEqual({k: v for k, v in self.rows()[-1].items() if k not in ("host_id", "idempotency_key")}, {
             "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch", "repo": "demo-app",
             "ref": "#21", "owner_approved": "https://example.invalid/decisions/7",
-            "ref_identity": {"version": 1, "kind": "unverified", "claim": "", "item_id": "21"},
+            "ref_identity": {"version": 1, "kind": "unverified", "item_kind": "unknown", "claim": "", "item_id": "21"},
             "skill_version": orch._ledger.installed_skill_version(),
         })
         recorded = self.ledger.read_bytes()
@@ -524,7 +524,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                                   for row in self.rows()[2:]], [{
                     "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch-exempt", "repo": "demo-app",
                     "ref": "#21", "owner_approved": "decision-7", "severity": severity,
-                    "ref_identity": {"version": 1, "kind": "unverified", "claim": "", "item_id": "21"},
+                    "ref_identity": {"version": 1, "kind": "unverified", "item_kind": "unknown", "claim": "", "item_id": "21"},
                     "skill_version": orch._ledger.installed_skill_version(),
                 }])
 
