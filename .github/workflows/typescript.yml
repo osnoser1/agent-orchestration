@@ -69,6 +69,7 @@ jobs:
         run: |
           cmp node_modules/@swarm-ax/swarmready/dist/ci-recovery/classifier.js ../.github/swarmready/ci-recovery/classifier.js
           cmp node_modules/@swarm-ax/swarmready/dist/ci-recovery/github.js ../.github/swarmready/ci-recovery/github.js
+          cmp node_modules/@swarm-ax/swarmready/LICENSE ../.github/swarmready/ci-recovery/LICENSE
           node ../.github/swarmready/ci-recovery/contract.test.mjs
       - name: Ratchet Oxlint configuration
         if: steps.changes.outputs.run_suite != 'false'

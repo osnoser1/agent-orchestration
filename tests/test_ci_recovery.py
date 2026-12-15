@@ -24,6 +24,7 @@ class CIRecoveryTests(unittest.TestCase):
         for name in ("classifier.js", "github.js"):
             with self.subTest(name=name):
                 self.assertEqual((RUNTIME / name).read_bytes(), (package / name).read_bytes())
+        self.assertEqual((RUNTIME / "LICENSE").read_bytes(), (package.parent.parent / "LICENSE").read_bytes())
 
     def test_workflow_scopes_recovery_to_the_existing_pr_policy(self):
         workflow = (ROOT / ".github/workflows/ci-recovery.yml").read_text()
