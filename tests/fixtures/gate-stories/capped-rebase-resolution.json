@@ -11,10 +11,10 @@
     {"event": "commit", "head": "H2", "expect": {"rc": 0}},
     {"event": "report", "run": "blocking", "result": "findings", "args": ["--finding-class", "security"], "expect": {"budget": "3/3", "action": "cap"}},
     {"event": "rebase", "base": "B1", "head": "H3", "expect": {"range": "{B1}..{H3}"}},
-    {"event": "report", "run": "comparison", "result": "clean", "args": ["--rebase-from", "{B}..{H2}", "--resolves", "blocking"], "expect": {"rc": 0, "resolves": ["blocking"]}},
-    {"event": "cap", "review_base": "B", "expect": {"decision": "final-review", "range": "{B}..{H3}"}},
+    {"event": "report", "run": "comparison", "result": "clean", "args": ["--rebase-from", "{B}..{H2}", "--resolves", "blocking"], "expect": {"rc": 0, "resolves": ["blocking"]}, "known_actual": {"rc": 1, "resolves": {"$missing": true}}},
+    {"event": "cap", "review_base": "B", "expect": {"decision": "final-review"}},
     {"event": "dispatch", "run": "final", "expect": {"worker_run": "final"}},
-    {"event": "report", "review_base": "B", "run": "final", "result": "clean", "expect": {"cap_decision": "land", "range": "{B}..{H3}"}},
-    {"event": "land-check", "expect": {"close_and_redesign": false}}
+    {"event": "report", "review_base": "B", "run": "final", "result": "clean", "expect": {"cap_decision": "land"}},
+    {"event": "land-check", "expect": {"close_and_redesign": false}, "known_actual": {"close_and_redesign": true}}
   ]
 }

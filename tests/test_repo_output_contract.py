@@ -218,7 +218,7 @@ class RepoContract(unittest.TestCase):
 
     def test_gate_diff_contract(self):
         self.assert_command_contract(Case(["gate-diff", "--base", "no-such-ref"], 2, CHECK_FINAL, rc=1,
-                                          shows=("gate-diff --base no-such-ref --full",)))
+                                          shows=("git fetch origin && python3 tools/repo.py gate-diff --base no-such-ref --full",)))
 
     def test_golden_diff_contract(self):
         self.assert_command_contract(self.golden_diff_case(), self.golden_diff_case(err=True))

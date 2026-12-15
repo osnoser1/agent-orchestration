@@ -50,16 +50,111 @@ class GateDiff(unittest.TestCase):
         event = {"event": "report", "expect": {"rc": 0}}
         story = {"events": [event]}
         before, after = [{"rc": 1}], [{"rc": 0, "budget": "1/3"}]
-        warnings, errors = gates.compare_story(Path("a.json"), story, before, after, "rule.py", "retry")
+        warnings, errors = gates.compare_story(Path("a.json"), story, before, after, "rule.py")
         self.assertFalse(errors)
         self.assertIn("budget", warnings[0])
         story["known_failure"] = "#123"
-        warnings, errors = gates.compare_story(Path("a.json"), story, before, before, "", "retry")
+        event["known_actual"] = {"rc": 1}
+        warnings, errors = gates.compare_story(Path("a.json"), story, before, before, "")
         self.assertFalse(errors)
         self.assertIn("known failure #123", warnings[0])
-        warnings, errors = gates.compare_story(Path("a.json"), story, before, after, "", "retry")
+        warnings, errors = gates.compare_story(Path("a.json"), story, before, after, "")
         self.assertFalse(errors)
         self.assertIn("drop known_failure", warnings[-1])
+
+    def test_known_failure_requires_same_prefix_field_and_value_on_both_trees(self):
+        story = {"known_failure": "#123", "events": [
+            {"event": "report", "expect": {"budget": "1/3"}},
+            {"event": "observe", "expect": {"interrupt": {"stop": True, "runId": "raw"}},
+             "known_actual": {"interrupt.runId": gates.MISSING}},
+        ]}
+        original = [{"budget": "1/3"}, {"interrupt": {"stop": True}}]
+        for changed in (
+            [{"budget": "3/3"}, original[1]],
+            [original[0], {"interrupt": {"stop": False}}],
+            [original[0], {"interrupt": {"stop": True, "runId": "decoded"}}],
+        ):
+            with self.subTest(changed=changed):
+                _, errors = gates.compare_story(Path("a.json"), story, original, changed, "rule.py")
+                self.assertEqual(len(errors), 1)
+        passing = [original[0], {"interrupt": {"stop": True, "runId": "raw"}}]
+        _, errors = gates.compare_story(Path("a.json"), story, passing, original, "rule.py")
+        self.assertTrue(errors)
+
+    def test_action_tail_and_scope_are_part_of_decision(self):
+        for initial, changed in (
+            ("land now", "land now; the review stays queued"),
+            ("hold landing; run orch.py select; dispatch for B..H (full)",
+             "hold landing; run orch.py select; dispatch for H (delta only)"),
+        ):
+            story = {"events": [{"event": "land-check", "expect": {"rc": 0}}]}
+            rows = [gates.observe(0, "action: " + text, text, []) for text in (initial, changed)]
+            lines, errors = gates.compare_story(Path("a.json"), story, rows[:1], rows[1:], "rule.py")
+            self.assertFalse(errors)
+            self.assertIn(changed, lines[0])
+            self.assertIn("assert the intended change", lines[0])
+
+    def test_dirty_skill_includes_staged_unstaged_deleted_and_new_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = gates.behaviour.fixture_env(root)
+            git = gates.behaviour.fixture_git
+            git(root, env, "init", "-q", "--template=")
+            skill = root / gates.SKILL
+            skill.mkdir(parents=True)
+            for name in ("a", "b", "c"):
+                (skill / name).write_text("base")
+            git(root, env, "add", str(gates.SKILL))
+            git(root, env, "commit", "-qm", "base")
+            (skill / "a").write_text("staged")
+            git(root, env, "add", str(gates.SKILL))
+            (skill / "b").write_text("unstaged")
+            (skill / "c").unlink()
+            (skill / "d").write_text("new")
+            target = root / "snapshot"
+            gates.archive(root, "HEAD", target)
+            gates.overlay_worktree(root, target)
+            self.assertEqual({p.name: p.read_text() for p in (target / gates.SKILL).iterdir()},
+                             {"a": "staged", "b": "unstaged", "d": "new"})
+
+    def test_declared_new_flag_only_excuses_base_rejection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for tree in ("base", "branch"):
+                script = root / tree / gates.SKILL / "scripts/orch.py"
+                script.parent.mkdir(parents=True)
+                option = 'p.add_argument("--new-option", action="store_true")' if tree == "branch" else ""
+                script.write_text(f'import argparse\np = argparse.ArgumentParser()\n{option}\n'
+                                  'p.add_argument("command")\np.parse_args()\nprint("action: ok")\n')
+            event = {"event": "report", "requires": "--new-option", "expect": {"rc": 0}}
+            path = root / "new.json"
+
+            def evaluate():
+                path.write_text(json.dumps({"topology": {"merge_base": "B", "head": "H",
+                                "target": "refs/remotes/origin/main"}, "ref": "EX-7", "events": [event]}))
+                return gates.evaluate_story(ROOT, root / "base", root / "branch", "rule.py", False, path)
+
+            with patch.object(gates.behaviour, "call_orch", run_cli), patch.object(
+                    gates.History, "arguments", return_value=["review-round", "--new-option"]):
+                lines, errors = evaluate()
+                self.assertFalse(errors, errors)
+                self.assertIn("new behaviour, base cannot replay prefix 1", lines[0])
+                event["expect"]["rc"] = 1
+                self.assertTrue(evaluate()[1])
+                del event["requires"]
+                self.assertIn("base prefix 1", evaluate()[1][0])
+                lines = []
+                with patch.object(gates, "evaluate", return_value=(1, [], evaluate()[1])):
+                    self.assertEqual(gates.run(root, "HEAD", lines.append), 1)
+                self.assertEqual(len("\n".join(lines).splitlines()), 2)
+                self.assertTrue(all("action:" in line for line in lines))
+
+    def test_optional_run_id_accepts_only_absence_or_original_value(self):
+        expected = {"runId": {"$optional": "x%3Ay"}}
+        for actual in ({}, {"runId": "x%3Ay"}):
+            self.assertFalse(list(gates.mismatches(expected, actual)))
+        for value in ("x:y", None):
+            self.assertTrue(list(gates.mismatches(expected, {"runId": value})))
 
     def test_follow_preserves_quoted_arguments(self):
         action = "hold landing; run orch.py select --repo 'example repo'; run orch.py land-check --risk low"
@@ -71,9 +166,26 @@ class GateDiff(unittest.TestCase):
     def test_nested_expectations_ignore_extra_fields_but_require_named_keys(self):
         actual = {"interrupt": {"stop": True, "threadId": "t"}}
         expected = {"interrupt": {"stop": True}}
-        self.assertEqual(list(gates.differences(expected, actual, subset=True)), [])
+        self.assertEqual(list(gates.mismatches(expected, actual)), [])
         expected["interrupt"]["runId"] = "r"
-        self.assertEqual(list(gates.differences(expected, actual, subset=True)), ["interrupt.runId: 'r' -> None"])
+        self.assertEqual(list(gates.mismatches(expected, actual)), [("interrupt.runId", "r", gates.MISSING)])
+
+    def test_advisory_groups_unchanged_failures_and_reports_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / gates.STORIES).mkdir(parents=True)
+            for issue in (1, 2):
+                story = {"known_failure": f"#{issue}", "events": [
+                    {"event": "report", "expect": {"rc": 0}, "known_actual": {"rc": 1}}]}
+                (root / gates.STORIES / f"{issue}.json").write_text(json.dumps(story))
+            lines = []
+            with patch.object(gates, "archive"), patch.object(gates, "git", return_value=b""), patch.object(
+                    gates, "replay_story", return_value=([{"rc": 1}], None)):
+                self.assertEqual(gates.run(root, "HEAD", lines.append, advisory=True), 0)
+            self.assertEqual(lines, ["note: gate-diff: 2 unchanged known failure(s) (#1, #2)"])
+            warnings, errors = gates.compare_story(Path("a.json"), story, [{"rc": 1}], [{"rc": 0}], "", advisory=True)
+            self.assertFalse(errors)
+            self.assertIn("drop known_failure", warnings[-1])
 
     def test_advisory_never_holds_even_for_invalid_story(self):
         with tempfile.TemporaryDirectory() as folder:
