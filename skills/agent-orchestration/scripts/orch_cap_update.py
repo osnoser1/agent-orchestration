@@ -13,21 +13,46 @@ def _matches_clean_update(core, root, final, base, head):
         return False
 
 
-def patch_hold(core, a, root, repo, ref, final, base, head):
+def pending_source(rounds, decision):
+    author = next((row["implementer"] for row in reversed(rounds)
+                   if not row.get("cap_decision") and row.get("implementer")), None)
+    return {**decision, "implementer": author}
+
+
+def patch_hold(core, a, root, repo, ref, final, base, head, options):
     cap = core._sibling_module("orch_review_cap")
+    close = cap.close_cap_command(core, a, ref, repo, root)
+    if final.get("post_cap_fix"):
+        return "run " + close
+
+    def recover(current):
+        return core._orch_command(a, "land-check", "--repo", root, "--repo-name", repo, "--ref", ref,
+                                  "--risk", core._opt_str(a, "risk") or "high", "--head", current,
+                                  preserve=("assets", "catalog", "ledger", "available"))
+
     if (base and head and base != final["base"] and core._review_commit(root, base) == base
             and core._landing_preflight._landing_merge_base(core, root, final["head"], base) == final["head"]):
-        retry = core._orch_command(a, "land-check", "--repo", root, "--repo-name", repo, "--ref", ref,
-                                   "--risk", core._opt_str(a, "risk") or "high", "--head", head,
-                                   preserve=("assets", "catalog", "ledger", "available"))
-        return f"the supplied base includes the reviewed head, so recover the full range with {retry}"
+        return "the supplied base includes the reviewed head, so recover the full range with " + recover(head)
+    if final.get("event") == "review-cap":
+        if options["post_cap_fix_review"] != "once" or not final.get("implementer"):
+            return "run " + close
+        current = core._review_commit(root, "HEAD")
+        try:
+            tip, _ = core._landing_preflight._local_landing_range(core, a, root, optional=True)
+        except ValueError:
+            return "recover the full range with " + recover(current or "HEAD")
+        expected = current and core._landing_preflight._landing_merge_base(core, root, tip or final["base"], current)
+        if not expected or expected == current:
+            return "run " + close
+        if (base, head) != (expected, current):
+            return "recover the full range with " + recover(current)
+        return None
     before, after = {}, {}
     original = core._review_patch_id(root, final["base"], final["head"], files=before)
     current = core._review_patch_id(root, base, head, files=after)
     if (original and current and base != final["base"] and head != final["head"]
             and (original == current or _matches_clean_update(core, root, final, base, head))):
         return None
-    close = cap.close_cap_command(core, a, ref, repo, root)
     if original != current:
         changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
         paths = ", ".join(key.decode("utf-8", "backslashreplace") for key in changed)

@@ -61,15 +61,84 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", self.base, "--head", self.head]
         self.pin_review()
 
-    def pin_review(self):
+    def pin_review(self, *, pending=False):
         self.scope()
         self.review_limit(1)
         self.record("initial", self.head, result="findings")
         args = ["--repo-dir", str(self.checkout), "--ref", self.ref]
         self.cli("review-round", "--cap", *args, *self.range)
+        if pending:
+            return
         self.cli("dispatch-check", "--final-review", *args, "--role", "reviewer",
                  "--expected", "pool-b:engine-b@high", "--worker-run", "final")
         self.record("final", self.head)
+
+    def pending_fix(self):
+        self.ref = "EX-800"
+        self.pin_review(pending=True)
+        self.advance("fix the finding")
+
+    def test_first_final_on_fix_lands_once(self):
+        self.pending_fix()
+        review, land = self.bind_update()
+        self.assertIn("orch.py land-check", self.cli(*review))
+        self.assertIn("land now", self.cli(*land))
+        self.advance("second change")
+        self.assertIn("--close-and-redesign", self.cli(*land, rc=3))
+        self.assertIn("--close-and-redesign", self.land(rc=3))
+        self.assertIn("--close-and-redesign", self.record("another", self.head, rc=1))
+
+    def test_stale_bound_worker_cannot_consume_fix_review(self):
+        self.ref = "EX-800"
+        self.pin_review(pending=True)
+        self.cli("dispatch-check", "--final-review", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--role", "reviewer", "--expected", "pool-b:engine-b@high", "--worker-run", "old-worker")
+        old = self.head
+        self.advance("fix the finding")
+        before = self.ledger.read_text()
+        self.assertIn("orch.py land-check", self.record("old-worker", old, rc=1))
+        self.assertEqual(self.ledger.read_text(), before)
+        review, land = self.bind_update()
+        self.cli(*review)
+        self.assertIn("land now", self.cli(*land))
+
+    def test_fix_findings_are_terminal(self):
+        self.pending_fix()
+        review, land = self.bind_update()
+        (self.root / review[review.index("--from-report") + 1]).write_text(
+            "VERDICT: findings\nFINDINGS: regression-vs-base=1\n")
+        self.assertIn("close or park the PR", self.cli(*review))
+        self.assertIn("--close-and-redesign", self.cli(*land, rc=3))
+        self.assertIn("review-round --cap", self.record("retry", self.head, rc=1))
+
+    def test_fix_requires_full_current_range(self):
+        old = self.head
+        self.pending_fix()
+        review, _ = self.bind_update()
+        self.assertIn("orch.py land-check", self.record("run-api", self.head, base=self.first_commit, rc=1))
+        for flag, value in (("--head", old), ("--base", self.first_commit), ("--delta-from", old)):
+            with self.subTest(flag=flag):
+                wrong = review.copy()
+                if flag in wrong:
+                    wrong[wrong.index(flag) + 1] = value
+                else:
+                    wrong.extend([flag, value])
+                self.assertIn("orch.py", self.cli(*wrong, rc=1))
+                self.assertIn("hold landing", self.land(rc=3))
+
+    def test_fix_rejects_implementer_run(self):
+        self.pending_fix()
+        with self.ledger.open("a") as stream:
+            print(json.dumps(dict(event="complete", repo="example", ref=self.ref, role="implementer",
+                                  run_id="run-api", model="engine-a")), file=stream)
+        review, _ = self.bind_update()
+        self.assertIn("select --role reviewer", self.cli(*review, rc=1))
+
+    def test_fix_review_disabled(self):
+        self.pending_fix()
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "preferences: {review: {max_rounds: 1, post_cap_fix_review: never}}\n")
+        self.assertIn("--close-and-redesign", self.land(rc=3))
 
     def bind_update(self, *, retry=False, run="run-api", model="engine-b"):
         action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]

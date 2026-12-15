@@ -465,6 +465,7 @@ def _process_preference_errors(core, assets):
         ("landing.github_check_evidence", core._preference(assets, "landing.github_check_evidence"), core._BOOL, "boolean"),
         ("landing.merge_queue", core._preference(assets, "landing.merge_queue"), ("auto", "off", "required").__contains__, "auto, off or required"),
         ("review.max_rounds", core._preference(assets, "review.max_rounds"), core._POSITIVE_INT, "positive integer"),
+        ("review.post_cap_fix_review", core._preference(assets, "review.post_cap_fix_review"), ("once", "never").__contains__, "once or never"),
         ("review.round_counting", core._preference(assets, "review.round_counting"), ("patch", "review").__contains__, "patch or review"),
         ("review.on_cap", core._preference(assets, "review.on_cap"),
          core._sibling_module("orch_review_cap").valid_policy, "final-review, close-and-redesign, or ask"),

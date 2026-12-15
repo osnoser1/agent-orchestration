@@ -32,6 +32,8 @@ def history(core, path, repo, ref, assets, entries=None):
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
     final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") == decision.get("worker_run")), {})
+    if final and final.get("head") != decision.get("head"):
+        final = {**final, "post_cap_fix": True}
     return rounds, decision, final
 
 
@@ -94,24 +96,29 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
 
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
-        if role == "reviewer" and decision.get("decision") == "final-review" and final.get("cap_decision") == "land":
+        if (role == "reviewer" and decision.get("decision") == "final-review"
+                and (not final or final.get("cap_decision") == "land")):
+            update = core._sibling_module("orch_cap_update")
+            source = final or update.pending_source(rounds, decision)
             base, head = core._opt_str(a, "base"), core._opt_str(a, "head")
-            if (base and head and base != head and head != final["head"]
+            if (base and head and base != head and head != source["head"]
                     and core._review_commit(root, head) == head and core._review_commit(root, base) == base
                     and core._landing_preflight._landing_merge_base(core, root, base, head) == base
                     and (core._opt_str(a, "selection") or core._opt_str(a, "available"))):
-                update = core._sibling_module("orch_cap_update")
-                if hold := update.patch_hold(core, a, root, repo, ref, final, base, head):
+                if hold := update.patch_hold(core, a, root, repo, ref, source, base, head, options):
                     return hold
                 try:
-                    authors, _ = update.authors(core, root, path, repo, ref, core._repo_aliases(assets), final, base, head, a=a)
+                    authors, _ = update.authors(core, root, path, repo, ref, core._repo_aliases(assets), source, base, head, a=a)
                 except ValueError as exc:
                     return str(exc)
                 if core._opt_str(a, "available"):
                     a.final_review = True
                     a.run_id = core._opt_str(a, "run_id") or "auto"
                     return _filter_authors(core, a, assets, root, repo, ref, authors)
-                return None
+                if final:
+                    return None
+                if now is not None and run != decision.get("worker_run"):
+                    decision = {k: v for k, v in decision.items() if k != "worker_run"}
         if final_flag:
             if (role == "reviewer" and decision.get("decision") == "final-review" and not final
                     and (not decision.get("worker_run") or verifying or (now is not None and decision["worker_run"] == run))):
@@ -205,11 +212,16 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
         if not decision and count < options["max_rounds"]:
             core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
             return 3
-        if not a.close_and_redesign and final.get("cap_decision") == "land" and a.head and a.head != final["head"]:
-            base = a.base or final["base"]
-            hold = core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, a.head)
-            core._action(hold or updated_range_action(core, a, root, repo, ref, final, base, a.head))
-            return 3
+        if (not a.close_and_redesign and decision.get("decision") == "final-review"
+                and (not final or final.get("cap_decision") == "land")):
+            update = core._sibling_module("orch_cap_update")
+            source = final or update.pending_source(rounds, decision)
+            head = a.head or core._review_commit(root, "HEAD")
+            if head and head != source["head"]:
+                base = a.base or source["base"]
+                hold = update.patch_hold(core, a, root, repo, ref, source, base, head, options)
+                core._action(hold or updated_range_action(core, a, root, repo, ref, source, base, head))
+                return 3
         if (a.close_and_redesign and decision.get("decision") != "close-and-redesign"
                 and (decision or options["on_cap"] != "ask")):
             decision = {"event": "review-cap", "repo": repo, "ref": ref, "decision": "close-and-redesign",
@@ -270,10 +282,21 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
         return
     if final.get("cap_decision") == "land":
-        check_cap_rebase(core, command_args, row, final, rounds, repo_dir)
+        check_cap_rebase(core, command_args, row, final, rounds, repo_dir, options)
         if not selected_review(core, path, aliases, row, final, repo_dir, command_args, assets, options):
             raise ValueError(updated_range_action(core, command_args, repo_dir, row["repo"], row["ref"],
                                                   final, row["base"], row["head"]))
+    elif (not final and decision["decision"] == "final-review" and row.get("checkout_head")
+          and row["checkout_head"] != decision["head"]):
+        update = core._sibling_module("orch_cap_update")
+        source = update.pending_source(rounds, decision)
+        base, head = _reviewed_range(row)
+        if hold := update.patch_hold(core, command_args, repo_dir, row["repo"], row["ref"], source, base, head, options):
+            raise ValueError(hold)
+        if (decision.get("worker_run") != row["run_id"] or not selected_review(
+                core, path, aliases, row, source, repo_dir, command_args, assets, options, allow_findings=True)):
+            raise ValueError(updated_range_action(core, command_args, repo_dir, row["repo"], row["ref"], source, base, head))
+        row["cap_decision"] = "land" if row["result"] == "clean" else "close-and-redesign"
     else:
         check_result(core, command_args, row, decision, final, repo_dir, retry)
     if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True,
@@ -339,9 +362,9 @@ def _reviewed_range(row):
     return row.get("base"), row.get("head")
 
 
-def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None):
-    """Require a fresh selection and bound worker between the final and updated reviews."""
-    if (row.get("result") != "clean"
+def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None, allow_findings=False):
+    """Require a fresh selection and bound worker after the cap or the original final review."""
+    if ((not allow_findings and row.get("result") != "clean")
             or row.get("dirty") is not False or row.get("delta_from") or core._has_range_diff(row)
             or not core._review_ranges._identified_review_run(core, row)):
         return False
@@ -366,10 +389,12 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
                 or not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)):
             continue
         event, run = entry.get("event"), entry.get("run_id")
+        if event == "review-cap" and final.get("event") == "review-cap" and _reviewed_range(entry) == _reviewed_range(final):
+            started = True
         if event == "review-round":
             if run == row["run_id"]:
                 break
-            if run == final["run_id"]:
+            if final.get("run_id") and run == final["run_id"]:
                 started = True
         if not started or entry.get("role") != "reviewer" or _reviewed_range(entry) != _reviewed_range(row):
             continue
@@ -426,10 +451,10 @@ def updated_range_action(core, a, root, repo, ref, final, base, head, *, require
             f"run {dispatch}; run {record}; run {land}")
 
 
-def check_cap_rebase(core, a, row, final, rounds, root):
+def check_cap_rebase(core, a, row, final, rounds, root, options):
     ref, repo = row["ref"], row["repo"]
     base, head = _reviewed_range(row)
-    if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
+    if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head, options):
         raise ValueError(hold)
     if (base and head and base != final["base"] and head != final["head"] and base != head
             and not core._has_range_diff(row) and not row.get("delta_from") and row.get("dirty") is False
@@ -475,34 +500,51 @@ def landing_recovery(core, a, preflight, policy, entries):
     root, repo = preflight.repo_dir, policy.repo
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
     gate = preflight.gate
-    if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final):
+    if decision and decision.get("decision") != "final-review":
         return gate.hold("review-cap", f"hold landing; {pending}"), None, None
-    if not final:
+    if not decision:
         return None, pending, None
-    if final["cap_decision"] != "land":
+    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    if not final and (not head or not decision.get("base") or not decision.get("head") or head == decision["head"]):
+        return gate.hold("review-cap", f"hold landing; {pending}"), None, None
+    if final and final["cap_decision"] != "land":
         close = close_cap_command(core, a, ref, repo, root)
         return gate.hold("review-cap", f"hold landing; run {close}"), None, None
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = core._review_commit(root, core._opt_str(a, "base")) or preflight.local_tip
     if head and preflight.target_tip:
         base = core._landing_preflight._landing_merge_base(core, root, preflight.target_tip, head)
         if not base:
             command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
             return gate.hold("review-cap", f"hold landing; run {command} and restore a unique merge base"), None, None
-    if base and head and (base, head) != _reviewed_range(final):
+    update = core._sibling_module("orch_cap_update")
+    source = update.pending_source(rounds, decision)
+    if not final or (base and head and (base, head) != _reviewed_range(final)):
         try:
-            if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
+            base = base or decision["base"]
+            if hold := update.patch_hold(core, a, root, repo, ref, final or source, base, head, policy.options):
                 return gate.hold("review-cap", f"hold landing; {hold}"), None, None
-            verified = _accepted_update(core, a, preflight, policy, rounds, final, base, head)
+            verified = final and _accepted_update(core, a, preflight, policy, rounds, final, base, head)
             if verified:
                 a.base = base
                 a.cap_source = _reviewed_range(final)
                 return None, None, verified
-            action = updated_range_action(core, a, root, repo, policy.ref, final, base, head, required=policy.required)
+            action = updated_range_action(core, a, root, repo, policy.ref, final or source, base, head, required=policy.required)
         except (OSError, ValueError) as exc:
             action = (str(exc) if isinstance(exc, ValueError) else
                       "restore ledger and catalog access, then run " + core._land_check_command(a))
         return gate.hold("review-cap", f"hold landing; {action}"), None, None
+    if final.get("post_cap_fix"):
+        try:
+            eligible = (policy.options["post_cap_fix_review"] == "once" and source["implementer"]
+                        and (base, head) == _reviewed_range(final) and head == core._review_commit(root, "HEAD")
+                        and selected_review(core, policy.ledger_path, policy.aliases, final, source, root,
+                                            a, policy.assets, policy.options, required=policy.required))
+        except (OSError, ValueError) as exc:
+            action = str(exc) if isinstance(exc, ValueError) else "restore ledger access and run " + core._land_check_command(a)
+            return gate.hold("review-cap", f"hold landing; {action}"), None, None
+        if not eligible:
+            close = close_cap_command(core, a, ref, repo, root)
+            return gate.hold("review-cap", f"hold landing; run {close}"), None, None
     return None, None, final
 
 
