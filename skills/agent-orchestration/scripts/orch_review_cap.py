@@ -225,14 +225,15 @@ def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final,
 
 
 def _reserve_repair(core, a, root, repo, ref, path, assets, options, now, decision, source):
+    repair = core._sibling_module("orch_merge_repair")
     if options["merge_repair"] == "never":
-        return None
+        return "merge_repair is never"
     aliases = core._repo_aliases(assets)
     authors = core._review_author_runs(path, ref, {repo}, aliases, strict=True,
                                        key=lambda label: cap_ref_key(core, label), roles=("implementer", "orchestrator"))
-    details = core._sibling_module("orch_merge_repair").reserve(core, a, root, source, options, decision, authors)
-    if not details:
-        return None
+    details = repair.reserve(core, a, root, source, options, decision, authors, assets)
+    if isinstance(details, str):
+        return details
     _, author = core._sibling_module("orch_cap_update").authors(
         core, root, path, repo, ref, aliases, source, a.base, a.head, a=a)
     reserved = dict(event="review-cap", repo=repo, ref=ref, decision="merge-repair",
@@ -261,10 +262,10 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             except ValueError as exc:
                 core._action(str(exc))
                 return 3
-            if reserved:
+            if isinstance(reserved, dict):
                 decision, final = reserved, {}
             else:
-                print("merge-repair unavailable under the current policy or range. Using the regular cap route.")
+                print(f"merge-repair unavailable: {reserved}. The regular cap route follows.")
         if not a.close_and_redesign and decision.get("repair"):
             repair = core._sibling_module("orch_merge_repair")
             close = "run " + close_cap_command(core, a, ref, repo, root)
@@ -636,8 +637,8 @@ def landing_recovery(core, a, preflight, policy, entries):
 
 def rebase_stale_action(core, a, root, repo, ref, final, tip):
     if final.get("repair_tree"):
-        return ("the target moved after the one allowed repair. Wait for queue integration or run "
-                + close_cap_command(core, a, ref, repo, root))
+        return ("the target moved after the one allowed repair, and neither a merge queue nor a passing "
+                "Merged-result check covers the new tip, so run " + close_cap_command(core, a, ref, repo, root))
     git = ("git", "-C", root)
     check = core.shlex.join((*git, "rev-parse", "HEAD"))
     command = core.shlex.join((*git, "rebase", "--onto", tip, final["base"]))

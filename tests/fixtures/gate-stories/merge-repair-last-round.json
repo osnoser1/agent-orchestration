@@ -5,7 +5,7 @@
     "target": "refs/remotes/origin/main"
   },
   "ref": "EX-7",
-  "pools_fixture": "repair-once.yaml",
+  "pools_fixture": "repair-queue.yaml",
   "events": [
     {
       "event": "report",

@@ -22,6 +22,22 @@ class MergeRepair(ReceiptFixture, unittest.TestCase):
         return self.cli("review-round", "--cap", "--merge-repair", "--repo-dir", str(self.checkout),
                         "--ref", self.ref, *self.range, "--evidence", trigger, "--evidence", "adapt test", rc=rc)
 
+    def last_round_source(self):
+        self.scope()
+        self.review_limit(1)
+        self.record("initial", self.head, "--finding-class", "follow-up", result="findings")
+
+    def regular_route(self, rc, trigger="queue:123"):
+        """An unavailable repair prints its reason, writes nothing and ends like plain --cap."""
+        before = self.ledger.read_text()
+        plain = self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref, *self.range, rc=rc)
+        self.ledger.write_text(before)
+        out = self.reserve(rc=rc, trigger=trigger)
+        self.assertIn("merge-repair unavailable", out)
+        self.assertEqual(out.splitlines()[-1], plain.splitlines()[-1])
+        self.assertNotIn('"merge-repair"', self.ledger.read_text())
+        return out
+
     def test_binding_survives_checkout_and_return(self):
         self.pin_review()
         _, base, head = self.merge_update(False, evil=True)
@@ -52,13 +68,11 @@ class MergeRepair(ReceiptFixture, unittest.TestCase):
         self.assertIn("--close-and-redesign", self.reserve(rc=3))
 
     def test_nonblocking_last_round_and_policy(self):
-        self.scope()
-        self.review_limit(1)
-        self.record("initial", self.head, "--finding-class", "follow-up", result="findings")
+        self.last_round_source()
         self.merge_update(True)
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         assets.write_text("preferences: {review: {max_rounds: 1, merge_repair: never}}\n")
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"merge_repair": "once"}\n')
+        self.policy.write_text('- Repo-name: example\n- Merge-queue: on\n- Review-options: {"merge_repair": "once"}\n')
         self.reserve()
         review, land = self.bind_update()
         self.cli(*review)
@@ -112,12 +126,54 @@ class MergeRepair(ReceiptFixture, unittest.TestCase):
         self.assertIn("use the queue commands above", self.cli(*land))
 
     def test_last_round_repair_survives_moved_main(self):
-        self.scope()
-        self.review_limit(1)
-        self.record("initial", self.head, "--finding-class", "follow-up", result="findings")
+        self.last_round_source()
+        self.policy.write_text(self.policy.read_text() + "- Merge-queue: on\n")
         land = self.reviewed_repair()
-        self.advance_main()
+        self.advance_main(queue=False)
         self.assertIn("use the queue commands above", self.cli(*land))
+
+    def strict_last_round_lands(self, policy):
+        """Without a queue, a non-blocking last round keeps the full review that survives a moved target."""
+        self.last_round_source()
+        self.merge_update(True)
+        self.policy.write_text(policy)
+        args = ["--repo-dir", str(self.checkout), "--ref", self.ref]
+        out = self.regular_route(0, trigger="conflict:1")
+        self.assertIn("select --final-review", out)
+        self.cli("dispatch-check", "--final-review", *args, "--role", "reviewer",
+                 "--expected", "pool-b:engine-b@high", "--worker-run", "full")
+        self.record("full", self.range[3], base=self.range[1])
+        self.advance_main(queue=False)
+        self.assertIn("target moved", self.land(risk="low", rc=3))
+        self.policy.unlink()
+        self.git("merge", "-q", "--no-ff", "-m", "update", "refs/remotes/origin/main")
+        self.range = ["--base", self.git("rev-parse", "refs/remotes/origin/main"), "--head", self.git("rev-parse", "HEAD")]
+        self.assertNotIn("--close-and-redesign", self.land(risk="low", rc=3))
+        review, land = self.bind_update(run="update-review")
+        self.cli(*review)
+        self.assertIn("land now", self.cli(*land))
+        return out
+
+    def test_strict_last_round_keeps_base_route(self):
+        out = self.strict_last_round_lands(self.policy.read_text())
+        self.assertIn("Merge-queue: on or a Merged-result check", out)
+
+    def test_strict_last_round_never_keeps_base_route(self):
+        self.strict_last_round_lands(self.policy.read_text().replace('true}', 'true, "merge_repair": "never"}', 1))
+
+    def test_unavailable_repair_names_the_correction(self):
+        self.pin_review()
+        self.git("checkout", "-q", "--detach", self.head)
+        (self.checkout / "fix.txt").write_text("fixed before the merge\n")
+        self.git("add", "fix.txt")
+        self.git("commit", "-qm", "fix before the merge")
+        _, tip, head = self.merge_update(False, old_head=self.git("rev-parse", "HEAD"))
+        redo = f"To repair, merge {tip} directly into {self.head}"
+        self.assertIn("not one merge of the fetched tip followed by fixes. " + redo, self.regular_route(3))
+        self.range = ["--base", self.base, "--head", head]
+        self.assertIn("--base is not the fetched default tip. " + redo, self.regular_route(3))
+        self.policy.write_text(self.policy.read_text().replace('true}', 'true, "merge_repair": "never"}', 1))
+        self.assertIn("merge-repair unavailable: merge_repair is never.", self.regular_route(3))
 
     def test_strict_target_does_not_rebase_repair(self):
         self.pin_review()
@@ -141,9 +197,7 @@ class MergeRepair(ReceiptFixture, unittest.TestCase):
         self.assertIn("select --role reviewer --final-review", self.reserve(rc=3))
 
     def test_never_keeps_last_round_route(self):
-        self.scope()
-        self.review_limit(1)
-        self.record("initial", self.head, "--finding-class", "follow-up", result="findings")
+        self.last_round_source()
         self.merge_update(True)
         self.policy.write_text('- Repo-name: example\n- Review-options: {"merge_repair": "never"}\n')
         self.assertIn("select --final-review", self.reserve())

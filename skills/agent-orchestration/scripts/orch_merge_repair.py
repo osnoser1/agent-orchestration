@@ -21,11 +21,25 @@ def delta(core, root, source, base, head):
         return None
     rc, files = core._git(root, "--no-replace-objects", "diff", "--no-renames", "--name-only",
                           "--ignore-submodules=none", tree, head, "--")
-    return (tree, files.splitlines(), merge_rc) if not rc and files else None
+    return (tree, files.splitlines(), merge_rc) if not rc else None
 
 
-def reserve(core, a, root, source, options, decision, authors):
-    if (not source or options["merge_repair"] != "once" or source.get("red_ci") or source.get("dirty") is not False
+def moved_target_lands(core, root, assets):
+    """Mirror land-check: only a merge queue or a Merged-result check accepts a target that moved."""
+    try:
+        policy = core._project_options(root)
+    except core._policy_module.PolicyReadError:
+        return False
+    declared = policy.get("Merge-queue")
+    queue = declared == "on" if declared is not None else core._preference(assets, "landing.merge_queue") == "required"
+    return queue or bool(policy.get("Merged-result check"))
+
+
+def reserve(core, a, root, source, options, decision, authors, assets):
+    """Return the repair to record, or the reason it is unavailable. Raise ValueError to hold."""
+    if options["merge_repair"] != "once":
+        return "merge_repair is never"
+    if (not source or source.get("red_ci") or source.get("dirty") is not False
             or not source.get("base") or not source.get("head") or not source.get("implementer")
             or core._runs.key(source.get("run_id")) in authors
             or set(source.get("finding_classes") or {}).intersection(core._sibling_module("orch_review_cap").FINAL_BLOCKING)
@@ -35,16 +49,29 @@ def reserve(core, a, root, source, options, decision, authors):
             or core._review_outcome(source, options["max_rounds"], options) not in ("clean", "nonblocking")
             or decision and (decision["decision"] != "final-review" or source.get("cap_decision") != "land")
             or not decision and options["on_cap"] != "final-review"):
-        return None
+        return "the capped review is not a clean final review or a non-blocking last round"
+    if not decision and not moved_target_lands(core, root, assets):
+        return ("a repair after a non-blocking last round needs Merge-queue: on or a Merged-result check "
+                "in the repo policy")
     patch = core._review_patch_id(root, source["base"], source["head"])
     if not patch or source.get("patch_id") != patch[0].decode("ascii") + ":" + patch[1].hex():
-        return None
+        return "the reviewed range no longer has its recorded patch"
     try:
         tip, _ = core._landing_preflight._local_landing_range(core, a, root, optional=True)
     except ValueError:
-        return None
-    if not tip or tip != a.base or tip == source["base"] or not (change := delta(core, root, source, tip, a.head)):
-        return None
+        tip = None
+    if not tip:
+        return "the fetched default tip is unknown or excludes --base; fetch the default branch and set its remote HEAD"
+    if tip == source["base"]:
+        return "the target has not moved since the reviewed base"
+    redo = (f"To repair, merge {tip} directly into {source['head']}, commit fixes after the merge, "
+            f"then rerun with --base {tip}")
+    if tip != a.base:
+        return f"--base is not the fetched default tip. {redo}"
+    if not (change := delta(core, root, source, tip, a.head)):
+        return f"the head is not one merge of the fetched tip followed by fixes. {redo}"
+    if not change[1]:
+        return "the merge needs no repair"
     evidence = a.evidence
     if (len(evidence) != 2 or not re.fullmatch(r"(queue|merge-group|conflict):\S+", evidence[0])
             or not all(s.strip() and s.isprintable() for s in evidence)):
