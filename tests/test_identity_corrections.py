@@ -212,6 +212,82 @@ class Corrections(ReceiptFixture, unittest.TestCase):
                       identity=refs.resolve_ref(orch, FORK + "#7", "example", [FORK]))
         self.assertIsNone(correction.bindings(orch, list(enumerate([row, forged])))[correction.digest(row)])
 
+    def test_flattened_url_requires_the_whole_route_and_one_path_split(self):
+        for route, target in [
+            ("example-app-issues-8", ("pr", "github.com/team/example-app", "8")),
+            ("example-app-pull-8", ("pr", REMOTE, "8")),
+            ("example-pull-8", ("issue", REMOTE, "8")),
+            ("example-issues-8", ("pr", REMOTE, "8")),
+            ("example-pull-8-files-9", ("pr", REMOTE, "9")),
+            ("example-issues-8-pull-8", ("pr", REMOTE, "8")),
+            ("example-pull-8-issues-8", ("pr", REMOTE, "8")),
+            ("example-app-pull-8", ("pr", REMOTE + "-app", "8")),
+            ("example-app-pull-8", ("pr", "github.com/team-example/app", "8")),
+            ("example-8", ("pr", REMOTE, "8")),
+        ]:
+            row = dict(event="review-round", role="reviewer", repo="example",
+                       run_id="old", result="clean", ref="https:-github.com-team-" + route)
+            with self.subTest(route=route, target=target):
+                self.assertFalse(correction.compatible(orch, row, target, ("example", {})))
+        for route, kind in (("pull", "pr"), ("pulls", "pr"), ("pull-requests", "pr"),
+                            ("merge_requests", "pr"), ("issues", "issue")):
+            row = dict(repo="example", ref=f"https:-github.com-Team-Example-{route}-8")
+            self.assertTrue(correction.compatible(orch, row, (kind, REMOTE, "8")))
+        truncated = "https:-github.com-team-" + "x" * 34 + "-pull-8"
+        self.assertEqual(len(truncated), 64)
+        self.assertFalse(correction.compatible(orch, {"ref": truncated}, ("pr", "github.com/team/" + "x" * 34, "8")))
+        row = dict(repo="example", ref="https:-github.com-team-example-pull-8", ref_identity=unverified(item="9"))
+        self.assertFalse(correction.compatible(orch, row, ("pr", REMOTE, "9")))
+
+    def test_legacy_corpus_shapes_stay_unresolved_in_both_projections(self):
+        entries = []
+        for route, count in (("issues", 66), ("pull", 23)):
+            for index in range(count):
+                number = str(1000 + index)
+                row = dict(event="review-round", role="reviewer", repo="example", result="clean",
+                           run_id=f"{route}-{index}", ref=f"https:-github.com-team-example-app-{route}-{number}")
+                repo = (REMOTE, REMOTE + "-app", "github.com/team-example/app")[index % 3]
+                fact = refs.resolve_ref(orch, repo + "#" + number, "example", [repo])
+                entries.extend([row, dict(event=correction.EVENT, row_digest=correction.digest(row), identity=fact)])
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in entries))
+        path = str(self.ledger)
+        expected = {correction.digest(row): None for row in entries[::2]}
+        self.assertEqual(correction.bindings(orch, self.rows()), expected)
+        for _ in range(2):
+            bindings = correction.load_bindings(orch, path)
+            self.assertEqual(bindings, expected)
+            for (_, compact), event in zip(reader.ranking_rows(orch, path), entries[1::2], strict=True):
+                target = {"ref_identity": event["identity"]}
+                self.assertEqual(refs.classify_refs(orch, compact, target, corrections=bindings), "unresolved")
+
+    def test_flattened_proposals_and_dry_run_use_the_same_route(self):
+        self.git("remote", "add", "app", f"https://{REMOTE}-app.git")
+        for route, target, valid in [
+            ("example-app-issues-8", REMOTE + "-app#8", False),
+            ("example-app-pull-8", REMOTE + "#8", False),
+            ("example-pull-8", f"https://{REMOTE}/issues/8", False),
+            ("example-issues-8", REMOTE + "#8", False),
+            ("example-pull-8", REMOTE + "#8", True),
+            ("example-issues-8", f"https://{REMOTE}/issues/8", True),
+        ]:
+            row = dict(event="review-round", repo="example", ref="https:-github.com-team-" + route)
+            self.ledger.write_text(json.dumps(row) + "\n")
+            old = self.ledger.read_bytes()
+            args = ("--ref", target, "--digest", correction.digest(row))
+            with self.subTest(route=route, target=target):
+                self.assertEqual(target in self.correct("--dry-run"), valid)
+                listing = self.correct("--ref", target, "--dry-run")
+                self.assertEqual("candidate:" in listing, valid)
+                output = self.correct(*args, "--dry-run", rc=0 if valid else 1)
+                self.assertEqual("binding valid" in output, valid)
+                self.correct(*args, rc=1)
+                self.assertEqual(self.ledger.read_bytes(), old)
+                fact = refs.resolve_ref(orch, target, "example", [REMOTE, REMOTE + "-app"])
+                event = dict(event=correction.EVENT, row_digest=correction.digest(row), identity=fact)
+                bindings = correction.bindings(orch, [(0, row), (1, event)])
+                verdict = refs.classify_refs(orch, row, {"ref_identity": fact}, corrections=bindings)
+                self.assertEqual(verdict, "same" if valid else "unresolved")
+
     def test_retry_candidates_follow_the_project_and_the_claim(self):
         def advice(ref, project, argv):
             args = Namespace(cmd="review-round", ref=ref, repo_dir=str(self.checkout), _identity_argv=argv)

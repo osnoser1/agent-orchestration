@@ -9,7 +9,6 @@ from collections import Counter
 from contextlib import ExitStack, suppress
 from hashlib import sha256
 from time import time_ns
-from urllib.parse import urlsplit
 
 
 EVENT = "identity-correction"
@@ -20,8 +19,8 @@ PENDING = "recording identity corrections is not available yet (agent-orchestrat
 _INDEX_FORMAT = 1
 _TELEMETRY = ("usage", "quota-sample")
 _NAME = re.compile(r"[A-Za-z0-9_.~-]+")
-_FLAT_URL = re.compile(r"https?:-", re.I)
-_FLAT_ROUTE = re.compile(r"-(?:pulls?|pull-requests|issues|merge_requests)-([1-9][0-9]*)(?:-|$)", re.I)
+_FLAT_URL = re.compile(r"(https?):-", re.I)
+_FLAT_ROUTE = re.compile(r"-(pulls?|pull-requests|issues|merge_requests)-([1-9][0-9]*)(?=-|#|$)", re.I)
 
 
 class RowProjection(dict):
@@ -84,19 +83,21 @@ def _same_repo(core, claim, repo):
     return "/" in claim and fold(claim.removesuffix(".git")) == fold(repo.split("/", 1)[1])
 
 
-def _url_agrees(label, repo):
-    fold = str.lower if repo.startswith("github.com/") else str
-    if "://" in label:
-        try:
-            url = urlsplit(label)
-            where = f"{url.hostname}:{url.port}" if url.port else url.hostname
-        except ValueError:
-            return False
-        return bool(where) and fold(where + url.path.rstrip("/") + "/").startswith(fold(repo + "/"))
-    if _FLAT_URL.match(label):
-        flat = re.sub(r"[^A-Za-z0-9._#:-]+", "-", repo)
-        return re.search(r"(?:^|-)" + re.escape(fold(flat)) + r"(?:[-#]|$)", fold(label[label.index(":") + 2:])) is not None
-    return True
+def _flat_claim(core, value):
+    """Recover one route only when flattening left a unique host/owner/repository split."""
+    prefix = _FLAT_URL.match(value)
+    if not prefix or len(value) >= 64 or core._clean_ref(value) != value:
+        return None
+    routes = list(_FLAT_ROUTE.finditer(value, prefix.end()))
+    if len(routes) != 1:
+        return None
+    route = routes[0]
+    parts = value[prefix.end():route.start()].split("-")
+    if len(parts) != 3 or not all(parts):
+        return None
+    url = f"{prefix[1]}://{'/'.join(parts)}/{route[1]}/{route[2]}"
+    repo, kind, item = core._refs._claim(core, url)
+    return (kind, repo, item) if repo else None
 
 
 def compatible(core, row, key, scope=None):
@@ -115,7 +116,15 @@ def compatible(core, row, key, scope=None):
     stated = refs._candidate_number(core, row)
     if stated and stated != item:
         return False
-    kinds = {fact.get("item_kind")} | {claim[1] for value in labels if (claim := refs._claim(core, value))}
+    kinds = {fact.get("item_kind")}
+    for value in labels:
+        if _FLAT_URL.match(value):
+            if _flat_claim(core, value) != key:
+                return False
+        elif claim := refs._claim(core, value):
+            if "://" in value and claim != (repo, kind, item):
+                return False
+            kinds.add(claim[1])
     if kinds & {"pr", "issue"} - {kind}:
         return False
     token = re.compile(r"(?<![A-Za-z0-9])" + re.escape(item) + r"(?![A-Za-z0-9])")
@@ -125,9 +134,7 @@ def compatible(core, row, key, scope=None):
     value = row.get("ref")
     if "ref_identity" not in row and isinstance(value, str) and (claim := refs._claim(core, value)):
         claims.append(claim[0])
-    if any(isinstance(name, str) and "/" in name and not _same_repo(core, name, repo) for name in claims):
-        return False
-    return all(_url_agrees(value, repo) for value in labels)
+    return not any(isinstance(name, str) and "/" in name and not _same_repo(core, name, repo) for name in claims)
 
 
 def _resolve(core, corrections, matches):
@@ -373,7 +380,7 @@ def shown_ref(core, row):
     name = name if isinstance(name, str) and (refs._REPO.fullmatch(name) or _NAME.fullmatch(name)) else ""
     item = item if isinstance(item, str) and refs._ITEM.fullmatch(item) else ""
     if not item and (route := _FLAT_ROUTE.search(value)):
-        item = route[1]
+        item = route[2]
     shown = f"{name or ('URL label' if _FLAT_URL.match(value) else '?')}#{item or '?'}"
     return shown + " (issue)" if kind == "issue" else shown
 
@@ -399,6 +406,9 @@ def _candidate_lines(core, change, entries, command, requested, key, verified, s
             continue
         if key:
             choices = [verified]
+        elif isinstance(value := row.get("ref"), str) and _FLAT_URL.match(value):
+            flat = _flat_claim(core, value)
+            choices = list(_remote_choices(change, row, flat[2], flat[0], scope)) if flat else []
         elif item:
             choices = list(_remote_choices(change, row, item, kind if kind in ("pr", "issue") else None, scope))
         else:
