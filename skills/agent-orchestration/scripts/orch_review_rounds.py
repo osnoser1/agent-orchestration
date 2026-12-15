@@ -449,6 +449,10 @@ def _text_review_range(core, a, repo_dir, repo, ref, path, aliases, command):
         raise ValueError(f"head {head} equals the prior head; supply the edited commit and run {command}")
     if core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, head)[0]:
         raise ValueError(f"head {head} is not a descendant of {prior}; select a recorded ancestor and run {command}")
+    inputs = core._sibling_module("orch_review_inputs")
+    resolved = inputs.review_merge_base(core, a, repo_dir, base, head)
+    inputs.print_review_base(base, resolved)
+    base = resolved
     rows = _review_rows(core, path, repo, ref, aliases=aliases, strict=True, validate=True)
     if not any(row.get("base") == base and row.get("head") == prior and row.get("dirty") is False for row in rows):
         retry = core._review_fix_command(a, repo_dir, repo, ref, base, head)
@@ -503,6 +507,18 @@ def _report_review_record_error(core, exc):
     return 1
 
 
+def _selection_review_range(core, a, bound):
+    if not (bound.get("base") or bound.get("head")) or (bound.get("base"), bound.get("head")) == (a.base, a.head):
+        return True
+    if not a.base or not a.head or a.head != bound.get("head"):
+        return False
+    root = core._opt_str(a, "repo_dir") or core._default_repo_dir()
+    if core._review_commit(root, a.base) != a.base or core._review_commit(root, a.head) != a.head:
+        return False
+    inputs = core._sibling_module("orch_review_inputs")
+    return inputs.review_merge_base(core, a, root, a.base, a.head) == bound.get("base")
+
+
 def _load_selection(core, a):
     if selection := core._opt_str(a, "selection"):
         ap = core._opt_str(a, "assets") or core.def_assets()
@@ -515,8 +531,7 @@ def _load_selection(core, a):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
             if (not bound or a.run_id or a.reviewer
                     or not core._refs.shadow_match(bound, bound["ref"] == core._ledger_ref_key(a.ref), "binding", bound["repo"])
-                    or ((bound.get("base") is not None or bound.get("head") is not None)
-                        and (bound.get("base"), bound.get("head")) != (a.base, a.head))):
+                    or not _selection_review_range(core, a, bound)):
                 dispatch = receipts.retry_dispatch(core, a, receipt)
                 retry = core._orch_command(a, "review-round", "--repo-name", receipt["repo"],
                                            *receipts.retry_args(core, a, receipt, "ref", "base", "head"),

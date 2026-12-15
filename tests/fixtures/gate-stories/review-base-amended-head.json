@@ -1,0 +1,11 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "risk": "high",
+  "events": [
+    {"event": "amend", "head": "N", "expect": {"rc": 0}},
+    {"event": "report", "run": "amend-only", "result": "clean", "review_base": "H", "expect": {"rc": 1, "ledger_delta": []}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "hold landing"}}
+  ]
+}
