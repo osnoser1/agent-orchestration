@@ -512,7 +512,6 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
 def select(core, a):
     core._begin(a)
-    core._project_options()
     try:
         plan = core._selection_plan(a)
     except (OSError, ValueError) as exc:
@@ -525,8 +524,12 @@ def select(core, a):
     ref = core._opt_str(a, "ref")
     history = core._ranking_history(a, gate.ap, strict=bool(ref))
     try:
-        if core._opt_bool(a, "final_review"):
-            core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
+        if core._opt_str(a, "base") and core._opt_str(a, "head"):
+            reader = core._sibling_module("orch_review_inputs")
+            root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
+            policy = reader.review_policy(core, a, root)
+            reader.resolve_dispatch_base(core, a)
+            reader.promote(core, a, root, policy, a.base, a.head)
         if ref:
             cap = core._sibling_module("orch_review_cap")
             role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)

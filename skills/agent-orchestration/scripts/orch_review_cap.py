@@ -50,9 +50,8 @@ def recorded_ref(rounds, decision, fallback):
 def context(core, a, assets, repo=None):
     root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
     aliases = core._repo_aliases(assets)
-    local = core._log_repo(None, aliases, root)
-    repo = repo or core._log_repo(a, aliases, root)
-    policy = core._project_options(root) if repo == local or core._opt_str(a, "repo_dir") else {}
+    policy = core._sibling_module("orch_review_inputs").review_policy(core, a, root)
+    repo = repo or core._log_repo(a, aliases, root, policy=policy)
     return root, repo, core._review_options(assets, policy)
 
 
@@ -75,7 +74,7 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
                                            core._opt_str(a, "assets") or core.def_assets())
     offers = core._review_discovery(a)
-    policy = core._project_options(root)
+    policy = a._target_policy
     options = core._review_options(assets, policy)
     required = options["cross_family_high_risk"] and a.risk == "high"
     families = core._review_families(core._exposed_review_models(catalog, assets, offers))
@@ -385,7 +384,7 @@ def _reviewed_range(row):
     return row.get("base"), row.get("head")
 
 
-def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None):
+def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None, policy=None):
     """Require a fresh selection and bound worker between the final and updated reviews."""
     if (row.get("result") != "clean"
             or row.get("dirty") is not False or row.get("delta_from") or core._has_range_diff(row)
@@ -435,11 +434,12 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     if not bound:
         return False
     if required is None:
-        required = options["cross_family_high_risk"] and bound.get("risk") == "high"
+        policy = a._target_policy
+        required = options["cross_family_high_risk"] and ("high" in (bound.get("risk"), core._opt_str(a, "risk")))
         families = set(bound.get("review_families", ()))
     else:
         families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
-    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
+    ids, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
     return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
 
 
@@ -504,7 +504,7 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
                 or not core._refs.shadow_match(row, (row["ref"] if preflight.item else core._ledger_ref_key(row["ref"])) == policy.ref,
                                                "cap-update", policy.repo, aliases=policy.aliases)
                 or not selected_review(core, policy.ledger_path, policy.aliases, row, final, preflight.repo_dir,
-                                       a, policy.assets, policy.options, required=policy.required)):
+                                       a, policy.assets, policy.options, required=policy.required, policy=policy.parsed)):
             continue
         catalog = core._range_diff_catalog(preflight.catalog_path, preflight.assets_path)
         author = core.resolve_implementer(catalog, row["implementer"])

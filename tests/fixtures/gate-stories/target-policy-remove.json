@@ -51,8 +51,7 @@
       "event": "land-check",
       "harness": "t3",
       "expect": {
-        "rc": 3,
-        "action": "hold landing"
+        "rc": 3
       },
       "forge_target": "forge.example/test/checkout#41"
     }

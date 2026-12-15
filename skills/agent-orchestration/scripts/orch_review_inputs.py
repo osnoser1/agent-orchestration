@@ -259,3 +259,48 @@ def reviewed_range(core, a, repo_dir, result, counts):
         dirty = bool(status.strip())
     return {"base": base, "head": head, "dirty": dirty,
             "evidence": pointers, **({"delta_from": delta} if delta else {})}
+
+
+def target_policy(core, a, root, *, tip=None, landing=False):
+    """Keep the policy revision distinct from the merge base used for the diff."""
+    remote = None
+    if tip is None:
+        if landing:
+            tip, remote = core._landing_preflight._local_landing_range(
+                core, a, root, optional=core._opt_str(a, "base") is not None)
+        else:
+            ref = core._review_checkout_ref(root, core._opt_str(a, "ref") or "")
+            remotes, tips = core._landing_preflight._fetched_default_tips(core, root, core.ForgeItem.parse(ref))
+            if len(tips) == 1:
+                tip, remote = next(iter(tips.items()))
+            if tip and (base := core._opt_str(a, "base")):
+                commit = core._review_commit(root, base)
+                if not commit or not core._landing_preflight.resolve_review_base(
+                        core, root, None, supplied=commit, target_tip=tip).on_target:
+                    raise ValueError(f"verify --base against the fetched target; run {core.shlex.join(('git', '-C', root, 'fetch', remote))} "
+                                     "and pass the target merge-base with --base")
+    if not tip:
+        git = core.shlex.join(("git", "-C", root))
+        raise ValueError(f"cannot verify target policy; run {git} fetch origin and {git} remote set-head origin --auto")
+    loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=tip)
+    if loaded["errors"]:
+        raise ValueError("repair live base policy: " + core._shown(loaded["errors"][0], 180))
+    return tip, remote, loaded
+
+
+def review_policy(core, a, root):
+    if not core._opt_str(a, "base") and core._git(root, "rev-parse", "--git-dir")[0]:
+        return core._project_options(root)
+    if not hasattr(a, "_target_policy"):
+        tip, _, loaded = target_policy(core, a, root)
+        a._target_tip = tip
+        a._target_policy = loaded["parsed"]
+    return a._target_policy
+
+
+def promote(core, a, root, policy, base, head):
+    if core._opt_str(a, "risk") == "high":
+        return
+    if base and head and core._landing_check._landing_high_risk(core, a, root, policy, reviewed=(base, head)):
+        a.risk = "high"
+        print("risk promoted to high by target High risk rules")

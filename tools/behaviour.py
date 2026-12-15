@@ -232,6 +232,7 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
         head = expected
     if updates := case.get("automatic_merges"):
         actual = fixture_automatic_merges(checkout_dir, env, base, head, len(updates))
+        fixture_target(checkout_dir, env, actual[-1][0])
         if case.get("checkout_first_merge"):
             fixture_git(checkout_dir, env, "checkout", "--quiet", "--detach", actual[0][1])
         if actual != updates:

@@ -68,18 +68,16 @@ def checkout_identity(core, repo_dir, *, base_tip, aliases, include_inferred=Fal
         if isinstance(name, str) and name:
             names.add(core._alias_repo(core._repo_key(name), aliases))
 
-    try:
-        add(core._project_options(repo_dir).get("Repo-name"))
-    except core._policy_module.PolicyReadError:
-        pass
+    if not base_tip:
+        try:
+            add(core._project_options(repo_dir).get("Repo-name"))
+        except core._policy_module.PolicyReadError:
+            pass
     undeclared = False
     if include_inferred:
-        try:
-            head_policy = core._load_repo_policy(repo_dir, check_fs=False, base_tip="HEAD")
-            undeclared = not head_policy["parsed"].get("Repo-name")
-        except ValueError:
-            pass
-    revisions = ["HEAD"] + ([base_tip] if base_tip else [])
+        head_policy = core._load_repo_policy(repo_dir, check_fs=False, base_tip=base_tip or "HEAD")
+        undeclared = not head_policy["parsed"].get("Repo-name")
+    revisions = [base_tip or "HEAD"]
     try:
         log = subprocess.run(["git", "--no-replace-objects", "log", "-G", "Repo-name", "--format=%H %P", *revisions,
                               "--", ".agents/orchestration.md", "AGENTS.md"], cwd=repo_dir,

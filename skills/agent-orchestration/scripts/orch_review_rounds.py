@@ -241,7 +241,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
-        names = core._repo_identity.checkout_identity(core, repo_dir, base_tip=None, aliases=aliases)
+        names = core._repo_identity.checkout_identity(core, repo_dir, base_tip=getattr(command_args, "_target_tip", None), aliases=aliases)
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
@@ -614,16 +614,19 @@ def _review_round(core, a):
     if a.repo_dir is not None and not os.path.isdir(repo_dir):
         core._action("pass a readable repository directory with --repo-dir")
         return 1
-    repo = core._log_repo(a, aliases, repo_dir)
+    reader = core._sibling_module("orch_review_inputs")
+    try:
+        policy = reader.review_policy(core, a, repo_dir) if a.base or a.repo_dir or not a.repo else {}
+    except ValueError as exc:
+        return _report_review_record_error(core, exc)
+    repo = core._log_repo(a, aliases, repo_dir, policy=policy)
     if not repo:
         core._action("pass --repo-name with the canonical repository name")
         return 1
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
     now = core.get_now(core._opt_str(a, "now"))
     gate = core._Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
     try:
-        policy = core._project_options(repo_dir, strict_review=a.text_only) if use_local_policy else {}
         options = _review_options(core, assets, policy)
         self_limit = options["max_self_passes"]
         ref = core._review_checkout_ref(repo_dir, a.ref)
@@ -650,6 +653,7 @@ def _review_round(core, a):
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
             row.update(core._review_range(a, repo_dir, result, counts))
+            reader.promote(core, a, repo_dir, policy, row.get("base"), row.get("head"))
             if result is not None:
                 row["result"] = result
             if counts:

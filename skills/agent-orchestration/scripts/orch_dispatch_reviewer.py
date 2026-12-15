@@ -189,7 +189,7 @@ def _eval_select_reviewer(
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {core.review_family(m)} / {m['id']}" if exposed is None or m in exposed
            else "implementer: previous implementation")
-    avail = core._review_availability(a, avail)
+    avail = core._review_availability(a, avail, getattr(a, "_target_policy", None))
     pick, wait, meet, notes, reasons = choose_reviewer(
         core=core, catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=m,
         fail_on_low=fail_on_low, risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=impl_baseline is None,
