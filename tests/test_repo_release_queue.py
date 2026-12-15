@@ -119,6 +119,47 @@ class TestQueuedRelease(unittest.TestCase):
         self.assertIn("(queued)", lines[-1])
         self.assertTrue(any("enqueuePullRequest" in " ".join(call) for call in calls))
 
+    def test_release_waits_when_github_expects_a_required_check_not_yet_reported(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        expected = True
+
+        def queue(argv):
+            if argv[:3] == ["gh", "api", "graphql"]:
+                if "pullRequest(number:" in argv[6]:
+                    return 0, json.dumps({"data": {"repository": {"pullRequest": self.queue_status(root)}}})
+                if expected:
+                    error = 'Pull request Required status check "validate" is expected.'
+                    return 1, json.dumps({"data": {"enqueuePullRequest": None},
+                                          "errors": [{"type": "UNPROCESSABLE", "message": error}]}) + "gh: " + error
+                return self.admission()
+            if argv[:3] == ["gh", "pr", "checks"]:
+                return 0, '[{"bucket": "pass"}]'
+            return None
+
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("waiting for required checks", lines[-1])
+        expected = False
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("(queued)", lines[-1])
+
+    def test_release_still_fails_on_other_enqueue_errors(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+
+        def queue(argv):
+            if argv[:3] == ["gh", "api", "graphql"]:
+                if "pullRequest(number:" in argv[6]:
+                    return 0, json.dumps({"data": {"repository": {"pullRequest": self.queue_status(root)}}})
+                return 1, "gh: Pull request is not mergeable"
+            if argv[:3] == ["gh", "pr", "checks"]:
+                return 0, '[{"bucket": "pass"}]'
+            return None
+
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertNotEqual(rc, 0, lines)
+        self.assertTrue(any("not mergeable" in line for line in lines), lines)
+
     def test_queue_recuts_only_when_base_advance_invalidates_the_release(self):
         root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
         removal, old_closed = None, False
