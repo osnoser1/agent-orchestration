@@ -1,0 +1,40 @@
+name: Swarmready CI recovery
+on:
+  # Checkout uses the trusted default-branch SHA; PR logs are parsed as data, never executed.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Workflow lint, Python concurrency contract, maintenance, Native engine, TypeScript, validate]
+    types: [completed]
+
+permissions:
+  actions: write
+  pull-requests: read
+  contents: read
+
+jobs:
+  recover:
+    if: >-
+      vars.AO_PR_RECOVERY != 'off' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure'
+    concurrency:
+      group: swarmready-ci-recovery-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          repository: ${{ github.repository }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Classify failed jobs and recover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWARMREADY_CI_WORKFLOW_PATHS: .github/workflows/actionlint.yml,.github/workflows/concurrency.yml,.github/workflows/maintenance.yml,.github/workflows/native-engine.yml,.github/workflows/typescript.yml,.github/workflows/validate.yml
+        run: node .github/swarmready/ci-recovery/github.js

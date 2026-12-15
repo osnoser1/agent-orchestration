@@ -34,6 +34,7 @@ jobs:
             '.claude/settings.json' \
             '.codex/config.toml' \
             '.github/workflows/typescript.yml' \
+            '.github/swarmready/' \
             '.swarmready/' \
             '.nvmrc' \
             'engine/' \
@@ -63,6 +64,12 @@ jobs:
           package_json_file: engine/package.json
       - run: bash ../scripts/worktree-setup.sh
         if: steps.changes.outputs.run_suite != 'false'
+      - name: Check vendored CI recovery
+        if: steps.changes.outputs.run_suite != 'false'
+        run: |
+          cmp node_modules/@swarm-ax/swarmready/dist/ci-recovery/classifier.js ../.github/swarmready/ci-recovery/classifier.js
+          cmp node_modules/@swarm-ax/swarmready/dist/ci-recovery/github.js ../.github/swarmready/ci-recovery/github.js
+          node ../.github/swarmready/ci-recovery/contract.test.mjs
       - name: Ratchet Oxlint configuration
         if: steps.changes.outputs.run_suite != 'false'
         env:
@@ -92,21 +99,3 @@ jobs:
         if: steps.changes.outputs.run_suite != 'false'
       - run: pnpm test
         if: steps.changes.outputs.run_suite != 'false'
-
-  recovery:
-    needs: [typescript]
-    if: >-
-      failure() && github.run_attempt == 1 &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.AO_PR_RECOVERY != 'off'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: gh workflow run pr-recovery.yml -f run_id="$RUN_ID"
