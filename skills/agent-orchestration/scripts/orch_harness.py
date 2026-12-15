@@ -193,7 +193,8 @@ def _adapters(scope, path, issues):
 
 def _t3_dispatch(raw, effort_key, tier_key, expected_tier):
     selection = _map(raw.get("modelSelection")) or raw
-    provider = selection.get("providerInstanceId") or selection.get("instanceId")
+    instance = selection.get("providerInstanceId") or selection.get("instanceId")
+    provider = instance or raw.get("provider")
     if isinstance(provider, str):
         provider = provider.strip()
     options = selection.get("options")
@@ -213,15 +214,16 @@ def _t3_dispatch(raw, effort_key, tier_key, expected_tier):
     if speed == "fastMode":
         tier = ("fast" if tier else "default") if isinstance(tier, bool) else None
     usage = _map(raw.get("usage"))
-    if (expected_tier == "default" and isinstance(provider, str) and provider
+    if (expected_tier == "default" and isinstance(instance, str) and instance.strip()
             and not speed and not tier_options and "serviceTier" not in usage
-            and not raw.keys() & {"effectiveServiceTier", "serviceTier"}):
+            and not raw.keys() & {"effectiveServiceTier", "serviceTier", "service_tier"}):
         tier = "default"
     thread = raw.get("threadId")
     launched = thread if raw.get("projectId") and isinstance(thread, str) and not raw.get("childThreadId") else None
-    return {"provider": provider, "model": selection.get("model"), "effort": options.get(effort),
-            "executed_model": raw.get("executedModel"),
-            "service_tier": raw.get("effectiveServiceTier") or usage.get("serviceTier") or raw.get("serviceTier") or tier,
+    return {"provider": provider, "model": selection.get("model"), "effort": options.get(effort, raw.get("effort")),
+            "executed_model": raw.get("executedModel") or raw.get("executed_model"),
+            "service_tier": (raw.get("effectiveServiceTier") or usage.get("serviceTier") or raw.get("serviceTier")
+                             or raw.get("service_tier") or tier),
             "worker": raw.get("childThreadId") or thread, "task": raw.get("taskId"), "launch_thread": launched,
             "run": raw.get("childRunId", raw.get("runId"))}
 

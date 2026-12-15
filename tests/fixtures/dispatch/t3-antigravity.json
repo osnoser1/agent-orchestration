@@ -1,0 +1,9 @@
+{
+  "taskId": "task-antigravity",
+  "childThreadId": "worker-antigravity",
+  "childRunId": "run-antigravity",
+  "providerInstanceId": "antigravity",
+  "model": "requested-antigravity",
+  "executedModel": "gemini-4-neon",
+  "options": [{"id": "thought_level", "value": "low"}]
+}

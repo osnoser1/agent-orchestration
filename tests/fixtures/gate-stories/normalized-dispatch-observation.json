@@ -1,0 +1,29 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-926",
+  "events": [
+    {
+      "event": "observe",
+      "observation": {"provider": "pool-a", "model": "engine-a", "effort": "high"},
+      "expect": {
+        "rc": 0,
+        "action": "record the unverified settings in the report",
+        "output": [
+          "dispatch-check: unverified (service_tier)",
+          "advisory: replace <observed service_tier> with the actual value and rerun with --observed - using this JSON: {\"provider\": \"pool-a\", \"model\": \"engine-a\", \"effort\": \"high\", \"service_tier\": \"<observed service_tier>\"}",
+          "action: record the unverified settings in the report"
+        ]
+      }
+    },
+    {
+      "event": "observe",
+      "observation": {"provider": "pool-a", "model": "engine-a", "effort": "high", "service_tier": "default"},
+      "expect": {
+        "rc": 0,
+        "action": "none",
+        "text": "none; dispatch verified",
+        "output": ["dispatch-check: ok", "action: none; dispatch verified"]
+      }
+    }
+  ]
+}

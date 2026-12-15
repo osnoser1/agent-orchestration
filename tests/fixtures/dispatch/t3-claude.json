@@ -1,0 +1,9 @@
+{
+  "taskId": "task-claude",
+  "childThreadId": "worker-claude",
+  "childRunId": "run-claude",
+  "providerInstanceId": "claudeAgent",
+  "model": "claude-opus-5-5",
+  "executedModel": null,
+  "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": false}]
+}

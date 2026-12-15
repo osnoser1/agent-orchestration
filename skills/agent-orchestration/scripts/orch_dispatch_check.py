@@ -290,6 +290,19 @@ def _dispatch_cancel(core, raw, harness):
     return None
 
 
+def _dispatch_observation_advisory(inputs, missing):
+    observation = inputs["reported"].copy()
+    placeholders = [f"<observed {field}>" for field in missing]
+    observation.update(zip(missing, placeholders))
+    binding = inputs.get("binding", {})
+    metadata = {"childRunId": binding.get("run") or inputs.get("observed_run"),
+                "childThreadId": binding.get("worker"), "executed_model": binding.get("executed")}
+    observation.update({key: value for key, value in metadata.items() if value is not None})
+    print(f"advisory: replace {', '.join(placeholders)} with the actual "
+          f"value{'s' if len(missing) > 1 else ''} and rerun with --observed - using this JSON: "
+          + json.dumps(observation))
+
+
 def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo=None, success=None):
     result, mismatches, missing, recovery, gate_inputs = check
     aliases = core._repo_aliases(assets)
@@ -298,6 +311,8 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
     gate.inputs = gate_inputs
     fields = mismatches or missing
     print(f"dispatch-check: {result}" + (f" ({', '.join(fields)})" if fields else ""))
+    if result == "unverified" and gate_inputs["harness"] == "t3":
+        _dispatch_observation_advisory(gate_inputs, missing)
     if result == "off":
         gate.passed(manual="override")
         return 0, success or "none; dispatch verification is off"

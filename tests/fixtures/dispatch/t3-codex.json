@@ -1,0 +1,9 @@
+{
+  "taskId": "task-codex",
+  "childThreadId": "worker-codex",
+  "childRunId": "run-codex",
+  "providerInstanceId": "codex",
+  "model": "gpt-6.2-sol",
+  "executedModel": null,
+  "options": [{"id": "reasoningEffort", "value": "low"}]
+}
