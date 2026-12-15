@@ -417,7 +417,7 @@ def dispatch_check_cmd(core, a):
         repo = loaded[0]["repo"] if loaded else None
         if loaded and loaded[0].get("base") and loaded[0].get("head"):
             a.final_review = True
-        if not loaded or (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
+        if a.final_review and (not loaded or (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head)):
             core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
         if loaded and (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
             raise ValueError("run " + receipts.retry_dispatch(core, a, loaded[0]))

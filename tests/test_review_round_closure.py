@@ -29,6 +29,29 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("target moved since the branch base", landing)
         self.record("feature-review", self.head, base=self.base)
 
+    def test_divergent_base_without_fetched_target_holds_before_recording(self):
+        tip = behaviour.fixture_target_advance(self.checkout, self.env, self.base, self.head)
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+
+        out = self.record("unverified", self.head, base=tip, rc=1)
+        self.assertIn(f"unique fetched target tip (merge-base {self.base})", out)
+        self.assertIn(f"--head {self.head}", out)
+        self.assertIn('--base "$REVIEW_BASE"', out)
+        self.assertFalse(self.ledger.exists())
+
+    def test_shallow_review_range_reports_unshallow_and_retry(self):
+        tip = behaviour.fixture_target_advance(self.checkout, self.env, self.base, self.head)
+        behaviour.fixture_target(self.checkout, self.env, tip)
+        (self.checkout / ".git/shallow").write_text(self.head + "\n")
+
+        out = self.record("shallow", self.head, base=tip, rc=1)
+        self.assertIn(f"no unique merge-base for {tip}..{self.head}", out)
+        self.assertIn(f"git -C {self.checkout} fetch --unshallow", out)
+        self.assertIn(f'orch.py review-round --repo-dir {self.checkout}', out)
+        self.assertIn(f"--head {self.head}", out)
+        self.assertIn('--base "$REVIEW_BASE"', out)
+        self.assertFalse(self.ledger.exists())
+
     def test_text_only_delta_accepts_fragments_and_rejects_code(self):
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"changelog_fragment_dir": "changes"}\n')
@@ -47,6 +70,13 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"{prior}..{text_head}", out)
         self.range = ["--base", self.base, "--head", text_head]
         self.assertIn("review evidence: text-only delta", self.land(risk="low"))
+        tip = behaviour.fixture_target_advance(self.checkout, self.env, self.base, text_head)
+        behaviour.fixture_target(self.checkout, self.env, tip)
+        advanced_args = tuple(tip if arg == self.base else arg for arg in args)
+        out = self.cli(*advanced_args, text_head)
+        self.assertIn(f"review base: {tip} -> {self.base} (merge-base)", out)
+        self.assertIn(f"action: diff-check {prior}..{text_head}", out)
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"changelog_fragment_dir": "changes", "text_only_paths": []}\n')
         self.assertIn("text_only_paths is explicitly set to []", self.cli(*args, text_head, rc=1))

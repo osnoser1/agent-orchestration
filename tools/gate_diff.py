@@ -97,6 +97,9 @@ class History:
         if advanced := topology.get("advanced_target"):
             tip = behaviour.fixture_target_advance(self.repo, self.env, self.base, self.head)
             self.names[advanced] = tip
+        if sibling := topology.get("sibling"):
+            tree = self.git("rev-parse", f"{self.head}^{{tree}}")
+            self.names[sibling] = self.git("commit-tree", tree, "-p", self.base, "-m", "Sibling")
         self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
         self.actions = {}
@@ -120,6 +123,9 @@ class History:
             previous = self.base
             self.base = self.git("rev-parse", "HEAD")
             self.git("cherry-pick", f"{previous}..{self.head}")
+        elif kind == "amend":
+            (self.repo / "index.txt").write_text(event["head"] + "\n")
+            self.git("commit", "--amend", "-am", event["head"])
         elif kind == "commit":
             (self.repo / "index.txt").write_text(event["head"] + "\n")
             self.git("commit", "-am", event["head"])
@@ -148,7 +154,7 @@ class History:
         kind = event["event"]
         if "checkout" in event:
             self.git("checkout", "--detach", self.names[event["checkout"]])
-        if kind in ("merge", "rebase", "commit", "empty"):
+        if kind in ("merge", "rebase", "commit", "empty", "amend"):
             self.advance(event)
             kind = "scope"
         self.ref = event.get("ref", self.ref)

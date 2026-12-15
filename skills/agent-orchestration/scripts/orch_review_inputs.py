@@ -164,24 +164,75 @@ def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, com
     return core._sibling_module("orch_review_plan").Advice(message, correspondence, command)
 
 
-def review_merge_base(core, root, base, head):
-    resolved = core._landing_preflight._landing_merge_base(core, root, base, head)
+def _review_base_retry(core, a, root, base, head, *, delta=None):
+    ref = core._opt_str(a, "ref") or "ITEM"
+    repo = core._opt_str(a, "repo")
+    if not core._opt_bool(a, "text_only"):
+        return core._review_fix_command(a, root, repo, ref, base, head, delta=delta)
+    args = ("--repo-dir", root, "--ref", ref, "--text-only", "--head", head, "--delta-from", delta)
+    if repo:
+        args += ("--repo", repo)
+    if base:
+        args += ("--base", base)
+    command = core._orch_command(a, "review-round", *args, preserve=("assets", "catalog", "ledger"))
+    return command if base else command + ' --base "$REVIEW_BASE"'
+
+
+def _unverified_review_base(core, a, root, base, head, resolved, tip):
+    landing = core._landing_preflight
+    target_base = landing._landing_merge_base(core, root, tip, head) if tip else None
     if not resolved:
-        fetch = core.shlex.join(("git", "-C", root, "fetch", "--all"))
-        raise ValueError(f"no unique merge-base for {base}..{head}; run {fetch}, then retry with a base "
-                         "on the reviewed target history that has a unique merge-base with --head")
-    return resolved
+        reason = f"no unique merge-base for {base}..{head}"
+    elif not tip:
+        reason = f"cannot verify --base {base} against a unique fetched target tip (merge-base {resolved})"
+    else:
+        reason = f"--base {base} is outside the fetched target history at {tip} (merge-base {resolved})"
+    if not resolved or not tip:
+        rc, shallow = core._git(root, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
+        flag = "--unshallow" if rc == 0 and shallow.strip() == "true" else "--all"
+        fetch = core.shlex.join(("git", "-C", root, "fetch", flag))
+        reason += f"; run {fetch}"
+    if not target_base:
+        reason += '; set REVIEW_BASE to the verified target merge-base'
+    delta = core._review_commit(root, core._opt_str(a, "delta_from")) or base
+    if core._opt_bool(a, "text_only"):
+        return f"{reason}; run {_review_base_retry(core, a, root, target_base, head, delta=delta)}"
+    full = _review_base_retry(core, a, root, target_base, head)
+    interdiff = _review_base_retry(core, a, root, target_base, head, delta=delta)
+    return (f"{reason}; after reviewing the full target range run {full}; "
+            f"if the review covered only {delta}..{head} and the prior review is recorded, run {interdiff}")
+
+
+def review_merge_base(core, a, root, base, head, *, required=True):
+    landing = core._landing_preflight
+    resolved = landing._landing_merge_base(core, root, base, head)
+    if resolved == base:
+        return base
+    item = core.ForgeItem.parse(core._opt_str(a, "ref") or "")
+    _, tips = landing._fetched_default_tips(core, root, item)
+    tip = next(iter(tips)) if len(tips) == 1 else None
+    if resolved and tip and (base == tip or not core._git(
+            root, "--no-replace-objects", "merge-base", "--is-ancestor", base, tip)[0]):
+        return resolved
+    if required:
+        raise ValueError(_unverified_review_base(core, a, root, base, head, resolved, tip))
+    return base
+
+
+def print_review_base(base, resolved):
+    if resolved != base:
+        print(f"review base: {base} -> {resolved} (merge-base)")
 
 
 def resolve_dispatch_base(core, a):
-    if not core._opt_bool(a, "final_review") or not (a.base and a.head):
+    if not (a.base and a.head):
         return
     root = core._opt_str(a, "repo_dir") or core._default_repo_dir()
     base, head = (core._review_commit(root, revision) for revision in (a.base, a.head))
     if base and head:
-        resolved = review_merge_base(core, root, base, head)
+        resolved = review_merge_base(core, a, root, base, head, required=False)
+        print_review_base(base, resolved)
         if resolved != base:
-            print(f"review base: {base} -> {resolved} (merge-base)")
             a.base = resolved
 
 
@@ -198,9 +249,8 @@ def reviewed_range(core, a, repo_dir, result, counts):
         if not commit:
             raise ValueError(f"--{flag} {value!r}: commit unavailable; point --repo-dir at a checkout containing "
                              f"{value!r} and rerun review-round")
-    resolved = review_merge_base(core, repo_dir, base, head)
-    if resolved != base:
-        print(f"review base: {base} -> {resolved} (merge-base)")
+    resolved = review_merge_base(core, a, repo_dir, base, head)
+    print_review_base(base, resolved)
     base = resolved
     delta = core._review_commit(repo_dir, a.delta_from) if a.delta_from else None
     if a.delta_from and (not delta or delta == head or not core.COMMIT_SHA.fullmatch(a.delta_from.lower())):

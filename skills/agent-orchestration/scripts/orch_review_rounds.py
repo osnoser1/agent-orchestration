@@ -423,6 +423,10 @@ def _text_review_range(core, a, repo_dir, repo, ref, path, aliases, command):
         raise ValueError(f"head {head} equals the prior head; supply the edited commit and run {command}")
     if core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, head)[0]:
         raise ValueError(f"head {head} is not a descendant of {prior}; select a recorded ancestor and run {command}")
+    inputs = core._sibling_module("orch_review_inputs")
+    resolved = inputs.review_merge_base(core, a, repo_dir, base, head)
+    inputs.print_review_base(base, resolved)
+    base = resolved
     rows = _review_rows(core, path, repo, ref, aliases=aliases, strict=True, validate=True)
     if not any(row.get("base") == base and row.get("head") == prior and row.get("dirty") is False for row in rows):
         retry = core._review_fix_command(a, repo_dir, repo, ref, base, head)
@@ -486,7 +490,7 @@ def _selection_review_range(core, a, bound):
     if core._review_commit(root, a.base) != a.base or core._review_commit(root, a.head) != a.head:
         return False
     inputs = core._sibling_module("orch_review_inputs")
-    return inputs.review_merge_base(core, root, a.base, a.head) == bound.get("base")
+    return inputs.review_merge_base(core, a, root, a.base, a.head) == bound.get("base")
 
 
 def _load_selection(core, a):

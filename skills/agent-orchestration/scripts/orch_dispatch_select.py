@@ -525,7 +525,8 @@ def select(core, a):
     ref = core._opt_str(a, "ref")
     history = core._ranking_history(a, gate.ap, strict=bool(ref))
     try:
-        core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
+        if core._opt_bool(a, "final_review"):
+            core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
         if ref:
             cap = core._sibling_module("orch_review_cap")
             role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)

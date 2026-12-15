@@ -190,9 +190,7 @@ def _local_default_branch_hint(core, root, remote="origin"):
     return None
 
 
-def _local_landing_range(core, a, root, *, optional=False):
-    """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
-    item = core.ForgeItem.parse(a.ref)
+def _fetched_default_tips(core, root, item):
     remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
     tips = {}
     for remote in remotes:
@@ -203,6 +201,13 @@ def _local_landing_range(core, a, root, *, optional=False):
         rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
         if rc == 0 and core.COMMIT_SHA.fullmatch(tip.strip()):
             tips.setdefault(tip.strip(), remote)
+    return remotes, tips
+
+
+def _local_landing_range(core, a, root, *, optional=False):
+    """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
+    item = core.ForgeItem.parse(a.ref)
+    remotes, tips = _fetched_default_tips(core, root, item)
     if len(tips) != 1:
         if not tips and optional:
             return None, None
