@@ -1,0 +1,82 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "PR-7",
+  "max_rounds": 1,
+  "events": [
+    {
+      "event": "scope",
+      "expect": {
+        "rc": 0
+      }
+    },
+    {
+      "event": "report",
+      "run": "initial",
+      "result": "findings",
+      "args": [
+        "--finding-class",
+        "security"
+      ],
+      "expect": {
+        "rc": 0,
+        "budget": "1/1"
+      }
+    },
+    {
+      "event": "cap",
+      "expect": {
+        "rc": 0
+      }
+    },
+    {
+      "event": "dispatch",
+      "run": "final",
+      "expect": {
+        "rc": 0
+      }
+    },
+    {
+      "event": "report",
+      "run": "final",
+      "result": "regression",
+      "args": [
+        "--finding-class",
+        "regression-vs-base"
+      ],
+      "expect": {
+        "rc": 0,
+        "budget": "2/1"
+      }
+    },
+    {
+      "event": "report",
+      "run": "final",
+      "result": "regression",
+      "args": [
+        "--finding-class",
+        "regression-vs-base",
+        "--report",
+        "https://example.invalid/r1"
+      ],
+      "expect": {
+        "rc": 0,
+        "budget": "2/1",
+        "output": [
+          "round: 2/1 for PR-7 (final review)",
+          "review cap: PR-7: close-and-redesign",
+          "redesign evidence for PR-7:",
+          "  initial | findings | checks:green",
+          "  final | regression | https://example.invalid/r1 | checks:green",
+          "action: close or park the PR, keep the base behavior, and file a redesign issue with the round evidence; then run orch.py log --event friction --repo example --ref PR-7 --run-id final --ledger ledger.jsonl --note \"redesign: $REDESIGN_REF\""
+        ]
+      }
+    }
+  ]
+}

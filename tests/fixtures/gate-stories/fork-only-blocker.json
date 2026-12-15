@@ -84,11 +84,6 @@
                 "reader": "checkout",
                 "current": "same",
                 "shadow": "unresolved"
-              },
-              {
-                "reader": "cap",
-                "current": "same",
-                "shadow": "unresolved"
               }
             ],
             "host_id": "gate-story-host"
