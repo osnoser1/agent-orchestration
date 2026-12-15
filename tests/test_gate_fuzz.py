@@ -15,6 +15,25 @@ ROOT = Path(__file__).resolve().parents[1]
 setUpModule = isolate_module
 
 
+def replace_mutation_anchor(source, anchor, replacement, *, mutation):
+    matches = source.count(anchor)
+    if matches != 1:
+        raise ValueError(f"{mutation} mutation expected one anchor in orch_review_cap.py, found {matches}. "
+                         f"Update the mutation to match the current rule. Anchor: {anchor!r}")
+    return source.replace(anchor, replacement)
+
+
+def drop_report_binding(source):
+    anchor = ' or not core._runs.same(decision.get("worker_run"), row["run_id"])'
+    return replace_mutation_anchor(source, anchor, "", mutation="final review report binding")
+
+
+def drop_dispatch_binding(source):
+    anchor = ('(not decision.get("worker_run") or verifying or (now is not None and core._runs.replays(\n'
+              '                        decision, "worker_run", run, core._ledger.backend(path).iter_decisions())))')
+    return replace_mutation_anchor(source, anchor, "True", mutation="final review dispatch binding")
+
+
 class GateFuzzTests(unittest.TestCase):
     def test_pairwise_covers_every_value_pair(self):
         domains = (("short", "url", "linked"), ("raw", "encoded", "reused"),
@@ -205,7 +224,8 @@ class GateFuzzIntegration(unittest.TestCase):
         shutil.copytree(ROOT / gate_diff.SKILL, self.root / gate_diff.SKILL, ignore=shutil.ignore_patterns("__pycache__"))
         inputs = Path(gate_diff.behaviour.FIXTURES) / "inputs"
         shutil.copytree(ROOT / inputs, self.root / inputs)
-        shutil.copytree(ROOT / gate_diff.STORIES, self.root / gate_diff.STORIES)
+        (self.root / gate_diff.STORIES).mkdir(parents=True)
+        self.seed = gate_fuzz.read_seed(ROOT, gate_fuzz.REVIEW)
         self.git("init", "-q", "--template=")
         self.rule = self.root / gate_diff.SKILL / "scripts/orch_review_cap.py"
         self.original = self.rule.read_text()
@@ -217,25 +237,35 @@ class GateFuzzIntegration(unittest.TestCase):
         self.git("add", str(gate_diff.SKILL))
         self.git("commit", "-qm", "baseline")
 
-    def fuzz(self):
+    def fuzz(self, events, *, ref=None):
+        """Replay a single real candidate, including its seed profile and reduction."""
+        story = dict(self.seed, events=events, ref=ref or self.seed["ref"])
+        path = self.root / gate_diff.STORIES / f"{gate_fuzz.REVIEW}.json"
+        path.write_text(json.dumps(story))
+        cases = [(gate_fuzz.REVIEW, {}, story)]
         lines, diagnostics = [], []
-        with patch.object(gate_diff.behaviour, "call_orch", run_cli):
+        with (patch.object(gate_diff.behaviour, "call_orch", run_cli),
+              patch.object(gate_fuzz, "variants", return_value=cases)):
             code = gate_fuzz.run(self.root, "HEAD", out=lines.append, diagnostics=diagnostics.append)
         return code, lines, diagnostics
 
-    def run_counterexample(self):
-        code, lines, diagnostics = self.fuzz()
+    def run_counterexample(self, events, *, ref=None):
+        code, lines, diagnostics = self.fuzz(events, ref=ref)
         self.assertEqual(code, 1, diagnostics)
         return json.loads(lines[0]), diagnostics
 
+    def interposed_report_events(self):
+        generated = gate_fuzz.reviewer_story(self.seed, {gate_fuzz.ORDER: "interposed"})
+        return generated["events"][:3] + [generated["events"][5]]
+
     def test_alias_crash_on_base_produces_a_counterexample(self):
         signature = "def cap_ref_key(core, ref):\n"
-        self.assertEqual(self.original.count(signature), 1)
-        self.rule.write_text(self.original.replace(signature, signature +
-            '    if ref and ref.startswith("github.com/"):\n        raise RuntimeError("alias ref crash")\n'))
+        self.rule.write_text(replace_mutation_anchor(self.original, signature, signature +
+            '    if ref and ref.startswith("github.com/"):\n        raise RuntimeError("alias ref crash")\n',
+            mutation="base alias crash"))
         self.commit_baseline()
         self.rule.write_text(self.original)
-        story, diagnostics = self.run_counterexample()
+        story, diagnostics = self.run_counterexample(self.seed["events"][1:2], ref=gate_fuzz.REFS[1])
         self.assertIn("changed replay_error", diagnostics[-1])
         self.assertIn("alias ref crash", diagnostics[-1])
         self.assertEqual(story["events"][-1]["expect"]["replay_error"], gate_diff.MISSING)
@@ -243,25 +273,28 @@ class GateFuzzIntegration(unittest.TestCase):
 
     def test_missing_bound_run_check_is_found_and_shrunk(self):
         self.commit_baseline()
-        guard = ' or decision.get("worker_run") != row["run_id"]'
-        self.assertEqual(self.original.count(guard), 1)
-        self.rule.write_text(self.original.replace(guard, ""))
-        story, diagnostics = self.run_counterexample()
-        self.assertIn("8 -> 3 events", diagnostics[-1])
+        self.rule.write_text(drop_report_binding(self.original))
+        story, diagnostics = self.run_counterexample(self.interposed_report_events())
+        self.assertIn("4 -> 3 events", diagnostics[-1])
         self.assertIn("changed rc: 1 -> 0", diagnostics[-1])
         committed = ROOT / gate_diff.STORIES / "interposed-reviewer-report.json"
         self.assertEqual(story, json.loads(committed.read_text()))
 
+    def test_replacement_dispatch_uses_the_bound_run(self):
+        self.commit_baseline()
+        self.rule.write_text(drop_dispatch_binding(self.original))
+        story, diagnostics = self.run_counterexample(self.seed["events"][1:5])
+        self.assertIn("changed rc: 3 -> 0", diagnostics[-1])
+        self.assertEqual(story["events"][-1]["run"], "replacement")
+
     def test_shared_history_crash_cannot_pass_the_binding_mutation(self):
         signature = "def history(core, path, repo, ref, assets, entries=None):\n"
-        guard = ' or decision.get("worker_run") != row["run_id"]'
-        crashing = self.original.replace(signature, signature + '    raise RuntimeError("shared history crash")\n')
-        self.assertNotEqual(crashing, self.original)
+        crashing = replace_mutation_anchor(self.original, signature, signature +
+            '    raise RuntimeError("shared history crash")\n', mutation="shared history crash")
         self.rule.write_text(crashing)
         self.commit_baseline()
-        self.assertIn(guard, crashing)
-        self.rule.write_text(crashing.replace(guard, ""))
-        code, lines, diagnostics = self.fuzz()
+        self.rule.write_text(drop_report_binding(crashing))
+        code, lines, diagnostics = self.fuzz(self.interposed_report_events())
         self.assertEqual((code, lines), (2, []), diagnostics)
         self.assertIn("stopped on both trees", diagnostics[0])
         self.assertIn("shared history crash", diagnostics[0])
@@ -273,7 +306,7 @@ class GateFuzzIntegration(unittest.TestCase):
         signature = "def work_hold(core, a, ap, *, ref=None, thread=None, path=None):\n"
         self.assertEqual(source.count(signature), 1)
         rule.write_text(source.replace(signature, signature + '    return "hold every ref"\n'))
-        story, diagnostics = self.run_counterexample()
+        story, diagnostics = self.run_counterexample(self.seed["events"][3:4])
         self.assertFalse(any("seed probes did not reach orch_pause" in line for line in diagnostics))
         self.assertIn("modules orch_pause", diagnostics[-1])
         self.assertEqual(story["events"][-1]["event"], "dispatch")

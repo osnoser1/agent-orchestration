@@ -148,7 +148,7 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
         rows = list(store.iter_decisions())
         if run_id:
             for _, existing in rows:
-                if (existing.get("event") == "capacity" and existing.get("run_id") == run_id
+                if (existing.get("event") == "capacity" and core._runs.same(existing.get("run_id"), run_id)
                         and identity(core, assets, catalog, existing.get("provider", ""), existing.get("model", "")) == key):
                     until = core.parse_time(existing.get("until"), now)
                     if until and until > now:

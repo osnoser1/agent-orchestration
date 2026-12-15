@@ -396,13 +396,13 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("--observed=<file>", command)
         observed = self.lifecycle_input("settings", {"provider": "codex", "model": "gpt-6-2-sol",
                                                      "effort": "high", "service_tier": "default"})
-        bindings = {"<child-id>": "worker", "<harness>": "fixture", "<run-id>": "run-1",
+        bindings = {"<child-id>": "worker", "<harness>": "fixture", "<run-id>": "run%253A1",
                     "<P:M@E,tier>": "codex:gpt-6-2-sol@high,default", "<file>": str(observed)}
         arguments = [flag.partition("=")[0] + "=" + bindings[flag.partition("=")[2]]
                      if flag.partition("=")[2] in bindings else flag for flag in command[1:]]
         self.assertIn("dispatch-check: ok", self.run_orch(*arguments))
         event = {"item": item, "worker": "worker", "harness": "fixture",
-                 "run_id": "run-1", "kind": "terminal", "state": "done"}
+                 "run_id": "run%253A1", "kind": "terminal", "state": "done"}
         notice = self.lifecycle_input("native", event)
         self.assertIn("event: complete-", self.run_orch("item", "lifecycle", "sample", "--event-file", notice))
 
@@ -720,3 +720,13 @@ print(json.dumps"""))
         (self.root / ".agents/orchestration.md").write_text(
             '- Board: {"thread_id_max_chars": 260}\n', encoding="utf-8")
         self.run_orch("item", "sample", item, "--repo", self.root, "--thread=" + "x" * 260)
+
+    def test_managed_completion_accepts_encoded_run(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["data"]["id"]
+        snapshot = self.plans / "sample.threads.json"
+        run = "run:thread:mcp%3Alaunch%3Aabc:ordinal:1"
+        snapshot.write_text(json.dumps({"repo": "sample", "threads": [
+            {"id": "worker", "ref": item, "role": "implementer", "state": "done", "run_id": run}]}))
+        self.assertIn(run, self.run_orch("tick", "--managed", snapshot))
+        self.run_orch("item", "sample", item, "--complete-event", run, "--thread", "worker", "--state", "done")
+        self.assertNotIn("completion:", self.run_orch("tick", "--managed", snapshot))

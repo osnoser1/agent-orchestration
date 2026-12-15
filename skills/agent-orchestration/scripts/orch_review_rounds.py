@@ -73,14 +73,30 @@ except ModuleNotFoundError:
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
-                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None):
+                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None,
+                 candidate=None, peers=None):
+    """Collect equivalent reviews before projecting the incoming turn onto the local history."""
     rounds = {}
     if entries is None:
         entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
+    matched = []
+    if candidate:
+        cap_key = core._sibling_module("orch_review_cap").cap_ref_key
+        target = cap_key(core, ref)
     for pos, row in entries:
+        if row.get("event") != event or (row_filter is not None and not row_filter(row)):
+            continue
+        if not core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}):
+            continue
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
-        if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
-            remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
+        if ref is None or row_ref == ref:
+            matched.append(((pos, row_ref), row))
+        if candidate and cap_key(core, row_ref) == target:
+            peers[(row_ref, core._runs.key(row.get("run_id")))] = row
+    if ref is not None:
+        matched = core._runs.historical(matched, evidence=_round_evidence, candidate=candidate)
+    for (pos, row_ref), row in matched:
+        remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
     return list(rounds.values())
 
 
@@ -88,7 +104,7 @@ def remember_round(core, rounds, row_ref, pos, row, validate=False, defer_range_
     validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
     if validate_row and not _review_row_shape(core, row):
         raise ValueError("repair the malformed review round in the review ledger")
-    key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
+    key = (str(row_ref), core._runs.key(row.get("run_id")) or pos)
     rounds[key] = row  # an evidence update preserves the round's original position
 
 
@@ -97,7 +113,8 @@ def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("impl
     ref_key = key(ref)
     return {
         run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
-        if isinstance(run := row.get("run_id"), str)
+        for field in ("run_id", "worker_run")
+        if (run := core._runs.key(row.get(field)))
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
@@ -128,7 +145,7 @@ def _review_row_shape(core, row):
     if row.get("checkout_head") is not None and not sha(row["checkout_head"]):
         return False
     resolves = row.get("resolves", [])
-    if not isinstance(resolves, list) or not all(isinstance(run, str) and core.RUN_ID.fullmatch(run) for run in resolves):
+    if not isinstance(resolves, list) or not all(isinstance(run, str) and core._runs.key(run) for run in resolves):
         return False
     if _has_range_diff(row) and not (
         row.get("scope") in ("range-diff", "merge-resolution") and sha(row.get("old_base")) and sha(row.get("old_head"))
@@ -143,9 +160,9 @@ def _review_row_shape(core, row):
             and (row.get("delta_from") is None or sha(row["delta_from"])))
 
 
-def _unresolved_reviews(reviews):
+def _unresolved_reviews(core, reviews):
     resolved = {run for _, row in reviews if not _has_range_diff(row) or row.get("delta_from") for run in row.get("resolves", ())}
-    return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
+    return [(n, row) for n, row in reviews if core._runs.key(row.get("run_id")) not in resolved]
 
 
 def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
@@ -190,6 +207,29 @@ def _merge_request(core, repo_dir, record, command_args):
     return requested
 
 
+_EVIDENCE = ("base", "head", "delta_from", "scope", "old_base", "old_head", "result", "finding_classes")
+
+
+def _round_evidence(row):
+    return [(row.get(field) or DEFAULT_REVIEW_RESULT) if field == "result" else (row.get(field) or None) for field in _EVIDENCE]
+
+
+def _moved_review(core, peers, record):
+    """Check the incoming spelling against the latest evidence for each equivalent ref and run."""
+    projected = core._runs.historical(list(peers.items()), candidate=record["run_id"])
+    for (ref, original), row in projected:
+        if not core._runs.same(row.get("run_id"), record["run_id"]):
+            continue
+        stored, incoming = _round_evidence(row), _round_evidence(record)
+        if core._runs.same(original, record["run_id"]):
+            if ref == record["ref"] or all(old in (None, new) for old, new in zip(stored, incoming)):
+                continue
+        elif stored == incoming:
+            continue
+        return original, row
+    return None
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -199,8 +239,10 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
-        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names)
-        n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
+        peers = {}
+        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names,
+                            candidate=run_id if event == "review-round" else None, peers=peers)
+        n = next((i for i, row in enumerate(rows, 1) if core._runs.same(row.get("run_id"), run_id)), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
@@ -219,10 +261,18 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             record["scope"] = scope
             if merge_from is not None and options.get("chain_automatic_merges"):
                 requested = _merge_request(core, repo_dir, record, command_args)
+        if peers and (moved := _moved_review(core, peers, record)):
+            original, prior = moved
+            spelling = "" if core._runs.same(original, run_id) else f" as {original}"
+            classify = (f"classify it with --run-id {original} and --finding-class CLASS; "
+                        if prior.get("result") == "findings" and not prior.get("finding_classes") else "")
+            raise ValueError(f"review turn {run_id} is already recorded{spelling} for {prior.get('repo')} {prior.get('ref')} "
+                             f"at head {prior.get('head') or '(none)'} with other evidence; {classify}replay it only with that "
+                             f"record's range and result, or dispatch a fresh reviewer turn and record it with {retry(record, ())}")
 
         explicit = record.get("resolves", [])
         saved = previous.get("resolves") or []
-        added = [run for run in explicit if run not in saved]
+        added = [run for run in explicit if core._runs.key(run) not in saved]
         changes = {k: v for k, v in record.items() if k not in ("repo", "resolves", "checkout_head")}
         if previous and (any(previous.get(k) not in (None, val) for k, val in changes.items())
                          or (added and any(previous.get(k) != val for k, val in changes.items()))):
@@ -237,7 +287,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                                                          ci_lines.append))
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
-            if explicit and run_id in implementer_runs:
+            if explicit and core._runs.key(run_id) in implementer_runs:
                 raise ValueError(f"implementer run {run_id} cannot record --resolves; "
                                  f"request an independent review and record with {retry(effective, explicit)}")
             delta = effective.get("delta_from")
@@ -270,6 +320,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
         if effective != previous:
+            effective["exact_run"] = True
             effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
             effective.pop("resolves_added", None)
             effective.pop("resolves_amended_at", None)
@@ -321,7 +372,7 @@ def _resolution_source_ready(core, row, n, options):
 
 def _resolution_target(core, row):
     run = row.get("run_id")
-    return (isinstance(run, str) and core.RUN_ID.fullmatch(run) and row.get("base")
+    return (isinstance(run, str) and core._runs.key(run) and row.get("base")
             and row.get("dirty") is False and row.get("result") in REVIEW_RESULTS[1:] and _review_row_shape(core, row))
 
 
@@ -333,7 +384,7 @@ def _review_resolution_rows(core, rows, options, implementer_runs, repo_dir):
     blocks_landing = core._sibling_module("orch_review_policy").blocks_landing
     for n, (count, row) in enumerate(cap.numbered_rounds(rows, options), 1):
         run = row.get("run_id")
-        row = {**row, "_cap_round": count, "_implementer_run": isinstance(run, str) and run in implementer_runs}
+        row = {**row, "_cap_round": count, "_implementer_run": isinstance(run, str) and core._runs.key(run) in implementer_runs}
         if "resolves" in row and (not _has_range_diff(row) or row.get("delta_from")):
             independent = not row["_implementer_run"] and _resolution_source_ready(core, row, n, options)
             row["resolves"] = [
@@ -459,7 +510,7 @@ def _review_round(core, a):
     if a.text_only and not any((a.base, a.head, a.delta_from)):
         return _pr_text_review(core, (a.run_id, a.self_review, a.brief, *receipt_fields))
     if a.self_review and a.resolves:
-        pass_id = a.run_id if a.run_id and core.RUN_ID.fullmatch(a.run_id) else None
+        pass_id = a.run_id if a.run_id and core._runs.key(a.run_id) else None
         args = ("--ref", a.ref, "--self", *(("--run-id", pass_id) if pass_id else ()))
         command = core._orch_command(a, "review-round", *args, preserve=("repo", "repo_dir", "assets", "ledger"))
         if not pass_id:
@@ -474,7 +525,7 @@ def _review_round(core, a):
         core._action("record --self with a pass ID or record the independent review with its result and evidence")
         return 1
     inspection = a.text_only or a.brief or a.cap or a.close_and_redesign
-    if not inspection and not core.RUN_ID.fullmatch(a.run_id or ""):
+    if not inspection and not core._runs.key(a.run_id or ""):
         source = "the self-review pass" if a.self_review else "the independent reviewer run"
         core._action(f"pass --run-id from {source}")
         return 1
@@ -554,13 +605,14 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
     if not implementer or not repo:
         return 0
     rounds = {}
-    for pos, row in core._ledger.backend(path).iter_entries(strict=True):
-        if core._alias_repo(row.get("repo"), aliases) != repo or core._ledger_ref_key(row.get("ref")) != core._ledger_ref_key(ref):
-            continue
-        if row.get("event") == "escalate" and core._entry_role(row) == "implementer":
-            rounds.clear()
-        elif row.get("event") == "review-round":
-            rounds[row.get("run_id") or pos] = row
+    scoped = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=True)
+              if row.get("event") in ("review-round", "escalate") and core._alias_repo(row.get("repo"), aliases) == repo
+              and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref)]
+    start = max((i for i, (_, row) in enumerate(scoped, 1)
+                 if row.get("event") == "escalate" and core._entry_role(row) == "implementer"), default=0)
+    current = [(pos, row) for pos, row in scoped[start:] if row.get("event") == "review-round"]
+    for pos, row in core._runs.historical(current, evidence=_round_evidence):
+        rounds[core._runs.key(row.get("run_id")) or pos] = row
     return sum(value for row in rounds.values() if row.get("implementer") == implementer
                for kind, value in (row.get("finding_classes") or {}).items()
                if kind in REVIEW_BLOCKING_CLASSES and type(value) is int and value > 0)

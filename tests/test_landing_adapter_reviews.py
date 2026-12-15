@@ -65,6 +65,18 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual(row["ref"], self.ref)
         self.assertTrue(row["select_missing"])
 
+    def test_short_ref_review_lands_after_replay_under_the_forge_ref(self):
+        original = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for short in ("PR-7", "example#7", "team-example#7"):
+            with self.subTest(short=short):
+                self.ledger.write_text("".join(json.dumps(
+                    {**row, "ref": short} if row.get("event") in ("review-round", "scope") else row) + "\n" for row in original))
+                self.assertIn("select --role reviewer", self.prepare(rc=3))
+                self.review("cross", "pool-b", "engine-b")
+                self.assertEqual([row["ref"] for row in map(json.loads, self.ledger.read_text().splitlines())
+                                  if row["event"] == "review-round"], [short, self.ref])
+                self.assertIn("action: pass the receipt to land-check --receipt FILE", self.prepare())
+
     def test_legacy_host_spellings_hold_with_the_origin_and_clear_command(self):
         for host in ("github.com", "gitlab.example.com"):
             self.ref = f"{host}/team/example#7"

@@ -46,7 +46,7 @@ def _item_update_fields(core, a, mode, options):
     if a.owner_thread is not None and not core._thread_id(a.owner_thread, options["thread_id_max_chars"]):
         raise ValueError("pass a valid owning conversation ID with --owner-thread")
     if a.worker_run is not None and (not a.dispatch or not a.thread_harness
-                                     or not core.RUN_ID.fullmatch(a.worker_run)):
+                                     or not core._runs.key(a.worker_run)):
         raise ValueError("pass --worker-run with --dispatch, --thread and --thread-harness")
     if a.abandon_dispatch and (a.dispatch is None or changes):
         raise ValueError("pass --dispatch STEP --abandon-dispatch after confirming no child was created")
@@ -260,7 +260,7 @@ def item_cmd(core, a):
         if not a.item.strip() or not a.item.isprintable():
             raise ValueError("give the item a single-line title or ID")
         if a.complete_event is not None:
-            if (not core.RUN_ID.fullmatch(a.complete_event) or a.new or a.json or a.replace_thread
+            if (not core._runs.key(a.complete_event) or a.new or a.json or a.replace_thread
                     or a.dispatch is not None or a.thread_harness or set(changes) != {"threads", "state"}
                     or len(a.thread) != 1 or not changes["threads"] or not core._state_kind(changes["state"], options)):
                 raise ValueError("use --complete-event RUN with one assigned --thread and a valid --state")

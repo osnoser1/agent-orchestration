@@ -112,7 +112,7 @@ def _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied):
     command = "reconfigure the same thread using the harness model controls"
     provider, model, effort, tier = (target[key] for key in _DISPATCH_FIELDS)
     thread = raw.get("worker")
-    if harness == "t3" and isinstance(thread, str) and len(thread) <= 120 and core.RUN_ID.fullmatch(thread):
+    if harness == "t3" and isinstance(thread, str) and len(thread) <= 120 and core._runs.key(thread):
         effort_key = core._effort_option_key(assets, provider)
         options = core._t3_selection_options(
             catalog=catalog, assets=assets, provider=provider, effort_key=effort_key, effort=effort, tier=tier,
@@ -134,25 +134,32 @@ def _dispatch_mismatches(core, effective, expected):
     return mismatches
 
 
-def _binding_inputs(receipt, raw, worker, run, executed):
+def _binding_inputs(core, a, receipt, raw, worker, run, executed):
     if receipt is None:
-        return {}
-    return {"binding": {"run": raw.get("run") or run, "worker": raw.get("worker") or worker, "executed": executed}}
+        return {"observed_run": raw.get("run")} if core._opt_bool(a, "final_review") else {}
+    return {"binding": {"run": raw.get("run") if raw.get("run") is not None else run, "worker": raw.get("worker") or worker, "executed": executed}}
 
 
 def _checked_observation(core, a, catalog, assets, harness, worker, run, *, expected_tier=None):
     raw = _dispatch_observed(core, a, catalog, assets, harness, expected_tier=expected_tier)
-    if any(bound and reported and bound != reported for bound, reported in
-           ((worker, raw.get("worker")), (run, raw.get("run")))):
+    if worker and raw.get("worker") and worker != raw["worker"]:
         raise ValueError("use an observation for the recorded worker and run")
+    observed = raw.get("run")
+    if run and observed and not core._runs.same(run, observed):
+        path = core._opt_str(a, "ledger") or core.def_ledger(core._opt_str(a, "assets") or core.def_assets())
+        if not core._runs.observed_hint(run, observed, core._ledger.backend(path).iter_decisions()):
+            if not core._runs.key(observed):
+                core._sibling_module("orch_selection_receipts").require_worker_run(core, observed)
+            raise ValueError(f"use an observation for the recorded worker and run or pass --worker-run={observed}")
+        a.worker_run = a.adopted_run = observed
     return raw
 
 
 def _dispatch_off(core, a, assets, harness, receipt, worker, run):
     inputs = None
-    if receipt is not None:
+    if receipt is not None or core._opt_bool(a, "final_review"):
         raw = _checked_observation(core, a, {}, assets, harness, worker, run)
-        inputs = _binding_inputs(receipt, raw, worker, run, _dispatch_value(raw.get("executed_model")))
+        inputs = _binding_inputs(core, a, receipt, raw, worker, run, _dispatch_value(raw.get("executed_model")))
     return "off", [], [], None, inputs
 
 
@@ -203,7 +210,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
         for entry in avoid(mid) or ()
     ))
     if mode == "off" and not avoid_entries:
-        inputs = _binding_inputs(receipt, raw, worker, run, executed) if receipt is not None else None
+        inputs = _binding_inputs(core, a, receipt, raw, worker, run, executed) if receipt is not None or core._opt_bool(a, "final_review") else None
         return "off", [], [], None, inputs
     reported["model"] = executed or reported["model"]
     if effort := reported["effort"]:
@@ -252,7 +259,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
                    "spend": [core._preference(assets, "approved_fast"), core._preference(assets, "approved_emergency"),
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
-    gate_inputs.update(_binding_inputs(receipt, raw, worker, run, executed))
+    gate_inputs.update(_binding_inputs(core, a, receipt, raw, worker, run, executed))
     if avoid_entries:
         gate_inputs["model_avoid_edit"] = (
             f"if the owner lifts the restriction, remove {', '.join(map(repr, avoid_entries))} "
@@ -272,12 +279,12 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
 
 def _dispatch_cancel(core, raw, harness):
     task = raw.get("task")
-    if harness == "t3" and isinstance(task, str) and len(task) <= 120 and core.RUN_ID.fullmatch(task):
+    if harness == "t3" and isinstance(task, str) and len(task) <= 120 and core._runs.key(task):
         return "call task_cancel " + json.dumps({"taskId": task}, separators=(",", ":"))
     if (harness == "t3" and isinstance(thread := raw.get("launch_thread"), str)
-            and len(thread) <= 120 and core.RUN_ID.fullmatch(thread)):
+            and len(thread) <= 120 and core._runs.key(thread)):
         params = {"threadId": thread, "stop": True}
-        if isinstance(raw.get("run"), str) and len(raw["run"]) <= 120 and core.RUN_ID.fullmatch(raw["run"]):
+        if core._runs.key(raw.get("run")):
             params["runId"] = raw["run"]
         return "call t3_thread_interrupt " + json.dumps(params, separators=(",", ":"))
     return None
@@ -312,8 +319,10 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
     if result == "ok":
         binding = gate_inputs.get("binding")
         run = binding["run"] if binding else core._opt_str(a, "worker_run")
-        if isinstance(run, str) and core.RUN_ID.fullmatch(run):
+        if core._runs.key(run):
             row.update(run_id=run, effective="{provider}:{model}@{effort}".format(**gate_inputs["reported"]))
+            if not binding or not binding.get("legacy_replay"):
+                row["exact_run"] = True
         if binding and binding["executed"] is not None:
             row["executed_model"] = binding["executed"]
     retry = "restore ledger access and rerun the same check"
@@ -355,15 +364,23 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
     if receipt["ref"] and receipt["ref"] != ref_key:
         raise ValueError("pass the same --ref used for select")
     run = core._opt_str(a, "worker_run")
-    if any(given and bound.get(field) not in (None, given)
-           for field, given in (("worker_run", run), ("worker", worker))):
+    if run is not None:
+        receipts.require_worker_run(core, run)
+    if worker and bound.get("worker") not in (None, worker):
         raise ValueError("use the worker and turn already bound to this selection receipt")
     check = _check_dispatch(
         core=core, a=a, ap=ap, assets=assets, now=now, harness=harness,
         receipt=receipt, run=run or bound.get("worker_run"), worker=worker or bound.get("worker"),
     )
+    turn = check[-1]["binding"]["run"]
     if check[0] != "mismatch":
-        receipts.require_worker_run(core, check[-1]["binding"]["run"])
+        receipts.require_worker_run(core, turn)
+    if bound and not core._runs.replays(bound, "worker_run", turn, core._ledger.backend(path).iter_decisions()):
+        raise ValueError(f"use an observation for the recorded worker and run with --worker-run={bound['worker_run']}")
+    if bound and not bound.get("exact_run"):
+        check[-1]["binding"]["legacy_replay"] = True
+        if not core._runs.same(bound.get("worker_run"), turn):
+            a.adopted_run = bound["worker_run"]
     return check, receipt
 
 
@@ -385,6 +402,8 @@ def dispatch_check_cmd(core, a):
         repo = loaded[0]["repo"] if loaded else None
         if loaded and (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
             raise ValueError("run " + receipts.retry_dispatch(core, a, loaded[0]))
+        if loaded and loaded[0].get("base") and loaded[0].get("head"):
+            a.final_review = True
         cap = core._sibling_module("orch_review_cap")
         if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, verifying=a.final_review):
             core._action(hold)
@@ -398,11 +417,21 @@ def dispatch_check_cmd(core, a):
             check = _check_dispatch(core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS,
                                     run=a.worker_run)
         if a.final_review and check[0] != "mismatch":
-            run = (check[-1] or {}).get("binding", {}).get("run") if receipt else a.worker_run
-            if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, run=run, now=now):
+            inputs = check[-1] or {}
+            run = inputs["binding"]["run"] if receipt else a.worker_run or inputs.get("observed_run")
+            if run is not None:
+                receipts.require_worker_run(core, run)
+
+            def bind(companion):
+                if receipt:
+                    receipts.bind(core, path, receipt, a.ref, now, check, companion=companion)
+                elif companion:
+                    core._append_ledger(path, companion)
+
+            if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, run=run, now=now, bind=bind):
                 core._action(hold)
                 return 3
-        if receipt:
+        elif receipt:
             receipts.bind(core, path, receipt, a.ref, now, check)
     except core._harness_config().ProviderConfigurationError:
         raise
@@ -411,5 +440,7 @@ def dispatch_check_cmd(core, a):
         return 1
     rc, decision = _dispatch_result(core=core, a=a, ap=ap, assets=assets, now=now, check=check, ref=a.ref,
                                     repo=receipt["repo"] if receipt else None)
+    if rc == 0 and (stored := getattr(a, "adopted_run", None)):
+        print(f"recorded turn: {stored}; pass this exact spelling to later --run-id and --complete-event flags")
     core._action(decision)
     return rc

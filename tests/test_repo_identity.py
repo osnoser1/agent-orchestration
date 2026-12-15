@@ -110,10 +110,10 @@ class IdentityLandingTests(RetroWorkspace):
                 ref = "PR-" + variant
                 for number in range(3):
                     rc, out = self.orch("review-round", "--repo-dir", second, "--ref", ref,
-                                        "--run-id", f"other-{number}", "--result", "findings",
+                                        "--run-id", f"other-{variant}-{number}", "--result", "findings",
                                         "--finding-class", "security")
                     self.assertEqual(rc, 0, out)
-                rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", "ours",
+                rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", f"ours-{variant}",
                                     "--result", "clean", "--base", base, "--head", head,
                                     "--evidence", "unit:passed")
                 self.assertEqual(rc, 0, out)
@@ -238,16 +238,16 @@ class IdentityLandingTests(RetroWorkspace):
                 if variant == "declared":
                     self.git("remote", "add", "origin", "https://example.invalid/org2/web.git", cwd=second)
                 ref = "PR-" + variant
-                rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", "ours",
+                rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", f"ours-{variant}",
                                     "--result", "findings", "--finding-class", "security")
                 self.assertEqual(rc, 0, out)
-                rc, out = self.orch("review-round", "--repo-dir", second, "--ref", ref, "--run-id", "theirs",
+                rc, out = self.orch("review-round", "--repo-dir", second, "--ref", ref, "--run-id", f"theirs-{variant}",
                                     "--result", "clean")
                 self.assertEqual(rc, 0, out)
                 for risk in ("low", "medium", "high"):
                     rc, out = self.orch("land-check", "--repo", first, "--ref", ref, "--risk", risk)
                     self.assertEqual(rc, 3, out)
-                    self.assertIn("review findings: ours", out)
+                    self.assertIn(f"review findings: ours-{variant}", out)
 
     def test_declared_from_first_commit_ignores_inferred_collisions(self):
         import json

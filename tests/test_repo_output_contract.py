@@ -74,7 +74,8 @@ class RepoContract(unittest.TestCase):
                                            "expected one ## Not verified")),
         ]
 
-    def behaviour_runner(self, extra, selected=None):
+    def behaviour_case(self, selected=None):
+        """Replay once, then render the same decisions in compact and full mode."""
         behaviour = self.repo.load_behaviour()
         root = Path(REPO_ROOT)
         cases = behaviour.load_cases(root)
@@ -98,20 +99,24 @@ class RepoContract(unittest.TestCase):
             self.assertEqual(set(actual), expected)
             outcomes = [actual.get(row[0], row) for row in outcomes]
 
-        lines = []
-        args = self.repo.build_parser().parse_args(["behaviour", *extra])
-        with patch.object(behaviour, "replay", return_value=results), \
-             patch.object(behaviour, "replay_happy_paths", return_value=outcomes), \
-             patch.object(self.repo, "load_behaviour", return_value=behaviour):
-            rc = self.repo.cmd_behaviour(args, out=lines.append, cli=run_cli)
-        return rc, lines
+        # The general contract exercises both global scenarios. Each selected case runs only its own fixture.
+        release = self.repo.release_queue_scenario() if selected is None else "pass"
+        recovery = self.repo.pr_recovery_scenario() if selected is None else "pass"
 
-    def behaviour_case(self, selected=None):
-        behaviour = self.repo.load_behaviour()
-        happy_count = len(behaviour.happy_counts(behaviour.load_happy_paths(Path(REPO_ROOT))))
+        def runner(extra):
+            lines = []
+            args = self.repo.build_parser().parse_args(["behaviour", *extra])
+            with patch.object(behaviour, "replay", return_value=results.copy()), \
+                 patch.object(behaviour, "replay_happy_paths", return_value=outcomes), \
+                 patch.object(self.repo, "release_queue_scenario", return_value=release), \
+                 patch.object(self.repo, "pr_recovery_scenario", return_value=recovery), \
+                 patch.object(self.repo, "load_behaviour", return_value=behaviour):
+                rc = self.repo.cmd_behaviour(args, out=lines.append, cli=run_cli)
+            return rc, lines
+
         return Case(["behaviour"], 1, CHECK_FINAL,
-                    runner=lambda extra: self.behaviour_runner(extra, selected),
-                    shows=(f"{happy_count} happy-path budgets matched",),
+                    runner=runner,
+                    shows=(f"{len(counts)} happy-path budgets matched",),
                     hides=("happy path: dispatch: 3/3",))
 
     def golden_diff_case(self, err=False):
@@ -202,7 +207,7 @@ class RepoContract(unittest.TestCase):
         name = behaviour.load_cases(Path(REPO_ROOT))[0]["id"]
         with patch.object(self.repo, "load_behaviour", return_value=behaviour), \
              patch.object(behaviour, "replay_case", return_value="example failure"):
-            rc, lines = self.behaviour_runner([], ("case", name))
+            rc, lines = self.behaviour_case(("case", name)).runner([])
         self.assertEqual(rc, 1)
         self.assertIn(f"{name}: example failure", "\n".join(lines))
 

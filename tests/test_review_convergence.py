@@ -298,7 +298,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assets.write_text("preferences: {review: {max_rounds: 1}}\n")
         for kind in ("regression-vs-base", "security", "data-loss", "other"):
             with self.subTest(kind=kind):
-                args = ("review-round", "--ref", kind, "--run-id", "review-1", "--result", "findings")
+                args = ("review-round", "--ref", kind, "--run-id", f"review-{kind}", "--result", "findings")
                 rc, out = self.orch(*args, "--finding-class", f"{kind}=2", "--finding-class", kind)
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(self.rows()[-1]["finding_classes"], {kind: 3})
@@ -368,10 +368,10 @@ class ReviewConvergenceTests(RetroWorkspace):
                     self.assertEqual(rc, 0, out)
                     self.assertIn(f"self-review: {expected}/2", out)
                     self.assertEqual("action: stop self-review; request the cross-family review" in out, expected == 2)
-                rc, out = self.orch(*base, "--run-id", "review-1", "--result", "findings")
+                rc, out = self.orch(*base, "--run-id", f"{ref}-review-1", "--result", "findings")
                 self.assertEqual(rc, 0, out)
                 self.assertIn("round: 1/3", out)
-                self.assertEqual([r["run_id"] for r in self.rows() if r["ref"] == ref], ["pass-1", "pass-2", "review-1"])
+                self.assertEqual([r["run_id"] for r in self.rows() if r["ref"] == ref], ["pass-1", "pass-2", f"{ref}-review-1"])
 
     def test_review_caps_obey_target_policy_and_validate_types(self):
         self.assets.write_text("preferences: {review: {max_rounds: 1, max_self_passes: 1, after_cap_blocking: [security]}}\n")
@@ -576,16 +576,16 @@ class ReviewConvergenceTests(RetroWorkspace):
             '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
         head = "a" * 40
         signal = self.root / "attestation.json"
-        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
-                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
         cases = [(result, kind) for result in ("design-gap", "regression") for kind in (None, "accepted-risk", "follow-up")]
         for i, (result, kind) in enumerate(cases):
             ref = f"PR-{i + 10}"
+            signal.write_text(json.dumps(dict(signal="status:cross-review", run_id=ref, author_run_id=ref,
+                                              provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
             self.review_attempts(ref=ref)
             snapshot = self.plans / f"cap-{i}.threads.json"
             snapshot.write_text(json.dumps(dict(repo=self.root.name, threads=[
                 dict(id="worker", ref=ref, role="implementer", state="running")])))
-            review = ("review-round", "--ref", ref, "--run-id", "review-1", "--result", result, "--head", head,
+            review = ("review-round", "--ref", ref, "--run-id", ref, "--result", result, "--head", head,
                       "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5", *(("--finding-class", kind) if kind else ()))
             land = ("land-check", "--ref", ref, "--risk", "low", "--head", head, "--attestation", signal)
             checks = ((review, 0, "action: run orch.py review-round --cap"),
@@ -690,7 +690,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.rows()[0]["repo"], "app")
         self.assertIn("round: 1/3", out)
-        self.assertIn("round: 1/1", self.orch(*args, "--repo", "monorepo")[1])
+        self.assertIn("round: 1/1", self.orch(*args[:-1], "review-2", "--repo", "monorepo")[1])
         self.assertEqual(self.orch(*args, "--repo", "./app")[0], 1)
 
     def test_launch_targets_repo_for_worker_and_reviewer_policy(self):

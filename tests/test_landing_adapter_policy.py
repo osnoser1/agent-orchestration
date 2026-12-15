@@ -66,7 +66,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                 self.ref = item
                 self.set_forge(repo=repo, target=item)
                 self.scope()
-                self.review("cross", "pool-b", "engine-b")
+                self.review("cross-" + repo, "pool-b", "engine-b")
                 self.write_legacy_policy(followup_ref=ref)
                 self.assertIn("associate pending review", self.prepare(rc=3))
                 self.write_legacy_policy({item: {"repo": "example", "ref": ref}}, followup_ref=ref)

@@ -1,0 +1,16 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "pools_fixture": "held-reviewer-pools.yaml",
+  "events": [
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"action": "cap"}},
+    {"event": "cap", "expect": {"decision": "final-review"}},
+    {"event": "follow", "command": "select", "run": "deferred",
+      "expect": {"rc": 4, "output": [
+        "note: provider exhausted: pool-b",
+        "followup recorded: [resume] EX-7 (needs T3, after 2099-01-01T00:02:00+00:00)",
+        "action: hold the review until 2099-01-01T00:02:00+00:00; follow-up recorded: schedule its wakeup"
+      ]}}
+  ]
+}

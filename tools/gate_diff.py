@@ -71,8 +71,11 @@ class History:
         self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0",
                         AO_HOST_ID="gate-story-host")
         self.inputs = inputs = root / behaviour.FIXTURES / "inputs"
-        for name in ("catalog.yaml", "pools.yaml"):
-            shutil.copy(inputs / name, cwd)
+        pools = story.get("pools_fixture", "pools.yaml")
+        if Path(pools).name != pools:
+            raise ValueError("set pools_fixture to a fixture filename under tests/fixtures/behaviour/inputs")
+        shutil.copy(inputs / "catalog.yaml", cwd)
+        shutil.copyfile(inputs / pools, cwd / "pools.yaml")
         if "max_rounds" in story:
             with (cwd / "pools.yaml").open("a") as stream:
                 stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
@@ -228,7 +231,8 @@ class History:
             actions = re.findall(r"^held: .*?; action: (.+)$", output, re.M)
             if result.returncode == 0 and not actions:
                 actions = re.findall(r"^(queued|merged)$", output, re.M)
-        if not actions or result.returncode not in (0, 1, 3):
+        codes = (0, 1, 3, 4) if args[0] == "select" else (0, 1, 3)
+        if not actions or result.returncode not in codes:
             raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()

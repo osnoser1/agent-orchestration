@@ -74,7 +74,7 @@ def _invalid_range_diff_findings(core, n, row, errors):
 def _identified_review_run(core, row):
     run = row.get("run_id")
     reviewer = row.get("provider"), row.get("model"), row.get("effort")
-    return (isinstance(run, str) and core.RUN_ID.fullmatch(run) and row.get("role") == "reviewer"
+    return (isinstance(run, str) and core._runs.key(run) and row.get("role") == "reviewer"
             and all(isinstance(value, str) for value in reviewer)
             and core._parse_pme("{}:{}@{}".format(*reviewer)) is not None)
 
@@ -120,7 +120,7 @@ def _unresolved_merge_findings(core, matching, evidence, inherited):
         earlier = [row for m, row in evidence.verified if m < n]
         sources = merge._reviewed_merge_sources(core, evidence.repo_dir, (fix["base"], fix["head"]), earlier)
         resolved.update(run for run in runs if pending[run] in sources)
-    return [row for row in inherited if row.get("run_id") not in resolved]
+    return [row for row in inherited if core._runs.key(row.get("run_id")) not in resolved]
 
 def _after_final_review(core, reviews, target):
     final = max((n for n, row in reviews if row.get("cap_decision") == "land"
@@ -151,7 +151,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
             unresolved = core._review_deltas._landing_delta_reviews(core, bound, source_reviews, options, rebase_errors, record_delta=record_delta, evidence=evidence)
             fixes = delta_resolutions.get(n, set()) if row["scope"] == "merge-resolution" else set()
             findings.update((m, prior) for m, prior in unresolved
-                            if prior.get("run_id") not in fixes
+                            if core._runs.key(prior.get("run_id")) not in fixes
                             and core._review_outcome(prior, m, options) not in ("clean", "nonblocking"))
             # Later source reviews can resolve findings but cannot supply coverage for the rebase.
             earlier_source = [(m, prior) for m, prior in source_reviews if m < n]
@@ -258,7 +258,7 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
     unresolved = dict(core._unresolved_reviews(sorted(established_related.items())))
     unresolved.update(core._unresolved_reviews(sorted(related.items())))
     return [(n, row) for n, row in sorted(unresolved.items())
-            if row.get("run_id") not in resolved and core._review_outcome(row, n, options) not in ("clean", "nonblocking")]
+            if core._runs.key(row.get("run_id")) not in resolved and core._review_outcome(row, n, options) not in ("clean", "nonblocking")]
 
 def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, delta=None, rebase=None,
                         resolves=(), amend=None):

@@ -8,13 +8,13 @@ from hashlib import sha256
 from time import time_ns
 
 
-_COMMON_FIELDS = ("event", "repo", "ref", "ts")
+_COMMON_FIELDS = ("event", "repo", "ref", "ts", "exact_run")
 _FIELDS = {
     "capacity": ("provider", "model", "step", "until", "run_id"),
     "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run", "executed_model", "verified"),
     "review-round": ("run_id", "patch_id", "preserved_from", "delta_from", "implementer", "implementer_run", "implementer_effort",
                      "complexity", "risk", "result", "finding_classes", "scope", "base", "head", "red_ci", "cap_decision", "full_rebase"),
-    "review-cap": ("decision", "base", "head", "worker_run"),
+    "review-cap": ("decision", "base", "head", "worker_run", "selection", "cycle"),
     "escalate": ("from", "to", "run_id", "cause"),
     "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
                  "complexity", "risk", "failure_class"),
@@ -27,7 +27,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 12
+_SUMMARY_FORMAT = 13
 BACKLOG_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _BACKLOG_BYTES = tuple(f'"{event}"'.encode("ascii") for event in BACKLOG_EVENTS)

@@ -34,6 +34,8 @@ replay path. Both CLIs must complete each event.
   target ref. Optional `remotes` maps names to synthetic URLs. The target starts
   at the merge base. `ref` identifies the item and can change at any event.
   Omit `max_rounds` to use the CLI default. `risk` defaults to low.
+  Set `pools_fixture` to a filename from `tests/fixtures/behaviour/inputs`
+  to replay with a different synthetic pool configuration.
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.
