@@ -9,12 +9,25 @@ has its own HOME, Git repository and ledger. Git transport is disabled.
 
 Add a JSON file here. Use a reviewed policy or reproduction to write each
 `expect`. Every event ends a prefix. Only listed fields must match on the branch.
-The comparison includes all CLI output, even when a story asserts only the
-short action. Use `{"$optional": value}` for a field that must match if present.
-Use `{"$missing": true}` to require an absent field. Each prefix compares its
+The comparison includes CLI output, even when a story asserts only the
+short action. It summarizes the appearance or disappearance of shadow
+admission advisories that match the exact form declared in
+`tools/gate_observations.py`. An advisory that differs across the two outputs
+is reported as an output change when both outputs contain shadow advisories.
+Use `{"$optional": value}` for a field that must match if present, or
+`{"$missing": true}` to require an absent field. Each prefix compares its
 ordered ledger rows with `ts`, `idempotency_key`, and `skill_version`
 omitted and a fixed synthetic host ID. The normalized rows are available to
-expectations as `ledger_delta`. Generated review cycle IDs use symbols such
+expectations as `ledger_delta`. Gate-diff summarizes additions and removals
+of the observational ledger paths declared in `tools/gate_observations.py`
+by field, row, and story. Gate-fuzz uses the same comparison and continues
+past variants with only observational changes. Both tools still compare
+values present on both sides, and explicit story expectations see the full
+ledger rows and output. Update the declaration in the PR that introduces
+an observational field or output form. Remove an entry when its data
+starts controlling a decision.
+
+Generated review cycle IDs use symbols such
 as `{cycle-1}` throughout a replay so assertions can check which cycle a
 receipt belongs to.
 

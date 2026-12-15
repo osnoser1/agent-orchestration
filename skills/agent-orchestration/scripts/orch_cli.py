@@ -281,8 +281,10 @@ class _ArgumentParser(argparse.ArgumentParser):
         if replacement is not None:
             message += f"; did you mean {replacement!r}?"
             corrected = self._correct_choice(action, value, replacement)
-            if corrected is not None and _valid_example(self._core, corrected):
-                message += "\ncorrected example: " + self._command_example(corrected)
+            if corrected is not None:
+                candidate, safe = _parse_example(self._core, corrected)
+                if candidate is not None:
+                    message += "\ncorrected example: " + self._command_example(safe)
         if action.dest == "severity" and getattr(self, "_command", None) == "retro-check":
             message += "\n" + self._severity_guidance()
         raise argparse.ArgumentError(action, message)
@@ -325,7 +327,10 @@ class _ArgumentParser(argparse.ArgumentParser):
         parsed, extras = self.parse_known_args(args, namespace)
         if not extras:
             if parsed.cmd:
-                self._command_parsers[parsed.cmd]._normalize_checkout(parsed)
+                command_parser = self._command_parsers[parsed.cmd]
+                command_parser._normalize_checkout(parsed)
+                if parsed.cmd in ("pause", "resume"):
+                    parsed._retry_args = command_parser._input_args
             return parsed
         command = getattr(parsed, "cmd", None)
         message = "unrecognized arguments: " + " ".join(extras)
@@ -351,9 +356,9 @@ class _ArgumentParser(argparse.ArgumentParser):
             if expected["new"] and not parsed.new:
                 stop = corrected.index("--") if "--" in corrected else len(corrected)
                 corrected.insert(stop, "--new")
-            candidate = _parse_example(self._core, corrected)
+            candidate, safe = _parse_example(self._core, corrected)
             if candidate is not None and vars(candidate) == expected:
-                return corrected
+                return safe
         return None
 
     def _severity_guidance(self):
@@ -439,18 +444,14 @@ def _unique_close_choice(value, choices):
     return matches[0] if matches else None
 
 
-def _valid_example(core, args):
-    return _parse_example(core, args) is not None
-
-
 def _parse_example(core, args):
     parser = build_parser(core, lazy=True)
     parser._validating_example = True
     try:
         parsed, extras = parser.parse_known_args(args)
     except (argparse.ArgumentError, _EmptyPathOption):
-        return None
-    return None if extras else parsed
+        return None, ()
+    return (None if extras else parsed), parser._input_args
 
 
 class _LazyCommands(argparse._SubParsersAction):
@@ -459,7 +460,46 @@ class _LazyCommands(argparse._SubParsersAction):
         if self.choices[command] is None:
             del self.choices[command]
             _build_command(parser, self, command, parser._core)
+        subparser = self.choices[command]
+        if "--ref" in subparser._option_string_actions:
+            safe = self._safe_ref_args(subparser, values[1:])
+            if safe != values[1:]:
+                # Corrections can quote the original argv from either parser.
+                parser._input_args[len(parser._input_args) - len(safe):] = safe
+                values = [command, *safe]
+                if not subparser._validating_example:
+                    print("advisory: removed URL credentials or forge query/fragment from --ref", file=sys.stderr)
         super().__call__(parser, namespace, values, option_string)
+
+    @staticmethod
+    def _safe_ref_args(parser, args):
+        refs = parser._core._refs
+        clean = refs.strip_ref_list_credentials if parser._command == "item" else refs.strip_url_credentials
+        for index, token in enumerate(args):
+            if token == "--":
+                break
+            flag, equals, value = token.partition("=")
+            if not flag.startswith("--r"):
+                continue
+            if flag != "--ref":
+                if flag in parser._option_string_actions:
+                    continue
+                matches = parser._get_option_tuples(flag)
+                if not (any(match[1] == "--ref" for match in matches)
+                        or not matches and flag.startswith("--ref")):
+                    continue
+            if not equals:
+                index += 1
+                if index == len(args) or args[index].startswith("-"):
+                    continue
+                value = args[index]
+            try:
+                safe = clean(value)
+            except ValueError:
+                parser.error("invalid --ref URL; supply a valid URL without credentials")
+            if safe != value:
+                args[index] = f"{flag}={safe}" if equals else safe
+        return args
 
 
 def build_parser(core=None, *, lazy=False, prog=None):

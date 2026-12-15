@@ -8,6 +8,7 @@ Commands:
   check --self-test                 build broken fixture trees and assert every rule fires
   check-pr --body-file FILE         report workflow deltas and validate skill PR bodies
   load                             estimate Markdown loaded by common workflows
+  unit-shards --base REF [--run]     print the PR unit shard list as JSON and optionally run it
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
   gate-diff --base REF             compare review decisions against the working tree
@@ -19,6 +20,7 @@ Output contract (see tests/test_repo_output_contract.py): compact by
 default, every list capped at 10 per rule followed by `… N more (rerun with --full)`,
 no color, no prompts, and the last line is the decision: `ok: …` or
 `error: N problem(s); action: <fix or rerun hint>`. `--full` prints every line.
+Machine-readable commands such as unit-shards have their own output contracts.
 
 Data files (all under tools/): versions.json (version locators), harnesses.json
 (single source for harness lists), pinned-rules.json (rules that must stay in
@@ -304,6 +306,9 @@ def build_parser():
     p.add_argument("--orch-line-warning", type=int, default=ORCH_LINE_WARNING,
                    help=f"warn above this net increase in lines (default: {ORCH_LINE_WARNING})")
     add("load", "estimate Markdown loaded by common workflows", "load --full")
+    shards = add("unit-shards", "select affected unit shards as JSON", "unit-shards --base origin/main", full=False)
+    shards.add_argument("--base", required=True, help="Git ref for the candidate's change range")
+    shards.add_argument("--run", action="store_true", help="also run each selected shard with the CI CPU budget")
     perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
     perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")
     perf.add_argument("--tolerance-percent", type=float, default=20, metavar="N", help="baseline tolerance percent (default: 20)")
@@ -387,6 +392,9 @@ def main(argv=None):
         return load_repo_tool("repo_lint").run_with_lint(a, root, cmd_lint, check, kwargs)
     if a.cmd == "load":
         return cmd_load(os.path.abspath(a.root), full=a.full)
+    if a.cmd == "unit-shards":
+        from . import unit_shards
+        return unit_shards.run_selection(a.root, a.base, run=a.run)
     if a.cmd == "perf":
         return cmd_perf(a)
     if a.cmd == "gate-diff":

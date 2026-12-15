@@ -222,7 +222,7 @@ def first_divergence(before, after):
                 field = REPLAY_ERROR
             else:
                 break
-        elif fields := {name for name, _, _ in gates.changed_fields(left, right)}:
+        elif fields := gates.compare_decisions(left, right)[0]:
             field = next(name for name in ("rc", "action", "ledger_delta", *sorted(fields)) if name in fields)
         else:
             continue
