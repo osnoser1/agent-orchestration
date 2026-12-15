@@ -1,6 +1,9 @@
 {
   "default": 1,
   "overrides": {
+    "merge-repair-clean": 6,
+    "merge-repair-delta": 5,
+    "merge-repair-blocked": 11,
     "verified-handback": 4,
     "compiled-brief-default": 2,
     "compiled-brief-override": 2,

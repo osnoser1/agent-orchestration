@@ -1,0 +1,20 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "pools_fixture": "repair-once.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"budget": "1/1"}},
+    {"event": "cap", "expect": {"decision": "final-review"}},
+    {"event": "dispatch", "run": "final", "expect": {"worker_run": "final"}},
+    {"event": "report", "run": "final", "result": "clean", "expect": {"cap_decision": "land"}},
+    {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0}},
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "queue:123", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 0, "decision": "merge-repair"}},
+    {"event": "land-check", "expect": {"rc": 3, "selection": "review-{H1}-1"}},
+    {"event": "follow", "command": "select", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "repair", "expect": {"worker_run": "repair"}},
+    {"event": "land-check", "expect": {"rc": 3, "commands": ["review-round"]}},
+    {"event": "follow", "command": "review-round", "expect": {"cap_decision": "land"}},
+    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "repair"}}
+  ]
+}

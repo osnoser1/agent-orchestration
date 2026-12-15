@@ -506,12 +506,15 @@ def _load_selection(core, a):
 
 def review_round_cmd(core, a):
     core._begin(a)
+    if a.merge_repair and not a.cap:
+        core._action("rerun review-round with --cap --merge-repair")
+        return 1
     return _load_selection(core, a) or _review_round(core, a)
 
 
 def _review_round(core, a):
     receipt_fields = (a.result, a.reviewer, a.implementer, a.report, a.finding_class,
-                      a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report,
+                      a.rebase_from is not None, a.merge_from is not None, a.evidence and not a.merge_repair, a.dirty, a.resolves, a.from_report,
                       core._opt_str(a, "forge_state"))
     review_fields = (*receipt_fields, a.base, a.head, a.delta_from)
     if a.text_only and not any((a.base, a.head, a.delta_from)):

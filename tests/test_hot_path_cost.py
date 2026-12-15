@@ -130,7 +130,10 @@ class HotPathCost(unittest.TestCase):
                  "delta_from": "e" * 40},
                 {**pinned, "event": "review-cap", "decision": "final-review", "worker_run": "final",
                  "cycle": "review-cycle", "selection": "pick", "exact_run": True},
-                {**pinned, "event": "review-round", "run_id": "final", "result": "clean", "cap_decision": "land"},
+                {**pinned, "event": "review-round", "run_id": "final", "result": "clean", "cap_decision": "land",
+                 "role": "reviewer", "model": "engine-b", "provider": "pool-b", "effort": "high", "dirty": False},
+                {**pinned, "event": "review-cap", "decision": "merge-repair", "cycle": "review-cycle",
+                 "implementer": "engine-a", "repair": {"source": "final", "tree": "f" * 40, "files": ["index.txt"]}},
                 {**pinned, "event": "review-round", "run_id": "rebased", "result": "clean", "cap_decision": "land",
                  "full_rebase": True},
             ]
