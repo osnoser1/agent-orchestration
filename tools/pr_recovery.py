@@ -8,6 +8,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 from .failure_causes import FUNCTIONAL, Classification, classify_logs
 
@@ -87,6 +88,19 @@ def validation_summary(job):
     ] == ["Require the checks for this event"]
 
 
+def current_run(run):
+    pulls = run["pull_requests"]
+    branch = run["head_branch"]
+    if len(pulls) != 1 or not positive_id(pulls[0]["number"]) or not isinstance(branch, str) or not branch:
+        return False
+    pull = api(f"pulls/{pulls[0]['number']}")
+    if pull["state"] != "open" or pull["head"]["sha"] != run["head_sha"] or pull["head"]["ref"] != branch:
+        return False
+    runs = api(f"actions/workflows/{run['workflow_id']}/runs"
+               f"?event=pull_request&branch={quote(branch, safe='')}&per_page=1")["workflow_runs"]
+    return len(runs) == 1 and runs[0]["id"] == run["id"]
+
+
 def decide_recovery(run_id):
     run = completed_failure(run_id)
     if not run:
@@ -98,6 +112,8 @@ def decide_recovery(run_id):
         if (not eligible(live, run_id) or live["status"] != "completed" or live["conclusion"] != "failure"
                 or any(live[key] != run[key] for key in ("workflow_id", "head_sha"))):
             return Classification(FUNCTIONAL)
+        if not current_run(live):
+            return None
     return result
 
 
@@ -171,6 +187,9 @@ def main():
             if sys.argv[1:] == ["report"]:
                 raise
             result = Classification(FUNCTIONAL)
+        if result is None:
+            summary.write("Skipped rerun: could not confirm the latest run for the current PR head.\n")
+            return
         summary.write(f"CI recovery cause: `{result.cause}`.\n")
         if result.cause == FUNCTIONAL:
             return

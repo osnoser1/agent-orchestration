@@ -76,6 +76,17 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify_logs([(log(*lines), steps)]),
                          Classification("intermittent-test", ("src/cli.process.test.ts",)))
 
+    def test_lane_changes_apply_only_to_later_failures(self):
+        process = b"Running process tests (6 files)"
+        unit = b"Running unit tests (1 file)"
+        timeout = b"  test timed out after 5000ms"
+        lines = [unit, process, b"not ok 1 - first", timeout, b"Running something else entirely",
+                 "✖ second (10ms)".encode(), timeout, unit]
+        self.assertEqual(classify_logs([sample(b"pnpm test", *lines)]),
+                         Classification("intermittent-test", ("first", "second")))
+        self.assertEqual(classify_logs([sample(b"pnpm test", *lines, b"not ok 2 - third", timeout, process)]),
+                         Classification("functional-defect"))
+
     def test_successful_and_post_steps_are_excluded(self):
         steps = [{"name": "Run git fetch", "conclusion": "success"}, TEST,
                  {"name": "Post Run actions/checkout", "conclusion": "success"}]
@@ -96,8 +107,11 @@ class ClassifierTests(unittest.TestCase):
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.run = {"head_repository": {"full_name": ENV["GITHUB_REPOSITORY"]},
+                    "head_branch": "fix/a+b", "pull_requests": [{"number": 7}],
                     "id": 21, "workflow_id": 8, "head_sha": SHA, "event": "pull_request",
                     "status": "completed", "conclusion": "failure", "run_attempt": 1}
+        self.pull = {"state": "open", "head": {"sha": SHA, "ref": "fix/a+b"}}
+        self.latest = {"workflow_runs": [self.run]}
         self.job = {"steps": [TEST], "id": 22, "run_id": 21, "name": "test", "head_sha": SHA,
                     "status": "completed", "conclusion": "failure"}
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -114,7 +128,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_process_timeout_emits_issue_key_after_retry(self):
         self.api.side_effect = [dict(self.run, status="in_progress"), self.run,
-                                [{"total_count": 1, "jobs": [self.job]}], self.run]
+                                [{"total_count": 1, "jobs": [self.job]}], self.run, self.pull, self.latest]
         name = "src/cli.process.test.ts"
         self.log.return_value = sample(b"pnpm test", f"not ok 1 - {name}".encode(),
                                        b"  failureType: 'testTimeoutFailure'")[0]
@@ -125,6 +139,25 @@ class RecoveryTests(unittest.TestCase):
         key = hashlib.sha256(name.encode()).hexdigest()
         self.assertEqual(json.loads(self.output.read_text().removeprefix("reports=")),
                          [{"test_key": key, "test_id": name}])
+
+    def test_superseded_run_only_summarizes(self):
+        self.log.return_value = sample(b"pnpm test", b"not ok 1 - src/cli.process.test.ts",
+                                       b"  test timed out after 5000ms")[0]
+        moved = dict(self.pull, head={"sha": "b" * 40, "ref": "fix/a+b"})
+        newer = {"workflow_runs": [dict(self.run, id=23)]}
+        for pull, latest in [(moved, self.latest), (self.pull, newer), (self.pull, {"workflow_runs": []})]:
+            with self.subTest(pull=pull, latest=latest):
+                self.summary.write_text("")
+                self.api.side_effect = [self.run, [{"total_count": 1, "jobs": [self.job]}],
+                                        self.run, pull, latest]
+                pr_recovery.main()
+                self.api.assert_any_call("pulls/7")
+                if pull == self.pull:
+                    self.api.assert_called_with("actions/workflows/8/runs?event=pull_request&branch=fix%2Fa%2Bb&per_page=1")
+                self.calls.assert_not_called()
+                self.assertFalse(self.output.exists())
+                self.assertEqual(len(self.summary.read_text().splitlines()), 1)
+                self.assertIn("Skipped rerun", self.summary.read_text())
 
     def test_rejects_invalid_input_and_ineligible_runs(self):
         for raw in ("0", "1.5", "2/3", "-21", "21\n"):
@@ -153,7 +186,7 @@ class RecoveryTests(unittest.TestCase):
         names = ["src/cli.process.test.ts", "tooling/added-comments.process.test.ts",
                  "tooling/ao-guards.process.test.ts", "tooling/guardrails.process.test.ts",
                  "unknown.process.test.ts", "https://example.com", "@mention", "#123", "<a>"]
-        self.api.side_effect = [self.run, [{"total_count": 1, "jobs": [self.job]}], self.run]
+        self.api.side_effect = [self.run, [{"total_count": 1, "jobs": [self.job]}], self.run, self.pull, self.latest]
         lines = [line for name in names for line in
                  [f"not ok 1 - {name}".encode(), b"  test timed out after 5000ms"]]
         self.log.return_value = sample(b"pnpm test", b"Running process tests (6 files)", *lines)[0]
@@ -181,7 +214,7 @@ class RecoveryTests(unittest.TestCase):
         git = dict(self.job, name="Repository rules", steps=[{"name": "Run git fetch", "conclusion": "failure"}])
         gate = dict(self.job, name="validate", id=23,
                     steps=[{"name": "Require the checks for this event", "conclusion": "failure"}])
-        self.api.side_effect = [self.run, [{"total_count": 2, "jobs": [git, gate]}], self.run]
+        self.api.side_effect = [self.run, [{"total_count": 2, "jobs": [git, gate]}], self.run, self.pull, self.latest]
         self.log.return_value = sample(b"git fetch", b"fatal: ETIMEDOUT")[0]
         pr_recovery.main()
         self.calls.assert_called_once()

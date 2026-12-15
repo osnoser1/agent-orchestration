@@ -27,6 +27,8 @@ TIMEOUT = re.compile(
     rb"\s*(?:failureType: ['\"]testTimeoutFailure['\"]|(?:error: )?['\"]?test timed out after \d+ms['\"]?"
     rb"|code: ['\"]ERR_TEST_TIMEOUT['\"])\s*$"
 )
+LANE = re.compile(rb"Running (process|unit) tests \(\d+ files?\)\r?$", re.M)
+STAMP = re.compile(TIMESTAMP)
 PREFIX = re.compile(TIMESTAMP + rb"(?:\x1b\[[\d;]*m)*")
 
 
@@ -84,15 +86,21 @@ def process_timeouts(output):
     if not records:
         return Classification(FUNCTIONAL)
     records.sort()
-    lanes = [(offset, b"Running process tests " in line)
-             for offset, line in lines_with(output, b"Running ")
-             if re.fullmatch(TIMESTAMP + rb"Running (?:process|unit) tests \(\d+ files?\)", line)]
+    lanes = LANE.finditer(output)
+    lane = next(lanes, None)
+    process = False
+    cursor = 0
     ids = set()
     pending = set()
     for i, (offset, name) in enumerate(records):
         end = records[i + 1][0] if i + 1 < len(records) else len(output)
         block = output[offset:min(end, offset + 4096)].splitlines()[1:]
-        process = next((active for pos, active in reversed(lanes) if pos < offset), False)
+        while lane and lane.start() < offset:
+            start = output.rfind(b"\n", cursor, lane.start()) + 1
+            if STAMP.fullmatch(output, start, lane.start()):
+                process = lane[1] == b"process"
+            cursor = lane.end()
+            lane = next(lanes, None)
         if not name or not (process or name.endswith(".process.test.ts")):
             return Classification(FUNCTIONAL)
         if any(b"AssertionError" in line for line in block):

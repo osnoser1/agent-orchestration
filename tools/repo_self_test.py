@@ -93,6 +93,7 @@ def pr_recovery_scenario():
     from . import pr_recovery
 
     run = {"id": 12, "head_repository": {"full_name": "example/project"}, "workflow_id": 4,
+           "head_branch": "topic", "pull_requests": [{"number": 7}],
            "head_sha": "a" * 40, "event": "pull_request",
            "status": "completed", "conclusion": "failure", "run_attempt": 1}
     job = {"steps": [{"name": "Run git fetch", "conclusion": "failure"}],
@@ -107,7 +108,9 @@ def pr_recovery_scenario():
         root = Path(folder)
         env = {"RUN_ID": "12", "GITHUB_STEP_SUMMARY": str(root / "summary"),
                "GITHUB_OUTPUT": str(root / "output"), "GITHUB_REPOSITORY": "example/project"}
-        responses = [run, [{"jobs": [job], "total_count": 1}], run, dict(run, run_attempt=2)]
+        responses = [run, [{"jobs": [job], "total_count": 1}], run,
+                     {"state": "open", "head": {"sha": run["head_sha"], "ref": "topic"}},
+                     {"workflow_runs": [run]}, dict(run, run_attempt=2)]
         with (patch.dict(os.environ, env), patch.object(pr_recovery.sys, "argv", ["pr_recovery"]),
               patch.object(pr_recovery, "api", side_effect=responses),
               patch.object(pr_recovery, "job_log", return_value=log),

@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: write
+      pull-requests: read
       contents: read
     concurrency:
       group: pr-recovery-run-${{ inputs.run_id }}
