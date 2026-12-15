@@ -381,11 +381,13 @@ def changed_fields(expected, actual):
 
 def compare_decisions(before, after):
     changes = {key: (left, right) for key, left, right in changed_fields(before, after)}
-    old_output, new_output = before.get("output"), after.get("output")
-    if ("output" in changes and isinstance(old_output, list) and isinstance(new_output, list)
-            and gate_observations.decision_output(old_output) == gate_observations.decision_output(new_output)):
-        del changes["output"]
     observations = Counter()
+    old_output, new_output = before.get("output"), after.get("output")
+    if "output" in changes and isinstance(old_output, list) and isinstance(new_output, list):
+        output_observations = gate_observations.output_changes(old_output, new_output)
+        if output_observations is not None:
+            observations.update(output_observations)
+            del changes["output"]
     old_rows, new_rows = before.get("ledger_delta"), after.get("ledger_delta")
     if isinstance(old_rows, list) and isinstance(new_rows, list) and len(old_rows) == len(new_rows):
         ledger_changed = False
@@ -474,13 +476,13 @@ def evaluate(root, base, temp, advisory):
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
     modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
     warnings, errors, unchanged = [], [], []
-    observation_rows, observation_stories = Counter(), Counter()
+    observation_counts, observation_stories = Counter(), Counter()
     names = git(root, "ls-tree", "-rz", "--name-only", start, "--", str(STORIES))
     base_stories = {os.fsdecode(name): start for name in names.split(b"\0") if name}
     compare = partial(evaluate_story, root, old, new, modules, advisory, base_stories=base_stories)
     with ThreadPoolExecutor(max_workers=4) as pool:
         for lines, failures, observations in pool.map(compare, stories):
-            observation_rows.update(observations)
+            observation_counts.update(observations)
             observation_stories.update(observations.keys())
             for line in lines:
                 (unchanged if line.startswith("#") else warnings).append(line)
@@ -488,11 +490,13 @@ def evaluate(root, base, temp, advisory):
     if unchanged:
         warnings.append(f"note: gate-diff: {len(unchanged)} unchanged known failure(s) ({', '.join(unchanged)})")
     summaries = defaultdict(list)
-    for (field, direction), rows in sorted(observation_rows.items()):
+    for (field, direction), count in sorted(observation_counts.items()):
         story_count = observation_stories[field, direction]
-        summaries[field].append(f"{direction} in {rows} rows across {story_count} stories")
+        unit = "lines" if field == gate_observations.OUTPUT_FIELD else "rows"
+        summaries[field].append(f"{direction} in {count} {unit} across {story_count} stories")
     for field, parts in summaries.items():
-        warnings.append(f"note: gate-diff: field {field} {' and '.join(parts)}")
+        subject = field if field == gate_observations.OUTPUT_FIELD else f"field {field}"
+        warnings.append(f"note: gate-diff: {subject} {' and '.join(parts)}")
     return len(stories), warnings, errors
 
 

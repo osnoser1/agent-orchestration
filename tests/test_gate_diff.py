@@ -135,6 +135,7 @@ class GateDiff(unittest.TestCase):
             "note: gate-diff: field item_kind added in 2 rows across 2 stories",
             "note: gate-diff: field ref_identity added in 4 rows across 2 stories",
             "note: gate-diff: field ref_shadow added in 4 rows across 2 stories and removed in 2 rows across 2 stories",
+            "note: gate-diff: shadow advisory output added in 2 lines across 2 stories",
             "ok: 2 gate stories, 0 warning(s)",
         ])
         self.assertIsNone(gate_fuzz.first_divergence(old_rows, new_rows))
@@ -349,3 +350,55 @@ class GateDiff(unittest.TestCase):
             with patch.object(gates, "archive"), patch.object(gates, "git", return_value=b""):
                 self.assertEqual(gates.run(root, "HEAD", lines.append, advisory=True), 0)
             self.assertIn("warning: gate-diff: invalid.json: empty history", lines[0])
+
+
+class GateObservationReview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.path = ROOT / gates.STORIES / "reviewer-replacement.json"
+        story = json.loads(cls.path.read_text())
+        with patch.object(gates.behaviour, "call_orch", run_cli):
+            rows = gates.replay_story(ROOT, ROOT, story)
+        cls.report, cls.landing = rows[-2:]
+        cls.report_event, cls.landing_event = story["events"][-2:]
+        cls.advisory = "advisory: example#7 (checkout) current=same shadow=unresolved"
+        assert cls.advisory in cls.landing["output"]
+        assert cls.landing["ledger_delta"] == []
+
+    def assert_divergence(self, event, before, after, field):
+        warnings, errors = gates.compare_story(self.path, {"events": [event]}, [before], [after], "rule.py")
+        self.assertFalse(errors)
+        with self.subTest(command="gate-diff"):
+            self.assertEqual(len(warnings), 1)
+            self.assertIn(f"{field}:", warnings[0])
+        with self.subTest(command="gate-fuzz"):
+            divergence = gate_fuzz.first_divergence([before], [after])
+            self.assertIsNotNone(divergence)
+            self.assertEqual(divergence.field, field)
+
+    def test_shadow_advisory_predicate_change_is_reported(self):
+        for old, new in (("current=same", "current=distinct"), ("shadow=unresolved", "shadow=distinct")):
+            with self.subTest(value=old):
+                output = [line.replace(old, new) if line == self.advisory else line for line in self.landing["output"]]
+                self.assert_divergence(self.landing_event, self.landing, dict(self.landing, output=output), "output")
+
+    def test_shadow_advisory_reader_change_is_reported(self):
+        output = [line.replace("(checkout)", "(cap)") if line == self.advisory else line for line in self.landing["output"]]
+        self.assert_divergence(self.landing_event, self.landing, dict(self.landing, output=output), "output")
+
+    def test_shadow_advisory_presence_is_summarized(self):
+        output = [line for line in self.landing["output"] if line != self.advisory]
+        bare = dict(self.landing, output=output)
+        for before, after, direction in ((bare, self.landing, "added"), (self.landing, bare, "removed")):
+            with self.subTest(direction=direction):
+                changes, observations = gates.compare_decisions(before, after)
+                self.assertFalse(changes)
+                self.assertEqual(observations, {("shadow advisory output", direction): 1})
+                self.assertIsNone(gate_fuzz.first_divergence([before], [after]))
+
+    def test_top_level_item_kind_on_review_receipt_is_reported(self):
+        row, = self.report["ledger_delta"]
+        self.assertEqual(row["ref_identity"]["item_kind"], "unknown")
+        self.assertNotIn("item_kind", row)
+        updated = dict(self.report, ledger_delta=[dict(row, item_kind="issue")])
+        self.assert_divergence(self.report_event, self.report, updated, "ledger_delta")

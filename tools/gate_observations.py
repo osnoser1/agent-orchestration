@@ -12,10 +12,10 @@ import re
 LEDGER_FIELDS = {
     ("ref_shadow",): "Records disagreements with the existing admission predicate.",
     ("ref_identity",): "Stores identity evidence while admission still uses the existing predicate.",
-    ("item_kind",): "Records the item classification for shadow identity comparisons.",
     ("ref_identity", "item_kind"): "Records the item classification inside an existing shadow identity.",
 }
 
+OUTPUT_FIELD = "shadow advisory output"
 SHADOW_ADVISORY = re.compile(
     r"advisory: [^\r\n]{1,160} "
     r"\((?:attempt|author|binding|cap|cap-update|checkout|dispatch|exception|moved|peers|"
@@ -45,5 +45,22 @@ def ledger_row_changes(before, after, path=()):
     return observations
 
 
-def decision_output(lines):
-    return [line for line in lines if not (isinstance(line, str) and SHADOW_ADVISORY.fullmatch(line))]
+def _split_output(lines):
+    remaining, shadow = [], []
+    for line in lines:
+        target = shadow if isinstance(line, str) and SHADOW_ADVISORY.fullmatch(line) else remaining
+        target.append(line)
+    return remaining, shadow
+
+
+def output_changes(before, after):
+    """Count shadow advisories when the only difference is their appearance or disappearance."""
+    if before == after:
+        return {}
+    old_rest, old_shadow = _split_output(before)
+    new_rest, new_shadow = _split_output(after)
+    if old_rest != new_rest or (old_shadow and new_shadow):
+        return None
+    if new_shadow:
+        return {(OUTPUT_FIELD, "added"): len(new_shadow)}
+    return {(OUTPUT_FIELD, "removed"): len(old_shadow)}
