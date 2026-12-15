@@ -176,9 +176,10 @@ class Change:
         self.raw = (core._opt_str(args, "target") if args.cmd == "land-check" else None) or core._opt_str(args, "ref")
         repo = core._opt_str(args, "repo")
         root = core._opt_str(args, "repo_dir")
-        if not root and repo and args.cmd in ("scope", "land-check", "failure"):
+        if not root and repo and os.path.isdir(os.path.expanduser(repo)):
             root = repo
-        self.root = os.path.expanduser(root) if root else (None if repo else ".")
+        self.explicit = bool(root)
+        self.root = os.path.expanduser(root or ".")
         self.differences = []
         self._target = None
         self.admission = args.cmd in ("review-round", "scope", "land-check", "dispatch-check", "select", "escalate", "launch")
@@ -197,7 +198,8 @@ class Change:
     def fact(self):
         if not self.raw:
             return None
-        remotes = self.remotes if self.claim and "/" in self.claim[0] else ()
+        named = self.claim and "/" in self.claim[0]
+        remotes = self.remotes if named and (self.explicit or "://" in self.raw or _qualified(self.claim[0])) else ()
         return _resolve_input(self.raw.strip(), self.claim, None, remotes)
 
     def target(self, namespace):

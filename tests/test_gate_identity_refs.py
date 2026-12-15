@@ -211,6 +211,20 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         for reader in ("peers", "cap"):
             self.assertIn({"reader": reader, "current": "same", "shadow": "unresolved"}, fresh["ref_shadow"])
 
+    def test_named_project_accepts_exact_cwd_remote(self):
+        repo = "github.com/team/example"
+        self.git("remote", "add", "origin", f"https://{repo}.git")
+        for command, event, options in (
+            ("review-round", "review-round", ["--repo-name", "example", "--result", "findings"]),
+            ("select", "select-receipt", ["--repo", "example", "--role", "reviewer", "--implementer", "engine-a",
+                                          "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b"]),
+        ):
+            result = run_cli(SKILL / "scripts/orch.py", command, *options, "--ref", repo + "#7",
+                             "--run-id", command, "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+                             cwd=self.checkout, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.rows(event)[-1]["ref_identity"]["proof"], {"fetch": repo})
+
     def test_selection_cannot_borrow_an_unrelated_checkout(self):
         self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
         for index, label in enumerate(("PR-7", "me/unrelated#7")):
