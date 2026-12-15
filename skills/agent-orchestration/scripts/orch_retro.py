@@ -435,7 +435,7 @@ def _retro_lane(core, a, policy, assets):
 
 def _retro_lane_action(core, a, policy, lane, approval):
     if verify := policy.get("Retro land"):
-        verify = f"run `{verify}` on the final revision before landing"
+        verify = _retro_verification(verify, "the final revision")
     else:
         command = core._orch_command(a, "policy", "--check", "--repo", core._default_repo_dir(a.repo_dir))
         verify = f"add Retro land to the repo policy and run {command} before landing"
@@ -446,6 +446,16 @@ def _retro_lane_action(core, a, policy, lane, approval):
         return f"lane {lane}; obtain the owner's decision before dispatch; {retry}; if landing is authorized, {verify}"
     review = "; obtain a clean cross-family review" if lane == "reviewed-pr" else ""
     return f"lane {lane}{review}; {verify}"
+
+
+def _retro_verification(value, revision, base="<base-sha>", head="<head-sha>"):
+    if value == "required-checks":
+        return (f"land {head} with orch.py land-check --operation merge and a live adapter; "
+                "the forge's required checks are the verifier; without an adapter, preflight with "
+                f"orch.py land-check --ref <ref> --risk <risk> --base {base} --head {head}, "
+                "then merge through the forge's enforced required checks on that head; "
+                "if tracked in a plan, record the outcome with orch.py item <plan> <id> --state <done-state>")
+    return f"run `{value}` on {revision} before landing"
 
 
 def _retro_landing_paths(core, root, fork, head):
@@ -497,7 +507,7 @@ def _retro_landing(core, a, assets):
     review = "obtain a clean cross-family review on this exact range; " if lane == "reviewed-pr" else ""
     disposition = "hold landing; " if owner else ""
     core._action(f"{disposition}lane {lane} for {base}..{head}; "
-                 f"{owner}{review}run `{policy['Retro land']}` on this final revision before landing")
+                 f"{owner}{review}{_retro_verification(policy['Retro land'], 'this final revision', base, head)}")
     return 3 if owner else 0
 
 

@@ -58,7 +58,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Review` | Review skills or checklists the reviewer must apply (named explicitly in review briefs). |
 | `PR` | Skill or workflow used to open or update pull requests (named explicitly in PR briefs). |
 | `Land` | Adapter or documented process that consumes the [landing receipt](#landing-adapter) to queue or merge. |
-| `Retro land` | Free-text directions for legacy verification, or a verification command when `Retro lanes` is declared. See [retro policy](#retro-policy). |
+| `Retro land` | Free-text directions for legacy verification, or a verification command or `required-checks` when `Retro lanes` is declared. See [retro policy](#retro-policy). |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Verification` | Default command text for a compiled brief's `VERIFICATION` block. Omitted by default. A non-empty authored block overrides it. |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
@@ -84,7 +84,7 @@ Shared retro ledgers require v0.68.0 or later on every reader so `dispatch-exemp
   Pass an empty `--paths` for a pathless finding.
 - **Restore policy access** when `retro-check --dispatch` reports an unreadable policy.
   The command exits 1 before recording the dispatch, even without `Retro lanes`. Follow its `action:` line to check the repaired policy.
-- **Verify**: with `Retro lanes`, set `Retro land` to the final-PR verification command, optionally in backticks. The landing recheck reads policy from the target base tip and classifies the diff from the merge base to the PR head. Fill verifier placeholders with the live landing inputs. With legacy lanes, the free-text directions describe how to obtain the final-SHA lane and verifier. Follow the applicable [retro landing steps](improvement.md#friction-and-the-retro-loop).
+- **Verify**: with `Retro lanes`, set `Retro land` to a local pre-check command, optionally in backticks, or `required-checks` when the forge enforces required checks on the merged result. The forge gate is authoritative in either case; a local pre-check need not be stronger. The landing recheck reads policy from the target base tip and classifies the diff from the merge base to the PR head. Fill command placeholders with the live landing inputs. With legacy lanes, the free-text directions describe how to obtain the final-SHA lane and verifier. Follow the applicable [retro landing steps](improvement.md#friction-and-the-retro-loop).
 
 ### Board settings
 
