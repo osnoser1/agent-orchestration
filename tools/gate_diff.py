@@ -31,6 +31,12 @@ def archive(root, ref, destination, *, paths=(SKILL,)):
     data = git(root, "archive", "--format=zip", revision, "--", *map(str, paths))
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         archive.extractall(destination)
+        for member in archive.infolist():
+            executable = (member.external_attr >> 16) & 0o111
+            if executable and not member.is_dir():
+                path = destination / member.filename
+                if path.is_file() and path.resolve().is_relative_to(destination.resolve()):
+                    path.chmod((path.stat().st_mode & 0o777) | executable)
     return revision
 
 

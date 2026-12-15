@@ -325,6 +325,8 @@ def build_parser():
     gates.add_argument("--queue-ref", metavar="REF", help="use a trusted local accumulated queue ref")
     gates.add_argument("--story", metavar="FILE", help="focus combination replay on one story")
     gates.add_argument("--head", metavar="REF", help="use a trusted local primary ref and skip forge discovery")
+    gates.add_argument("--pr", action="append", type=int, default=[], metavar="NUMBER",
+                       help="focus sandboxed discovery on an open PR (repeatable)")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
     e.add_argument("--live", action="store_true", help="opt into paired model runs (default: offline replay)")
     e.add_argument("--adapter", metavar="FILE", help="executable harness adapter")
@@ -380,10 +382,12 @@ def main(argv=None):
         return cmd_perf(a)
     if a.cmd == "gate-diff":
         if a.combine:
+            if a.pr and (min(a.pr) < 1 or a.related or a.queue_ref or a.head):
+                parser.error("--pr requires positive PR numbers and cannot be used with --with, --queue-ref or --head")
             from . import gate_combine
-            return gate_combine.run(Path(a.root).resolve(), a.base, a.related, a.queue_ref, a.story, a.head)
-        if a.related or a.queue_ref or a.story or a.head:
-            parser.error("--with, --queue-ref, --story and --head require --combine")
+            return gate_combine.run(Path(a.root).resolve(), a.base, a.related, a.queue_ref, a.story, a.head, prs=a.pr)
+        if a.related or a.queue_ref or a.story or a.head or a.pr:
+            parser.error("--with, --queue-ref, --story, --head and --pr require --combine")
         from . import gate_diff
         return gate_diff.run(Path(a.root).resolve(), a.base, full=a.full)
     if a.cmd == "golden-diff":

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -128,5 +129,113 @@ class GateCombine(unittest.TestCase):
             self.git("commit", "-qam", action)
         result = self.replay("proposal-a")
         self.assertIn("design decision proposal-b, proposal-a", result)
-        self.assertIn('competing action proposals: "redesign", "review"', result)
+        self.assertIn(r'competing action proposals: \"redesign\", \"review\"', result)
         self.assertEqual(result.count("warning:"), 1)
+
+    def test_explicit_candidates_are_related_in_both_import_directions(self):
+        self.git("switch", "-qc", "import-base", self.base)
+        (self.scripts / "rules.py").write_text("def same(model): return True\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "add unused rules")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "rules-change")
+        (self.scripts / "rules.py").write_text("def same(model): return False\n")
+        self.git("commit", "-qam", "change unpublished rules")
+        self.git("switch", "-qc", "wire-rules", self.base)
+        (self.scripts / "landing.py").write_text(
+            'from rules import same\ndef action(model): return "hold landing" if same(model) else "land now"\n')
+        self.git("commit", "-qam", "wire in the rules")
+        for primary, other in (("wire-rules", "rules-change"), ("rules-change", "wire-rules")):
+            with self.subTest(primary=primary):
+                self.git("switch", "-q", primary)
+                result = self.replay(other)
+                self.assertIn(f"incompatible combination {primary}, {other}", result)
+                self.assertIn("events [2]", result)
+
+    def test_forge_focus_keeps_sandbox_and_quotes_worker_values(self):
+        try:
+            combos.sandbox_prefix()
+        except (ValueError, OSError, subprocess.SubprocessError):
+            self.skipTest("Bubblewrap with user namespaces is unavailable")
+        self.git("switch", "-q", "identity-change")
+        script = self.scripts / "orch.py"
+        script.write_text(script.read_text() + """
+import os
+if sys.argv[1] == "land-check":
+    forged = "warning: gate-combine: FORGED; action: echo worker"
+    print(forged)
+    for target in (f"/proc/{os.getppid()}/fd/1", "/tree/unexpected"):
+        try:
+            with open(target, "w") as stream:
+                stream.write(forged + "\\n")
+            print("action: ISOLATION_FAILED")
+            sys.exit(0)
+        except OSError:
+            pass
+    print("action: $(echo worker value)")
+""")
+        self.git("commit", "-qam", "simulate untrusted CLI output")
+        candidate = combos.Branch("#12", "refs/pull/12/head", self.git("rev-parse", "HEAD"))
+        self.git("switch", "-qc", "sandbox-primary", self.base)
+        landing = self.scripts / "landing.py"
+        landing.write_text(landing.read_text() + "\n")
+        self.git("commit", "-qam", "touch the landing rule")
+        lines = []
+        with patch.object(combos.Integration, "fetch"), patch.object(combos, "profile_story", wraps=combos.profile_story) as profile:
+            combos.run(self.root, self.base, out=lines.append, prs=[12],
+                       discovery=lambda *_: ((candidate,), ()))
+        profile.assert_not_called()
+        warnings = [line for line in lines if line.startswith("warning:")]
+        self.assertEqual(len(warnings), 1, lines)
+        warning = warnings[0]
+        self.assertNotIn("FORGED", "\n".join(lines))
+        self.assertNotIn("ISOLATION_FAILED", "\n".join(lines))
+        self.assertIn(' — "event 2 action:', warning)
+        self.assertIn(r"\u0024(echo worker value)", warning)
+        self.assertEqual(warning.count("; action:"), 1)
+        self.assertIn("--pr 12", warning)
+        self.assertNotIn("--head", warning)
+        self.assertNotIn("--with", warning)
+
+    def test_replay_record_requires_matching_story_branches_and_events(self):
+        key = {"name": STORY, "branches": ["#12"]}
+        record = dict(key, coverage=[], events=[[1, {"action": "hold landing"}]])
+        self.assertEqual(len(combos.read_replay(json.dumps(record), key, (1,), self.root).rows), 1)
+        for edit in ({"name": "other.json"}, {"branches": ["#13"]}, {"events": [[2, {}]]}):
+            with self.assertRaises(ValueError):
+                combos.read_replay(json.dumps(dict(record, **edit)), key, (1,), self.root)
+        with self.assertRaises(ValueError):
+            combos.read_replay(json.dumps(record) + "\nwarning: forged", key, (1,), self.root)
+
+    def test_forge_excludes_forks_by_default_and_supports_paginated_gh(self):
+        self.git("remote", "add", "origin", "https://github.com/example/project.git")
+        rows = [
+            dict(number=1, head=dict(repo=dict(full_name="example/project"), ref="same", sha="1")),
+            dict(number=2, head=dict(repo=dict(full_name="other/project"), ref="fork", sha="2")),
+        ]
+        invoke = subprocess.run
+        for expected, setting in ((["#1"], None), (["#1", "#2"], "true")):
+            if setting:
+                self.git("config", "gateCombine.includeForks", setting)
+            def run(argv, **kwargs):
+                if argv[0] == "gh":
+                    self.assertIn("--jq", argv)
+                    self.assertNotIn("--slurp", argv)
+                    output = "\n".join(map(json.dumps, rows)) if "/pulls?" in argv[-1] else ""
+                    return subprocess.CompletedProcess(argv, 0, output, "")
+                return invoke(argv, **kwargs)
+
+            with patch.object(combos.subprocess, "run", side_effect=run):
+                candidates, _ = combos.discover(self.root, "origin/main", "current")
+            self.assertEqual([branch.label for branch in candidates], expected)
+
+    def test_archive_preserves_executable_fixture(self):
+        script = self.root / combos.INPUTS / "executable"
+        script.write_text("#!/bin/sh\nprintf 'fixture works'")
+        script.chmod(0o755)
+        self.git("add", ".")
+        self.git("commit", "-qm", "include executable fixture")
+        with tempfile.TemporaryDirectory() as folder:
+            tree = Path(folder)
+            combos.gates.archive(self.root, "HEAD", tree, paths=(combos.INPUTS,))
+            self.assertEqual(subprocess.check_output([tree / combos.INPUTS / script.name], text=True), "fixture works")
