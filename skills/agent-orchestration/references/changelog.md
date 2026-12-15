@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.94.2
+
+- Keep retro filing open when the fix dispatch cap is full and exempt P0/P1 dispatches by default.
+
 ## 0.94.1
 
 - Refresh CI suite weights opportunistically in release pull requests when predicted shard load changes materially.
