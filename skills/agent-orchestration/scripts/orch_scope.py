@@ -58,15 +58,14 @@ def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTH
     return command + f' --author "${author}" --author-role "${author}_ROLE"'
 
 
-def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implementation",), ref_key=None):
-    expected = ref_key(core, ref) if ref_key else ref
+def _scope_receipts(core, path, repo, ref, aliases, key, *, events=("implementation",)):
+    """Rows of this change, keyed through the identity layer; each yielded row carries ref."""
+    expected = key(ref)
     for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if row.get("event") not in events or not core._repo_identity.matches_row(core, row, {repo}, aliases):
             continue
-        label = row.get("ref")
-        actual = ref_key(core, label) if ref_key else (core._ledger_ref_key(label) if legacy else label)
-        if actual == expected:
-            yield {**row, "ref": ref} if legacy or ref_key else row
+        if key(row.get("ref")) == expected:
+            yield {**row, "ref": ref}
 
 
 def _unique_scope_receipt(rows):
@@ -75,15 +74,15 @@ def _unique_scope_receipt(rows):
     return rows[0] if rows else {}
 
 
-def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legacy=False, ref_key=None):
-    rows = [row for row in _scope_receipts(core, path, repo, ref, aliases, legacy, ref_key=ref_key)
+def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, key):
+    rows = [row for row in _scope_receipts(core, path, repo, ref, aliases, key)
             if (row.get("base"), row.get("head")) == (base, head)]
     return _unique_scope_receipt(rows)
 
 
-def _implementation_receipts(core, path, repo, ref, aliases, *, legacy=False, ref_key=None):
+def _implementation_receipts(core, path, repo, ref, aliases, *, key):
     by_range = {}
-    for row in _scope_receipts(core, path, repo, ref, aliases, legacy, ref_key=ref_key):
+    for row in _scope_receipts(core, path, repo, ref, aliases, key):
         base, head = row.get("base"), row.get("head")
         if isinstance(base, str) and isinstance(head, str):
             by_range.setdefault((base, head), []).append(row)
@@ -105,19 +104,23 @@ def _scope_author(core, a, root, base, head):
         raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
     if not core.review_family(model):
         raise ValueError(f"set a non-empty family for {model['id']} in the catalog and rerun scope")
-    ref = core._review_checkout_ref(root, a.ref)
+    identity = core._sibling_module("orch_gate_identity_refs")
+    retry = core._orch_command(a, "scope", "--repo", root, "--base", base, "--head", head, "--ref", "$FULL_REF",
+                               "--author", a.author, "--author-role", a.author_role, preserve=("assets", "catalog", "ledger"))
+    match = identity.resolve_input(core, root, a.ref, core._assets_at(ap), identity.full_ref_command(retry))
+    ref = match.label
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
            "role": a.author_role, "provider": effective[0], "model": model["id"],
            "effort": effective[2], "family": core.review_family(model)}
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
-        previous = _implementation_receipt(core, path, repo, ref, aliases, base, head)
+        previous = _implementation_receipt(core, path, repo, ref, aliases, base, head, key=match.key)
         if previous and any(previous.get(key) != value for key, value in row.items()):
             raise ValueError("use the original effective author for this range or reconcile its scope receipt")
         if not previous:
             core._append_ledger(path, {**row, "ts": core.get_now(core._opt_str(a, "now")).isoformat(timespec="seconds")})
-    print(f"implementation receipt: {ref} {base}..{head}; {row['role']} {row['family']}")
+    print(f"implementation receipt: {match.target} {base}..{head}; {row['role']} {row['family']}")
 
 
 def scope_cmd(core, a):

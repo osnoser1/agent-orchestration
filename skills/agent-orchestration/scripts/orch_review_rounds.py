@@ -195,11 +195,13 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
+        match = command_args._ref_match
         names = core._repo_identity.checkout_identity(core, repo_dir, base_tip=None, aliases=aliases)
         names.add(record["repo"])
-        core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
+        core._repo_identity.ref_rows(core, path, match, names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
-        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names)
+        rows = _review_rows(core, path, record["repo"], match.target, event=event, aliases=aliases, strict=True, names=names,
+                            ref_key=match.key)
         n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []
@@ -235,7 +237,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if not previous:
                 effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
                                                          ci_lines.append))
-            implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
+            implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True, key=match.loose)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:
                 raise ValueError(f"implementer run {run_id} cannot record --resolves; "
@@ -365,7 +367,8 @@ def _text_review_range(core, a, repo_dir, repo, ref, path, aliases, command):
         raise ValueError(f"head {head} equals the prior head; supply the edited commit and run {command}")
     if core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, head)[0]:
         raise ValueError(f"head {head} is not a descendant of {prior}; select a recorded ancestor and run {command}")
-    rows = _review_rows(core, path, repo, ref, aliases=aliases, strict=True, validate=True)
+    match = a._ref_match
+    rows = _review_rows(core, path, repo, match.target, aliases=aliases, strict=True, validate=True, ref_key=match.key)
     if not any(row.get("base") == base and row.get("head") == prior and row.get("dirty") is False for row in rows):
         retry = core._review_fix_command(a, repo_dir, repo, ref, base, head)
         raise ValueError(f"no prior review row for {base}..{prior} on {ref}; review the full range and run {retry}")
@@ -429,8 +432,9 @@ def _load_selection(core, a):
                 core, selection, core._assets_at(ap), path, core.get_now(a.now))
             if receipt["role"] != "reviewer" or (bound and bound["role"] != "reviewer"):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
+            identity = core._sibling_module("orch_gate_identity_refs")
             if (not bound or a.run_id or a.reviewer
-                    or bound["ref"] != core._ledger_ref_key(a.ref)
+                    or not identity.matcher(core, core._default_repo_dir(core._opt_str(a, "repo_dir")), a.ref).same(bound["ref"])
                     or ((bound.get("base") is not None or bound.get("head") is not None)
                         and (bound.get("base"), bound.get("head")) != (a.base, a.head))):
                 dispatch = receipts.retry_dispatch(core, a, receipt)
@@ -500,7 +504,12 @@ def _review_round(core, a):
         policy = core._project_options(repo_dir, strict_review=a.text_only) if use_local_policy else {}
         options = _review_options(core, assets, policy)
         self_limit = options["max_self_passes"]
-        ref = core._review_checkout_ref(repo_dir, a.ref)
+        identity = core._sibling_module("orch_gate_identity_refs")
+        cap_module = core._sibling_module("orch_review_cap")
+        retry_ref = (cap_module.cap_command(core, a, "$FULL_REF", repo, repo_dir) if a.cap else
+                     core._review_fix_command(a, repo_dir, repo, "$FULL_REF", a.base, a.head, delta=a.delta_from))
+        a._ref_match = identity.resolve_input(core, repo_dir, a.ref, assets, identity.full_ref_command(retry_ref))
+        ref = a._ref_match.target
         if a.cap:
             cap = core._sibling_module("orch_review_cap")
             return cap.decide(core, a, repo_dir, repo, ref, path, assets, options, now, receipt_fields)
@@ -515,7 +524,7 @@ def _review_round(core, a):
                                             delta=review.get("head") if fix else review.get("delta_from"),
                                             rebase=rebase, resolves=runs)
 
-        row = {"repo": repo, "ref": ref, "run_id": a.run_id}
+        row = {"repo": repo, "ref": a._ref_match.label, "run_id": a.run_id}
         review_catalog = None
         if a.self_review:
             row.update(event="self-review", role="implementer")
@@ -550,12 +559,13 @@ def _review_round(core, a):
                              n, recorded, row, retry, ci)
 
 
-def _finding_total(core, path, repo, ref, implementer, aliases):
+def _finding_total(core, path, repo, ref, implementer, aliases, match=None):
     if not implementer or not repo:
         return 0
+    match = match or core._sibling_module("orch_gate_identity_refs").matcher(core, None, ref)
     rounds = {}
     for pos, row in core._ledger.backend(path).iter_entries(strict=True):
-        if core._alias_repo(row.get("repo"), aliases) != repo or core._ledger_ref_key(row.get("ref")) != core._ledger_ref_key(ref):
+        if core._alias_repo(row.get("repo"), aliases) != repo or not match.same(row.get("ref")):
             continue
         if row.get("event") == "escalate" and core._entry_role(row) == "implementer":
             rounds.clear()
@@ -565,11 +575,11 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
                for kind, value in (row.get("finding_classes") or {}).items()
                if kind in REVIEW_BLOCKING_CLASSES and type(value) is int and value > 0)
 
-def _selected_rung(core, path, repo, ref, implementer, aliases):
+def _selected_rung(core, path, repo, match, implementer, aliases):
     rung = None
     for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if (row.get("event") == "select" and core._entry_role(row) == "implementer"
-                and core._alias_repo(row.get("repo"), aliases) == repo and row.get("ref") == ref):
+                and core._alias_repo(row.get("repo"), aliases) == repo and match.same(row.get("ref"))):
             candidate = row.get("effective") or row.get("requested")
             parsed = core._parse_pme(candidate, allow_slash=True) if isinstance(candidate, str) else None
             if parsed and (not implementer or parsed[1] == implementer):
@@ -583,8 +593,8 @@ def _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate
             n, handled = cap.report_recorded_cap(core, a, repo_dir, repo, ref, path, gate.assets, n, recorded, options)
             if handled:
                 return 0
-        total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases)
-        rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)
+        total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases, a._ref_match)
+        rung = _selected_rung(core, path, repo, a._ref_match, recorded.get("implementer"), aliases)
     except (OSError, UnicodeError, ValueError):
         core._action("restore ledger access before reading review findings")
         return 1

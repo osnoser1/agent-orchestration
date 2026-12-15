@@ -213,6 +213,30 @@ checks also accept historical ledger labels.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 
+### Ref resolution and repository transfers
+
+Review, cap, scope and landing commands resolve `--ref` once against every fetch remote of the
+checkout, each remote counting equally. A host-qualified ref or PR URL names its repository; a
+shorter spelling resolves only when exactly one remote matches, and refs that match no remote stay
+local labels. On an ambiguous ref the command holds with `candidate:` lines: set `FULL_REF` to the
+candidate you reviewed and run the printed action.
+
+Review evidence follows a repository to a new owner only through base `assets.yaml`:
+`preferences.review.repo_transfers` maps each old `HOST/OWNER/REPO` straight to its current
+repository on the same host and defaults to `{}`.
+
+```yaml
+preferences:
+  review:
+    repo_transfers:
+      "github.com/old-owner/example": "github.com/new-owner/example"
+```
+
+When `land-check` holds with `unresolved ownership`, add the printed mapping if the repository
+moved; for a different repository, record a review of the new item with the printed command.
+
+*Done when*: `orch.py check` accepts the mapping and `land-check` reports the current decision.
+
 ## Surface settings
 
 | Key | Type | Default |

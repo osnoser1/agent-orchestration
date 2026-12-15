@@ -148,8 +148,8 @@ def _plan_range(core, a, preflight, policy, review_evidence, review_approval):
     rc, status = core._git(root, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=no",
                            "--ignore-submodules=none")
     if rc or status.strip():
-        rows = core._review_rows(policy.ledger_path, policy.repo, policy.ref, aliases=policy.aliases,
-                                 names=policy.trusted_names, legacy=preflight.item is None,
+        rows = core._review_rows(policy.ledger_path, policy.repo, policy.match.target, aliases=policy.aliases,
+                                 names=policy.trusted_names, ref_key=policy.match.key,
                                  defer_range_diff_validation=True)
         if rows and rows[-1].get("candidate_sha256"):
             candidate = core._sibling_module("orch_review_candidate")

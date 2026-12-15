@@ -325,8 +325,8 @@ def _read_landing_range(core, a, repo_dir, one_call):
         else:
             once._adapter_admission(core, a, current)
             a._linked_issues = tuple(current.get("linked_issues", ()))
-        key = core._sibling_module("orch_forge").landing_ref_key(core, item.ref, issues=a._linked_issues)
-        if key(a.ref) != key(item.ref):
+        identity = core._sibling_module("orch_gate_identity_refs")
+        if not identity.matcher(core, repo_dir, item.ref, short=True, issues=a._linked_issues, target=item).same(a.ref):
             raise ValueError("use the PR ref or a forge-confirmed linked issue with --ref")
     elif a.ref != item.ref:
         raise ValueError("use the same canonical forge item for --ref and --target")

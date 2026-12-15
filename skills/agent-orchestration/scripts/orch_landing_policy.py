@@ -50,6 +50,7 @@ class _LandingPolicy(NamedTuple):
     required: bool
     queue: bool
     target_policy: dict
+    match: Any
 
 def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
@@ -145,7 +146,21 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if isinstance(verified, int):
         return verified
     signal, attestation, adapter_attestation = verified
-    ref = item.ref if item is not None else core._clean_ref(a.ref)
+    identity = core._sibling_module("orch_gate_identity_refs")
+    if identity.transfers(core, raw_assets) is None:
+        check = core._orch_command(a, "check", preserve=("assets",))
+        return gate.hold("transfer-policy", f"hold landing; repair preferences.{identity.TRANSFERS} in base assets.yaml "
+                         f"until {check} passes, then run {core._land_check_command(a)}")
+    if item is not None:
+        match = identity.matcher(core, preflight.repo_dir, item.ref, raw_assets,
+                                 short=core._landing_preflight._one_call(a), target=item)
+    else:
+        retry = identity.full_ref_command(core._land_check_command(a, "--ref", "$FULL_REF", omit=("ref",)))
+        try:
+            match = identity.resolve_input(core, preflight.repo_dir, a.ref, raw_assets, retry)
+        except identity.AmbiguousRef as exc:
+            return gate.hold("ref-ambiguous", f"hold landing; {exc}")
+    ref = item.ref if item is not None else match.target
     now = core.get_now(core._opt_str(a, "now"))
     aliases = core._repo_aliases(assets)
     explicit = core._opt_str(a, "repo_name")
@@ -165,7 +180,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     names.update([expected_repo] if expected_repo else [])
     path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
     try:
-        core._repo_identity.ref_rows(core, path, ref, names, preflight.repo_dir,
+        core._repo_identity.ref_rows(core, path, match, names, preflight.repo_dir,
                                     None, strict=signal != "none" or core._opt_str(a, "base") is not None)
     except (OSError, UnicodeError, ValueError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
@@ -219,7 +234,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
         fixed_repo=expected_repo is not None, names=names, trusted_names=trusted_names, legacy_item=legacy_item,
         approval_assets=approval_assets, by_label=by_label if item is not None else None,
-        ledger_path=path, options=options, required=required,
+        ledger_path=path, options=options, required=required, match=match,
     )
 
 _AUTO_GLOBS = (

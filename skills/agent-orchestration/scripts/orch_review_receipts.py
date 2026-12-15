@@ -24,12 +24,13 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
     resolution_history = earlier
     delta = effective.get("delta_from")
     if range_diff or (explicit and any(row.get("scope") == "merge-resolution" for row in earlier)):
+        match = command_args._ref_match
         author_for = core._sibling_module("orch_scope")._implementation_receipts(
-            core, path, effective["repo"], effective["ref"], aliases,
+            core, path, effective["repo"], effective["ref"], aliases, key=match.key,
         )
 
         range_author_runs = implementer_runs | core._review_author_runs(
-            path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",),
+            path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",), key=match.loose,
         )
         allow_same_family = _range_same_family_allowed(core, command_args, options, catalog)
         checked = core._review_resolution_rows(earlier, options, implementer_runs, repo_dir)

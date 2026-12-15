@@ -78,49 +78,51 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                 self.assertEqual((receipt["head"], receipt["base_tip"]), (new_head, base_tip))
         self.assertEqual(set(self.operations()), {"read"})
 
-    def check_github_rename(self, repo, cases):
+    def check_github_rename(self, repo, cases, transfers=None):
         ref = repo + "#756"
         self.git("remote", "set-url", "origin", f"https://{repo}.git")
         self.set_forge(repo=repo, target=ref)
+        if transfers:
+            Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+                "preferences:\n  review: " + json.dumps({"repo_transfers": transfers}) + "\n", encoding="utf-8")
         args = ["--target", ref, "--forge-state", str(self.forge), "--write-receipt", str(self.receipt)]
         original = self.ledger.read_text()
-        for name, old, rc in cases:
+        expected = {"land": "run cross", "scope": "record scope", "owner": "unresolved ownership"}
+        for name, old, outcome in cases:
             with self.subTest(name=name, old=old):
                 self.ledger.write_text("".join(json.dumps(dict(row, repo=name, ref=old)) + "\n"
                                                for row in map(json.loads, original.splitlines())))
-                out = self.cli("land-check", "--repo", str(self.checkout), "--ref", ref, "--risk", "high", *args, rc=rc)
-                self.assertIn("record scope" if rc else "run cross", out)
+                out = self.cli("land-check", "--repo", str(self.checkout), "--ref", ref, "--risk", "high", *args,
+                               rc=0 if outcome == "land" else 3)
+                self.assertIn(expected[outcome], out)
 
-    def test_github_org_rename(self):
-        cases = (("other-repo", "github.com/old-org/example#756", 3),
-                 ("example", "github.com/old-org/example#757", 3),
-                 ("example", "github.com/old-org/other-repo#756", 3),
-                 ("example", "forge.example/old-org/example#756", 3),
-                 ("example", "github.com/old-org/example#756", 0),
-                 ("example", "github.com-old-org-example#756", 0))
+    def test_github_org_rename_needs_a_transfer_mapping(self):
+        cases = (("other-repo", "github.com/old-org/example#756", "scope"),
+                 ("example", "github.com/old-org/example#757", "scope"),
+                 ("example", "github.com/old-org/other-repo#756", "scope"),
+                 ("example", "forge.example/old-org/example#756", "scope"),
+                 ("example", "github.com/old-org/example#756", "owner"),
+                 ("example", "github.com-old-org-example#756", "owner"))
         self.check_github_rename("github.com/new-org/example", cases)
-
-    def test_github_org_rename_requires_a_canonical_target(self):
-        key = orch._sibling_module("orch_landing_check")._github_receipt_key
-        for ref in ("github.com/example#756", "github.com/a/b/example#756", "github.com/org/example#0756",
-                    "github.com/org/example#issue", "github.com//example#756"):
-            with self.subTest(ref=ref):
-                self.assertIsNone(key(orch, ref))
+        moved = {"github.com/old-org/example": "github.com/new-org/example"}
+        self.check_github_rename("github.com/new-org/example", [
+            (name, old, "land" if outcome == "owner" else outcome) for name, old, outcome in cases], moved)
 
     def test_github_org_rename_rejects_malformed_refs(self):
         invalid = ("github.com/example#756", "github.com-example#756", "github.com//example#756",
                    "github.com--example#756", "github.com/a/b/example#756", "github.com/old-org/example#other#756",
                    "github.com-old-org-example#other#756", "github.com/old-org/example#0756",
                    "github.com-old-org-example#0756")
-        cases = [("example", label, 3) for label in invalid]
-        cases.append(("other-example", "github.com-old-org-other-example#756", 3))
+        cases = [("example", label, "scope") for label in invalid]
+        cases.append(("other-example", "github.com-old-org-other-example#756", "scope"))
         self.check_github_rename("github.com/new-org/example", cases)
 
     def test_github_org_rename_ignores_case(self):
+        moved = {"github.com/Old-Org/Example": "github.com/neworg/example"}
         self.check_github_rename("github.com/NewOrg/Example", [
-            ("example", "github.com/old-org/example#756", 0), ("example", "GITHUB.COM-old-org-example#756", 0),
-        ])
-        self.check_github_rename("github.com/new-org/example", [("example", "GITHUB.COM/old-org/Example#756", 0)])
+            ("example", "github.com/old-org/example#756", "land"), ("example", "GITHUB.COM-old-org-example#756", "land"),
+        ], moved)
+        self.check_github_rename("github.com/new-org/example", [("example", "GITHUB.COM/old-org/Example#756", "owner")])
 
     def test_other_repo_with_the_same_range_cannot_use_evidence(self):
         other_repo = "forge.example/another-team/example"
@@ -130,7 +132,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertFalse(self.receipt.exists())
 
         self.git("remote", "set-url", "origin", f"https://{other_repo}.git")
-        self.assertIn("record scope", self.prepare("--target", other, "--ref", other, rc=3))
+        self.assertIn("unresolved ownership", self.prepare("--target", other, "--ref", other, rc=3))
         self.assertFalse(self.receipt.exists())
 
     def test_receipt_cannot_execute_after_checkout_remote_changes(self):
@@ -279,7 +281,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                      "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--provider", "pool-b",
                      "--model", "engine-b", "--effort", "high")
             rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-            self.assertEqual([row["ref"] for row in rows[-3:]], [ref.replace("/", "-")] * 3)
+            self.assertEqual([row["ref"] for row in rows[-2:]], [ref.replace("/", "-")] * 2)
             rc = 3 if orch.ForgeItem.parse(ref) else 0
             out = self.land(rc=rc)
             self.assertIn(f"run legacy-{index}", out)
