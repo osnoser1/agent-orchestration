@@ -415,10 +415,12 @@ def dispatch_check_cmd(core, a):
         loaded = receipts.lookup(core, a.selection, assets, path, now) if a.selection is not None else None
         role = loaded[0]["role"] if loaded else a.role or "implementer"
         repo = loaded[0]["repo"] if loaded else None
-        if loaded and (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
-            raise ValueError("run " + receipts.retry_dispatch(core, a, loaded[0]))
         if loaded and loaded[0].get("base") and loaded[0].get("head"):
             a.final_review = True
+        if not loaded or (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
+            core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
+        if loaded and (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
+            raise ValueError("run " + receipts.retry_dispatch(core, a, loaded[0]))
         cap = core._sibling_module("orch_review_cap")
         if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, verifying=a.final_review):
             core._action(hold)

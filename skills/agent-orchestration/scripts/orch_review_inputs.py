@@ -164,6 +164,27 @@ def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, com
     return core._sibling_module("orch_review_plan").Advice(message, correspondence, command)
 
 
+def review_merge_base(core, root, base, head):
+    resolved = core._landing_preflight._landing_merge_base(core, root, base, head)
+    if not resolved:
+        fetch = core.shlex.join(("git", "-C", root, "fetch", "--all"))
+        raise ValueError(f"no unique merge-base for {base}..{head}; run {fetch}, then retry with a base "
+                         "on the reviewed target history that has a unique merge-base with --head")
+    return resolved
+
+
+def resolve_dispatch_base(core, a):
+    if not core._opt_bool(a, "final_review") or not (a.base and a.head):
+        return
+    root = core._opt_str(a, "repo_dir") or core._default_repo_dir()
+    base, head = (core._review_commit(root, revision) for revision in (a.base, a.head))
+    if base and head:
+        resolved = review_merge_base(core, root, base, head)
+        if resolved != base:
+            print(f"review base: {base} -> {resolved} (merge-base)")
+            a.base = resolved
+
+
 def reviewed_range(core, a, repo_dir, result, counts):
     review_head(core, a.head)
     if not core.COMMIT_SHA.fullmatch(a.base.lower()):
@@ -177,6 +198,10 @@ def reviewed_range(core, a, repo_dir, result, counts):
         if not commit:
             raise ValueError(f"--{flag} {value!r}: commit unavailable; point --repo-dir at a checkout containing "
                              f"{value!r} and rerun review-round")
+    resolved = review_merge_base(core, repo_dir, base, head)
+    if resolved != base:
+        print(f"review base: {base} -> {resolved} (merge-base)")
+    base = resolved
     delta = core._review_commit(repo_dir, a.delta_from) if a.delta_from else None
     if a.delta_from and (not delta or delta == head or not core.COMMIT_SHA.fullmatch(a.delta_from.lower())):
         raise ValueError("pass a distinct reviewed commit SHA with --delta-from")

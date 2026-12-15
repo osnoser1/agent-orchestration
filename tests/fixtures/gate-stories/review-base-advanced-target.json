@@ -1,0 +1,10 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "advanced_target": "T"},
+  "ref": "EX-7",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "feature-review", "result": "clean", "review_base": "T", "expect": {"rc": 0, "range": "{B}..{H}"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "hold landing", "used": "feature-review", "commands": ["land-check"]}}
+  ]
+}

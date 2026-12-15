@@ -10,11 +10,25 @@ from unittest import mock
 from tests._isolation import isolate_module
 from tests._orch_test_support import orch
 from tests.test_land_receipts import ReceiptFixture
+from tools import behaviour
 
 setUpModule = isolate_module
 
 
 class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
+    def test_review_records_merge_base_when_target_has_a_release_commit(self):
+        tip = behaviour.fixture_target_advance(self.checkout, self.env, self.base, self.head)
+        behaviour.fixture_target(self.checkout, self.env, tip)
+
+        self.scope()
+        report = self.record("feature-review", self.head, base=tip)
+        landing = self.land(rc=3)
+        self.assertNotIn("review evidence: stale", landing)
+        self.assertIn(f"review base: {tip} -> {self.base} (merge-base)", report)
+        self.assertIn("review receipt: cross-family", landing)
+        self.assertIn("target moved since the branch base", landing)
+        self.record("feature-review", self.head, base=self.base)
+
     def test_text_only_delta_accepts_fragments_and_rejects_code(self):
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"changelog_fragment_dir": "changes"}\n')

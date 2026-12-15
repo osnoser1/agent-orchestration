@@ -315,6 +315,11 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         raise ValueError(hint or "pass the current merge-base SHA with --base and a checkout containing the head")
     if allow_empty and not rows:
         return [], head, []
+    # Keep the declared base for merge-chain diagnostics unless the merge-base has a receipt for this head.
+    if local_remote and any(row.get("head") == head and row.get("base") != base for row in rows):
+        reviewed_base = core._landing_preflight._landing_merge_base(core, repo_dir, base, head)
+        if reviewed_base and any((row.get("base"), row.get("head")) == (reviewed_base, head) for row in rows):
+            base = reviewed_base
     if any("candidate_sha256" in row for row in rows):
         candidate = core._sibling_module("orch_review_candidate")
         if action := candidate.pending_action(core, a, repo_dir, rows, base, head):

@@ -93,7 +93,11 @@ class History:
             self.git("remote", "add", remote, url)
             self.git("update-ref", f"refs/remotes/{remote}/main", self.base)
             self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
-        self.git("update-ref", topology["target"], self.base)
+        tip = self.base
+        if advanced := topology.get("advanced_target"):
+            tip = behaviour.fixture_target_advance(self.repo, self.env, self.base, self.head)
+            self.names[advanced] = tip
+        self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
         self.actions = {}
         self.cycles = {}

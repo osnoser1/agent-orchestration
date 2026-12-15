@@ -121,8 +121,8 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.orch(*review, "--run-id", "late-review", "--head", first)[0], 0)
         self.assertIn("action: land now", self.orch(*land)[1])
         self.set_target(checkout, first)
-        self.assertIn("re-review the full range", self.orch("land-check", "--repo", checkout, "--ref", "PR-7",
-                                                            "--risk", "low", "--base", first)[1])
+        self.assertIn("target moved since the branch base", self.orch("land-check", "--repo", checkout, "--ref", "PR-7",
+                                                                    "--risk", "low", "--base", first)[1])
 
     def test_equivalent_rebase_reuses_reviews_and_keeps_parallel_findings_open(self):
         checkout = self.review_checkout()
