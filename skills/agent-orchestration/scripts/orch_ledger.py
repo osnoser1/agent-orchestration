@@ -43,10 +43,10 @@ NOTE_MAX = 160
 # Backstop for friction notes (references/improvement.md): the orchestrator writes a one-line summary at capture time.
 _PROMPTISH = re.compile(r"(?i)\b(?:system |user |assistant )?prompt\s*[:=].*$|\b(?:system|user|assistant)\s*:\s.*$")
 
-_SECRET_KV = re.compile(r"(?i)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)\s*[:=]\s*(?:bearer\s+)?(?:\"[^\"]*\"?|'[^']*'?|\S+)")  # a quoted value goes whole
-
-_SECRETISH = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}|\b[A-Za-z0-9+/_=-]{40,}")
-
+_SECRET_KV = re.compile(r"""(?ix)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)["']?\s*[:=]\s*(?:(?:bearer|token|basic)\s+)?(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|\S+)""")
+_SECRET_PREFIX = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}")
+_SECRETISH = re.compile(_SECRET_PREFIX.pattern + r"|\b[A-Za-z0-9+/_=-]{40,}")
+_URL_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^@\s/]+@")
 _PATHISH = re.compile(r"(?<![\w.-])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.\.?[\\/]|/)[^\s,;'\"()<>]*|[^\s,;'\"()<>]*\\[^\s,;'\"()<>]*")
 
 
@@ -645,8 +645,8 @@ _entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknow
 
 
 def redact_secret_values(text):
-    return _SECRET_KV.sub(lambda match: match.group(1) + "=<redacted>", text)
-
+    text = _SECRET_KV.sub(lambda match: match.group(1) + "=<redacted>", text)
+    return _SECRET_PREFIX.sub("<redacted>", _URL_PASSWORD.sub(r"\1<redacted>@", text))
 
 def _clean_note(text):
     """A friction note as one short line: prompt text, secret values, and token-like strings redacted; paths of either

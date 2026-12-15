@@ -33,6 +33,7 @@
     "landing-one-call": 1,
     "landing-receipt": 2,
     "landing-ambiguous-queue-retry": 5,
+    "landing-manual-queue-confirmation": 5,
     "retro-critical-filing-dispatch": 3
   },
   "notes": {
@@ -62,6 +63,7 @@
     "landing-one-call": "Counts preflight and landing in one call with an offline adapter.",
     "landing-receipt": "Counts preparing and consuming an exact-range receipt with an offline adapter.",
     "landing-ambiguous-queue-retry": "Counts scoping, recording the clean review, preparing the receipt, losing the enqueue response, and recovering confirmed admission.",
+    "landing-manual-queue-confirmation": "Counts scoping, recording the clean review, preparing the receipt, losing the enqueue response, and recording manual confirmation.",
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
     "prod-check-empty-gate-index": "Counts approving a landed production target with an empty telemetry index.",
     "retro-critical-filing-dispatch": "Counts reserving a P0 group, linking the issue, and dispatching with a full cap. Excludes filing on the tracker.",

@@ -369,8 +369,15 @@ else:
                 self.github_gate("--write-receipt", str(self.receipt))
                 out = self.github_gate(*options, "--operation", "merge", rc=3)
                 self.assertIn("required checks are unknown: check-rollup commit differs", out)
-                self.assertRegex(out, r"retry with orch\.py land-check .*--operation merge .*--receipt")
-                self.assertIn("required checks are unknown", self.github_gate(*options, "--status", rc=3))
+                command = f"verify required checks on {self.head} with gh pr checks 7 --repo forge.example/team/example --web"
+                self.assertIn(command, out)
+                self.assertIn("then use the repository's Land process", out)
+                self.assertIn("Land: ", out)
+                self.assertNotIn("retry with", out)
+                status = self.github_gate(*options, "--status")
+                self.assertIn("required checks are unknown", status)
+                self.assertIn("action: not admitted", status)
+                self.assertIn(command, status)
                 self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
                 self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
 

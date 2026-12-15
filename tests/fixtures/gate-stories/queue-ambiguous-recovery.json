@@ -26,7 +26,24 @@
         "rc": 3,
         "action": "hold landing",
         "commands": ["land-check"],
-        "text": "hold landing; forge adapter queue failed: HTTP 502 after queue admission; queue outcome unknown; run orch.py land-check --status --ref 'forge.example/test/checkout#47' --risk high --repo checkout --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#47' --receipt landing.json; if adapter status is unavailable, check forge.example/test/checkout#47 at {H} on main in the forge's merge queue"
+        "text": "hold landing; forge adapter queue failed: HTTP 502 after queue admission; queue outcome unknown; run orch.py land-check --status --ref 'forge.example/test/checkout#47' --risk high --repo checkout --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#47' --receipt landing.json; if adapter status is unavailable, check forge.example/test/checkout#47 at {H} on main in the forge's merge queue; if pending, run orch.py land-check --queue-confirmation pending --head {H} --operation merge --ref 'forge.example/test/checkout#47' --risk high --repo checkout --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#47' --receipt landing.json; if absent after resolving any removal reason, run orch.py land-check --queue-confirmation not-admitted --head {H} --operation merge --ref 'forge.example/test/checkout#47' --risk high --repo checkout --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#47' --receipt landing.json"
+      }
+    },
+    {
+      "event": "land-check",
+      "forge_target": "forge.example/test/checkout#47",
+      "args": [
+        "--receipt",
+        "landing.json",
+        "--status"
+      ],
+      "expect": {
+        "rc": 0,
+        "action": "pending",
+        "text": "pending; record confirmed admission with orch.py land-check --operation merge --ref 'forge.example/test/checkout#47' --risk high --repo checkout --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#47' --receipt landing.json",
+        "commands": [
+          "land-check"
+        ]
       }
     },
     {

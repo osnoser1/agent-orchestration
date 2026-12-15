@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 from urllib.parse import quote
 
@@ -24,6 +25,15 @@ class QueueOutcomeUnknown(ValueError):
 
 class UnknownRequiredChecks(ValueError):
     """GitHub's rollup did not identify the current head."""
+
+    def __init__(self, message, command=None):
+        super().__init__(message)
+        self.command = command
+
+
+def _manual_check_route(host, slug, number, head):
+    command = shlex.join(("gh", "pr", "checks", number, "--repo", f"{host}/{slug}", "--web"))
+    return command, f"verify required checks on {head} with {command}, then use the repository's Land process"
 
 
 class PendingRequiredChecks(LandingRetry):
@@ -79,14 +89,17 @@ def adapter_queue_rejected(exc):
             response = json.loads(stream or "")
         except ValueError:
             continue
-        if not isinstance(response, dict) or response.get("data"):
+        if not isinstance(response, dict):
             continue
+        data = response.get("data")
+        if data is not None and (not isinstance(data, dict) or any(value is not None for value in data.values())):
+            return False
         errors = response.get("errors")
         if isinstance(errors, list) and any(
                 isinstance(error, dict) and isinstance(error.get("message"), str) and error["message"].strip()
                 for error in errors):
             return True
-    return False
+    return bool(re.search(r"^(?:gh: )?GraphQL: [^\n]+\(enqueuePullRequest\)\s*$", exc.stderr or "", re.M))
 
 
 _CHECK_STATUS = {
@@ -230,6 +243,9 @@ def github_landing(request, merge_method):
 def _enqueue(host, slug, number, request, node_id):
     try:
         status = _github_status(host, slug, number, dict(request, admitted=False))
+    except UnknownRequiredChecks as exc:
+        command, guidance = _manual_check_route(host, slug, number, request["expected_head"])
+        raise UnknownRequiredChecks(f"{exc}; {guidance}", command) from None
     except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError) as exc:
         raise LandingRetry(f"GitHub enqueue pre-check failed (read required checks): {_command_error(exc)}") from None
     if status.get("range_changed"):
@@ -383,14 +399,15 @@ def _github_status(host, slug, number, request, *, allow_status_fallback=False):
 
     try:
         return _queue_status(snapshot(), request, snapshot)
-    except UnknownRequiredChecks:
-        raise
     except (ValueError, subprocess.CalledProcessError) as exc:
         if not allow_status_fallback:
             raise
         pull = _status_snapshot(host, slug, number, include_checks=False)
         result = _queue_status(pull, request, snapshot)
-        return dict(result, checks_error=_command_error(exc))
+        result["checks_error"] = _command_error(exc)
+        if isinstance(exc, UnknownRequiredChecks):
+            _, result["checks_guidance"] = _manual_check_route(host, slug, number, request["expected_head"])
+        return result
 
 
 def _queue_status(pull, request, next_page):
