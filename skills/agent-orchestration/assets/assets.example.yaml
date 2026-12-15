@@ -197,6 +197,7 @@ preferences:
     chain_plan: off  # advisory prints next commands on review-evidence holds. Use land-check --plan on demand.
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head
+    followup_target: null  # Optional aggregate target for minor findings.
     block_followups_before_cap: false
     warn_red_ci_on_clean: true
     after_cap_blocking: [regression-vs-base, security, data-loss]
@@ -230,8 +231,8 @@ preferences:
     default_lane: reviewed-pr  # direct | reviewed-pr | owner-decision
     gate_manual_clear_ratio: 0.3  # flag gates above this manual share of classified resolutions
     gate_min_resolved: 3  # minimum classified resolutions before flagging a gate
-    max_groups_per_day: 3  # shared filing/dispatch cap per repository in a rolling day
-    cap_exempt_severity: critical  # critical (P0) | high (P0/P1) | off
+    max_groups_per_day: 3  # fix dispatch cap per repository in a rolling day
+    cap_exempt_severity: high  # critical (P0) | high (P0/P1) | off
     min_gap_hours: 6
     bypass_severity: high  # critical (P0) | high (P0/P1) | medium (P0-P2) | low (all) | off
 providers:

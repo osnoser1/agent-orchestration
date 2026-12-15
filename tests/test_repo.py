@@ -273,11 +273,12 @@ class TestRelease(unittest.TestCase):
         return root, remote
 
     def run_release(self, root, publish, fail_pr=False, fail_release=False, overrides=None,
-                    check_fn=repo.run_checks, before_branch_push=None, queue=None):
+                    check_fn=repo.run_checks, before_branch_push=None, queue=None, stub=None):
         calls, lines = [], []
-
         def run(argv, cwd):
             calls.append(tuple(argv))
+            if stub and (response := stub(argv, cwd)) is not None:
+                return response
             if overrides and tuple(argv) in overrides:
                 return overrides[tuple(argv)]
             if argv == ["git", "remote", "get-url", "origin"]:

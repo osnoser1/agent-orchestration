@@ -147,7 +147,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                         else:
                             out = self.cli("--harness", "demo", *args, flags=flags)
                             if args[0] == "retro-check" and at_cap:
-                                self.assertIn("exempt from the daily cap", out)
+                                self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_discarded_yaml_key_properties_and_complex_key_cannot_exempt(self):
         setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
@@ -177,13 +177,13 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                 for args, flags in self.commands()[2:]:
                     with self.subTest(command=args):
                         self.seed_at_cap()
-                        self.assertIn("exempt from the daily cap", self.cli("--harness", "demo", *args, flags=flags))
-                        row = self.rows()[-1]
+                        out = self.cli("--harness", "demo", *args, flags=flags)
                         if "--file" in args:
-                            self.assertEqual(row["event"], "filing")
-                            self.assertTrue(row["cap_exempt"])
+                            self.assertIn("action: file critical-group,", out)
+                            self.assertNotIn("cap_exempt", self.rows()[-1])
                         else:
-                            self.assertEqual(row["event"], "dispatch-exempt")
+                            self.assertIn("exempt from the daily cap", out)
+                            self.assertEqual(self.rows()[-1]["event"], "dispatch-exempt")
 
     def test_prefixed_harness_key_is_reported_and_cannot_exempt(self):
         for key in ("harnesses.demo", "harnesses.demo.preferences.retro"):
@@ -332,7 +332,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                         self.seed_at_cap()
                         out = self.cli("--harness", "demo", *args, flags=flags)
                         if args[0] == "retro-check":
-                            self.assertIn("exempt from the daily cap", out)
+                            self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_unrelated_flow_and_plain_scalars_group_0(self):
         self._check_unrelated_flow_and_plain_scalars(0)

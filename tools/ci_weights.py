@@ -7,6 +7,9 @@ import subprocess
 import tempfile
 
 
+CI_NETWORK_TIMEOUT = 60
+
+
 def parse_log(log):
     rows = {}
     count = 0
@@ -31,7 +34,7 @@ def refresh(run_id, weights_path, discover_ids):
     if not run_id.isascii() or not run_id.isdecimal():
         raise ValueError('run ID must be numeric')
     proc = subprocess.run(['gh', 'run', 'view', run_id, '--json', 'attempt'],
-                          capture_output=True, text=True, check=True)
+                          capture_output=True, text=True, check=True, timeout=CI_NETWORK_TIMEOUT)
     metadata = json.loads(proc.stdout)
     attempt = metadata.get('attempt') if isinstance(metadata, dict) else None
     if type(attempt) is not int or attempt < 1:
@@ -39,7 +42,7 @@ def refresh(run_id, weights_path, discover_ids):
     rows = {}
     for number in range(1, attempt + 1):
         proc = subprocess.run(['gh', 'run', 'view', run_id, '--log', '--attempt', str(number)],
-                              capture_output=True, text=True, check=True)
+                              capture_output=True, text=True, check=True, timeout=CI_NETWORK_TIMEOUT)
         try:
             rows.update(parse_log(proc.stdout))
         except ValueError as exc:
