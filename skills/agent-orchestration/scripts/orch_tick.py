@@ -80,22 +80,20 @@ def _tick_stalls(core, threads, options, now, previous):
         if thread.get("notifies") or thread.get("pending_work") is False:
             continue
         tid = thread["id"]
-        clock_key = [thread["ref"], thread.get("run_id")]
+        run = [thread["ref"], thread.get("run_id")]
         if thread["state"] not in ("running", "waiting", "idle") or thread.get("wait_kind"):
-            clocks[tid] = {"run": clock_key, "waiting": True}
+            clocks[tid] = {"run": run, "waiting": True}
             continue
         old = core._map(previous.get(tid))
         past_run = old.get("run")
-        same_item = isinstance(past_run, list) and past_run[:1] == clock_key[:1]
-        if old.get("waiting") and same_item:
+        if old.get("waiting") and isinstance(past_run, list) and past_run[:1] == run[:1]:
             resumed = now
         else:
-            unchanged = same_item and len(past_run) == 2 and (
-                core._runs.same(past_run[1], clock_key[1]) or (past_run[1] is None and clock_key[1] is None))
-            resumed = core._ts(old) if unchanged else None
+            # run-identity-exempt: any change to the snapshot restarts the clock, including unparsable run IDs
+            resumed = core._ts(old) if past_run == run else None
         progress = core._ts({"ts": thread.get("progress_at")})
         if resumed and (not progress or resumed > progress):
-            clocks[tid] = {"run": clock_key, "ts": resumed.isoformat()}
+            clocks[tid] = {"run": run, "ts": resumed.isoformat()}
             since, source = resumed, "runnable since"
         else:
             since, source = progress, "last progress"
@@ -107,7 +105,7 @@ def _tick_stalls(core, threads, options, now, previous):
         if age >= limit:
             stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
             label = core._shown(core._clean_ref(tid), 50)
-            key = json.dumps([tid, *clock_key, since.astimezone(timezone.utc).isoformat()], separators=(",", ":"))
+            key = json.dumps([tid, *run, since.astimezone(timezone.utc).isoformat()], separators=(",", ":"))
             key = f"stall:{key}"
             crossings[key] = f"{label}: no progress for {age} min ({source} {stamp}; {core._shown(work, 50)} limit {limit} min)"
             labels[key] = core._clean_ref(thread["ref"])

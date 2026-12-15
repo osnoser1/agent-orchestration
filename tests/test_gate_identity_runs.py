@@ -1,6 +1,7 @@
 """Run spelling, historical projections and the final review claim."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from itertools import product
 import json
 from pathlib import Path
@@ -46,6 +47,26 @@ class RunIdentity(unittest.TestCase):
         for extra in ({"run_id": "x%253Ay"}, {"run_id": "x:y", "exact_run": True}):
             ambiguous = [*rows, (3, extra)]
             self.assertEqual(runs.historical(ambiguous), ambiguous)
+
+    def test_observed_hint_needs_the_full_decode_and_no_exact_twin(self):
+        observed = "a%253Ab"
+        self.assertTrue(runs.observed_hint("a:b", observed, []))
+        for partial in ("a%3Ab", "a%3ab", observed, "a:b:"):
+            with self.subTest(hint=partial):
+                self.assertFalse(runs.observed_hint(partial, observed, []))
+        for row, accepted in ((dict(run_id="a:b"), True), (dict(run_id="a:b", exact_run=True), False),
+                              (dict(worker_run="a%3Ab"), False), (dict(run_id=observed, exact_run=True), True)):
+            with self.subTest(row=row):
+                self.assertEqual(runs.observed_hint("a:b", observed, [(0, row)]), accepted)
+
+    def test_only_a_legacy_binding_replays_its_unique_observed_spelling(self):
+        legacy = {"worker_run": "a:b"}
+        self.assertTrue(runs.replays(legacy, "worker_run", "a%253Ab", []))
+        self.assertTrue(runs.replays({"worker_run": "a%3Ab", "exact_run": True}, "worker_run", "a%3Ab", []))
+        self.assertFalse(runs.replays({**legacy, "exact_run": True}, "worker_run", "a%253Ab", []))
+        self.assertFalse(runs.replays(legacy, "worker_run", "a%253Ab", [(0, {"run_id": "a%3Ab", "exact_run": True})]))
+        self.assertFalse(runs.replays(legacy, "worker_run", "c%3Ad", []))
+        self.assertFalse(runs.replays({}, "worker_run", "a%253Ab", []))
 
     def test_findings_coalesce_only_unambiguous_historical_runs(self):
         with tempfile.TemporaryDirectory() as root:
@@ -183,6 +204,44 @@ class ReviewAttempts(ReceiptFixture, unittest.TestCase):
         self.assertEqual(selection["run_id"], decision["selection"])
         self.assertEqual(selection["worker_run"], decision["worker_run"])
         self.assertEqual(decision["worker_run"], "turn-" + decision["selection"])
+
+    def test_claim_is_checked_and_written_under_the_review_lock(self):
+        """Deterministic half of the race above: the binding read and its paired write share one lock."""
+        self.cli("select", "--final-review", "--role", "reviewer", *self.args, "--run-id", "pick",
+                 "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b")
+        cap = orch._sibling_module("orch_review_cap")
+        real_lock, real_history, append = orch._file_lock, cap.history, orch._append_ledger
+        held, seen = [], []
+
+        @contextmanager
+        def lock(path, *args, **kwargs):
+            with real_lock(path, *args, **kwargs):
+                held.append(path)
+                try:
+                    yield
+                finally:
+                    held.remove(path)
+
+        def note(step):
+            seen.append((step, any(path.endswith(".reviews.lock") for path in held)))
+
+        def history(*args, **kwargs):
+            note("read")
+            return real_history(*args, **kwargs)
+
+        def write(path, row, *args, **kwargs):
+            note((row["event"], (kwargs.get("companion") or {}).get("event")))
+            return append(path, row, *args, **kwargs)
+
+        args = ["dispatch-check", "--final-review", *self.args, "--observed", str(self.obs), "--selection", "pick",
+                "--catalog", str(self.catalog)]
+        with patch.object(orch, "_file_lock", lock), patch.object(cap, "history", history), \
+                patch.object(orch, "_append_ledger", write):
+            rc, out = run_orch(orch, str(SKILL / "scripts/orch.py"), args, self.root, self.env)
+        self.assertEqual(rc, 0, out)
+        claim = seen.index((("select", "review-cap"), True))
+        self.assertEqual(seen[claim - 1], ("read", True))
+        self.assertEqual(self.claims()[-1]["worker_run"], self.run_id)
 
     def test_observed_run_without_receipt(self):
         args = ("dispatch-check", "--final-review", *self.args, "--role", "reviewer",

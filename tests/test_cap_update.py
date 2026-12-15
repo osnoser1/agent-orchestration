@@ -127,6 +127,33 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("dispatch-check", self.cli(*review3, rc=1))
         self.assertNotIn("action: land now", self.cli(*land, rc=3))
 
+    def test_successive_updates_each_bind_their_own_reviewer(self):
+        _, base, head = self.merge_update(False, scope=False)
+        for run, upstream in (("w1", None), ("w2", "b-main-2")):
+            if upstream:
+                self.merge_update(False, scope=False, old_head=head, old_base=base, upstream=upstream)
+            review, land = self.bind_update(run=run)
+            self.assertIn("review complete", self.cli(*review))
+            self.assertIn("land now", self.cli(*land))
+
+    def test_legacy_decoded_update_binding_replays_with_the_observed_turn(self):
+        decoded, encoded = "run:thread:a:b", "run:thread:a%253Ab"
+        self.merge_update(False, scope=False)
+        dispatch, review, land = self.prepare_update(encoded)
+        observed = self.root / dispatch[dispatch.index("--observed") + 1]
+        child = observed.read_text()
+        observed.write_text(json.dumps({k: v for k, v in json.loads(child).items() if k != "run"}))
+        self.cli(*dispatch, "--worker-run", decoded)
+        self.ledger.write_text("".join(json.dumps({k: v for k, v in json.loads(line).items() if k != "exact_run"}) + "\n"
+                                       for line in self.ledger.read_text().splitlines()))
+        observed.write_text(child)
+        self.assertIn(f"recorded turn: {decoded}", self.cli(*dispatch))
+        self.assertEqual([row["worker_run"] for row in map(json.loads, self.ledger.read_text().splitlines())
+                          if row["event"] == "select" and "worker_run" in row and row.get("base") == self.range[1]], [decoded])
+        (self.root / review[review.index("--from-report") + 1]).write_text("VERDICT: clean\n")
+        self.assertIn("review complete", self.cli(*review))
+        self.assertIn("land now", self.cli(*land))
+
     def test_legacy_duplicate_binding_cannot_replace_first_turn(self):
         self.merge_update(False, scope=False)
         self.bind_update(run="w1")

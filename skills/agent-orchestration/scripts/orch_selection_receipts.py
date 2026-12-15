@@ -201,7 +201,8 @@ def bind(core, path, receipt, ref, now, check, *, companion=None):
     if core._append_ledger(path, row, ("event", "run_id"), companion=companion):
         return
     prior = next((item for item in _rows(core, path, row["run_id"]) if item.get("event") == "select"), {})
-    if (companion or not core._runs.same(prior.get("worker_run"), run) or prior.get("ref") != row.get("ref")
+    if (companion or not core._runs.replays(prior, "worker_run", run, core._ledger.backend(path).iter_decisions())
+            or prior.get("ref") != row.get("ref")
             or prior.get("worker") and row.get("worker") and prior["worker"] != row["worker"]):
         raise ValueError("receipt already bound; rerun select with a fresh --run-id for a different worker turn")
 

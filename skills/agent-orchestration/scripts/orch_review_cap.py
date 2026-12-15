@@ -96,10 +96,11 @@ def _update_conflict(core, path, repo, assets, decision, selection, run, base, h
                 or not core._repo_identity.matches_row(core, row, {repo}, aliases)
                 or row.get("cycle") != decision.get("cycle")):
             continue
+        bound = core._runs.replays(row, "worker_run", run, core._ledger.backend(path).iter_decisions())
         if _reviewed_range(row) == (base, head):
-            if not core._runs.same(row.get("run_id"), selection) or not core._runs.same(row.get("worker_run"), run):
+            if not core._runs.same(row.get("run_id"), selection) or not bound:
                 return f"rerun dispatch-check --final-review with --selection={row['run_id']} and --worker-run={row['worker_run']}"
-        elif core._runs.same(row.get("worker_run"), run):
+        elif bound:
             return "dispatch a fresh reviewer turn and rerun dispatch-check --final-review with its --worker-run"
     return None
 

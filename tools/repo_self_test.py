@@ -305,6 +305,17 @@ def self_test_cases():
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef valid(row):\n    return core.RUN_ID.fullmatch(row["worker_run"])\n'), None),
         ("raw worker turn comparison", "run-identity",
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef matches(row, turn):\n    return row.get("worker_run") == turn\n'), None),
+        ("turn comparison exempted without a reason", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py",
+                           '\ndef changed(row, turn):\n    # run-identity-exempt:\n    return row.get("run_id") != turn\n'), None),
+        ("turn comparison exempted one line too early", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(row, turn):\n    # run-identity-exempt: snapshot\n'
+                           '    seen = row.get("run_id")\n    return seen != turn\n'), None),
+        ("snapshot comparison with a stated exemption passes", None,
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py",
+                           '\ndef changed(row, turn):\n    # run-identity-exempt: any snapshot change restarts the clock\n'
+                           '    first = row.get("run_id") != turn\n'
+                           '    return first or row.get("worker_run") != turn  # run-identity-exempt: snapshot change\n'), None),
         ("unregistered preference", "knobs",
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo.missing", 3)\n'), None),
         ("undocumented preference", "knobs",

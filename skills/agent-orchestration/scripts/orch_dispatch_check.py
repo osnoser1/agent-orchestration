@@ -151,7 +151,7 @@ def _checked_observation(core, a, catalog, assets, harness, worker, run, *, expe
             if not core._runs.key(observed):
                 core._sibling_module("orch_selection_receipts").require_worker_run(core, observed)
             raise ValueError(f"use an observation for the recorded worker and run or pass --worker-run={observed}")
-        a.worker_run = observed
+        a.worker_run = a.adopted_run = observed
     return raw
 
 
@@ -373,8 +373,10 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
     turn = check[-1]["binding"]["run"]
     if check[0] != "mismatch":
         receipts.require_worker_run(core, turn)
-    if bound and not core._runs.same(bound.get("worker_run"), turn):
+    if bound and not core._runs.replays(bound, "worker_run", turn, core._ledger.backend(path).iter_decisions()):
         raise ValueError(f"use an observation for the recorded worker and run with --worker-run={bound['worker_run']}")
+    if bound and not core._runs.same(bound.get("worker_run"), turn):
+        a.adopted_run = bound["worker_run"]
     return check, receipt
 
 
@@ -434,5 +436,7 @@ def dispatch_check_cmd(core, a):
         return 1
     rc, decision = _dispatch_result(core=core, a=a, ap=ap, assets=assets, now=now, check=check, ref=a.ref,
                                     repo=receipt["repo"] if receipt else None)
+    if rc == 0 and (stored := getattr(a, "adopted_run", None)):
+        print(f"recorded turn: {stored}; pass this exact spelling to later --run-id and --complete-event flags")
     core._action(decision)
     return rc

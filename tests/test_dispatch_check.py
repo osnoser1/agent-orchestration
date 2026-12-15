@@ -584,12 +584,55 @@ class DispatchCheckTests(unittest.TestCase):
         args = ("dispatch-check", "--ref", "api", "--harness", "t3", "--catalog", self.catalog,
                 "--worker-run", decoded, "--observed", "-")
         for flags in (("--expected", "pool-b:engine-b@high"), ("--selection", "selection-api"), ("--selection", "selection-api")):
-            self.cli(*args, *flags, data=observation)
+            self.assertIn(f"recorded turn: {encoded}; pass this exact spelling", self.cli(*args, *flags, data=observation))
+        self.assertNotIn("recorded turn", self.cli(*args[:-4], "--worker-run", encoded, "--observed", "-",
+                                                   "--selection", "selection-api", data=observation))
         self.assertEqual([r["worker_run"] for r in self.rows() if r["event"] == "select"], [encoded])
         self.assertTrue(all(r["run_id"] == encoded for r in self.rows() if r["event"] == "dispatch-check"))
         other = encoded.replace("%253A", "%3A")
         out = self.cli(*args, "--expected", "pool-b:engine-b@high", data={**observation, "childRunId": other}, want=1)
         self.assertIn("--worker-run=" + other, out)
+
+    def test_bound_receipt_names_its_turn_for_another_explicit_run(self):
+        observation = self.receipt_fixture()
+        observation.pop("runId")
+        self.select_receipt()
+        args = ("dispatch-check", "--selection", "selection-api", "--ref", "api", "--harness", "t3",
+                "--catalog", self.catalog, "--observed", "-")
+        self.cli(*args, "--worker-run", "turn-one", data=observation)
+        before = self.ledger.read_text()
+        out = self.cli(*args, "--worker-run", "turn-two", data=observation, want=1)
+        self.assertIn("action: use an observation for the recorded worker and run with --worker-run=turn-one", out)
+        self.assertEqual(self.ledger.read_text(), before)
+
+    def test_legacy_decoded_binding_replays_with_the_observed_child_turn(self):
+        observation = self.receipt_fixture()
+        observation.pop("runId")
+        encoded = "run:thread:thread%3Adelegated-task%3Acommand%253Amcp:ordinal:1"
+        decoded = "run:thread:thread:delegated-task:command:mcp:ordinal:1"
+        self.select_receipt()
+        args = ("dispatch-check", "--selection", "selection-api", "--ref", "api", "--harness", "t3",
+                "--catalog", self.catalog, "--observed", "-")
+        self.cli(*args, "--worker-run", decoded, data=observation)
+        exact = self.ledger.read_text()
+        legacy = "".join(json.dumps({k: v for k, v in json.loads(line).items() if k != "exact_run"}) + "\n"
+                         for line in exact.splitlines())
+        child = {**observation, "childRunId": encoded}
+        for flags in ((), ("--worker-run", decoded), ("--worker-run", encoded)):
+            with self.subTest(flags=flags):
+                self.ledger.write_text(legacy)
+                out = self.cli(*args, *flags, data=child)
+                self.assertIn(f"recorded turn: {decoded}; pass this exact spelling", out)
+                self.assertIn("action: none; dispatch verified", out)
+                select = [r for r in self.rows() if r["event"] == "select"]
+                self.assertEqual([(r["worker_run"], "exact_run" in r) for r in select], [(decoded, False)])
+        other = encoded.replace("%253A", "%3A")
+        known = json.dumps({"event": "dispatch-check", "ref": "api", "run_id": other, "exact_run": True}) + "\n"
+        for ledger in (exact, legacy + known):
+            with self.subTest(exact=ledger == exact):
+                self.ledger.write_text(ledger)
+                self.assertIn("use an observation for the recorded worker and run", self.cli(*args, data=child, want=1))
+                self.assertEqual(self.ledger.read_text(), ledger)
 
     def test_empty_observed_turn_does_not_bind_a_fallback(self):
         observation = self.receipt_fixture()

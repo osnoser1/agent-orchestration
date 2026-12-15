@@ -93,17 +93,29 @@ def _run_bypass(node, aliases):
     return False
 
 
-def check_run_comparisons(tree, path, report):
+_RUN_EXEMPT = re.compile(r"#\s*run-identity-exempt:\s*\S")
+
+
+def _run_exempt(lines, lineno):
+    """Exempt one comparison whose reason is on its first line or on a comment line directly above."""
+    above = lines[lineno - 2].strip() if lineno > 1 else ""
+    return bool(_RUN_EXEMPT.search(lines[lineno - 1]) or above.startswith("#") and _RUN_EXEMPT.match(above))
+
+
+def check_run_comparisons(tree, path, report, source):
     if path == ORCH_SCRIPTS + "orch_gate_identity_runs.py":
         return
+    lines = source.splitlines()
     for scope in ast.walk(tree):
         if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             continue
         nodes = list(_local_nodes(scope))
         aliases = _run_aliases(nodes)
         for node in nodes:
-            if _run_bypass(node, aliases):
-                report.error("run-identity", f"{path}:{node.lineno}: use core._runs.same or core._runs.key for turn comparisons")
+            if _run_bypass(node, aliases) and not _run_exempt(lines, node.lineno):
+                report.error("run-identity", f"{path}:{node.lineno}: use core._runs.same or core._runs.key for turn comparisons, "
+                             "or state why the comparison is not about turn identity in a "
+                             "'# run-identity-exempt: <reason>' comment")
 
 
 def check_python_floor_declarations(root, texts, cli_description, report):
@@ -217,7 +229,7 @@ def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
                 source = path.read_text(encoding="utf-8")
                 if source_root == target_root and path.is_relative_to(Path(source_root) / ORCH_SCRIPTS):
                     tree = ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
-                    check_run_comparisons(tree, path.relative_to(source_root).as_posix(), report)
+                    check_run_comparisons(tree, path.relative_to(source_root).as_posix(), report, source)
                     if path.relative_to(source_root).as_posix() == _ORCH_CLI:
                         cli_description = _cli_description(tree)
             except FileNotFoundError:
