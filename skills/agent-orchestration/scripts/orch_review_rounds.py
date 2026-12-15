@@ -4,13 +4,6 @@ import os
 import shlex
 
 
-DEFAULT_REVIEW_RESULT = "findings"
-REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
-REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
-REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
-REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "false-pass", "hang", "other")
-
-
 try:
     from orch_review_identity_reporting import (
         _review_pointer as _review_pointer,
@@ -50,6 +43,12 @@ except ModuleNotFoundError:
 
 try:
     from orch_review_policy import (
+        DEFAULT_REVIEW_RESULT as DEFAULT_REVIEW_RESULT,
+        REVIEW_BLOCKING_CLASSES as REVIEW_BLOCKING_CLASSES,
+        REVIEW_FINDING_CLASSES as REVIEW_FINDING_CLASSES,
+        REVIEW_NONBLOCKING_CLASSES as REVIEW_NONBLOCKING_CLASSES,
+        REVIEW_CAP_BLOCKING_CLASSES as REVIEW_CAP_BLOCKING_CLASSES,
+        REVIEW_RESULTS as REVIEW_RESULTS,
         _valid_finding_classes as _valid_finding_classes,
         _text_only_paths as _text_only_paths,
         _review_blocking_classes as _review_blocking_classes,
@@ -64,6 +63,12 @@ except ModuleNotFoundError:
     _spec = spec_from_file_location("orch_review_policy", Path(__file__).with_name("orch_review_policy.py"))
     _module = module_from_spec(_spec)
     _spec.loader.exec_module(_module)
+    DEFAULT_REVIEW_RESULT = _module.DEFAULT_REVIEW_RESULT
+    REVIEW_BLOCKING_CLASSES = _module.REVIEW_BLOCKING_CLASSES
+    REVIEW_FINDING_CLASSES = _module.REVIEW_FINDING_CLASSES
+    REVIEW_NONBLOCKING_CLASSES = _module.REVIEW_NONBLOCKING_CLASSES
+    REVIEW_CAP_BLOCKING_CLASSES = _module.REVIEW_CAP_BLOCKING_CLASSES
+    REVIEW_RESULTS = _module.REVIEW_RESULTS
     _valid_finding_classes = _module._valid_finding_classes
     _text_only_paths = _module._text_only_paths
     _review_blocking_classes = _module._review_blocking_classes
@@ -525,6 +530,33 @@ def _load_selection(core, a):
             return 1
 
 
+def _repeat_report_import(core, a):
+    identity = ("selection",) if a.selection else ("run_id", "reviewer")
+    evidence = [flag for value in a.evidence for flag in ("--evidence", value)]
+    return core._orch_command(
+        a, "review-round", "--ref", a.ref, "--from-report", a.from_report, *evidence,
+        *(("--dirty",) if a.dirty else ()),
+        preserve=(*identity, "repo", "repo_dir", "base", "head", "delta_from", "rebase_from", "merge_from",
+                  "implementer", "report", "forge_state", "available", "assets", "catalog", "ledger", "now"),
+    )
+
+
+def _review_result(core, a):
+    if not a.from_report:
+        return a.result, _review_finding_counts(a.finding_class)
+    if a.result is not None or a.finding_class:
+        raise ValueError("use --from-report or --result and --finding-class")
+    report = core._sibling_module("orch_review_report")
+    try:
+        return report.review_report_result(
+            a.from_report, _review_finding_counts, REVIEW_RESULTS, REVIEW_FINDING_CLASSES,
+            REVIEW_NONBLOCKING_CLASSES, REVIEW_CAP_BLOCKING_CLASSES,
+        )
+    except report.BlockingReportError as exc:
+        resolves = "; omit --resolves while blocking findings remain" if a.resolves else ""
+        raise ValueError(f"{exc}{resolves}; then run {_repeat_report_import(core, a)}") from None
+
+
 def review_round_cmd(core, a):
     core._begin(a)
     if a.merge_repair and not a.cap:
@@ -602,12 +634,7 @@ def _review_round(core, a):
         if a.self_review:
             row.update(event="self-review", role="implementer")
         else:
-            if a.from_report and (a.result is not None or a.finding_class):
-                raise ValueError("use --from-report or --result and --finding-class")
-            result, counts = (core._sibling_module("orch_review_report").review_report_result(
-                                  a.from_report, _review_finding_counts, REVIEW_RESULTS,
-                                  REVIEW_FINDING_CLASSES, REVIEW_NONBLOCKING_CLASSES) if a.from_report
-                              else (a.result, _review_finding_counts(a.finding_class)))
+            result, counts = _review_result(core, a)
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
             row.update(core._review_range(a, repo_dir, result, counts))

@@ -381,9 +381,9 @@ class ReviewConvergenceTests(RetroWorkspace):
         target = self.root / "target"
         (target / ".agents").mkdir(parents=True)
         policy = target / ".agents/orchestration.md"
-        policy.write_text('- Repo-name: app\n- Review-options: {"max_self_passes":0,"after_cap_blocking":["data-loss"]}\n')
+        policy.write_text('- Repo-name: app\n- Review-options: {"max_rounds":2,"max_self_passes":0,"after_cap_blocking":["data-loss"]}\n')
         self.assertEqual(self.orch("policy", "--repo", target)[0], 0)
-        self.assertIn("action: group 1 follow-up finding(s)", self.orch(*args, "--repo-dir", target)[1])
+        self.assertIn("action: fix the findings and re-review the delta", self.orch(*args, "--repo-dir", target)[1])
         rc, out = self.orch("review-round", "--repo-dir", target, "--ref", "PR-7", "--self", "--run-id", "pass-1")
         self.assertEqual(rc, 0, out)
         self.assertIn("self-review: 0/0", out)
@@ -605,7 +605,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         policy.write_text(signal_policy)
         self.review_attempts()
         head = "a" * 40
-        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "security",
+        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "follow-up",
                             "--head", head, "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
         self.assertEqual(rc, 0, out)
         signal = self.root / "attestation.json"

@@ -1,0 +1,5 @@
+preferences:
+  review:
+    max_rounds: 1
+    stop_on_regression: false
+    after_cap_blocking: []

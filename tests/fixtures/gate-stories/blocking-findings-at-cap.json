@@ -1,0 +1,18 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "example#7",
+  "pools_fixture": "permissive-review-policy.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "ordinary", "result": "findings",
+      "args": ["--finding-class", "false-pass", "--finding-class", "accepted-risk"],
+      "expect": {"rc": 0, "action": "cap", "result": "findings", "budget": "1/1"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "cap"}},
+    {"event": "cap", "expect": {"rc": 0, "decision": "final-review"}},
+    {"event": "dispatch", "run": "final", "expect": {"rc": 0, "worker_run": "final"}},
+    {"event": "report", "run": "final", "report": "VERDICT: findings\nFINDINGS: hang=1\n",
+      "expect": {"rc": 0, "cap_decision": "close-and-redesign"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "close-and-redesign"}}
+  ]
+}

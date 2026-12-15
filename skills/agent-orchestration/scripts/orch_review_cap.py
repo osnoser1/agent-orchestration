@@ -2,11 +2,17 @@
 
 import os
 import re
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from uuid import uuid4
 
 
+_spec = spec_from_file_location("orch_review_policy", Path(__file__).with_name("orch_review_policy.py"))
+_policy = module_from_spec(_spec)
+_spec.loader.exec_module(_policy)
+
 POLICIES = ("final-review", "close-and-redesign", "ask")
-FINAL_BLOCKING = ("regression-vs-base", "security", "data-loss", "false-pass", "hang")
+FINAL_BLOCKING = _policy.REVIEW_CAP_BLOCKING_CLASSES
 WORKERS = ("implementer", "reviewer")
 
 

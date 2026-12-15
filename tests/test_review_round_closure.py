@@ -157,6 +157,19 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
                     result="findings")
         self.assertIn("review findings: mixed", self.land(risk="low", rc=3))
 
+    def test_existing_blocking_findings_cannot_clear_landing_at_the_cap(self):
+        self.review_limit(1)
+        self.scope()
+        self.record("historical", self.head, "--finding-class", "accepted-risk", result="findings")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        review = next(row for row in rows if row["event"] == "review-round")
+        for kind in ("false-pass", "hang"):
+            with self.subTest(kind=kind):
+                review["finding_classes"] = {kind: 1, "accepted-risk": 1}
+                self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                out = self.land(risk="low", rc=3)
+                self.assertIn("hold landing; run orch.py review-round --cap", out)
+
     def test_policy_can_keep_the_pre_cap_hold(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         self.policy.write_text("- Repo-name: example\n")
@@ -354,16 +367,23 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         previous = self.head
         self.record("original", previous, "--finding-class", "security", result="findings")
         current = self.advance("Attempt a fix")
-        for result, kind in (("regression", "follow-up"), ("design-gap", "accepted-risk"), ("findings", None),
-                             ("findings", "security"), ("findings", "data-loss"), ("findings", "regression-vs-base"),
-                             ("findings", "other")):
+        for result, kind, reason in (
+            ("regression", "follow-up", "blocking findings require"),
+            ("design-gap", "accepted-risk", "needs a clean or non-blocking result"),
+            ("findings", None, "needs a clean or non-blocking result"),
+            ("findings", "security", "remaining findings: security"),
+            ("findings", "data-loss", "remaining findings: data-loss"),
+            ("findings", "regression-vs-base", "remaining findings: regression-vs-base"),
+            ("findings", "false-pass", "remaining findings: false-pass"),
+            ("findings", "hang", "remaining findings: hang"),
+            ("findings", "other", "blocking findings require"),
+        ):
             with self.subTest(result=result, kind=kind):
                 classes = ("--finding-class", "follow-up", "--finding-class", kind) if kind else ()
                 out = self.record("attempt", current, "--delta-from", previous, *classes, "--resolves", "original",
                                   result=result, rc=1)
                 self.assertIn("with orch.py review-round", out)
-                if kind and result != "design-gap":
-                    self.assertIn("blocking findings require", out)
+                self.assertIn(reason, out)
         self.assertEqual(len(self.review_rows()), 1)
         self.assertIn("original", self.land(rc=3))
 
