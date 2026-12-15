@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.96.0
+
+- Compile structured worker receipts and verify their reported heads at handback.
+- Archive lossless reports with hash-verified, byte-budgeted receipt queries.
+- Recover receipt fields from terminal Codex rollouts and T3 run projections.
+
 ## 0.95.3
 
 - Verify normalized T3 dispatch observations and show how to supply evidence for any missing settings.
