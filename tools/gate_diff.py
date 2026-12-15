@@ -289,6 +289,13 @@ def observe_receipts(decision, rows):
                     decision[field] = row[field]
 
 
+class StoryReplayError(ValueError):
+    def __init__(self, side, rows, detail):
+        super().__init__(f"{side} prefix {len(rows) + 1}: {detail}")
+        self.rows = rows
+        self.detail = detail
+
+
 def replay_story(root, tree, story, *, existing=False):
     """Use a stable workspace name for commands that infer the repo from cwd."""
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
@@ -296,12 +303,13 @@ def replay_story(root, tree, story, *, existing=False):
         workspace.mkdir()
         history = History(root, workspace, story)
         rows = []
-        for i, event in enumerate(story["events"], 1):
+        for event in story["events"]:
             try:
                 rows.append(history.run(tree / SKILL / "scripts/orch.py", event,
                                         base=tree.name == "base", existing=existing))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
-                raise ValueError(f"{tree.name} prefix {i}: {exc}") from exc
+                detail = str(exc).replace(str(workspace), "<workspace>").replace(str(tree), "<tree>")
+                raise StoryReplayError(tree.name, rows, detail) from exc
         return rows
 
 

@@ -59,13 +59,19 @@ The command maps changed Python modules to the inputs their rules read and
 tries every pair of relevant input values on the applicable seeds. It varies
 ref spelling, run identity, report and dispatch order, and whether the cap is
 reached. Each event invokes a fresh CLI against the same ledger, including
-when a dispatch is retried. Update `MODULES` in `tools/gate_fuzz.py` when
-adding a rule module that reads one of these inputs.
+when a dispatch is retried. For an unclassified orchestration module, the
+command warns and tries all dimensions. Add the module to `MODULES` in
+`tools/gate_fuzz.py`, or to `EXEMPT` if it sits outside these paths.
 
-Exit 1 prints the first counterexample as JSON on stdout and diagnostics on
-stderr. Use `--output FILE` to save the JSON to a new file. The reducer
-removes events while preserving the first differing decision at the same
-trigger. Review the baseline expectations and save the story here to replay
-it with `gate-diff`. Exit 0 means no difference was found, or the diff has
-no mapped module. Exit 2 means the comparison could not run. In PR CI,
-counterexamples appear as warnings and the JSON is saved in the job summary.
+Exit 1 prints one counterexample as JSON on stdout and diagnostics on
+stderr, preferring exit-code or action changes across the sweep. A replay
+error on one side is also a divergence. Use `--output FILE` to save the JSON
+to a new file. The reducer removes events while preserving the differing
+values at the same trigger. A counterexample for a replay error uses
+expectations from the side that completed the event. Review the expectations
+and save the story here to replay it with `gate-diff`.
+
+Exit 0 lists the seeds exercised without a difference, or reports that the
+diff has no relevant modules. Exit 2 reports a setup problem. In PR CI,
+nonzero exits and timeouts appear as warnings. The job summary includes any
+available counterexample JSON.
