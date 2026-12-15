@@ -150,6 +150,8 @@ def _compare_refs(core, first, second, aliases):
             second = second[0], first[1], second[2]
         if first == second:
             return "same"
+        if first[1] == second[1] and first[2] != second[2] and core._clean_ref(first[2]) == core._clean_ref(second[2]):
+            return "unresolved"
         if first[1] == second[1] and {first[0], second[0]} == {"local", "legacy"}:
             legacy, local = (first, second) if first[0] == "legacy" else (second, first)
             if legacy[2] == local[2]:

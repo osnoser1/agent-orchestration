@@ -49,7 +49,7 @@ class RefIdentity(unittest.TestCase):
         local = stored("A/B " + "x" * 90)
         other = stored("A-B " + "x" * 90)
         self.assertEqual(local["ref"], other["ref"])
-        self.assertEqual(refs.classify_refs(orch, local, other), "distinct")
+        self.assertEqual(refs.classify_refs(orch, local, other), "unresolved")
         self.assertEqual(refs.classify_refs(orch, stored("EX-7"), {"repo": "example", "ref": "EX-7"}), "same")
         self.assertEqual(refs.classify_refs(orch, stored("EX-7"), stored("EX-7", namespace="other")), "distinct")
         self.assertNotIn("private", json.dumps(stored("/private/path/EX-7")))
@@ -78,7 +78,7 @@ class RefIdentity(unittest.TestCase):
             old = {"repo": "example", "ref": new["ref"]}
             self.assertEqual(refs.classify_refs(orch, old, new), "unresolved")
             self.assertEqual(refs.classify_refs(orch, new, old), "unresolved")
-            self.assertEqual(refs.classify_refs(orch, stored(old["ref"]), new), "distinct")
+            self.assertEqual(refs.classify_refs(orch, stored(old["ref"]), new), "unresolved")
 
     def test_command_decodes_constant_target_once(self):
         from argparse import Namespace
