@@ -87,6 +87,44 @@ def write_fixture(root):
             fh.write(text)
 
 
+def pr_recovery_scenario():
+    from unittest.mock import patch
+
+    from . import pr_recovery
+
+    run = {"id": 12, "head_repository": {"full_name": "example/project"}, "workflow_id": 4,
+           "head_branch": "topic", "pull_requests": [{"number": 7}],
+           "head_sha": "a" * 40, "event": "pull_request",
+           "status": "completed", "conclusion": "failure", "run_attempt": 1}
+    job = {"steps": [{"name": "Run git fetch", "conclusion": "failure"}],
+           "id": 13, "run_id": 12, "name": "unit", "head_sha": run["head_sha"],
+           "status": "completed", "conclusion": "failure"}
+    timestamp = b"2026-12-14T21:44:27.1234567Z "
+    log = b"".join(timestamp + line + b"\n" for line in (
+        b"Current runner version: '2.338.2'", b"##[group]Run git fetch", b"##[endgroup]",
+        b"fatal: read ECONNRESET", b"Cleaning up orphan processes",
+    ))
+    with tempfile.TemporaryDirectory(prefix="ao-pr-recovery-") as folder:
+        root = Path(folder)
+        env = {"RUN_ID": "12", "GITHUB_STEP_SUMMARY": str(root / "summary"),
+               "GITHUB_OUTPUT": str(root / "output"), "GITHUB_REPOSITORY": "example/project"}
+        responses = [run, [{"jobs": [job], "total_count": 1}], run,
+                     {"state": "open", "head": {"sha": run["head_sha"], "ref": "topic"}},
+                     {"workflow_runs": [run]}, dict(run, run_attempt=2)]
+        with (patch.dict(os.environ, env), patch.object(pr_recovery.sys, "argv", ["pr_recovery"]),
+              patch.object(pr_recovery, "api", side_effect=responses),
+              patch.object(pr_recovery, "job_log", return_value=log),
+              patch.object(pr_recovery, "gh") as gh):
+            pr_recovery.main()
+            pr_recovery.main()
+            expected = ("run", "rerun", "12", "--failed", "--repo", "example/project")
+            if gh.call_count != 1 or gh.call_args.args != expected:
+                return "expected exactly one failed-job retry across two deliveries"
+        if (root / "output").exists():
+            return "infrastructure failure emitted a flaky-test report"
+    return "pass"
+
+
 def release_queue_scenario():
     """Replay a release after a queued fragment, then inject a release-only edit."""
     with tempfile.TemporaryDirectory(prefix="ao-release-queue-") as folder:
