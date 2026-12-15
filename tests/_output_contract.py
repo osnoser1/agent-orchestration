@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -155,3 +156,56 @@ def comparison_cases(w, assets, now):
         Case(["history", "--compare", "engine-a", "--ledger", comparison, *w.common(assets)],
              1, ORCH_FINAL, rc=1, env=w.env, cwd=w.dir),
     ]
+
+# ---------- large fixtures for orch.py ----------
+class OrchWorld:
+    """A temp dir with a 50-provider assets.yaml, a fake `agy`, and helpers that build cases."""
+
+    def __init__(self, tc, now):
+        self.now = now
+        tmp = tempfile.TemporaryDirectory()
+        tc.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.assets = os.path.join(self.dir, "assets.yaml")
+        self.home = os.path.join(self.dir, "home")
+        os.makedirs(self.home)
+        self.env = {
+            "HOME": self.home,
+            "PATH": os.path.join(self.dir, "bin") + os.pathsep + os.environ.get("PATH", ""),
+            "AGENT_ORCHESTRATION_ASSETS": self.assets,
+            "NO_COLOR": "1",
+            "CLAUDE_CONFIG_DIR": os.path.join(self.home, ".claude"),  # never probe the real accounts
+            "CODEX_HOME": os.path.join(self.home, ".codex"),
+        }
+        os.makedirs(os.path.join(self.dir, "bin"))
+        agy = os.path.join(self.dir, "bin", "agy")
+        with open(agy, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\ncat '%s'\n" % os.path.join(os.path.dirname(__file__), "fixtures", "agy-usage-sample.json"))
+        os.chmod(agy, 0o755)
+
+    def write(self, text, name="assets.yaml"):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def select_assets(self, exhausted=40, followups=30):
+        """Write select-assets.yaml (one file per case: cases are built before any runs); return its path."""
+        lines = ["version: 1", "providers:", "  - id: claude", "    status: ok"]
+        for i in range(exhausted):
+            lines += ["  - id: ex%02d" % i, "    status: exhausted", "    exhausted_until: 2026-12-01T00:00:00+00:00"]
+        lines.append("followups:")
+        for i in range(followups):
+            lines += ["  - kind: ui-review", "    ref: item-%02d" % i, "    needs: any"]
+        return self.write("\n".join(lines) + "\n", "select-assets.yaml")
+
+    def probe_assets(self, exhausted=30, ok=20, name="probe-assets.yaml"):
+        lines = ["version: 1", "providers:"]
+        for i in range(exhausted):  # a group filter that is 100% used: the provider reads as exhausted
+            lines += ["  - id: ex%02d" % i, "    probe: {kind: antigravity, group: \"Claude and GPT models\"}"]
+        for i in range(ok):
+            lines += ["  - id: ok%02d" % i, "    probe: {kind: antigravity}"]
+        return self.write("\n".join(lines) + "\n", name)
+
+    def common(self, assets=None):
+        return ["--assets", assets or self.assets, "--now", self.now]

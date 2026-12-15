@@ -267,3 +267,13 @@ void test("accepts the legacy report, landing constraints, and reviewer-only blo
     manual + "\n" + Array.from({ length: 4 }, () => "REVIEWER ONLY: example").join("\n");
   assert.deepEqual(checkBrief(legacy, "reviewer"), []);
 });
+
+void test("report lint checks whole receipt fields and exempts reviewer verdicts", () => {
+  const report = compileBrief({ ...fixture, role: "implementer" }).brief;
+  assert.deepEqual(checkBrief(report.replace("PR (full URL", "PRIOR (full URL"), "implementer"), [
+    "REPORT (orch-receipt schema)",
+  ]);
+  const reviewer = compileBrief({ ...fixture, role: "reviewer", review }).brief;
+  assert.ok(reviewer.includes("REPORT: Start with VERDICT."));
+  assert.deepEqual(checkBrief(reviewer, "reviewer"), []);
+});

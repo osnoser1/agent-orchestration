@@ -175,8 +175,15 @@ def _followup_and_log_options(core, n, p):
             help="resume: also due as soon as the needed pool is usable again (quota waits)",
         )
         p.add_argument("--available")
+    if n == "digest":
+        p.add_argument("--from", dest="source", required=True, choices=("codex", "t3"))
+        p.add_argument("--input", metavar="FILE", help="Codex rollout JSONL")
+        p.add_argument("--state-db", metavar="FILE", help="read-only T3 state database")
+        p.add_argument("--run-id", metavar="ID", help="terminal T3 run ID")
     if n == "handback":
-        p.add_argument("--report", metavar="FILE", required=True, help="raw implementer result (text or JSON); use - for stdin")
+        p.add_argument("--receipt", metavar="FILE", help="optional JSON receipt sidecar")
+        p.add_argument("--query", choices=("errors", "summary"), help="query the latest archived receipt for this ref")
+        p.add_argument("--report", metavar="FILE", help="raw implementer result (text or JSON); use - for stdin")
         p.add_argument("--ref", required=True, help="reference used for the implementer's selection")
         p.add_argument("--expect-pr", action="store_true", help="the brief required a pull request")
         p.add_argument("--design-block", action="store_true", help="confirm a design decision blocked the turn")

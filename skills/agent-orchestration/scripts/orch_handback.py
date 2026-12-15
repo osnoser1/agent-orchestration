@@ -2,7 +2,6 @@
 
 import json
 import re
-import sys
 from pathlib import Path
 
 _STATUS = re.compile(r"STATUS: (DONE|BLOCKED|INCOMPLETE|ESCALATE)(?:\s+.*)?")
@@ -275,18 +274,15 @@ def handback_cmd(core, a):
         return core._orch_command(
             safe, "handback", "--report", safe.report, "--ref", safe.ref,
             *(["--expect-pr"] if a.expect_pr else []), *flags,
-            preserve=("repo", "repo_dir", "run_id", "effective", "candidates", "assets", "catalog", "ledger", "now"),
+            preserve=("repo", "repo_dir", "run_id", "effective", "candidates", "assets", "catalog", "ledger", "now", "receipt"),
         )
 
     design_flags = ("--design-block",) if a.design_block else ()
     if not a.ref.strip() or not a.ref.isprintable():
         core._action(f"replace --ref {a.ref!r} with the single-line selection ref in {rerun(*design_flags)}")
         return 1
-    try:
-        raw = (sys.stdin.read() if a.report == "-" else
-               Path(a.report).expanduser().read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError):
-        core._action(f"make {a.report!r} a readable report and rerun {rerun(*design_flags)}")
+    if ((not a.query and not a.report) or (a.query and (a.report or a.receipt or a.expect_pr or a.design_block))):
+        core._action("run handback --ref ITEM with --report FILE or --query errors|summary")
         return 1
 
     ap = a.assets or core.def_assets()
@@ -299,20 +295,55 @@ def handback_cmd(core, a):
     assets = core._assets_at(ap)
     aliases = core._repo_aliases(assets)
     repo = core._log_repo(a, aliases, root)
-    texts = _report_texts(raw)
+    bridge = core._sibling_module("orch_receipt_bridge")
+    receipt_ref = core._review_checkout_ref(root, a.ref)
+    if a.query:
+        return bridge.query(core, a, path, assets, repo, receipt_ref)
+    try:
+        raw = bridge.read_report(a.report)
+    except (OSError, ValueError):
+        core._action(f"make {a.report!r} a readable report and rerun {rerun(*design_flags)}")
+        return 1
+    if len(raw) > bridge.REPORT_LIMIT:
+        core._action("pass a report no larger than 16 MiB with --report and rerun handback")
+        return 1
+    texts = _report_texts(raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n"))
     statuses = map(_report_status, texts)
     declared, line = next((entry for entry in statuses if entry[0]), (None, 1))
     expected_repo = _expected_repo(core, a, root, repo)
+    code, receipt_status = _receipt_intake(core, a, bridge, raw, texts, declared, root, expected_repo, repo,
+                                           receipt_ref, path, assets)
+    if code is not None:
+        return code
+    return _route_report(core, a, path, assets, repo, aliases, root, ap, rerun, design_flags,
+                         declared, line, texts, expected_repo, receipt_status)
+
+
+def _receipt_intake(core, a, bridge, raw, texts, declared, root, expected, repo, ref, path, assets):
+    if a.receipt is None and not any("orch-receipt" in text for text in texts):
+        bridge.missing_receipt()
+        return None, None
+    return bridge.intake(core, a, raw, declared, root, expected, repo, ref, path, assets,
+                         validate=lambda: not report_invalid_values(core, a))
+
+
+def _route_report(core, a, path, assets, repo, aliases, root, ap, rerun, design_flags,
+                  declared, line, texts, expected_repo, receipt_status):
+    if receipt_status:
+        declared, texts = receipt_status, []
     urls, shas, final = _delivery(texts, expected_repo)
     detected = bool(urls or shas)
     status = classify(declared, detected, a.expect_pr)
-    _print_delivery(status, declared, urls, shas, final)
+    if not receipt_status:
+        _print_delivery(status, declared, urls, shas, final)
     if a.design_block and status != "blocked":
         core._action(f"remove --design-block for the {status} report and run {rerun()}")
         return 1
     outcome = "blocked-design" if a.design_block else "incomplete"
     invalid = report_invalid_values(core, a)
     if action := _delivery_action(a, status, declared, line, len(urls), detected, rerun):
+        if receipt_status and declared == "escalate":
+            action = "route the escalation using the receipt summary (references/escalation.md)"
         core._action(f"replace the invalid values and rerun {rerun()}" if invalid else action)
         return int(invalid)
 
@@ -361,7 +392,8 @@ def handback_cmd(core, a):
     escalate = _escalation_command(core, a, repo, ref, effective, receipt)
     if status == "blocked":
         print(f"advisory: run {escalate} if escalation is needed")
-        core._action(f"read the blocker in {a.report!r}:{line}; then decide and continue, or run the escalation command above")
+        blocker = "the blocker in the receipt summary" if receipt_status else f"the blocker in {a.report!r}:{line}"
+        core._action(f"read {blocker}; then decide and continue, or run the escalation command above")
         return 0
 
     if handbacks.handback_limit_reached(count, limit):

@@ -8,8 +8,7 @@ import shlex
 import stat
 
 
-CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestration skill (Python 3.10+).
-  orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
+CLI_DESCRIPTION = """  orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
@@ -26,9 +25,10 @@ CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestratio
   orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] [--component project|skill:NAME] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
-  orch.py handback --ref ITEM --report FILE [--expect-pr] [--design-block] [--run-id ID --effective P:M@E]
-  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
+  orch.py handback --ref ITEM (--report FILE [--receipt FILE] [--expect-pr] [--design-block] | --query errors|summary)
+  orch.py digest   --from codex --input FILE | --from t3 --run-id ID [--state-db FILE]
   orch.py export-sessions --from t3 --out FILE [--state-db FILE]
+  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
   orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
   orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
@@ -59,7 +59,7 @@ Exit codes (only the final `action:` line carries the decision):
   3  quota, escalation, conversation authorization, landing or production hold, or a dispatch mismatch
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
-Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`. Use `--idempotency-key KEY` to replay a mutation result.
+Optional dependency-free helper (Python 3.10+). Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`. Use `--idempotency-key KEY` to replay a mutation result.
 """
 
 
@@ -88,6 +88,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
     "handback": "handback --ref task-42 --report report.txt --expect-pr",
+    "digest": "digest --from codex --input rollout.jsonl",
     "item": 'item queue.md "Check dependency" --state pending --repo-dir .',
     "pause": 'pause --plan queue --item api --reason "Waiting for owner approval"',
     "resume": "resume --plan queue --item api",
