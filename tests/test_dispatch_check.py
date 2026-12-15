@@ -80,6 +80,16 @@ class DispatchCheckTests(unittest.TestCase):
         for token in (" None", "--base", "--head"):
             self.assertNotIn(token, out)
 
+    def test_unknown_repo_requires_a_name_before_writing_a_receipt(self):
+        observation = self.receipt_fixture()
+        self.root = self.root / "work-0123abcd"
+        self.root.mkdir()
+        self.assertIn("--repo", self.select_receipt(want=1))
+        self.assertFalse(self.ledger.exists() and any(row["event"] == "select-receipt" for row in self.rows()))
+        self.cli("select", "--repo", "example", "--ref", "api", "--run-id", "selection-api",
+                 "--complexity", "hard", "--risk", "medium", "--available", "pool-b:engine-b", "--catalog", self.catalog)
+        self.assertIn("dispatch verified", self.bind_receipt(data=observation))
+
     def test_unconfirmed_receipts_do_not_consume_capacity(self):
         observation = self.receipt_fixture()
         self.assets.write_text("providers: [{id: pool-b, max_concurrent: 1}]\n")

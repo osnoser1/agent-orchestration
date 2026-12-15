@@ -58,6 +58,8 @@ def _candidate_details(core, result, role):
 
 def record(core, a, gate, result, run_id, rubric):
     repo = core._log_repo(a, core._repo_aliases(gate.assets), gate.root)
+    if repo is None:
+        raise ValueError("rerun select with --repo <canonical name> or set Repo-name in the repository policy")
     row = receipt_row(core, a, gate.assets, gate.now, repo, result, run_id, rubric)
     append(core, gate.path, row)
     action = result["action"].replace("; mark it provisional (log --provisional)", "")

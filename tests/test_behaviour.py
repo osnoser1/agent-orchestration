@@ -109,6 +109,15 @@ class ReplayTests(unittest.TestCase):
         self.assertIn("expected 'ok: checked', got 'action: fix the input' (exit 1)", failure)
         self.assertIn("invocations below budget 2", failure)
 
+    def test_hex_temp_name_does_not_invalidate_selection_receipt(self):
+        steps = next(workflow["steps"]["selection-receipt-dispatch"] for workflow in behaviour.load_happy_paths(ROOT)
+                     if "selection-receipt-dispatch" in workflow["steps"])
+        with patch.object(tempfile, "_get_candidate_names", return_value=iter(["0123abcd"])):
+            rows = list(behaviour.replay_rows({"replay": steps}, SKILL, INPUTS, run_cli))
+        for expected, actual in rows:
+            self.assertEqual(actual["rc"], 0, actual["response"])
+            self.assertEqual(behaviour.decision(actual["response"]), expected["response"])
+
     def test_happy_paths_stay_within_budget(self):
         results = behaviour.replay_happy_paths(ROOT, run_cli)
         self.assertEqual({failure for _, _, _, failure, _ in results}, {None}, results)
