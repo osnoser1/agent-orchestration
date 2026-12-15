@@ -28,15 +28,18 @@ def cap_source(rounds, decision):
     return {**decision, "implementer": author}
 
 
+def fix_range(core, root, decision, options, base, head, *, forward=False):
+    """Return whether the opt-in post-cap fix review applies to (base, head), a range that changes the capped patch."""
+    return not (options["post_cap_fix_review"] != "once" or decision.get("decision") != "final-review"
+                or not decision.get("base") or not decision.get("head") or not head or head == decision["head"]
+                or (forward and (not base or base == head
+                                 or core._landing_preflight._landing_merge_base(core, root, base, head) != base))
+                or (base and preserved(core, root, decision, base, head)))
+
+
 def pending_source(core, root, rounds, decision, options, base, head, *, forward=False):
     """Return the pending cap as the review source when (base, head) changes the capped patch."""
-    if (options["post_cap_fix_review"] != "once" or decision.get("decision") != "final-review"
-            or not decision.get("base") or not decision.get("head") or not head or head == decision["head"]
-            or (forward and (not base or base == head
-                             or core._landing_preflight._landing_merge_base(core, root, base, head) != base))
-            or (base and preserved(core, root, decision, base, head))):
-        return None
-    return cap_source(rounds, decision)
+    return cap_source(rounds, decision) if fix_range(core, root, decision, options, base, head, forward=forward) else None
 
 
 def local_tip(core, a, root):

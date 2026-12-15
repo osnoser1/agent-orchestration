@@ -228,6 +228,55 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("review-round --cap", self.cli(*second[1], rc=3))
         self.assertEqual(self.ledger.read_text(), before)
 
+    def test_returning_head_keeps_the_first_fix_reviewer(self):
+        self.pending_fix()
+        first, _ = self.bind_update(run="w1")
+        (self.root / first[first.index("--from-report") + 1]).write_text(
+            "VERDICT: findings\nFINDINGS: regression-vs-base=1\n")
+        returned = self.head
+        self.advance("temporary change")
+        self.bind_update(run="w2")
+        self.git("checkout", "--quiet", "--detach", returned)
+        self.head, self.range[-1] = returned, returned
+        hold = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1]
+        self.assertIn("reviewer run w1 is bound", hold)
+        self.assertIn("--run-id w1", hold)
+        self.assertIn("reviewer run w1 is bound", self.cap(*self.range, rc=3))
+        before = self.ledger.read_text()
+        replacement = self.cli("select", "--final-review", "--role", "reviewer", "--repo-dir", str(self.checkout),
+                               "--ref", self.ref, *self.range, "--run-id", "w3-selection", "--implementer", "engine-a",
+                               "--complexity", "hard", "--risk", "high",
+                               "--available", "pool-a:engine-a,pool-b:engine-b", rc=3)
+        self.assertIn("reviewer run w1 is bound", replacement)
+        self.assertIn("reviewer run w1 is bound", self.record("w3", self.head, rc=1))
+        self.assertEqual(self.ledger.read_text(), before)
+        self.assertIn("close or park the PR", self.cli(*first))
+        self.assertIn("--close-and-redesign", self.land(rc=3))
+
+    def assert_equivalent_binding_reviews_the_pinned_range(self, binding_policy):
+        self.ref = "EX-800"
+        self.pin_review(pending=True)
+        self.post_cap_policy(binding_policy)
+        pinned_base, pinned_head = self.base, self.head
+        self.rebase_onto_new_main("upstream.txt")
+        args = ["--repo-dir", str(self.checkout), "--ref", self.ref, *self.range]
+        self.cli("select", "--final-review", "--role", "reviewer", *args, "--run-id", "pick", "--implementer", "engine-a",
+                 "--complexity", "hard", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b")
+        self.observe(["--observed", "pick.json"], "run-api")
+        self.cli("dispatch-check", "--final-review", *args, "--selection", "pick", "--observed", "pick.json")
+        self.post_cap_policy("once")
+        brief = self.cap()
+        self.assertIn(f"review range: {pinned_base}..{pinned_head} (full)", brief)
+        self.assertIn(f"--base {pinned_base} --head {pinned_head} --run-id run-api", brief)
+        self.assertIn(f"--base {pinned_base} --head {pinned_head}", self.record("run-api", self.head, rc=1))
+        self.assertIn("review cap: EX-800: land", self.record("run-api", pinned_head, base=pinned_base))
+
+    def test_equivalent_range_binding_reviews_the_pinned_range(self):
+        self.assert_equivalent_binding_reviews_the_pinned_range("once")
+
+    def test_existing_equivalent_range_binding_reviews_the_pinned_range(self):
+        self.assert_equivalent_binding_reviews_the_pinned_range(None)
+
     def assert_pinned_route_off_the_pr(self, policy):
         self.ref = "EX-800"
         self.pin_review(pending=True)

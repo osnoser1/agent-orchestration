@@ -31,7 +31,8 @@ def history(core, path, repo, ref, assets, entries=None):
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
-    final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") == decision.get("worker_run")), {})
+    runs = cycle_runs(core, scoped, repo, ref, aliases, decision) if decision else []
+    final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") in runs), {})
     if final and final.get("head") != decision.get("head"):
         final = {**final, "post_cap_fix": True}
     return rounds, decision, final
@@ -88,21 +89,44 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     return None
 
 
-def bound_worker(core, path, repo, ref, aliases, decision, entries=None):
-    """Return the selection that bound the cap's worker and the range it reviews, or ({}, None) when unbound."""
-    run = decision.get("worker_run")
-    if not run:
-        return {}, None
+def cycle_runs(core, rows, repo, ref, aliases, decision):
+    """Return the worker runs bound to the current cap decision, oldest first."""
+    runs = []
+    for _, row in reversed(rows):
+        if (row.get("event") != "review-cap" or cap_ref_key(core, row.get("ref")) != cap_ref_key(core, ref)
+                or not core._repo_identity.matches_row(core, row, {repo}, aliases)):
+            continue
+        if row.get("decision") != decision.get("decision") or _reviewed_range(row) != _reviewed_range(decision):
+            break
+        if (run := row.get("worker_run")) and run not in runs:
+            runs.append(run)
+    return runs[::-1]
+
+
+def bound_worker(core, path, repo, ref, aliases, decision, root, options, entries=None, *, span=None):
+    """Return a bound worker's selection and the range it reviews, or ({}, None) when unbound.
+
+    A binding keeps its selected range only when that range qualifies for the post-cap fix review; any other
+    binding reviews the pinned range. Without span, return the cap's latest worker. With span, return the
+    first worker bound to that range in this cap cycle, so a later binding cannot replace its verdict.
+    """
     rows = core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True) if entries is None else entries
-    binding = {}
+    runs = cycle_runs(core, rows, repo, ref, aliases, decision) if span else [decision.get("worker_run")]
+    selections = {}
     for _, row in rows:
-        if (row.get("event") == "select" and row.get("worker_run") == run and row.get("role") == "reviewer"
+        if (row.get("event") == "select" and row.get("worker_run") in runs and row.get("role") == "reviewer"
                 and cap_ref_key(core, row.get("ref")) == cap_ref_key(core, ref)
                 and core._repo_identity.matches_row(core, row, {repo}, aliases)):
-            binding = row
-    if binding.get("base") and binding.get("head"):
-        return binding, (binding["base"], binding["head"])
-    return binding, (decision.get("base"), decision.get("head"))
+            selections[row["worker_run"]] = row
+    update = core._sibling_module("orch_cap_update")
+    for run in filter(None, runs):
+        binding = selections.get(run) or {"worker_run": run}
+        selected = _reviewed_range(binding)
+        bound = selected if all(selected) and update.fix_range(core, root, decision, options, *selected,
+                                                               forward=True) else _reviewed_range(decision)
+        if span is None or bound == span:
+            return binding, bound
+    return {}, None
 
 
 def bound_record_action(core, a, root, repo, ref, path, aliases, source, binding, base, head):
@@ -111,27 +135,27 @@ def bound_record_action(core, a, root, repo, ref, path, aliases, source, binding
         _, implementer = core._sibling_module("orch_cap_update").authors(core, root, path, repo, ref, aliases, source, base, head, a=a)
     except ValueError as exc:
         return str(exc)
-    selection = binding["run_id"]
+    selection, run = binding["run_id"], binding["worker_run"]
     files = ("assets", "catalog", "ledger")
     record = core._orch_command(a, "review-round", "--repo-name", repo, "--ref", ref, "--repo-dir", root,
-                                "--base", base, "--head", head, "--run-id", source["worker_run"],
+                                "--base", base, "--head", head, "--run-id", run,
                                 "--reviewer", binding.get("effective") or binding["requested"], "--implementer", implementer,
                                 "--from-report", selection + ".md", "--evidence", selection, preserve=files)
     land = core._land_check_command(a, "--repo", root, "--repo-name", repo, "--ref", ref,
                                     "--risk", core._opt_str(a, "risk") or "high", "--base", base, "--head", head,
                                     omit=("repo", "repo_name", "ref", "risk", "base", "head"))
-    return (f"reviewer run {source['worker_run']} is bound to {base}..{head}; save its verdict in {selection}.md, "
+    return (f"reviewer run {run} is bound to {base}..{head}; save its verdict in {selection}.md, "
             f"run {record}; run {land}")
 
 
-def fix_action(core, a, root, repo, ref, path, assets, source, base, head, *, required=False, tip=None, entries=None,
-               select_ref=None):
+def fix_action(core, a, root, repo, ref, path, assets, options, source, base, head, *, required=False, tip=None,
+               entries=None, select_ref=None):
     """Return the next step for a changed patch before the first final verdict."""
     if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, source, base, head, tip=tip):
         return hold
     aliases = core._repo_aliases(assets)
-    binding, bound = bound_worker(core, path, repo, ref, aliases, source, entries)
-    if bound == (base, head):
+    binding, bound = bound_worker(core, path, repo, ref, aliases, source, root, options, entries, span=(base, head))
+    if bound:
         return bound_record_action(core, a, root, repo, ref, path, aliases, source, binding, base, head)
     return updated_range_action(core, a, root, repo, select_ref or ref, source, base, head, required=required)
 
@@ -157,8 +181,11 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 if hold := update.patch_hold(core, a, root, repo, ref, source, base, head):
                     return hold
                 aliases = core._repo_aliases(assets)
-                binding, bound = bound_worker(core, path, repo, ref, aliases, decision, entries) if not final else ({}, None)
-                if bound == (base, head) and (core._opt_str(a, "available") or (now is not None and run != decision["worker_run"])):
+                binding, bound = ({}, None) if final else bound_worker(core, path, repo, ref, aliases, decision, root,
+                                                                       options, entries, span=(base, head))
+                if bound and now is not None and run == binding["worker_run"]:
+                    return None
+                if bound and (core._opt_str(a, "available") or now is not None):
                     return bound_record_action(core, a, root, repo, ref, path, aliases, source, binding, base, head)
                 try:
                     authors, _ = update.authors(core, root, path, repo, ref, aliases, source, base, head, a=a)
@@ -170,7 +197,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                     return _filter_authors(core, a, assets, root, repo, ref, authors)
                 if final:
                     return None
-                if now is not None and bound and bound != (base, head):
+                if now is not None:
                     decision = {k: v for k, v in decision.items() if k != "worker_run"}
         if final_flag:
             if (role == "reviewer" and decision.get("decision") == "final-review" and not final
@@ -237,8 +264,8 @@ def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final,
         core._action("report it to the user with the round evidence and ask whether to land or close and redesign")
     else:
         aliases = core._repo_aliases(assets)
-        binding, bound = bound_worker(core, path, repo, ref, aliases, decision)
-        if bound and bound != (decision["base"], decision["head"]) and options["post_cap_fix_review"] == "once":
+        binding, bound = bound_worker(core, path, repo, ref, aliases, decision, root, options)
+        if bound and bound != (decision["base"], decision["head"]):
             rounds, _, _ = history(core, path, repo, ref, assets)
             source = core._sibling_module("orch_cap_update").cap_source(rounds, decision)
             core._action(bound_record_action(core, a, root, repo, ref, path, aliases, source, binding, *bound))
@@ -283,7 +310,7 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             tip = update.local_tip(core, a, root)
             base = a.base or (head and update.pr_base(core, root, tip or decision["base"], head)) or decision["base"]
             if source := update.pending_source(core, root, rounds, decision, options, base, head):
-                core._action(fix_action(core, a, root, repo, ref, path, assets, source, base, head, tip=tip))
+                core._action(fix_action(core, a, root, repo, ref, path, assets, options, source, base, head, tip=tip))
                 return 3
         if (a.close_and_redesign and decision.get("decision") != "close-and-redesign"
                 and (decision or options["on_cap"] != "ask")):
@@ -352,9 +379,10 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
     elif not final and (source := core._sibling_module("orch_cap_update").pending_source(
             core, repo_dir, rounds, decision, options, *_reviewed_range(row), forward=True)):
         base, head = _reviewed_range(row)
-        if (decision.get("worker_run") != row["run_id"]
-                or bound_worker(core, path, row["repo"], row["ref"], aliases, decision)[1] != (base, head)):
-            raise ValueError(fix_action(core, command_args, repo_dir, row["repo"], row["ref"], path, assets, source, base, head))
+        binding, _ = bound_worker(core, path, row["repo"], row["ref"], aliases, decision, repo_dir, options, span=(base, head))
+        if binding.get("worker_run") != row["run_id"]:
+            raise ValueError(fix_action(core, command_args, repo_dir, row["repo"], row["ref"], path, assets, options,
+                                        source, base, head))
         if hold := core._sibling_module("orch_cap_update").patch_hold(
                 core, command_args, repo_dir, row["repo"], row["ref"], source, base, head):
             raise ValueError(hold)
@@ -362,8 +390,8 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
             raise ValueError(updated_range_action(core, command_args, repo_dir, row["repo"], row["ref"], source, base, head))
         row["cap_decision"] = "land" if row["result"] == "clean" else "close-and-redesign"
     else:
-        if not final and decision["decision"] == "final-review" and options["post_cap_fix_review"] == "once":
-            binding, bound = bound_worker(core, path, row["repo"], row["ref"], aliases, decision)
+        if not final and decision["decision"] == "final-review":
+            binding, bound = bound_worker(core, path, row["repo"], row["ref"], aliases, decision, repo_dir, options)
             if bound and bound != (decision["base"], decision["head"]):
                 source = core._sibling_module("orch_cap_update").cap_source(rounds, decision)
                 raise ValueError(bound_record_action(core, command_args, repo_dir, row["repo"], row["ref"], path,
@@ -590,8 +618,9 @@ def landing_recovery(core, a, preflight, policy, entries):
         if not source:
             return gate.hold("review-cap", f"hold landing; {pending}"), None, None
         try:
-            action = fix_action(core, a, root, repo, ref, policy.ledger_path, policy.assets, source, base, head,
-                                required=policy.required, tip=preflight.target_tip, entries=entries, select_ref=policy.ref)
+            action = fix_action(core, a, root, repo, ref, policy.ledger_path, policy.assets, policy.options, source, base,
+                                head, required=policy.required, tip=preflight.target_tip, entries=entries,
+                                select_ref=policy.ref)
         except (OSError, ValueError) as exc:
             action = (str(exc) if isinstance(exc, ValueError) else
                       "restore ledger and catalog access, then run " + core._land_check_command(a))
