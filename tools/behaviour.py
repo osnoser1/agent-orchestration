@@ -495,7 +495,7 @@ def replay_happy_paths(root, cli=None, *, skipped=None):
                     failures.setdefault(name, f"expected round {number}, got {actual['response']!r}")
             if missing := actual["missing_output"]:
                 failures.setdefault(name, f"expected payload to include {', '.join(missing)}")
-            if actual["rc"] != 0 or observed != expected:
+            if actual["rc"] != recorded.get("rc", 0) or observed != expected:
                 failures.setdefault(name, f"expected {expected!r}, got {observed!r} (exit {actual['rc']})")
             for path, count in recorded.get("line_counts", {}).items():
                 actual_count = actual["line_counts"][path]

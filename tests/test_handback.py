@@ -80,7 +80,8 @@ class HandbackTests(RetroWorkspace):
                          "--assets", str(self.assets), cwd=self.root, input=json.dumps(payload),
                          capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(result.stdout.splitlines()), 2)
+        self.assertEqual(len(result.stdout.splitlines()), 3)
+        self.assertIn("receipt action: ask the child for its orch-receipt block", result.stdout)
         self.assertIn("declared status: missing", result.stdout)
         self.assertIn(f'pull requests: ["{first}", "{second}"]', result.stdout)
         self.assertIn('head SHAs: ["abc1234"]', result.stdout)

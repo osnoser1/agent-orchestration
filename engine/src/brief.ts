@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { pythonRegex } from "./parity/regex.ts";
+import { receiptFields, receiptInstructions } from "./receipt.ts";
 
 const fencePattern = pythonRegex("^ {0,3}(`{3,}|~{3,})(.*)$");
 const fieldPattern = pythonRegex(
@@ -123,6 +124,16 @@ function missing(fields: Section[], required: readonly string[]): string[] {
   );
 }
 
+function lintReport(report: string | undefined, exempt: boolean): string[] {
+  if (exempt || report === undefined || report.trim() === "") return [];
+  const hasFields = receiptFields.every((field) =>
+    pythonRegex(String.raw`(?:^|[,\n{]|JSON object:)\s*"?${field}"?\s*(?:[:(,}\n]|\Z)`).test(
+      report,
+    ),
+  );
+  return report.includes("orch-receipt") && hasFields ? [] : ["REPORT (orch-receipt schema)"];
+}
+
 function checkBrief(text: string, role?: Role): string[] {
   const fields = sections(text, [...authorFields, ...generatedFields]);
   const name =
@@ -142,7 +153,7 @@ function checkBrief(text: string, role?: Role): string[] {
     (name === undefined &&
       (legacyReview.length > 0 || fields.some((field) => reviewFields.includes(field.name))));
   const selfMode = fields.find((field) => field.name === "WORKER_SELF_REVIEW")?.text.trim();
-  return missing(fields, [
+  const absent = missing(fields, [
     ...authored,
     ...mechanical,
     ...(!reviewer ? ["PUBLISH_MODE", ...(legacyReport ? [] : ["LANDING"])] : []),
@@ -152,6 +163,10 @@ function checkBrief(text: string, role?: Role): string[] {
       ? ["SELF_REVIEW_CAP"]
       : []),
   ]);
+  return [
+    ...absent,
+    ...lintReport(fields.find((field) => field.name === "REPORT")?.text, legacyReport || reviewer),
+  ];
 }
 
 function authoredSections(req: BriefRequest, verification: string | undefined): Section[] {
@@ -308,7 +323,9 @@ function compileBrief(req: BriefRequest): { brief: string; brief_sha: string } {
 ${waiting(req.waitTable, req.harness)}
 Read the output when the wait completes. Every poll is a full model turn that carries the whole conversation and spends quota. If a recheck is necessary, sleep at least 30 s between checks.`,
       ...(req.parent !== undefined && req.parent !== null ? [`COORDINATOR: ${req.parent}`] : []),
-      "REPORT: Put STATUS: DONE | BLOCKED | INCOMPLETE | ESCALATE on the first line. Report changes, exact verification evidence, doc-review passes when applicable, and commit/PR. End with ## Obstacles / not verified. Link the originating conversation when launched as a new conversation. On non-notifying surfaces, use the harness continuation tool to update the coordinator at PR open, landing or ejection, block, and completion when its conversation ID is available.",
+      req.role === "reviewer"
+        ? "REPORT: Start with VERDICT. Report the reviewed head, findings, verification evidence, and review passes when applicable."
+        : `REPORT: Put STATUS: DONE | BLOCKED | INCOMPLETE | ESCALATE on the first line. Report changes, exact verification evidence, doc-review passes when applicable, and commit/PR. Include ## Obstacles / not verified. ${receiptInstructions} Link the originating conversation when launched as a new conversation. On non-notifying surfaces, use the harness continuation tool to update the coordinator at PR open, landing or ejection, block, and completion when its conversation ID is available.`,
       ...(req.review ? reviewSections(req.review) : []),
       "IF BLOCKED: Stop before irreversible work with STATUS: BLOCKED. For a quota-blocked peer, tell the coordinator BLOCKED-ON-PEER <thread> <reset time or unknown> with the error and remaining work. If scope or risk exceeds the brief, stop with STATUS: ESCALATE and report ASSESSMENT (rubric rescore), Goal, Findings, and Attempts.",
     ].join("\n\n") + "\n";

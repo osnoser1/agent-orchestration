@@ -531,6 +531,7 @@ _COMMAND_HANDLERS = {
     "land-check": "land_check_cmd",
     "policy": "policy_cmd",
     "handback": "orch_handback.handback_cmd",
+    "digest": "orch_receipt_bridge.digest_cmd",
     "item": "item_cmd",
     "decide": "decide_cmd",
     "plan": "plan_cmd",

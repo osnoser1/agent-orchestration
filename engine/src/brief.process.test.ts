@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-void test("replay the compiled dispatch through launch and dispatch-check", () => {
+void test("replay pinned engine scenarios within their workflow budgets", () => {
   const script = [
     "from pathlib import Path",
     "from unittest.mock import patch",
     "from tools import behaviour",
     "root = Path.cwd()",
-    "cases = [case for case in behaviour.load_happy_paths(root) if case.get('requires_pinned_engine')]",
+    "workflows = behaviour.load_happy_paths(root)",
+    "budgets = behaviour.load_budgets(root, behaviour.happy_counts(workflows))",
+    "cases = [case for case in workflows if case.get('requires_pinned_engine')]",
     "with patch.object(behaviour, 'load_happy_paths', return_value=cases):",
-    "    with patch.object(behaviour, 'load_budgets', side_effect=lambda root, names: dict.fromkeys(names, 2)):",
-
+    "    with patch.object(behaviour, 'load_budgets', side_effect=lambda root, names: {name: budgets[name] for name in names}):",
     "        results = behaviour.replay_happy_paths(root)",
     "assert results and all(failure is None for _, _, _, failure, _ in results), results",
   ].join("\n");

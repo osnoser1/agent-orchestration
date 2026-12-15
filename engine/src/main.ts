@@ -55,6 +55,11 @@ export async function main(): Promise<number | undefined> {
     console.log(JSON.stringify(briefStream()));
     return 0;
   }
+  if (process.argv.length === 2 && process.env.AO_INTERNAL_STREAM === "receipt") {
+    const { receiptStream } = await import("./receipt.ts");
+    console.log(JSON.stringify(await receiptStream()));
+    return 0;
+  }
   if (process.argv.length === 5 && process.env.AO_INTERNAL_STREAM === "ledger") {
     const { run } = await import("./index-store/session.ts");
     run();
