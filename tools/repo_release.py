@@ -9,12 +9,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from .repo_release_weights import refresh_release_weights, release_weights_body
 from .repo_checks import run_checks
 from .repo_common import CHANGELOG_PATH, REPO_ROOT, Report, VERSIONS_PATH, capped, load_repo_tool, sh
 from .repo_golden import GOLDEN_DIR
 from .repo_markdown import load_orch
 from .repo_versions import (
-    BUMP_LEVELS, RELEASE_CUT, SEMVER, changed_paths, check_versions, commit_parents, find_version, git_files,
+    BUMP_LEVELS, RELEASE_CUT, RELEASE_WEIGHTS, SEMVER, changed_paths, check_versions, commit_parents, find_version, git_files,
     git_output, is_ancestor, mechanical_release, parse_fragment, release_base_compatible, release_cut, release_plan,
 )
 
@@ -236,6 +237,7 @@ def release_title(tag, cut):
     return f"Release {tag} (cut {cut})"
 
 
+
 def publish_release_commit(root, run, state):
     version, replacements, fragments = state["plan"]
     head, target = state["head"], state["target"]
@@ -250,6 +252,7 @@ def publish_release_commit(root, run, state):
             ):
                 error = SavedQueueReleaseError if state.get("queue") else ValueError
                 raise error(f"origin/{target} differs from the planned release; reconcile that branch")
+            state["release_sha"] = sha
             return sha
     with tempfile.TemporaryDirectory(prefix="ao-release-") as folder:
         checkout = os.path.join(folder, "checkout")
@@ -263,6 +266,8 @@ def publish_release_commit(root, run, state):
                 Path(checkout, fragment).unlink()
             release_step(checkout, run, ["env", "GOLDEN_UPDATE=1", sys.executable, "-m", "unittest", "tests.test_golden"])
             expected = set(replacements).union(fragments)
+            if state["mode"] == "pr" and refresh_release_weights(checkout, run, state):
+                expected.add(RELEASE_WEIGHTS)
             git_output(checkout, run, "add", "--", *sorted(expected))
             untracked = git_output(checkout, run, "ls-files", "--others", "--exclude-standard", "--", GOLDEN_DIR)
             if untracked or changed_paths(checkout, head, None, run) != expected:
@@ -276,6 +281,7 @@ def publish_release_commit(root, run, state):
             git_output(checkout, run, "push", "--no-follow-tags", "origin", f"{sha}:{target_ref}")
         finally:
             git_output(root, run, "worktree", "remove", "--force", checkout)
+    state["release_sha"] = sha
     return sha
 
 
@@ -289,9 +295,10 @@ def find_open_release_pr(root, run, state, target):
 def open_release_pr(root, run, state):
     repo, target, tag = state["repo"], state["target"], state["tag"]
     existing = find_open_release_pr(root, run, state, target)
+    weights = release_weights_body(root, run, state, state["release_sha"]) if not existing else ""
     return existing or release_step(root, run, ["gh", "pr", "create", "--repo", repo, "--head", target, "--base", state["branch"],
                                     "--title", release_title(tag, state["head"]), "--body",
-                                    f"Mechanical release from pending change fragments.\n\n{RELEASE_CUT}: {state['head']}"])
+                                    f"Mechanical release from pending change fragments.\n\n{RELEASE_CUT}: {state['head']}" + ("\n\n" + weights if weights else "")])
 
 
 def release_graphql(root, run, query, **variables):
@@ -728,6 +735,7 @@ def cmd_release(root, publish, run=run_release_command, check_fn=run_checks, out
     state = release_state(root, run, check_fn, publish=publish)
     resume = queue_resume_command(root, wait_seconds)
     state["resume"] = resume
+    state["out"] = out
     for line in capped(["error: release: " + p for p in state["problems"]], full):
         out(line)
     if state["problems"]:
