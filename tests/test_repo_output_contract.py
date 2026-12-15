@@ -155,6 +155,8 @@ class RepoContract(unittest.TestCase):
         sub = next(a for a in self.repo.build_parser()._actions if a.dest == "cmd")
         contracts = {name.removeprefix("test_").removesuffix("_contract").replace("_", "-")
                      for name in dir(self) if name.startswith("test_") and name.endswith("_contract")}
+        if any(name.startswith("test_check_case_") for name in dir(self)):
+            contracts.add("check")
         self.assertEqual(contracts, set(sub.choices), "add a contract test for every repo.py subcommand")
 
     def assert_command_contract(self, *cases):
@@ -163,8 +165,8 @@ class RepoContract(unittest.TestCase):
                 (rc, lines), (rc_full, full) = run(REPO, case)
                 assert_contract(self, case, rc, lines, rc_full, full)
 
-    def test_check_contract(self):
-        self.assert_command_contract(*self.check_cases())
+    def test_check_cases_count(self):
+        self.assertEqual(len(self.check_cases()), 5)
 
     def test_check_pr_contract(self):
         self.assert_command_contract(*self.check_pr_cases())
@@ -242,6 +244,16 @@ class RepoContract(unittest.TestCase):
     def test_help_is_short_and_has_an_example(self):
         sub = next(a for a in self.repo.build_parser()._actions if a.dest == "cmd")
         assert_help(self, REPO, sub.choices, "repo.py")
+
+
+def _check_case_test(index):
+    def test(self):
+        self.assert_command_contract(self.check_cases()[index])
+    return test
+
+
+for _index, _name in enumerate(("broken", "clean", "missing_base", "private_terms", "self_test")):
+    setattr(RepoContract, "test_check_case_" + _name, _check_case_test(_index))
 
 
 def _behaviour_scenario_test(kind, name):
