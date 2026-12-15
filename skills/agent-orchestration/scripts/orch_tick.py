@@ -86,10 +86,13 @@ def _tick_stalls(core, threads, options, now, previous):
             continue
         old = core._map(previous.get(tid))
         past_run = old.get("run")
-        if old.get("waiting") and isinstance(past_run, list) and past_run[:1] == clock_key[:1]:
+        same_item = isinstance(past_run, list) and past_run[:1] == clock_key[:1]
+        if old.get("waiting") and same_item:
             resumed = now
         else:
-            resumed = core._ts(old) if past_run == clock_key else None
+            unchanged = same_item and len(past_run) == 2 and (
+                core._runs.same(past_run[1], clock_key[1]) or (past_run[1] is None and clock_key[1] is None))
+            resumed = core._ts(old) if unchanged else None
         progress = core._ts({"ts": thread.get("progress_at")})
         if resumed and (not progress or resumed > progress):
             clocks[tid] = {"run": clock_key, "ts": resumed.isoformat()}

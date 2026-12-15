@@ -216,7 +216,7 @@ def report_invalid_values(core, a):
     invalid = False
     for flag, raw, valid, expected in (
         ("--run-id", core._opt_str(a, "run_id"), _run_id(core, core._opt_str(a, "run_id")),
-         f"a turn ID matching {core.RUN_ID.pattern}"),
+         core._runs.EXPECTED),
         ("--effective", core._opt_str(a, "effective"),
          core._parse_pme(core._opt_str(a, "effective"), allow_slash=True),
          "provider:model@effort with a recognized effort"),

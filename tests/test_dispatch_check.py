@@ -573,3 +573,28 @@ class DispatchCheckTests(unittest.TestCase):
         self.bind_receipt(data=raw)
         self.ledger.write_text(self.ledger.read_text().replace("run-api", "run%3Aapi"))
         self.assertNotIn("invalid selection binding", self.cli("ledger-check"))
+
+    def test_decoded_hint_uses_the_unique_observed_child_turn(self):
+        observation = self.receipt_fixture()
+        observation.pop("runId")
+        encoded = "run:thread:thread%3Adelegated-task%3Acommand%253Amcp:ordinal:1"
+        decoded = "run:thread:thread:delegated-task:command:mcp:ordinal:1"
+        observation["childRunId"] = encoded
+        self.select_receipt()
+        args = ("dispatch-check", "--ref", "api", "--harness", "t3", "--catalog", self.catalog,
+                "--worker-run", decoded, "--observed", "-")
+        for flags in (("--expected", "pool-b:engine-b@high"), ("--selection", "selection-api"), ("--selection", "selection-api")):
+            self.cli(*args, *flags, data=observation)
+        self.assertEqual([r["worker_run"] for r in self.rows() if r["event"] == "select"], [encoded])
+        self.assertTrue(all(r["run_id"] == encoded for r in self.rows() if r["event"] == "dispatch-check"))
+        other = encoded.replace("%253A", "%3A")
+        out = self.cli(*args, "--expected", "pool-b:engine-b@high", data={**observation, "childRunId": other}, want=1)
+        self.assertIn("--worker-run=" + other, out)
+
+    def test_empty_observed_turn_does_not_bind_a_fallback(self):
+        observation = self.receipt_fixture()
+        self.select_receipt()
+        out = self.cli("dispatch-check", "--ref", "api", "--harness", "t3", "--catalog", self.catalog,
+                       "--selection", "selection-api", "--worker-run", "hint", "--observed", "-",
+                       data={**observation, "runId": ""}, want=1)
+        self.assertIn("invalid run ID", out)

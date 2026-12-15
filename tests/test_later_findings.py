@@ -14,9 +14,9 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.parent = self.head
         self.advance("Follow-up")
 
-    def finding(self, kind="security", **kwargs):
+    def finding(self, kind="security", run="late", **kwargs):
         flags = ("--finding-class", kind) if kind else ()
-        self.record("late", self.parent, *flags, result="findings", **kwargs)
+        self.record(run, self.parent, *flags, result="findings", **kwargs)
 
     def test_later_finding_requires_resolution(self):
         self.record("first", self.head)
@@ -43,9 +43,9 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
             with self.subTest(kind=kind):
                 self.ref = f"EX-{kind}"
                 self.scope()
-                self.record("first", self.head)
-                self.finding(kind)
-                self.assertIn("--resolves late", self.land(risk="low", rc=3))
+                self.record(f"first-{kind}", self.head)
+                self.finding(kind, run=f"late-{kind}")
+                self.assertIn(f"--resolves late-{kind}", self.land(risk="low", rc=3))
 
     def test_contained_range_with_a_different_base(self):
         middle = self.parent

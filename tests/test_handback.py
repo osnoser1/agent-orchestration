@@ -429,6 +429,7 @@ class HandbackTests(RetroWorkspace):
         self.assertEqual(rc, 1, out)
         self.assertIn("handback: incomplete", out)
         self.assertIn("invalid --run-id 'bad run'; expected", out)
+        self.assertIn("percent decodes (%XX)", out)
         self.assertIn("invalid --effective 'bad-rung'; expected", out)
         self.assertIn("orch.py log --event complete", self.action(out))
         self.assertFalse(self.ledger.exists())

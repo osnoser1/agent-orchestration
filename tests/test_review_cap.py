@@ -249,7 +249,7 @@ class ReviewCapTests(RetroWorkspace):
                 "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
         self.assertEqual(self.orch(*args, "--ref", "PR-7", "--head", head)[0], 0)
         before = self.rows()
-        self.assertEqual(self.orch(*args, "--ref", "app#7", "--head", head)[0], 0)
+        self.assertEqual(self.orch(*args, "--ref", "PR-7", "--head", head)[0], 0)
         self.assertEqual(self.rows(), before)
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "New")
         rc, out = self.orch(*args, "--ref", "app#7", "--head", self.git("rev-parse", "HEAD"))
@@ -257,6 +257,26 @@ class ReviewCapTests(RetroWorkspace):
         self.assertIn("action:", out)
         self.assertIn("fresh reviewer", out)
         self.assertEqual(self.rows(), before)
+
+    def test_run_cannot_move_between_review_records(self):
+        self.seed_rounds(0)
+        base, head = self.checkout()
+        self.git("remote", "add", "origin", "https://github.com/org/app.git")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "New")
+        other = self.git("rev-parse", "HEAD")
+        args = ("review-round", "--run-id", "same", "--base", base, "--result", "clean", "--evidence", "tests:passed",
+                "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        for first, second in (("app#7", "github.com/org/app#7"), ("PR-7", "https://github.com/org/app/pull/7"),
+                              ("app#7", "PR-7"), ("PR-7", "unrelated")):
+            with self.subTest(first=first, second=second):
+                self.seed_rounds(0)
+                self.assertEqual(self.orch(*args, "--ref", first, "--head", head)[0], 0)
+                before = self.rows()
+                for target in (other, head):
+                    rc, out = self.orch(*args, "--ref", second, "--head", target)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("fresh reviewer", out)
+                    self.assertEqual(self.rows(), before)
 
     def test_failure_accepts_encoded_run(self):
         rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",

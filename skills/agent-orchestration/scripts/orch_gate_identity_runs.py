@@ -25,6 +25,9 @@ def _decoded(value):
     return value
 
 
+EXPECTED = f"a turn ID of 1–200 characters matching {PLAIN.pattern} after up to four percent decodes (%XX)"
+
+
 def parse(value):
     if not isinstance(value, str):
         reason = "expected a string"
@@ -35,7 +38,7 @@ def parse(value):
     else:
         return Run(value)
     shown = repr(value[:80]) if isinstance(value, str) else type(value).__name__
-    raise ValueError(f"invalid run ID {shown}: {reason}; expected {PLAIN.pattern} after up to four percent decodes")
+    raise ValueError(f"invalid run ID {shown}: {reason}; expected {EXPECTED}")
 
 
 def key(value):
@@ -46,6 +49,17 @@ def key(value):
 
 def same(left, right):
     return (identity := key(left)) is not None and identity == key(right)
+
+
+def observed_hint(hint, observed, entries):
+    """Accept the decoded workaround only with one exact observed spelling."""
+    if not key(observed) or not key(hint) or _decoded(observed) != hint:
+        return False
+    for _, row in entries:
+        value = key(row.get("worker_run", row.get("run_id")))
+        if value and value != observed and _decoded(value) == hint and (row.get("exact_run") or "%" in value):
+            return False
+    return True
 
 
 def legacy_keys(rows):
@@ -107,7 +121,8 @@ def claim(decision, selection, run, base, head, stamp):
     if decision.get("worker_run"):
         bound = ReviewAttempt(cycle, *pinned, decision.get("selection", selection), key(decision["worker_run"]))
         if requested != bound:
-            raise ValueError("rerun dispatch-check --final-review with the original --selection and --worker-run")
+            pick = f"--selection={bound.selection}" if bound.selection else "omit --selection"
+            raise ValueError(f"rerun dispatch-check --final-review with {pick} and --worker-run={bound.run}")
         return None
     return {**{k: v for k, v in decision.items() if k != "idempotency_key"},
             "cycle": cycle, "selection": selection, "worker_run": run, "exact_run": True, "ts": stamp}
