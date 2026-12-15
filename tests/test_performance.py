@@ -571,6 +571,31 @@ class PerformanceGuard(unittest.TestCase):
         loads = [sum(weight for name, weight in weights.items() if assigned[name] == index) for index in range(2)]
         self.assertEqual(loads, [10.0, 10.0])
 
+    def test_twelve_unweighted_tests_raise_peak_by_at_most_one_estimate(self):
+        count = 12
+        weights = {f"test_{module}.Example.test_recorded_{index:02}": weight
+                   for module, weight in (("fast", 2.0), ("slow", 4.0)) for index in range(count)}
+        estimates = {f"{prefix}_{index:02}": weight for prefix, weight in (
+            ("test_fast.Example.test_new", 2.0),
+            ("test_new_module.Example.test_new", 3.0),
+            ("test_repo_output_contract.RepoContract.test_behaviour_case_new", 4.0),
+        ) for index in range(4)}
+
+        def loads(predicted_weights):
+            cases = [unittest.FunctionTestCase(lambda: None) for _ in predicted_weights]
+            for case, name in zip(cases, predicted_weights):
+                case.id = lambda name=name: name
+            suite = unittest.TestSuite(cases)
+            with patch.object(performance.Path, "read_text", return_value=json.dumps(weights)):
+                return [sum(predicted_weights[case.id()] for case in performance.suite_shard(suite, index, count))
+                        for index in range(1, count + 1)]
+
+        baseline = loads(weights)
+        self.assertEqual(baseline, [6.0] * count)
+        expanded = loads(weights | estimates)
+        self.assertLessEqual(max(expanded) - max(baseline), max(estimates.values()))
+        self.assertEqual(sum(expanded) - sum(baseline), sum(estimates.values()))
+
     def test_record_weights_only_replaces_file_for_a_passing_suite(self):
         class Example(unittest.TestCase):
             def test_ok(self):
@@ -612,10 +637,9 @@ class PerformanceGuard(unittest.TestCase):
         self.assertCountEqual([case for shard in shards for case in shard], cases)
         self.assertTrue(all(shards))
 
-        expanded = unittest.TestSuite([make_case(-1), suite])
+        reordered = unittest.TestSuite(reversed(cases))
         for index, shard in enumerate(shards, start=1):
-            unchanged = [case for case in performance.suite_shard(expanded, index, 3) if case in cases]
-            self.assertEqual(unchanged, shard)
+            self.assertEqual(list(performance.suite_shard(reordered, index, 3)), list(reversed(shard)))
 
     def test_check_pr_prints_net_line_growth_and_warns_softly(self):
         with tempfile.TemporaryDirectory() as tmp:
