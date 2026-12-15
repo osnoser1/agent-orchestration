@@ -34,7 +34,8 @@ def _claim(core, value):
                 path = route[1].removesuffix("/-")
                 repo = core._landing_remote_repo(f"{url.scheme}://{url.netloc}/{path}")
                 if repo := _repository(repo):
-                    return repo, "issue" if route[2].lower() == "issues" else "pr", route[3]
+                    kind = {"issues": "issue", "merge_requests": "mr"}.get(route[2].lower(), "pr")
+                    return repo, kind, route[3]
         except ValueError:
             pass
         return "", "unverified", ""
@@ -66,8 +67,8 @@ def _local_identity(repo, value):
     return dict(version=1, kind="local", namespace=repo, local_id=value)
 
 
-def _unverified(value, item):
-    return dict(version=1, kind="unverified", item_id=item, claim=value)
+def _unverified(value, item, kind="unknown"):
+    return dict(version=1, kind="unverified", item_kind=kind, item_id=item, claim=value)
 
 
 def resolve_ref(core, value, namespace, remotes):
@@ -83,7 +84,7 @@ def _resolve_input(value, claim, namespace, remotes):
     if re.fullmatch(r"PR-[1-9][0-9]*", value, re.I):
         return dict(_local_identity(namespace, value), external="unverified")
     if "/" not in name:
-        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item)
+        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item, kind)
     for repo in remotes:
         if not (repo := _repository(repo)):
             continue
@@ -93,8 +94,8 @@ def _resolve_input(value, claim, namespace, remotes):
             candidates.add(repo)
     if len(candidates) == 1:
         repo = candidates.pop()
-        return _forge(repo, kind, item, {"fetch": repo})
-    return _unverified(name if _REPO.fullmatch(name) else "", item)
+        return _forge(repo, "pr" if kind == "mr" else kind, item, {"fetch": repo})
+    return _unverified(name if _REPO.fullmatch(name) else "", item, kind)
 
 
 def _decode(core, row):
@@ -125,7 +126,7 @@ def _decode(core, row):
     if claim := _claim(core, value):
         name, kind, item = claim
         if repo := (name if "://" in value else _qualified(name)):
-            return kind, repo, item
+            return "pr" if kind == "mr" else kind, repo, item
         return None
     if len(value) == 64:
         return None

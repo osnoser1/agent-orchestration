@@ -67,6 +67,11 @@ class RefIdentity(unittest.TestCase):
             self.assertEqual(fact["proof"], {"fetch": "forge.test/me/example"})
             self.assertEqual((fact["kind"], fact["item_id"]), ("pr", "7"))
 
+    def test_unverified_kind_survives_missing_remote(self):
+        for route, kind in (("issues", "issue"), ("pull", "pr"), ("-/merge_requests", "mr")):
+            fact = stored(f"https://forge.test/team/example/{route}/7")["ref_identity"]
+            self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", kind))
+
     def test_legacy_local_spellings_are_candidates_only(self):
         for label in ("feature/login", "EX 7", "JIRA-12 fix", "ABC-1+2", "release/2.0"):
             new = stored(label)
