@@ -643,7 +643,6 @@ def landing_recovery(core, a, preflight, policy, entries):
 def rebase_stale_action(core, a, root, repo, ref, final, tip):
     git = ("git", "-C", root)
     check = core.shlex.join((*git, "rev-parse", "HEAD"))
-    # Rebasing a merge can discard the reviewed conflict resolution.
     update = ("merge", "--no-ff", "--no-edit", tip) if final.get("repair_tree") else ("rebase", "--onto", tip, final["base"])
     command = core.shlex.join((*git, *update))
     retry = core._land_check_command(a, "--base", tip, omit=("base", "head"))

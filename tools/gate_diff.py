@@ -83,9 +83,19 @@ class History:
                 stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
         self.repo = cwd / "checkout"
         shutil.copytree(inputs / "checkout", self.repo)
-        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
-        behaviour.fixture_target(self.repo, self.env, self.base)
         topology = story["topology"]
+        policy = self.repo / ".agents/orchestration.md"
+        if topology.get("check_new_target"):
+            with policy.open("a") as stream:
+                stream.write('- Merged-result check: ["python3", "-c", "from pathlib import Path; '
+                             "raise SystemExit(int(Path('upstream-1.txt').exists()))\"]\n")
+        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
+        if topology.get("queue_on_head"):
+            with policy.open("a") as stream:
+                stream.write("- Merge-queue: on\n")
+            self.git("commit", "-am", "enable merge queue")
+            self.head = self.git("rev-parse", "HEAD")
+        behaviour.fixture_target(self.repo, self.env, self.base)
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
         self.ref = story["ref"]
         self.risk = story.get("risk", "low")
@@ -151,7 +161,8 @@ class History:
             kind = "scope"
         self.ref = event.get("ref", self.ref)
         base = self.names[event["review_base"]] if "review_base" in event else self.base
-        span = ["--base", base, "--head", self.head]
+        head = self.names[event["review_head"]] if "review_head" in event else self.head
+        span = ["--base", base, "--head", head]
         up = "../" if self.inside(event) else ""
         common = ["--ref", self.ref, "--ledger", up + "ledger.jsonl", "--catalog", up + "catalog.yaml"]
         repo = [] if up else ["--repo-dir", "checkout"]
@@ -306,6 +317,8 @@ def observe(rc, output, action, rows):
         decision["used"] = match[1]
     if match := re.search(r"^(?:evidence|review range): (\S+) \((.+)\)", output, re.M):
         decision.update(range=match[1], mode=match[2])
+    if match := re.search(r"^merged-result: (exit \d+)$", output, re.M):
+        decision["merged_result"] = match[1]
     observe_receipts(decision, rows)
     if rc:
         review = decision["next"].get("review-round", [])

@@ -1,0 +1,22 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "check_new_target": true},
+  "ref": "EX-7",
+  "pools_fixture": "repair-once.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "findings", "args": ["--finding-class", "follow-up"], "expect": {"budget": "1/1"}},
+    {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0}},
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "conflict:1", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 0, "decision": "merge-repair"}},
+    {"event": "land-check", "expect": {"rc": 3, "selection": "review-{H1}-1"}},
+    {"event": "follow", "command": "select", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "repair", "expect": {"worker_run": "repair"}},
+    {"event": "follow", "command": "review-round", "expect": {"cap_decision": "land"}},
+    {"event": "merge", "automatic": true, "base": "B2", "head": "H2", "expect": {"rc": 0}},
+    {"event": "land-check", "checkout": "H1", "review_base": "B1", "review_head": "H1", "expect": {"rc": 3, "action": "hold landing", "close_and_redesign": false, "used": "repair", "merged_result": "exit 1"}},
+    {"event": "land-check", "checkout": "H2", "expect": {"rc": 3, "selection": "review-{H2}-1", "close_and_redesign": false}},
+    {"event": "follow", "command": "select", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "update", "expect": {"rc": 0}},
+    {"event": "follow", "command": "review-round", "expect": {"rc": 0, "cap_decision": "land"}},
+    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "update"}}
+  ]
+}

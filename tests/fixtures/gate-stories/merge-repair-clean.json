@@ -15,12 +15,6 @@
     {"event": "follow", "command": "dispatch-check", "run": "repair", "expect": {"worker_run": "repair"}},
     {"event": "land-check", "expect": {"rc": 3, "commands": ["review-round"]}},
     {"event": "follow", "command": "review-round", "expect": {"cap_decision": "land"}},
-    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "repair"}},
-    {"event": "merge", "automatic": true, "base": "B2", "head": "H2", "expect": {"rc": 0}},
-    {"event": "land-check", "expect": {"rc": 3, "close_and_redesign": false, "selection": "review-{H2}-1"}},
-    {"event": "follow", "command": "select", "expect": {"rc": 0}},
-    {"event": "follow", "command": "dispatch-check", "run": "update", "expect": {"rc": 0}},
-    {"event": "follow", "command": "review-round", "expect": {"rc": 0, "cap_decision": "land"}},
-    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "update"}}
+    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "repair"}}
   ]
 }

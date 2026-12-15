@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "queue_on_head": true},
+  "ref": "EX-7",
+  "pools_fixture": "repair-once.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "findings", "args": ["--finding-class", "follow-up"], "expect": {"budget": "1/1"}},
+    {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0}},
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "conflict:1", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 0, "decision": "final-review", "action": "select", "range": "{B1}..{H1}"}}
+  ]
+}
