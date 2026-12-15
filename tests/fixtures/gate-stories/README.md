@@ -15,13 +15,15 @@ short action. Use `{"$optional": value}` for a field that must match if present.
 For an outstanding issue, set `known_failure` on the story and pin each
 affected event's `known_actual` to the failing fields and values. Use dotted
 keys for nested fields and `{"$missing": true}` for an absent field. Only
-identical failures on both revisions are exempt. Remove the pins and issue
+identical decisions on both revisions qualify for a pinned failure. Remove the pins and issue
 when the story passes. See [the post-cap case](post-cap-replacement.json).
 
-An event that uses a new flag can declare `"requires": "--new-flag"`.
-When the base CLI rejects that flag as unrecognized, comparison stops at
-that prefix. All branch expectations still apply. Remove the declaration
-when the base supports the flag. Other CLI errors still fail.
+For a new boolean switch, add it to `args` and declare `"requires": "--new-flag"`
+on that event. The base runs the same event without the switch, and comparison
+continues through every prefix. For an existing story the base command's
+`--help` must omit the switch. Remove `requires` once the base supports it.
+New subcommands, choice values and incompatible inputs still need a shared
+replay path. Both CLIs must complete each event.
 
 - `topology` names the initial merge base and feature head and identifies the
   target ref. Optional `remotes` maps names to synthetic URLs. The target starts
@@ -38,7 +40,7 @@ when the base supports the flag. Other CLI errors still fail.
   `follow` runs the named command from the current action chain with a fake
   observation or verdict. Supply `run` to replace an automatic selection ID
   with a deterministic one. See [the rebase loop](rebased-final-review-loop.json).
-- Assert `rc`, `action`, ordered `commands`, the next `selection` ID, structured `next` arguments, `pending` (requested finding IDs or recovery steps), `result`,
+- Assert `rc`, `action`, full action `text`, ordered `commands`, the next `selection` ID, structured `next` arguments, `pending` (requested finding IDs or recovery steps), `result`,
   `decision`, `cap_decision`, `budget` (used/limit), `identity`, `worker_run`,
   `range`, `mode`, `finding_classes`, `resolves`, `evidence`, `used` (receipt
   run), `close_and_redesign` or `interrupt` where emitted. Use symbolic ranges such as `{B}..{H}`.

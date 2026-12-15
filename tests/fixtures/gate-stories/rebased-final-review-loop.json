@@ -16,9 +16,10 @@
     {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0}, "known_actual": {"rc": 1}},
     {"event": "follow", "command": "review-round", "run": "final", "expect": {"rc": {"$optional": 0}}},
     {"event": "land-check", "expect": {"action": "land now", "selection": null}, "known_actual": {"action": "hold landing", "selection": "review-{B}-1"}},
-    {"event": "follow", "command": "select", "expect": {"rc": {"$optional": 0}}},
+    {"event": "follow", "command": "select", "run": "update-selection", "expect": {"rc": {"$optional": 0}}},
     {"event": "follow", "command": "dispatch-check", "run": "final", "expect": {"rc": {"$optional": 0}}},
     {"event": "follow", "command": "review-round", "expect": {"rc": {"$optional": 0}}, "known_actual": {"rc": 1}},
-    {"event": "land-check", "expect": {"action": "land now", "selection": null, "used": "final"}, "known_actual": {"action": "hold landing", "selection": "review-{B}-2", "used": {"$missing": true}}}
+    {"event": "land-check", "expect": {"action": "land now", "selection": null, "used": "final"}, "known_actual": {"action": "hold landing", "selection": "review-{B}-2", "used": {"$missing": true}}},
+    {"event": "report", "run": "final", "result": "findings", "expect": {"rc": 1}}
   ]
 }
