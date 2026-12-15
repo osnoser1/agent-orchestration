@@ -89,6 +89,7 @@ def _tick_stalls(core, threads, options, now, previous):
         if old.get("waiting") and isinstance(past_run, list) and past_run[:1] == run[:1]:
             resumed = now
         else:
+            # run-identity-exempt: any change to the snapshot restarts the clock, including unparsable run IDs
             resumed = core._ts(old) if past_run == run else None
         progress = core._ts({"ts": thread.get("progress_at")})
         if resumed and (not progress or resumed > progress):
@@ -141,7 +142,7 @@ def _managed_tick(core, snapshot, plan, options):
                 or t["id"] not in row["threads"]):
             continue
         done = core._state_kind(row["state"], options) == "done"
-        if not isinstance(run, str) or not core.RUN_ID.fullmatch(run):
+        if not isinstance(run, str) or not core._runs.key(run):
             if done:
                 continue
             raise ValueError("refresh the managed snapshot with the closed child's verified run_id")

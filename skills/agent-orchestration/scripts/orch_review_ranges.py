@@ -171,7 +171,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         unresolved = _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options,
                                            command_args, qualify_fix)
         ready = [(n, row) for n, row in unresolved if (row["base"], row["head"]) == old]
-    qualifying = [(n, prior) for n, prior in ready if prior.get("run_id") not in implementer_runs]
+    qualifying = [(n, prior) for n, prior in ready if core._runs.key(prior.get("run_id")) not in implementer_runs]
     same_family = allow_same_family is None or allow_same_family(old_family)
     fixes = _verified_merge_fixes(core, qualifying, earlier, qualify_fix, options) if merge else ()
     if not core._qualifying_review([prior for _, prior in earlier], [row for _, row in qualifying], catalog, old_author, old_family,
@@ -235,7 +235,7 @@ def _check_range_diff(core, row, earlier, repo_dir, catalog, author_for, options
         raise ValueError(f"pass --implementer {author['model']} from the rebased range's scope receipt")
     same_family = allow_same_family is None or allow_same_family(family)
     retry = retry_command or _range_diff_retry(core, row, repo_dir, command_args)
-    if row.get("run_id") in implementer_runs:
+    if core._runs.key(row.get("run_id")) in implementer_runs:
         raise ValueError(f"review run {row['run_id']} is an implementer run; use a distinct reviewer run: "
                          f"{retry}")
     if not core._qualifying_review([row], [row], models, author, family,
@@ -441,7 +441,7 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, r
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
         return core._sibling_module("orch_review_plan").Advice(f"restore the review of {delta} or review the full range and record with {command}", command)
     targets = [(m, prior) for m, prior in bound
-               if prior.get("run_id") in runs and core._review_rounds._resolution_target(core, prior)]
+               if core._runs.key(prior.get("run_id")) in runs and core._review_rounds._resolution_target(core, prior)]
     if advice := core._sibling_module("orch_review_receipts").empty_delta_resolution_action(
         core, a, repo_dir, row, targets, options, [prior for _, prior in verified],
     ):
@@ -454,7 +454,7 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, r
     rounds = core._review_rounds
     if (missing and row.get("run_id") and not row.get("_implementer_run")
             and rounds._resolution_source_ready(core, row, n, options)):
-        earlier = {prior.get("run_id") for m, prior in bound if m < n and prior.get("run_id") in missing
+        earlier = {prior.get("run_id") for m, prior in bound if m < n and core._runs.key(prior.get("run_id")) in missing
                    and rounds._resolution_target(core, prior) and not rounds._resolution_issue(core, row, prior, m, options)}
         if set(missing).issubset(earlier):
             amend = _review_fix_command(core, a, repo_dir, repo, ref, resolves=missing, amend=row["run_id"])

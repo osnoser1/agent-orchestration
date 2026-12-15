@@ -12,7 +12,7 @@ from .repo_versions import git_output
 FRAGMENTS = 'tools/added-comments'
 DIRECTIVE = re.compile(
     r'^(?:#!|#\s*(?:noqa\b|type\s*:|pyright\s*:|mypy\s*:|ruff\s*:|'
-    r'pylint\s*:|flake8\s*:|pragma\s*:|coverage\s*:|nosec\b|'
+    r'pylint\s*:|flake8\s*:|pragma\s*:|coverage\s*:|nosec\b|run-identity-exempt\s*:|'
     r'SPDX-License-Identifier\s*:|copyright\b|license\b|coding\s*[:=]))', re.I)
 
 

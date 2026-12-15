@@ -278,6 +278,31 @@ def self_test_cases():
          lambda r: _append(r, "AGENTS.md", "\nRun `orch.py check --full`, then `orch.py select --full`; `--bogus` outside a mention is ignored.\n"), None),
         ("subcommand missing from README", "cli",
          lambda r: _edit(r, "README.md", ", `orch.py select --full`", ""), None),
+        ("renamed turn comparison", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef match(row, t):\n    turn = row.get("run_id")\n    return turn == t\n'), None),
+        ("raw turn alphabet", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef valid(row):\n    return core.RUN_ID.fullmatch(row["worker_run"])\n'), None),
+        ("raw worker turn comparison", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef matches(row, turn):\n    return row.get("worker_run") == turn\n'), None),
+        ("string literal cannot exempt a comparison", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(run, t):\n    return run == t or "# run-identity-exempt: "\n'), None),
+        ("snapshot exemption does not cover a second comparison", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(run, past_run, row, t):\n'
+                           '    # run-identity-exempt: snapshot\n    return past_run == run and row["run_id"] == t\n'), None),
+        ("snapshot exemption cannot cover a chain", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(run, past_run, t):\n'
+                           '    return past_run == run == t  # run-identity-exempt: snapshot\n'), None),
+        ("turn comparison exempted without a reason", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py",
+                           '\ndef changed(row, turn):\n    # run-identity-exempt:\n    return row.get("run_id") != turn\n'), None),
+        ("turn comparison exempted one line too early", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(row, turn):\n    # run-identity-exempt: snapshot\n'
+                           '    seen = row.get("run_id")\n    return seen != turn\n'), None),
+        ("snapshot comparison with a stated exemption passes", None,
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py",
+                           '\ndef changed(row, turn):\n    # run-identity-exempt: any snapshot change restarts the clock\n'
+                           '    first = row.get("run_id") != turn\n'
+                           '    return first or row.get("worker_run") != turn  # run-identity-exempt: snapshot change\n'), None),
         ("unregistered preference", "knobs",
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo.missing", 3)\n'), None),
         ("undocumented preference", "knobs",

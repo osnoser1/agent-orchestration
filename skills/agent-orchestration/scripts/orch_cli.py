@@ -99,7 +99,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "snapshot": "snapshot --from t3 page-1.json page-2.json --out snapshot.json",
     "tick": "tick --from t3 page-1.json page-2.json --mine owner-thread",
     "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
-    "review-round": 'review-round --ref PR-42 --run-id review-1 --base "$base" --head "$head" --evidence unit:passed --result clean',
+    "review-round": 'review-round --ref PR-42 --run-id "$REVIEW_RUN_ID" --base "$base" --head "$head" --evidence unit:passed --result clean',
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
     "board": "board --mine owner-thread",

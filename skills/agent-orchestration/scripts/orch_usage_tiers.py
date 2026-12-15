@@ -270,7 +270,7 @@ def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallb
             continue
         if ref := core._ledger_ref_key(entry.get("ref")):
             by_ref.setdefault(ref, []).append((stamp, entry))
-        if isinstance(run := entry.get("worker_run", entry.get("run_id")), str) and module.RUN_ID.fullmatch(run):
+        if isinstance(run := entry.get("worker_run", entry.get("run_id")), str) and core._runs.key(run):
             for source in module.SOURCES:
                 by_run[module._run_key(source, run)] = entry
 
@@ -279,8 +279,8 @@ def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallb
         return core._sibling_module("orch_usage_commands")._usage_attribution(core, plans_dir, source, board, aliases)
 
     def lookup(row, observed):
-        if isinstance(run := row.get("run_key"), str) and run in by_run:
-            return by_run[run]
+        if isinstance(usage_key := row.get("run_key"), str) and usage_key in by_run:
+            return by_run[usage_key]
         source = row.get("source")
         role, ref, repo = attribution(source if isinstance(source, str) else None)(row["tier_thread"])
         role = row.get("role") if row.get("role") in core.VALID_ROLES else role

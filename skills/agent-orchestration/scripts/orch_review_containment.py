@@ -63,7 +63,7 @@ def _pending(core, evidence, destination, target, commits, start):
             continue
         if any(source <= commits(*review) <= commits(*target) for review in full):
             continue
-        if any(row.get("run_id") in runs and commits(*review) <= commits(*target) for review, runs in fixes):
+        if any(core._runs.key(row.get("run_id")) in runs and commits(*review) <= commits(*target) for review, runs in fixes):
             continue
         yield n, row
 
@@ -105,7 +105,7 @@ def recovery_commands(core, a, repo_dir, repo, ref, rows, *, fix=False, current=
                  and core._review_rounds._resolution_target(core, row)}
         if fixes:
             commands.append(core._review_fix_command(a, repo_dir, repo, ref, *current, resolves=sorted(fixes)))
-            rows = [row for row in rows if row.get("run_id") not in fixes]
+            rows = [row for row in rows if core._runs.key(row.get("run_id")) not in fixes]
     affected = {}
     for row in rows:
         base, head = row.get("base"), row.get("head")

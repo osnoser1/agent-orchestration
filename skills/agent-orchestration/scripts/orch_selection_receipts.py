@@ -5,7 +5,7 @@ from uuid import uuid4
 
 
 def _valid_id(core, value):
-    return isinstance(value, str) and 0 < len(value) <= 200 and core.RUN_ID.fullmatch(value) is not None
+    return core._runs.key(value) is not None
 
 
 _SELECTION_EVENTS = ("select", "select-receipt", "dispatch-check")
@@ -58,6 +58,8 @@ def _candidate_details(core, result, role):
 
 def record(core, a, gate, result, run_id, rubric):
     repo = core._log_repo(a, core._repo_aliases(gate.assets), gate.root)
+    if repo is None:
+        raise ValueError("rerun select with --repo <canonical name> or set Repo-name in the repository policy")
     row = receipt_row(core, a, gate.assets, gate.now, repo, result, run_id, rubric)
     append(core, gate.path, row)
     action = result["action"].replace("; mark it provisional (log --provisional)", "")
@@ -87,6 +89,8 @@ def receipt_row(core, a, assets, now, repo, result, run_id, rubric):
     }
     if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
         row.update(base=a.base, head=a.head, review_families=getattr(a, "review_families", []))
+        if cycle := core._opt_str(a, "review_cycle"):
+            row["cycle"] = cycle
     if surface_rule := core._opt_str(a, "surface_rule"):
         row["surface_rule"] = surface_rule
     return row
@@ -110,7 +114,7 @@ def _stale(core, receipt, now, hours):
 
 
 def _rows(core, path, run_id):
-    return [row for _, row in core._ledger.backend(path).iter_entries(strict=True) if row.get("run_id") == run_id]
+    return [row for _, row in core._ledger.backend(path).iter_entries(strict=True) if core._runs.same(row.get("run_id"), run_id)]
 
 
 def lookup(core, selection, assets, path, now):
@@ -165,11 +169,15 @@ def fresh_reviewer(core, a, receipt, bound):
 
 
 def require_worker_run(core, run):
-    if not _valid_id(core, run):
+    if run is None:
         raise ValueError("pass the worker turn ID in --observed or with --worker-run")
+    try:
+        core._runs.parse(run)
+    except ValueError as exc:
+        raise ValueError(f"{exc}; pass the exact turn in --observed or with --worker-run") from None
 
 
-def bind(core, path, receipt, ref, now, check):
+def bind(core, path, receipt, ref, now, check, *, companion=None):
     result, _, _, _, inputs = check
     if result == "mismatch":
         return
@@ -182,7 +190,7 @@ def bind(core, path, receipt, ref, now, check):
         provider, model, effort = core._parse_pme(receipt["rung"], allow_slash=True)
     row = {
         **{k: v for k, v in receipt.items() if k != "idempotency_key"}, "event": "select", "ts": now.isoformat(timespec="seconds"),
-        "ref": core._clean_ref(ref), "worker_run": run, "requested": receipt["rung"],
+        "ref": core._clean_ref(ref), "worker_run": run, "exact_run": True, "requested": receipt["rung"],
         "provider": provider, "model": model, "effort": effort, "verified": verified,
         "provider_instance": provider if verified else receipt.get("provider_instance", provider),
     }
@@ -192,10 +200,11 @@ def bind(core, path, receipt, ref, now, check):
         row["worker"] = worker
     if executed is not None:
         row["executed_model"] = executed
-    if core._append_ledger(path, row, ("event", "run_id")):
+    if core._append_ledger(path, row, ("event", "run_id"), companion=companion):
         return
     prior = next((item for item in _rows(core, path, row["run_id"]) if item.get("event") == "select"), {})
-    if (any(prior.get(key) != row.get(key) for key in ("worker_run", "ref"))
+    if (companion or not core._runs.replays(prior, "worker_run", run, core._ledger.backend(path).iter_decisions())
+            or prior.get("ref") != row.get("ref")
             or prior.get("worker") and row.get("worker") and prior["worker"] != row["worker"]):
         raise ValueError("receipt already bound; rerun select with a fresh --run-id for a different worker turn")
 
@@ -238,7 +247,7 @@ def audit(core, path, repo, aliases, now, assets):
         if event == "select-receipt":
             if not _valid_receipt(core, row):
                 findings.append((pos, "invalid selection receipt"))
-            elif run_id in receipts:
+            elif core._runs.key(run_id) in receipts:
                 findings.append((pos, "duplicate selection receipt"))
             else:
                 receipts[run_id] = pos, row
@@ -246,12 +255,12 @@ def audit(core, path, repo, aliases, now, assets):
             prior = receipts.get(run_id) if _valid_id(core, run_id) else None
             if not prior or not _valid_binding(core, row, prior[1]):
                 findings.append((pos, "invalid selection binding or receipt ordering"))
-            elif run_id in bindings:
+            elif core._runs.key(run_id) in bindings:
                 findings.append((pos, "duplicate selection binding"))
             else:
                 bindings.add(run_id)
     for run_id, (pos, row) in receipts.items():
-        if run_id not in bindings and _stale(core, row, now, hours):
+        if core._runs.key(run_id) not in bindings and _stale(core, row, now, hours):
             findings.append((pos, "orphan selection receipt"))
     return sorted(findings)
 

@@ -282,7 +282,8 @@ def _missing_payload_output(cwd, expected):
 
 def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
     """Run a scenario in order, sharing its disposable assets, plan and ledger."""
-    with tempfile.TemporaryDirectory(prefix="ao-replay-") as folder:
+    # A random eight-hex suffix looks like a generated worktree to repository discovery.
+    with tempfile.TemporaryDirectory(prefix="ao-replay-", suffix="-fixture") as folder:
         cwd = Path(folder)
         shutil.copytree(inputs, cwd, dirs_exist_ok=True)
         if extra_inputs is not None and extra_inputs.is_dir():

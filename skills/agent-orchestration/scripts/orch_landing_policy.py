@@ -364,7 +364,7 @@ def _live_signal(core, a, preflight, assets):
 
 
 def status_digest(core, review):
-    metadata = {"host_id", "idempotency_key", "skill_version"}
+    metadata = {"host_id", "idempotency_key", "skill_version", "exact_run"}
     return core._landing_fingerprint({key: value for key, value in review.items() if key not in metadata})
 
 
@@ -379,7 +379,7 @@ def valid_status(core, evidence, review, head):
             continue
         return (status.get("head") == head == review.get("head") and status.get("state") == "success"
                 and status.get("producer") == evidence.get("posted_by")
-                and status.get("run_id") == review.get("run_id")
+                and core._runs.same(status.get("run_id"), review.get("run_id"))
                 and review.get("family") and review.get("relation") == "cross-family"
                 and status.get("description") == "v1 review=" + status_digest(core, review))
     return False

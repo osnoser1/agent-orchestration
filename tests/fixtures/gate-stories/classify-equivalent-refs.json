@@ -1,0 +1,12 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "PR-7",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "rev", "result": "findings", "expect": {"rc": 0, "result": "findings"}},
+    {"event": "report", "ref": "example#7", "run": "rev", "result": "findings", "expect": {"rc": 0, "result": "findings"}},
+    {"event": "report", "ref": "PR-7", "run": "rev", "result": "findings", "args": ["--finding-class", "security"], "expect": {"rc": 0, "finding_classes": {"security": 1}}},
+    {"event": "report", "ref": "example#7", "run": "rev", "result": "findings", "args": ["--finding-class", "security"], "expect": {"rc": 0, "finding_classes": {"security": 1}}},
+    {"event": "land-check", "expect": {"rc": 3}}
+  ]
+}

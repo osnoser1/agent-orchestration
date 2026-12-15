@@ -2,6 +2,7 @@
 
 import os
 import re
+from uuid import uuid4
 
 
 POLICIES = ("final-review", "close-and-redesign", "ask")
@@ -28,10 +29,11 @@ def history(core, path, repo, ref, assets, entries=None):
     scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
               and core._repo_identity.matches_row(core, row, {repo}, aliases)
               and cap_ref_key(core, row.get("ref")) == ref_key]
+    scoped = core._runs.historical(scoped, evidence=core._review_rounds._round_evidence)
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
-    final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") == decision.get("worker_run")), {})
+    final = next((row for row in rounds if row.get("cap_decision") and core._runs.same(row.get("run_id"), decision.get("worker_run"))), {})
     return rounds, decision, final
 
 
@@ -86,7 +88,24 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     return None
 
 
-def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=None, entries=None, verifying=False):
+def _update_conflict(core, path, repo, assets, decision, selection, run, base, head):
+    aliases = core._repo_aliases(assets)
+    entries = core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
+    for _, row in entries:
+        if (row.get("event") != "select" or row.get("role") != "reviewer"
+                or not core._repo_identity.matches_row(core, row, {repo}, aliases)
+                or row.get("cycle") != decision.get("cycle")):
+            continue
+        bound = core._runs.replays(row, "worker_run", run, core._ledger.backend(path).iter_decisions())
+        if _reviewed_range(row) == (base, head):
+            if not core._runs.same(row.get("run_id"), selection) or not bound:
+                return f"rerun dispatch-check --final-review with --selection={row['run_id']} and --worker-run={row['worker_run']}"
+        elif bound:
+            return "dispatch a fresh reviewer turn and rerun dispatch-check --final-review with its --worker-run"
+    return None
+
+
+def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=None, entries=None, verifying=False, bind=None):
     final_flag = core._opt_bool(a, "final_review")
     if not ref or (role not in WORKERS and not final_flag):
         return None
@@ -108,21 +127,29 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 except ValueError as exc:
                     return str(exc)
                 if core._opt_str(a, "available"):
+                    a.review_cycle = decision.get("cycle")
                     a.final_review = True
                     a.run_id = core._opt_str(a, "run_id") or "auto"
                     return _filter_authors(core, a, assets, root, repo, ref, authors)
+                if bind:
+                    conflict = _update_conflict(core, path, repo, assets, decision, a.selection, run, base, head)
+                    if conflict:
+                        return conflict
+                    bind(None)
                 return None
         if final_flag:
             if (role == "reviewer" and decision.get("decision") == "final-review" and not final
-                    and (not decision.get("worker_run") or verifying or (now is not None and decision["worker_run"] == run))):
+                    and (not decision.get("worker_run") or verifying or (now is not None and core._runs.replays(
+                        decision, "worker_run", run, core._ledger.backend(path).iter_decisions())))):
                 if now is not None:
-                    if not isinstance(run, str) or not core.RUN_ID.fullmatch(run):
+                    if not isinstance(run, str) or not core._runs.key(run):
                         retry = core._orch_command(a, "dispatch-check", "--final-review", "--ref", ref,
                                                    "--role", "reviewer", preserve=("selection", "expected", "assets", "ledger"))
                         return f'run {retry} --worker-run "$REVIEW_RUN_ID"'
-                    if not decision.get("worker_run"):
-                        core._append_ledger(path, {**{k: v for k, v in decision.items() if k != "idempotency_key"},
-                                                   "worker_run": run, "ts": now.isoformat(timespec="seconds")})
+                    if any(core._runs.same(row.get("run_id"), run) for row in rounds):
+                        return "dispatch a fresh reviewer turn and rerun dispatch-check --final-review with its --worker-run"
+                    bind(core._runs.claim(decision, core._opt_str(a, "selection"), decision.get("worker_run") or run,
+                                         core._opt_str(a, "base"), core._opt_str(a, "head"), now.isoformat(timespec="seconds")))
                 return None
         elif not decision and ordinary_rounds(rounds, options) < options["max_rounds"]:
             return None
@@ -227,14 +254,14 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
                     retry = cap_command(core, a, ref, repo, root)
                     core._action(f'run {retry} --base "$REVIEW_BASE" --head "$REVIEW_HEAD" with the current PR range')
                     return 3
-                decision.update(base=base, head=head)
+                decision.update(base=base, head=head, cycle=uuid4().hex)
             core._append_ledger(path, decision)
     report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options)
     return 0
 
 
 def check_result(core, a, row, decision, final, root, retry):
-    if (decision["decision"] != "final-review" or final or decision.get("worker_run") != row["run_id"]):
+    if (decision["decision"] != "final-review" or final or not core._runs.same(decision.get("worker_run"), row["run_id"])):
         raise ValueError("run " + cap_command(core, a, row["ref"], row["repo"], root))
     if ((row.get("base"), row.get("head")) != (decision["base"], decision["head"])
             or row.get("dirty") is not False or row.get("delta_from") or row.get("scope")):
@@ -276,7 +303,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
                                                   final, row["base"], row["head"]))
     else:
         check_result(core, command_args, row, decision, final, repo_dir, retry)
-    if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True,
+    if core._runs.key(row["run_id"]) in core._review_author_runs(path, row["ref"], names, aliases, strict=True,
                                                  key=lambda label: cap_ref_key(core, label)):
         command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
         raise ValueError(f"run {command} and record the independent reviewer run")
@@ -285,7 +312,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
 def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, options):
     rounds, decision, final = history(core, path, repo, ref, assets)
     number = next((count for count, row in numbered_rounds(rounds, options)
-                   if row.get("run_id") == recorded["run_id"]), n)
+                   if core._runs.same(row.get("run_id"), recorded["run_id"])), n)
     if not recorded.get("cap_decision"):
         return number, False
     if cap_rebase_receipt(recorded):
@@ -347,7 +374,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
         return False
     update = core._sibling_module("orch_cap_update")
     authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row), a=a)
-    if row["run_id"] in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
+    if core._runs.key(row["run_id"]) in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
                                                  key=lambda label: cap_ref_key(core, label),
                                                  roles=("implementer", "orchestrator")):
         return False
@@ -367,19 +394,22 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
             continue
         event, run = entry.get("event"), entry.get("run_id")
         if event == "review-round":
-            if run == row["run_id"]:
+            if core._runs.same(run, row["run_id"]):
                 break
-            if run == final["run_id"]:
+            if core._runs.same(run, final["run_id"]):
                 started = True
         if not started or entry.get("role") != "reviewer" or _reviewed_range(entry) != _reviewed_range(row):
             continue
         if event == "select-receipt":
             receipts[run] = entry.get("rung")
-        if (event == "select" and entry.get("worker_run") == row["run_id"]
+        if event == "select" and entry.get("worker_run") and not core._runs.same(entry["worker_run"], row["run_id"]):
+            return False
+        if (event == "select" and core._runs.same(entry.get("worker_run"), row["run_id"])
                 and receipts.get(run) and receipts[run] == entry.get("requested")
                 and all(entry.get(k) == row.get(k) for k in ("provider", "effort"))
                 and isinstance(model := entry.get("model"), str) and resolve(model)[0] == reviewer):
             bound = entry
+            break
     if not bound:
         return False
     if required is None:
@@ -400,7 +430,7 @@ def updated_range_action(core, a, root, repo, ref, final, base, head, *, require
     except ValueError as exc:
         return str(exc)
     prefix = "review-" + head
-    used = {row.get("run_id") for _, row in core._sibling_module("orch_selection_history").ranking_rows(core, path)
+    used = {core._runs.key(row.get("run_id")) for _, row in core._sibling_module("orch_selection_history").ranking_rows(core, path)
             if row.get("event") in ("select-receipt", "dispatch-check", "select")}
     selection = next(f"{prefix}-{n}" for n in range(1, len(used) + 2) if f"{prefix}-{n}" not in used)
     risk = core._opt_str(a, "risk") or "high"
@@ -434,7 +464,7 @@ def check_cap_rebase(core, a, row, final, rounds, root):
     if (base and head and base != final["base"] and head != final["head"] and base != head
             and not core._has_range_diff(row) and not row.get("delta_from") and row.get("dirty") is False
             and core._review_ranges._identified_review_run(core, row)
-            and all(prior.get("run_id") != row["run_id"] for prior in rounds)
+            and all(not core._runs.same(prior.get("run_id"), row["run_id"]) for prior in rounds)
             and core._landing_preflight._landing_merge_base(core, root, base, head) == base):
         if row["result"] != "clean":
             raise ValueError("review findings require redesign; run " + close_cap_command(core, a, ref, repo, root))

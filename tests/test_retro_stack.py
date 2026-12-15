@@ -432,6 +432,17 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertIn("command: no progress for 60 min", out)
         self.assertEqual(out.count("no progress"), 1, out)
 
+    def test_tick_stall_clock_compares_snapshot_run_ids_verbatim(self):
+        thread = dict(id="command", ref="PR-4", role="implementer", state="running", progress_at="2026-11-20T14:00:00Z")
+        for run in ("resumed", "", "has space", "run:" + "a" * 207):
+            with self.subTest(run=run[:12]):
+                (self.plans / "work.tick.json").unlink(missing_ok=True)
+                snapshot = self.snapshot([dict(thread, run_id=run, wait_kind="command")])
+                self.assertEqual(self.orch("tick", snapshot), (0, "action: none\n"))
+                self.snapshot([dict(thread, run_id=run)])
+                self.assertEqual(self.orch("tick", snapshot, now="2026-11-20T21:01:00Z")[1], "action: none\n")
+                self.assertIn("command: no progress for 60 min", self.orch("tick", snapshot, now="2026-11-20T22:01:00Z")[1])
+
     def test_tick_reports_stale_waiting_without_a_known_wait(self):
         path = self.snapshot([dict(id="worker", ref="PR-4", role="implementer", state="waiting",
                                    progress_at="2026-11-20T19:45:00Z")])

@@ -1,6 +1,8 @@
 """Repository-wide validation and check output."""
 
 import ast
+import io
+import tokenize
 import json
 import subprocess
 import sys
@@ -36,6 +38,92 @@ _PYTHON_FLOOR_TEXT = ".".join(map(str, PYTHON_FLOOR)) + "+"
 _ORCH_CLI = ORCH_SCRIPTS + "orch_cli.py"
 _CI_WEIGHT_REFRESH = ("after a full validate run, refresh weights with python3 -I tools/performance.py "
                       "--record-weights-from-ci <run-id of a green full validate run for this commit>")
+
+
+_RUN_FIELDS = {"run_id", "worker_run", "author_run_id", "runId", "childRunId", "complete_event", "run", "implementer_run", "resolves"}
+
+
+def _raw_run(node, aliases):
+    if isinstance(node, ast.Name):
+        return node.id in _RUN_FIELDS or node.id in aliases
+    if isinstance(node, ast.Attribute):
+        return node.attr in _RUN_FIELDS
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return any(_raw_run(item, aliases) for item in node.elts)
+    if isinstance(node, ast.Subscript):
+        field = node.slice
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
+        field = node.args[0]
+    else:
+        return False
+    return isinstance(field, ast.Constant) and field.value in _RUN_FIELDS
+
+
+def _local_nodes(scope):
+    for node in ast.iter_child_nodes(scope):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            yield node
+            yield from _local_nodes(node)
+
+
+def _run_aliases(nodes):
+    assignments = [(node.targets if isinstance(node, ast.Assign) else [node.target], node.value)
+                   for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value]
+    aliases = set()
+    while True:
+        found = {target.id for targets, value in assignments if _raw_run(value, aliases)
+                 for target in targets if isinstance(target, ast.Name)}
+        if found <= aliases:
+            return aliases
+        aliases.update(found)
+
+
+def _run_bypass(node, aliases):
+    if isinstance(node, ast.Compare):
+        for left, op, right in zip([node.left, *node.comparators], node.ops, node.comparators):
+            if isinstance(op, (ast.Is, ast.IsNot)) and any(isinstance(v, ast.Constant) and v.value is None for v in (left, right)):
+                continue
+            if isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot, ast.In, ast.NotIn)) and (
+                    _raw_run(left, aliases) or _raw_run(right, aliases)):
+                return True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        owner, method = node.func.value, node.func.attr
+        if method == "fullmatch" and getattr(owner, "attr", getattr(owner, "id", "")) == "RUN_ID":
+            return any(_raw_run(arg, aliases) for arg in node.args)
+        if method in ("eq", "ne", "__eq__", "__ne__"):
+            return any(_raw_run(arg, aliases) for arg in (owner, *node.args))
+    return False
+
+
+_RUN_EXEMPT = re.compile(r"#\s*run-identity-exempt:\s*\S")
+
+
+def _run_exemptions(source):
+    """An inline or preceding comment can explain one comparison."""
+    if "run-identity-exempt:" not in source:
+        return set()
+    return {token.start[0] + int(not token.line[:token.start[1]].strip())
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT and _RUN_EXEMPT.match(token.string)}
+
+
+def check_run_comparisons(tree, path, report, source):
+    if path == ORCH_SCRIPTS + "orch_gate_identity_runs.py":
+        return
+    exemptions = _run_exemptions(source)
+    for scope in ast.walk(tree):
+        if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        nodes = list(_local_nodes(scope))
+        aliases = _run_aliases(nodes)
+        for node in nodes:
+            if _run_bypass(node, aliases):
+                if node.lineno in exemptions and (not isinstance(node, ast.Compare) or len(node.ops) == 1):
+                    exemptions.remove(node.lineno)
+                    continue
+                report.error("run-identity", f"{path}:{node.lineno}: use core._runs.same or core._runs.key for turn comparisons, "
+                             "or state why the comparison is not about turn identity in a "
+                             "'# run-identity-exempt: <reason>' comment")
 
 
 def check_python_floor_declarations(root, texts, cli_description, report):
@@ -149,6 +237,7 @@ def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
                 source = path.read_text(encoding="utf-8")
                 if source_root == target_root and path.is_relative_to(Path(source_root) / ORCH_SCRIPTS):
                     tree = ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
+                    check_run_comparisons(tree, path.relative_to(source_root).as_posix(), report, source)
                     if path.relative_to(source_root).as_posix() == _ORCH_CLI:
                         cli_description = _cli_description(tree)
             except FileNotFoundError:
