@@ -18,9 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 SKILL_COMPONENT = "skill:agent-orchestration"
-
 LOG_EVENTS = ("select", "complete", "friction", "retro", "revert")
-
 MEASURED_FINISH_OUTCOMES = ("ok", "rework")
 
 
@@ -102,6 +100,8 @@ def _ledger_ref_key(ref):
 def _ledger_writer(path):
     """Start a fresh row after an interrupted append. Caller holds the ledger lock."""
     with open(path, "a+", encoding="utf-8") as stream:
+        if _group is not None:
+            _group.touch(path, stream.fileno())
         if stream.buffer.seek(0, os.SEEK_END):
             stream.buffer.seek(-1, os.SEEK_END)
             if stream.buffer.read(1) != b"\n":
@@ -149,7 +149,7 @@ OPTIMISTIC_ATTEMPTS = 2
 WRITES_ENABLED = False
 _Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days index",
                        defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90, None))
-_refs = _store_factory = None
+_refs = _store_factory = _group = None
 _repair = None
 _options = ContextVar("ledger_options", default=_Settings)
 

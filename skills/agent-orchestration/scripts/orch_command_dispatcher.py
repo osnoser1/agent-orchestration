@@ -130,6 +130,11 @@ class CommandDispatcher:
                 or type(request_id) not in (str, int, float, type(None))):
             return _error(None, -32600, "Invalid Request")
         response = self._dispatch_request(method, request.get("params", {}), request_id)
+        if method == "mutate" and "error" in response:
+            params = request.get("params")
+            argv = params.get("argv") if isinstance(params, dict) else None
+            if isinstance(argv, list) and any(isinstance(arg, str) and arg.partition("=")[0] == "--idempotency-key" for arg in argv):
+                response["error"]["message"] += "; action: check the command arguments and local state before retrying"
         return response if "id" in request else None
 
     def _dispatch_request(self, method, params, request_id):

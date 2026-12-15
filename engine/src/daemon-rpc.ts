@@ -14,10 +14,15 @@ export const assets = (): string =>
       join(homedir(), ".config/agent-orchestration/assets.yaml"),
   );
 
-export async function settings(
-  server = false,
-): Promise<{ enabled: boolean; idle: number; capacity: number; port?: number }> {
-  const defaults = { enabled: false, idle: 1800, capacity: 4096 };
+export async function settings(server = false): Promise<{
+  enabled: boolean;
+  idle: number;
+  capacity: number;
+  delay: number;
+  durable: boolean;
+  port?: number;
+}> {
+  const defaults = { enabled: false, idle: 1800, capacity: 4096, delay: 2, durable: false };
   if (process.env.AO_NO_DAEMON === "1") return defaults;
   try {
     const input = readFileSync(assets(), "utf8");
@@ -38,7 +43,13 @@ export async function settings(
       return defaults;
     const { parsedSettings } = await import("./daemon-settings.ts");
     return parsedSettings(input);
-  } catch {
+  } catch (error) {
+    if (
+      server &&
+      error instanceof Error &&
+      error.message.includes("action: set preferences.daemon.")
+    )
+      throw error;
     return defaults;
   }
 }
@@ -47,6 +58,11 @@ export async function settings(
 function retryable(request: unknown): boolean {
   if (Array.isArray(request)) return request.every(retryable);
   if (!record(request) || request.method !== "mutate") return true;
+  return keyed(request);
+}
+
+export function keyed(request: unknown): boolean {
+  if (!record(request) || request.method !== "mutate") return false;
   const params = request.params;
   if (!record(params) || !Array.isArray(params.argv)) return false;
   return params.argv.some(

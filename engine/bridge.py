@@ -66,18 +66,58 @@ def main():
         data = assets["load_yaml"](sys.stdin.read())
         print(json.dumps(assets["daemon_settings"](data)))
         return
-    if sys.argv[1:] == ["--serve"]:
+    if sys.argv[1:2] == ["--serve"]:
         dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
         dispatcher.core._assets._worker_cache = {}
+        groups = dispatcher.core._sibling_module("orch_group")
+        durable = "--durable" in sys.argv
         for line in sys.stdin.buffer:
-            context, raw = line.split(b"\t", 1)
-            with dispatcher.caller(json.loads(context)):
-                reply = dispatch(raw, script, dispatcher)
-            print(reply, flush=True)
+            if not line.endswith(b"\n"):
+                return
+            count, first = line.split(b"\t", 1)
+            batch = [first] + [sys.stdin.buffer.readline() for _ in range(int(count) - 1)]
+            if not batch[-1].endswith(b"\n"):
+                return
+            try:
+                for response in run_group(groups, dispatcher, script, batch, durable):
+                    print(response, flush=True)
+            except BrokenPipeError:
+                os._exit(0)
         return
     reply = dispatch(sys.stdin.buffer.read(), script)
     if reply:
         print(reply)
+
+
+def run_group(groups, dispatcher, script, batch, durable):
+    replies = []
+    tracker = groups.tracking(dispatcher.core._ledger) if durable else groups.nullcontext()
+    with groups.group_transaction(), tracker as group:
+        for index, line in enumerate(batch):
+            if group:
+                group.begin(index)
+            context, raw = line.split(b"\t", 1)
+            with dispatcher.caller(json.loads(context)):
+                reply = dispatch(raw, script, dispatcher)
+            if group:
+                replies.append(reply)
+            else:
+                yield reply
+        if group:
+            for index in group.sync():
+                replies[index] = sync_error(replies[index])
+    yield from replies
+
+
+def sync_error(reply):
+    if not reply:
+        return reply
+    data = json.loads(reply)
+    for item in data if isinstance(data, list) else [data]:
+        if "result" in item:
+            del item["result"]
+            item["error"] = {"code": -32000, "message": "action: restore storage access and retry with the same idempotency key"}
+    return json.dumps(data, separators=(",", ":"))
 
 
 def dispatch(raw, script, dispatcher=None):

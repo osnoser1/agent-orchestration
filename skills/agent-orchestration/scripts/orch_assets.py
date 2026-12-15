@@ -31,6 +31,7 @@ SURFACE_DEFAULTS = {
 }
 PREFERENCE_KEYS = (
     "runtime.engine", "runtime.native", "daemon.mode", "daemon.idle_exit_seconds", "daemon.http_port", "daemon.event_capacity",
+    "daemon.group_commit_ms", "daemon.durability",
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "approvals.reset_drop_margin", "below_tier", "design_checkpoints", "dispatch.verify", "selection.receipt_ttl_hours", "escalation.findings", "escalation.max",
@@ -137,6 +138,8 @@ def daemon_settings(assets):
         _preference(assets, "daemon.idle_exit_seconds", 1800),
         _preference(assets, "daemon.http_port"),
         _preference(assets, "daemon.event_capacity", 4096),
+        _preference(assets, "daemon.group_commit_ms", 2),
+        _preference(assets, "daemon.durability", "off"),
     )
 
 

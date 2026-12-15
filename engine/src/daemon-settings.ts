@@ -6,7 +6,14 @@ import { record } from "./contracts.ts";
 import { assets, socketPath } from "./daemon-path.ts";
 import { bridge } from "./dispatcher.ts";
 
-type Settings = { enabled: boolean; idle: number; capacity: number; port?: number };
+type Settings = {
+  enabled: boolean;
+  idle: number;
+  capacity: number;
+  delay: number;
+  durable: boolean;
+  port?: number;
+};
 
 function portSetting(value: unknown) {
   if (value === undefined || value === null) return {};
@@ -17,7 +24,7 @@ function cacheKey(input: string) {
   const { dev, ino, size, mtimeNs, ctimeNs } = statSync(assets(), { bigint: true });
   // Bind the snapshot to the bytes read even if the path changed before stat.
   return [
-    "events-v1",
+    "groups-v1",
     dev,
     ino,
     size,
@@ -34,12 +41,19 @@ function cached(key: string): Settings | undefined {
       record(data) &&
       data.key === key &&
       typeof data.enabled === "boolean" &&
+      typeof data.delay === "number" &&
+      Number.isInteger(data.delay) &&
+      data.delay >= 0 &&
+      data.delay <= 25 &&
+      typeof data.durable === "boolean" &&
       typeof data.capacity === "number" &&
       typeof data.idle === "number"
     )
       return {
         enabled: data.enabled,
         capacity: data.capacity,
+        delay: data.delay,
+        durable: data.durable,
         idle: data.idle,
         ...portSetting(data.port),
       };
@@ -79,9 +93,17 @@ export function parsedSettings(input: string): Settings {
   const value = {
     enabled: mode === "auto" || mode === "on",
     ...portSetting(parsed[2]),
+    delay: typeof parsed[4] === "number" ? parsed[4] : -1,
+    durable: parsed[5] === "on",
     capacity: typeof parsed[3] === "number" ? parsed[3] : -1,
     idle: typeof idle === "number" ? idle : Number.NaN,
   };
+  if (parsed[5] !== "on" && parsed[5] !== "off")
+    throw new Error("Invalid durability; action: set preferences.daemon.durability to off or on");
+  if (!Number.isInteger(value.delay) || value.delay < 0 || value.delay > 25)
+    throw new Error(
+      "Invalid delay; action: set preferences.daemon.group_commit_ms to an integer from 0 to 25",
+    );
   remember(key, value);
   return value;
 }

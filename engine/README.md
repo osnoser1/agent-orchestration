@@ -145,6 +145,30 @@ dispatcher with those privileges. A five-second timeout or invalid reply
 can follow a committed write. Check history or reuse the idempotency key
 before retrying.
 
+### Grouping daemon writes
+
+The worker runs keyed `mutate` requests in arrival order. Set
+`preferences.daemon.group_commit_ms` to 0–25 ms (default 2). A group closes
+at 128 requests, at the deadline or before another kind of dispatcher request.
+Zero disables grouping. Each command keeps its own locks. Local writers can
+interleave between commands. Queries, unkeyed mutations and JSON-RPC arrays
+bypass the queue. Only keyed mutations can safely retry after a lost reply.
+
+Set `preferences.daemon.durability` to `on` to sync each written file and its
+parent directory before acknowledging the group. The default is `off`.
+With durability on, a sync error affects the requests that used the failed
+file or directory. Restore storage access and retry with the original key.
+An unacknowledged write can be read by other processes before its group fsync, the same as today. Only acknowledged writes are durable.
+
+The normal reader skips malformed JSON. An append starts a fresh line after
+a torn tail. Validation can still report the damaged line. A crash before a
+result receipt is complete leaves a reservation for manual inspection.
+
+Run the full crash series from `engine/` with
+`AO_CHAOS_RUNS=50 node --test src/daemon-group.process.test.ts`.
+The regular suite runs one kill per process type. The test inserts its
+pre-sync barrier only in a disposable copy.
+
 ### Reading committed events
 
 Send a standalone JSON-RPC request on either transport, for example

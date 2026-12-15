@@ -29,11 +29,20 @@ def execute(core, args, invoke):
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
-            return _replay(receipt, fingerprint)
+            result = _replay(receipt, fingerprint)
+            if "sync" in receipt:
+                core._sibling_module("orch_group").sync_replay(core._ledger, path, receipt["sync"])
+            return result
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
         core._atomic_text(path, json.dumps({"fingerprint": fingerprint}), mode=0o600)
+        group = core._ledger._group
+        if group:
+            group.paths.clear()
         result = invoke(args)
-        core._atomic_text(path, json.dumps({"fingerprint": fingerprint, "result": result}), mode=0o600)
+        completed = {"fingerprint": fingerprint, "result": result}
+        if group:
+            completed["sync"] = sorted(group.paths)
+        core._atomic_text(path, json.dumps(completed), mode=0o600)
         return result
 
 
@@ -58,6 +67,8 @@ def _read_receipt(path):
     except ValueError as exc:
         raise ValueError("inspect the unreadable idempotency receipt before retrying the mutation") from exc
     if (not isinstance(receipt, dict) or not isinstance(receipt.get("fingerprint"), str)
+            or ("sync" in receipt and (not isinstance(receipt["sync"], list)
+                                       or not all(isinstance(name, str) and os.path.isabs(name) for name in receipt["sync"])))
             or ("result" in receipt and not _valid_result(receipt["result"]))):
         raise ValueError("inspect the invalid idempotency receipt before retrying the mutation")
     return receipt

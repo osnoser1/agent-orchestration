@@ -88,7 +88,7 @@ function responder(
   worker: ReturnType<typeof workerProcess>,
   timer: NodeJS.Timeout,
   events: EventBus,
-  dispatch: (line: string) => Promise<string>,
+  dispatch: (line: string, batch: unknown) => Promise<string>,
 ): Respond {
   return async (line, context, skew = false, request = frame(line), signal, budget) => {
     const header = { jsonrpc: "2.0", id: request.id ?? null };
@@ -122,7 +122,7 @@ function responder(
       };
       return "id" in request ? JSON.stringify({ ...header, result }) : "";
     }
-    const reply = await dispatch(context + "\t" + line);
+    const reply = await dispatch(context + "\t" + line, request);
     events.committed(request, reply);
     return reply;
   };
@@ -199,7 +199,7 @@ export async function daemon(seconds?: string, httpPort?: string): Promise<numbe
     // Only the socket lock holder may retire a crashed instance's discovery file.
     for (const file of [runtime, runtime + ".tmp"])
       if (lstatSync(file, { throwIfNoEntry: false })) unlinkSync(file);
-    return await listen(path, idle, runtime, events, port);
+    return await listen(path, idle, runtime, events, config, port);
   } finally {
     lock.close();
   }
@@ -267,6 +267,7 @@ async function listen(
   idle: number,
   runtime: string,
   events: EventBus,
+  config: { delay: number; durable: boolean },
   port?: number,
 ): Promise<number> {
   const clients = new Set<Socket>();
@@ -303,7 +304,7 @@ async function listen(
   process.on("SIGINT", stop);
   try {
     watchSources(sources.signal, stop);
-    const dispatcher = workerProcess(stop);
+    const dispatcher = workerProcess(stop, config);
     try {
       await runServer(
         server,
@@ -347,10 +348,10 @@ async function runServer(
   const timer = setTimeout(() => {
     if (pending === 0) stop();
   }, idle * 1000);
-  async function dispatch(line: string) {
+  async function dispatch(line: string, batch: unknown) {
     pending++;
     try {
-      return await dispatcher.dispatch(line);
+      return await dispatcher.dispatch(line, batch);
     } finally {
       if (--pending === 0) timer.refresh();
     }

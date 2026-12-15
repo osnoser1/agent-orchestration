@@ -335,6 +335,8 @@ class JsonlStore(StorageBackend):
         with open(self.order, "ab", buffering=0) as stream:
             if stream.write(mode) != 1:
                 raise OSError("could not reserve ledger batch")
+            if self.ledger._group is not None:
+                self.ledger._group.touch(self.order, stream.fileno())
             return stream.tell()
 
     @contextmanager

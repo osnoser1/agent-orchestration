@@ -184,7 +184,13 @@ await test("off and kill switch never connect, auto and on fall back directly", 
       dir + "/assets.yaml",
       `preferences:\n  daemon:\n    mode: ${mode}\n    idle_exit_seconds: 42\n`,
     );
-    assert.deepEqual(await settings(true), { enabled: mode !== "off", idle: 42, capacity: 4096 });
+    assert.deepEqual(await settings(true), {
+      enabled: mode !== "off",
+      idle: 42,
+      capacity: 4096,
+      delay: 2,
+      durable: false,
+    });
     for (const disable of ["1", "0"]) {
       const result = spawnSync(process.execPath, ["src/cli.ts", "--rpc"], {
         env: { ...process.env, AO_NO_DAEMON: disable },
@@ -323,11 +329,11 @@ PATH="$ORIGINAL_PATH" exec python3 "$@"
       `preferences:\n  daemon:\n    mode: ${mode}\n    idle_exit_seconds: ${idle}\n`,
     );
     utimesSync(path, 1, 1);
-    assert.deepEqual(run(), { enabled: true, idle, capacity: 4096 });
-    assert.deepEqual(run(), { enabled: true, idle, capacity: 4096 });
+    assert.deepEqual(run(), { enabled: true, idle, capacity: 4096, delay: 2, durable: false });
+    assert.deepEqual(run(), { enabled: true, idle, capacity: 4096, delay: 2, durable: false });
   }
   writeFileSync(path, "preferences:\n  daemon:\n    mode: off\n");
-  assert.deepEqual(run(), { enabled: false, idle: 1800, capacity: 4096 });
+  assert.deepEqual(run(), { enabled: false, idle: 1800, capacity: 4096, delay: 2, durable: false });
   assert.equal(readFileSync(marker, "utf8"), "xxx");
 });
 
