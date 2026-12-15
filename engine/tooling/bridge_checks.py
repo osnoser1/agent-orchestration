@@ -144,8 +144,8 @@ for key in {keys!r}:
 
     def test_signal_escalation(self):
         (self.root / "python3").write_text(f"""#!{sys.executable}
-import signal, sys
-signal.signal(signal.SIGINT, lambda *_: print("INT", file=sys.stderr, flush=True))
+import os, signal, sys
+signal.signal(signal.SIGINT, lambda *_: os.write(2, b"INT\\n"))
 print("ready", file=sys.stderr, flush=True)
 while True:
     signal.pause()
