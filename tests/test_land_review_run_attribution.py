@@ -39,7 +39,10 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
                              "--effective", "pool-a:engine-a@high", "--provider", "pool-a", "--model", "engine-a",
                              "--effort", "high", "--complexity", "standard", "--risk", "low",
                              "--ref", self.ref, *location)
-                    self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])["ref"], stored_ref)
+                    rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+                    self.assertEqual(rows[-1]["ref"], self.ref)
+                    rows[-1]["ref"] = stored_ref
+                    self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
                     if implementer_first:
                         self.record("worker", current, reviewer="pool-a:engine-z@high")
                     self.assertIn(hold, self.land(risk="low", rc=3))

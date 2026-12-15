@@ -305,7 +305,7 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         gate.passed()
     row = {"event": "dispatch-check", "ts": now.isoformat(timespec="seconds"),
            "repo": repo,
-           "ref": core._clean_ref(ref), "result": result, "mismatches": mismatches, "missing": missing}
+           "ref": core._forge.canonical_review_ref(core, ref), "result": result, "mismatches": mismatches, "missing": missing}
     if request:
         row["request"] = request
     # Managed dispatch provides the actual turn ID. Store settings only for verified observations.
@@ -349,10 +349,9 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
     receipts = core._sibling_module("orch_selection_receipts")
     receipt, bound = loaded if loaded is not None else receipts.lookup(core, a.selection, assets, path, now)
     bound = bound or {}
-    ref_key = core._ledger_ref_key(ref)
-    if bound and bound.get("ref") != ref_key:
+    if bound and not receipts.matches_selection_ref(core, bound.get("ref"), ref):
         raise ValueError("receipt already bound; rerun select with a fresh --run-id for this item")
-    if receipt["ref"] and receipt["ref"] != ref_key:
+    if receipt["ref"] and not receipts.matches_selection_ref(core, receipt["ref"], ref):
         raise ValueError("pass the same --ref used for select")
     run = core._opt_str(a, "worker_run")
     if any(given and bound.get(field) not in (None, given)
@@ -380,6 +379,7 @@ def dispatch_check_cmd(core, a):
     try:
         if not a.ref.strip() or not a.ref.isprintable():
             raise ValueError("pass a single-line item label with --ref")
+        a.ref = core._review_checkout_ref(core._opt_str(a, "repo_dir") or ".", a.ref)
         loaded = receipts.lookup(core, a.selection, assets, path, now) if a.selection is not None else None
         role = loaded[0]["role"] if loaded else a.role or "implementer"
         repo = loaded[0]["repo"] if loaded else None

@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from functools import partial
 from pathlib import Path
 
 _STATUS = re.compile(r"STATUS: (DONE|BLOCKED|INCOMPLETE|ESCALATE)(?:\s+.*)?")
@@ -119,7 +120,10 @@ def _attribution_candidate(core, row, now, hours):
 def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
     """Infer missing fields from one active receipt in the relevant repository."""
     raw_ref = core._opt_str(a, "ref")
-    ref = core._review_checkout_ref(root, raw_ref) if raw_ref else None
+    origin = core._forge.origin_forge_repo(core, root)
+    ref = core._forge.canonical_review_ref(core, raw_ref, origin)
+    key_for = (core._forge.review_ref_key(core, ref) if ref else
+               partial(core._forge.canonical_review_ref, core, repo=origin))
     raw_run = core._opt_str(a, "run_id")
     run = _run_id(core, raw_run)
     raw_effective = core._opt_str(a, "effective")
@@ -127,9 +131,8 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
     active, matching_run = {}, {}
     recent, latest_dispatch, latest_selection = {}, {}, {}
     for _, row in core._ledger.backend(path).iter_entries():
-        item = row.get("ref")
-        if (not isinstance(item, str) or not item or (ref and item not in (ref, raw_ref.strip()))
-                or not repo or core._alias_repo(row.get("repo"), aliases) != repo):
+        item = key_for(row.get("ref"))
+        if not item or (ref and item != ref) or not repo or core._alias_repo(row.get("repo"), aliases) != repo:
             continue
         row_run = _run_id(core, row.get("worker_run", row.get("run_id")))
         event = row.get("event")
@@ -348,7 +351,7 @@ def handback_cmd(core, a):
     if limit and effective and catalog is not None:
         resolver = core._catalog_model_resolver(catalog)
         count = handbacks.scoped_handback_count(core, path, resolver, now, hours, assets=assets, limit=limit,
-                                               effective=effective, repo=repo, ref=core._ledger_ref_key(ref))
+                                               effective=effective, repo=repo, ref=ref)
 
     if not recorded:
         print(f"advisory: {a.ref}: " + ("complete the missing or ambiguous receipt fields" if auto

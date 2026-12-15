@@ -172,6 +172,31 @@ class HandbackTests(RetroWorkspace):
         self.assertIn("rerun select --role implementer", out)
         self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
 
+    def test_handback_and_log_share_forge_refs_and_read_legacy_selections(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        ref = "github.com/team/example#7"
+        url = "https://github.com/Team/Example/pull/7"
+        for selected, reported, historical in (
+            ("team/example#7", url, None),
+            (url, "Team/Example#7", None),
+            ("team/example#7", "Team/Example#7", "team-example#7"),
+            (url, "Team/Example#7", "https:-github.com-Team-Example-pull-7"),
+        ):
+            with self.subTest(selected=selected, reported=reported, historical=historical):
+                self.ledger.unlink(missing_ok=True)
+                self.select("run-a", ref=selected)
+                self.assertEqual(self.rows()[-1]["ref"], ref)
+                if historical:
+                    self.ledger.write_text(json.dumps({**self.rows()[-1], "ref": historical}) + "\n")
+                out, action = self.handback("STATUS: INCOMPLETE", ref=reported)
+                self.assertIn(f"continue (1 of 2) on {self.rung} for {ref}", action)
+                self.assertNotIn("no earlier select", out)
+                row = self.rows()[-1]
+                self.assertEqual((row["event"], row["ref"], row["run_id"]), ("complete", ref, "run-a"))
+                self.assertNotIn("select_missing", row)
+                self.assertEqual(self.orch("history", "--ref", reported)[0], 0)
+
     def test_blocked_reports_offer_escalation_without_copying_child_text(self):
         self.select("first")
         self.handback("STATUS: INCOMPLETE")

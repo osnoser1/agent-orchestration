@@ -723,7 +723,7 @@ def skill_version_counts(path, ref=None, role=None):
     return counts
 
 
-def read_ledger_refs(ledger_path, *, want=None):
+def read_ledger_refs(ledger_path, *, want=None, ref_key=_clean_ref):
     """`(runs, unreferenced)` from the ledger: per `(ref, role)` the latest attempt and its file position.
 
     A `select` starts a new attempt only for its own role (dropping that role's earlier completion and reviewer), so a
@@ -738,7 +738,7 @@ def read_ledger_refs(ledger_path, *, want=None):
         if not isinstance(ref, str) or not ref.strip():
             unreferenced += 1
             continue
-        ref = _clean_ref(ref)
+        ref = ref_key(ref)
         if want and ref != want:
             continue
         r = runs.setdefault((ref, _entry_role(e)), {})

@@ -57,15 +57,7 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
             return None
 
     ref = core._opt_str(a, "ref")
-    try:
-        clean_ref = None
-        if ref:
-            label = ref.strip()
-            item = core.ForgeItem.parse(label)
-            clean_ref = label if item and core._checkout_has_forge_repo(root, item.repo) else core._clean_ref(label)
-    except ValueError as exc:
-        core._action(str(exc))
-        return None
+    clean_ref = core._review_checkout_ref(root, ref) if ref else None
     assets = core._assets_at(ap)
     aliases = _repo_aliases(core, assets)
     repo = _log_repo(core, a, aliases, root)
@@ -73,18 +65,8 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
         print("error: cannot derive a repository name from this worktree")
         core._action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
         return None
-    attempt = core._ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
-    if event == "complete" and clean_ref and ref.strip() != clean_ref and core._opt_str(a, "repo"):
-        exact = core._ledger_attempt(ledger_path, repo, ref.strip(), role, aliases)
-        if exact.get("select"):
-            clean_ref, attempt = ref.strip(), exact
-    if event == "complete" and clean_ref and not attempt.get("select"):
-        legacy = core._clean_ref(clean_ref)
-        if legacy != clean_ref:
-            prior = core._ledger_attempt(ledger_path, repo, legacy, role, aliases)
-            if prior.get("select") and core._map(prior.get("complete")).get("outcome", "incomplete") in core.HANDBACK_OUTCOMES:
-                # Keep the key of the original attempt. This completion cannot confer forge identity.
-                clean_ref, attempt = legacy, prior
+    key = core._forge.review_ref_key(core, clean_ref) if clean_ref and core.ForgeItem.parse(clean_ref) else None
+    attempt = core._ledger_attempt(ledger_path, repo, clean_ref, role, aliases, ref_key=key) if clean_ref else {}
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
     return (raw_tier, raw_surface, surface_rule, fclass, specified_role, role, handback, rubric,
             clean_ref, assets, repo, prior_select, prior_complete)

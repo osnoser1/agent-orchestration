@@ -53,17 +53,18 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
         self.assertIn("git remote set-head origin --auto", land(rc=3))
 
-    def test_closed_historical_attempt_is_not_reused_by_completion(self):
+    def test_completing_the_same_attempt_with_another_ref_warns_about_the_duplicate(self):
         historical = self.ref.replace("/", "-")
         flags = ("--repo-dir", str(self.checkout), "--role", "reviewer")
         self.cli("log", *flags, "--event", "select", "--ref", historical,
                  "--complexity", "standard", "--risk", "high",
                  "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
         self.cli("log", *flags, "--outcome", "ok", "--ref", historical)
-        self.cli("log", *flags, "--outcome", "ok", "--ref", self.ref)
+        out = self.cli("log", *flags, "--outcome", "ok", "--ref", self.ref)
+        self.assertIn("already has a complete for this attempt", out)
         row = json.loads(self.ledger.read_text().splitlines()[-1])
         self.assertEqual(row["ref"], self.ref)
-        self.assertTrue(row["select_missing"])
+        self.assertNotIn("select_missing", row)
 
     def test_legacy_host_spellings_hold_with_the_origin_and_clear_command(self):
         for host in ("github.com", "gitlab.example.com"):

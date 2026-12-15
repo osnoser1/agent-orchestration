@@ -280,7 +280,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                      "--model", "engine-b", "--effort", "high")
             rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
             expected = f"forge.example/{ref}" if index == 0 else ref
-            self.assertEqual([row["ref"] for row in rows[-3:]], [expected, expected, ref.replace("/", "-")])
+            self.assertEqual([row["ref"] for row in rows[-3:]], [expected] * 3)
             rc = 3 if index else 0
             out = self.land(rc=rc)
             self.assertIn(f"run legacy-{index}", out)

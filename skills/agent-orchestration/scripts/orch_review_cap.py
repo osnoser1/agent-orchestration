@@ -26,7 +26,19 @@ def cap_ref_key(core, ref):
 def cap_item_key(core, ref):
     canonical = core._forge.canonical_review_ref(core, ref)
     if canonical and core.ForgeItem.parse(canonical):
-        return core._forge.landing_ref_key(core, canonical, owner_transfer=False)
+        scoped = core._forge.landing_ref_key(core, canonical, owner_transfer=False)
+        number = cap_ref_key(core, canonical)
+
+        def key(label):
+            normalized = scoped(label)
+            if (normalized != canonical and isinstance(label, str) and "/" not in label
+                    and not label.lower().startswith(("https:-", "http:-"))
+                    and "." not in label.partition("#")[0]
+                    and cap_ref_key(core, label) == number):
+                return canonical
+            return normalized
+
+        return key
     return partial(cap_ref_key, core)
 
 
@@ -105,6 +117,9 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
     if not ref or (role not in WORKERS and not final_flag):
         return None
     root, repo, options = context(core, a, assets, repo)
+    checkout_ref = core._review_checkout_ref(root, ref)
+    if checkout_ref and core.ForgeItem.parse(checkout_ref):
+        ref = checkout_ref
 
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)

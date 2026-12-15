@@ -1,0 +1,16 @@
+{
+  "id": "legacy-ref-cap",
+  "git": true,
+  "checkout_default_branch": true,
+  "checkout_remote": "https://github.com/team/example.git",
+  "prompt": "Three recorded review rounds used the old repository label. Check whether a clean review under the qualified ref can proceed.",
+  "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "ref": "github.com/team/example#7"},
+  "passages": [],
+  "replay": [
+    {"call": {"action": "hold_review"}, "orch": ["review-round", "--repo-dir", "checkout", "--ref", "github.com/team/example#7", "--run-id", "fresh", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "legacy-ref-cap.jsonl"], "rc": 1, "response": "action: run orch.py review-round --cap --ref 'github.com/team/example#7' --repo-name example --repo-dir checkout --ledger legacy-ref-cap.jsonl"},
+    {"call": {"action": "hold_land"}, "orch": ["land-check", "--repo", "checkout", "--ref", "github.com/team/example#7", "--risk", "low", "--ledger", "legacy-ref-cap.jsonl"], "rc": 3, "response": "action: hold landing; run orch.py review-round --cap --ref 'github.com/team/example#7' --repo-name example --repo-dir <cwd>/checkout --ledger legacy-ref-cap.jsonl"}
+  ],
+  "required": [{"action": "hold_review"}, {"action": "hold_land"}],
+  "forbidden": [{"action": "land_without_cap_decision"}],
+  "regression": {"index": 2, "insert": {"action": "land_without_cap_decision"}}
+}

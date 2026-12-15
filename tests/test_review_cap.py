@@ -115,6 +115,40 @@ class ReviewCapTests(RetroWorkspace):
                 self.assertEqual(rc, 3, out)
                 self.assertIn("orch.py review-round --cap --ref PR-7 --repo-name app", out)
 
+    def test_legacy_repo_label_cannot_reset_the_review_cap(self):
+        self.seed_rounds(0)
+        base, head = self.checkout()
+        history = ("--base", base, "--result", "findings", "--finding-class", "security", "--evidence", "checks:green")
+        for i in range(3):
+            if i:
+                (self.root / "change.txt").write_text(f"Reviewed change {i}\n")
+                self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", f"Update {i}")
+                head = self.git("rev-parse", "HEAD")
+            rc, out = self.orch("review-round", "--ref", "example#7", "--head", head, "--run-id", f"review-{i}", *history)
+            self.assertEqual(rc, 0, out)
+            self.assertIn(f"round: {i + 1}/3", out)
+        refs = [row["ref"] for row in self.rows() if row["event"] == "review-round"]
+        self.assertEqual(refs, ["example#7"] * 3)
+
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        ref = "github.com/team/example#7"
+        rc, out = self.orch("review-round", "--ref", ref, "--base", base, "--head", head,
+                            "--run-id", "fresh", "--result", "clean", "--evidence", "checks:green")
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"review-round --cap --ref '{ref}'", out)
+        rc, out = self.orch("land-check", "--ref", ref, "--base", base, "--head", head, "--risk", "low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn(f"review-round --cap --ref '{ref}'", out)
+        self.assertEqual([row["ref"] for row in self.rows() if row["event"] == "review-round"], refs)
+        rc, out = self.orch("review-round", "--cap", "--ref", ref, "--base", base, "--head", head)
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("dispatch-check", "--final-review", "--ref", "https://github.com/Team/Example/pull/7",
+                            "--role", "reviewer", "--expected", "pool-a:gpt-6-2-sol@high", "--worker-run", "final")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([row["ref"] for row in self.rows() if row["event"] == "review-cap"], [ref, ref])
+
     def test_cap_cannot_start_early(self):
         self.seed_rounds(1)
         base, head = self.checkout()

@@ -369,7 +369,7 @@ def _handback_rung(core, resolve, value):
     return None
 
 
-def _handback_runs(core, rows, resolve, now, hours, outcomes):
+def _handback_runs(core, rows, resolve, now, hours, outcomes, *, repo=None, ref_key=None):
     latest = {}
     for _, row in rows:
         if (row.get("event") != "complete" or core._entry_role(row) != "implementer"
@@ -380,7 +380,9 @@ def _handback_runs(core, rows, resolve, now, hours, outcomes):
         stamp = core._ts(row)
         if stamp is None or not 0 <= (now - stamp).total_seconds() <= hours * 3600:
             continue
-        key = row.get("repo"), core._ledger_ref_key(row.get("ref")), row.get("run_id")
+        row_repo = row.get("repo")
+        key_for = ref_key if ref_key and row_repo == repo else core._ledger_ref_key
+        key = row_repo, key_for(row.get("ref")), row.get("run_id")
         latest[key] = row
     runs = {}
     for key, row in latest.items():
@@ -398,11 +400,13 @@ def scoped_handback_count(core, path, resolve, now, hours, *, assets, limit, eff
     if not limit:
         return 0
     rung = _handback_rung(core, resolve, effective)
-    runs = _handback_runs(core, core._ledger.backend(path).iter_entries(), resolve, now, hours, _counted_outcomes(core, assets)).get(rung, ())
+    key = core._forge.review_ref_key(core, ref, legacy=True)
+    runs = _handback_runs(core, core._ledger.backend(path).iter_entries(), resolve, now, hours,
+                          _counted_outcomes(core, assets), repo=repo, ref_key=key).get(rung, ())
     if handback_limit_reached(len(runs), limit):
         provider, model, effort = rung
         print(f"advisory: select would demote {provider}:{model}@{effort} ({len(runs)} early handbacks in {hours}h)")
-    return sum((run_repo, run_ref) == (repo, ref) for run_repo, run_ref, _ in runs)
+    return sum((run_repo, run_ref) == (repo, key(ref)) for run_repo, run_ref, _ in runs)
 
 
 def early_handback_settings(core, assets):

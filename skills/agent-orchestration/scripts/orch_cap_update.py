@@ -56,7 +56,8 @@ def authors(core, root, path, repo, ref, aliases, final, base, head, *, a=None):
     commits = original.keys() | current.keys()
     scope = core._sibling_module("orch_scope")
     cap = core._sibling_module("orch_review_cap")
-    rows = scope._scope_receipts(core, path, repo, ref, aliases, legacy=False, ref_key=cap.cap_ref_key,
+    key = cap.cap_item_key(core, ref)
+    rows = scope._scope_receipts(core, path, repo, ref, aliases, legacy=False, ref_key=lambda _, label: key(label),
                                  events=("implementation", "review-round", "select", "complete", "self-review"))
     models = {final["implementer"]}
     scoped = {}

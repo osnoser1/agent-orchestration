@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from functools import partial
 from typing import Literal, NamedTuple, Optional, TypedDict
 
 
@@ -120,7 +121,7 @@ def landing_ref_key(core, ref, *, issues=(), owner_transfer=True):
             url = f"https://{item.repo}/{route}/{item.item_id}"
             flat = core._ledger_ref_key(url)
             if flat.endswith("-" + item.item_id):
-                aliases[flat] = ref
+                aliases[flat.casefold()] = ref
     keys = {item.ref: review_ref_key(core, item.ref) for item in items}
     historic = github_receipt_key(core, ref) if owner_transfer else None
 
@@ -136,7 +137,7 @@ def landing_ref_key(core, ref, *, issues=(), owner_transfer=True):
             if value.isdecimal():
                 value = "PR-" + value
             return aliases.get(cap_key(core, value), value)
-        return aliases.get(value, value)
+        return aliases.get(value.casefold(), value)
 
     return key
 
@@ -192,11 +193,14 @@ def canonical_review_ref(core, ref, repo=None):
     repo = _policy_forge_repo(repo, "443") if repo else None
     slug, hash_mark, number = label.rpartition("#")
     host, _, path = repo.partition("/") if repo else ("", "", "")
+    if repo and (pr_number := _flattened_pr_number(label, host, path)):
+        return ForgeItem(repo, pr_number).ref
     if repo and hash_mark and "/" not in slug and re.fullmatch(_LANDING_ID, number):
-        compare = str.casefold if repo.startswith("github.com/") else str
         host_pattern = re.escape(host) + (r"(?::0*443)?" if ":" not in host else "")
         flat_path = re.sub(rf"^{host_pattern}-", "", slug, count=1, flags=re.I)
-        if compare(path.replace("/", "-")) in (compare(slug).removesuffix(".git"), compare(flat_path).removesuffix(".git")):
+        if path.replace("/", "-").casefold() == flat_path.casefold().removesuffix(".git"):
+            return ForgeItem(repo, number).ref
+        if number.isdecimal() and slug.casefold() == path.rsplit("/", 1)[-1].casefold():
             return ForgeItem(repo, number).ref
     first = slug.split("/", 1)[0]
     if host and _LEGACY_QUALIFIED_REF.fullmatch(label) and (qualified := ForgeItem.parse(f"{host}/{label}")):
@@ -207,21 +211,33 @@ def canonical_review_ref(core, ref, repo=None):
     return core._clean_ref(label)
 
 
+def _flattened_pr_number(label, host, path):
+    if not label.lower().startswith(("https:-", "http:-")):
+        return None
+    scheme, _, rest = label.partition(":-")
+    default = "443" if scheme.lower() == "https" else "80"
+    host_pattern = re.escape(host) + (rf"(?::0*{default})?" if ":" not in host else "")
+    path_pattern = re.escape(path.replace("/", "-"))
+    match = re.fullmatch(rf"{host_pattern}-{path_pattern}(?:\.git)?-pull-([1-9][0-9]*)(?:-(?:files|commits|checks|conversation|changes))?", rest, re.I)
+    return match[1] if match else None
+
+
 def review_ref_key(core, ref, *, legacy=False):
     """Match ref aliases without flattening qualified repositories in ledger joins."""
     item = ForgeItem.parse(ref) if isinstance(ref, str) else None
     if item:
-        from functools import partial
-
         return partial(canonical_review_ref, core, repo=item.repo)
     return core._ledger_ref_key if legacy else lambda label: label
 
 
+def origin_forge_repo(core, root):
+    status, url = core._git(root, "remote", "get-url", "--", "origin")
+    return _landing_remote_repo(url.strip()) if status == 0 else None
+
+
 def _review_checkout_ref(core, root, ref, *, repo=None):
-    if "#" in ref and repo is None:
-        status, url = core._git(root, "remote", "get-url", "--", "origin")
-        if status == 0:
-            repo = _landing_remote_repo(url.strip())
+    if repo is None and ("#" in ref or ref.lower().startswith(("https:-", "http:-"))):
+        repo = origin_forge_repo(core, root)
     return canonical_review_ref(core, ref, repo)
 
 

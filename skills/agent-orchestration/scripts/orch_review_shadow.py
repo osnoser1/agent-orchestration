@@ -12,8 +12,7 @@ import threading
 def records(core, policy, legacy):
     if not isinstance(policy.ref, str) or not policy.ref.strip():
         raise ValueError("review summary requires a ref")
-    ref = core._ledger_ref_key(policy.ref) if legacy else policy.ref
-    rows = core._review_rows(policy.ledger_path, policy.repo, ref, aliases=policy.aliases,
+    rows = core._review_rows(policy.ledger_path, policy.repo, policy.ref, aliases=policy.aliases,
                              names=policy.trusted_names, legacy=legacy, strict=True, validate=True)
     for row in rows:
         if "result" not in row:

@@ -77,9 +77,11 @@ def receipt_row(core, a, assets, now, repo, result, run_id, rubric):
     rung = _receipt_rung(core, candidate)
     role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else core.DEFAULT_SELECT_ROLE)
     candidates, scores = _candidate_details(core, result, role)
+    raw_ref = core._opt_str(a, "ref")
+    ref = core._review_checkout_ref(core._opt_str(a, "repo_dir") or ".", raw_ref) if raw_ref else None
     row = {
         "event": "select-receipt", "ts": now.isoformat(timespec="seconds"),
-        "repo": repo, "ref": core._ledger_ref_key(core._opt_str(a, "ref")), "run_id": run_id,
+        "repo": repo, "ref": ref, "run_id": run_id,
         "role": role, "complexity": core._opt_str(a, "complexity"), "risk": core._opt_str(a, "risk"), "rubric": rubric,
         "rung": rung, "service_tier": candidate["service_tier"], "candidates": candidates,
         "provider_instance": core._pool_id(assets, candidate["provider"]),
@@ -182,7 +184,7 @@ def bind(core, path, receipt, ref, now, check):
         provider, model, effort = core._parse_pme(receipt["rung"], allow_slash=True)
     row = {
         **{k: v for k, v in receipt.items() if k != "idempotency_key"}, "event": "select", "ts": now.isoformat(timespec="seconds"),
-        "ref": core._clean_ref(ref), "worker_run": run, "requested": receipt["rung"],
+        "ref": core._forge.canonical_review_ref(core, ref), "worker_run": run, "requested": receipt["rung"],
         "provider": provider, "model": model, "effort": effort, "verified": verified,
         "provider_instance": provider if verified else receipt.get("provider_instance", provider),
     }
@@ -195,7 +197,7 @@ def bind(core, path, receipt, ref, now, check):
     if core._append_ledger(path, row, ("event", "run_id")):
         return
     prior = next((item for item in _rows(core, path, row["run_id"]) if item.get("event") == "select"), {})
-    if (any(prior.get(key) != row.get(key) for key in ("worker_run", "ref"))
+    if (prior.get("worker_run") != row["worker_run"] or not matches_selection_ref(core, prior.get("ref"), row["ref"])
             or prior.get("worker") and row.get("worker") and prior["worker"] != row["worker"]):
         raise ValueError("receipt already bound; rerun select with a fresh --run-id for a different worker turn")
 
@@ -262,7 +264,18 @@ def _valid_binding(core, row, receipt):
             and _valid_id(core, row.get("worker_run"))
             and ("verified" not in row or isinstance(row["verified"], bool))
             and all(row.get(key) == receipt[key] for key in ("repo", "role", "complexity", "risk", "rung", "service_tier"))
-            and (receipt["ref"] is None or row.get("ref") == receipt["ref"])
+            and (receipt["ref"] is None or matches_selection_ref(core, row.get("ref"), receipt["ref"]))
             and ("worker" not in row or _valid_id(core, row["worker"]))
             and ("executed_model" not in row or isinstance(row["executed_model"], str)
                  and row["executed_model"].isprintable()))
+
+
+def matches_selection_ref(core, left, right):
+    if left == right:
+        return True
+    for ref in (left, right):
+        canonical = core._forge.canonical_review_ref(core, ref)
+        if canonical and core.ForgeItem.parse(canonical):
+            key = core._forge.review_ref_key(core, canonical)
+            return key(left) == key(right)
+    return core._ledger_ref_key(left) == core._ledger_ref_key(right)

@@ -24,7 +24,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                  "--role", "reviewer", "--complexity", "standard", "--risk", "high",
                  "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        self.assertEqual([row["ref"] for row in rows[-2:]], [self.ref, self.ref.replace("/", "-")])
+        self.assertEqual([row["ref"] for row in rows[-2:]], [self.ref] * 2)
         self.assertNotIn("merge", self.operations())
         self.git("remote", "add", "upstream", "https://forge.example/team/example.git")
         self.assertIn("receipt does not match current policy or evidence", self.execute("merge", rc=3))
@@ -147,6 +147,16 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                       "https://forge.example/other/example/pull/7/files"):
             self.write_legacy_policy(followup_ref=other)
             self.prepare(*offers)
+
+    def test_old_flattened_pr_url_evidence_can_land(self):
+        self.git("remote", "set-url", "origin", "https://github.com/team/example.git")
+        self.ref = "github.com/team/example#7"
+        self.set_forge(repo="github.com/team/example", target=self.ref)
+        self.ledger.write_text(self.ledger.read_text().replace(
+            "forge.example/team/example#7", "HTTPS:-GITHUB.COM-Team-Example-PULL-7"
+        ))
+        self.assertIn("action: land now", self.land("--ref", "https://github.com/team/example/pull/7"))
+        self.assertIn("run cross", self.prepare())
 
     def test_candidate_cannot_disable_the_live_base_signal_or_choose_the_ledger_repo(self):
         self.set_base_policy(self.base_policy() + "- Review-signal: status:independent\n")

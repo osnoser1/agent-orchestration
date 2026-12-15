@@ -609,7 +609,12 @@ def _history_report(core, a, ap):
         return 1
     if core._opt_str(a, "by") is not None:
         return history_by(core, a, ledger_path, ap, want_role)
-    runs, unreferenced = core.read_ledger_refs(ledger_path, want=want)
+    key = core._clean_ref
+    if want and (ref := core._review_checkout_ref(".", a.ref)) and core.ForgeItem.parse(ref):
+        normalized = core._forge.review_ref_key(core, ref)
+        def key(label):
+            return want if normalized(label) == ref else None
+    runs, unreferenced = core.read_ledger_refs(ledger_path, want=want, ref_key=key)
     lines, pending, shown = _attempt_history_lines(core, ap, runs, want, last, want_role)
     usage_rows = core._usage_rows(ledger_path, want_role, want)
     if want or last is not None:

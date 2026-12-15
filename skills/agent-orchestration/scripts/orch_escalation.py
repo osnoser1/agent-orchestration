@@ -444,9 +444,10 @@ def _review_cap_action(core, a, assets, ref, path, entries):
     root = core._default_repo_dir(core._opt_str(a, "repo"))
     repo = _escalation_repo(core, a, core._repo_aliases(assets))
     options = core._review_options(assets, core._project_options(root))
+    ref = core._review_checkout_ref(root, ref)
     rounds, decision, _ = cap.history(core, path, repo, ref, assets, entries)
     capped = bool(decision) or cap.ordinary_rounds(rounds, options) >= options["max_rounds"]
-    ref = cap.recorded_ref(core, rounds, decision, core._clean_ref(ref))
+    ref = cap.recorded_ref(core, rounds, decision, ref)
     if not capped:
         return repo, False, cap.exhausted_escalation_action(core, a, ref, repo, options)
     checkout = root if core._opt_str(a, "repo") and os.path.isdir(root) else None
