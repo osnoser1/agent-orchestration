@@ -150,6 +150,16 @@ def fixture_target(cwd, env, base):
     fixture_git(cwd, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 
+def fixture_target_advance(cwd, env, base, head):
+    fixture_git(cwd, env, "checkout", "--quiet", "--detach", base)
+    (cwd / "release.txt").write_text("release metadata\n", encoding="utf-8")
+    fixture_git(cwd, env, "add", "release.txt")
+    fixture_git(cwd, env, "commit", "--quiet", "-m", "Release")
+    tip = fixture_git(cwd, env, "rev-parse", "HEAD")
+    fixture_git(cwd, env, "checkout", "--quiet", "--detach", head)
+    return tip
+
+
 def fixture_rebase(cwd, env, base, head, *, suffix="", separate_fix=True):
     fixture_git(cwd, env, "reset", "--hard", base)
     update = f"base-update{suffix}.txt"
@@ -257,6 +267,11 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
 
 
 def fixture_step(case, row, checkout_dir, env, head):
+    if expected := row.get("advanced_target"):
+        tip = fixture_target_advance(checkout_dir, env, case["context"]["base"], head)
+        if tip != expected:
+            raise ValueError("advanced target fixture commit ID does not match")
+        fixture_target(checkout_dir, env, tip)
     if expected := row.get("rebased_merge_head"):
         old_base = case["automatic_merges"][0][0]
         tip = case["context"]["new_base"]

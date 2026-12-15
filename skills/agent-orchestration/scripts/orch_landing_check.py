@@ -475,7 +475,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                                                             retry_for_row=retry_for_row, command_args=a)
             reviews, head, inherited_findings = core._landing_review(
                 a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
-                local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
+                local_tip=preflight.local_tip, local_remote=preflight.local_remote,
+                target_tip=preflight.target_tip, rebase_errors=rebase_errors,
                 repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author, chain=chain,
                 qualify_fix=core._review_deltas._contained_fix_qualifier(
                     core, model_catalog, author_for, allow_same_family, range_author_runs, required=policy.required,
