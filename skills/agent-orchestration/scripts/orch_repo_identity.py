@@ -90,6 +90,12 @@ def checkout_identity(core, repo_dir, *, base_tip, aliases, include_inferred=Fal
             name = policy["parsed"].get("Repo-name")
             add(name)
             undeclared = undeclared or not name
+    if include_inferred and base_tip and not undeclared:
+        # A name edit can leave unranged findings under an inferred name after an amend.
+        # Look up those rows for holds only. Never import a candidate name as trusted.
+        rc, changed = core._git(repo_dir, "--no-replace-objects", "log", "-1", "--format=%H",
+                                "-G", "Repo-name", f"{base_tip}..HEAD", "--", ".agents/orchestration.md", "AGENTS.md")
+        undeclared = rc == 0 and bool(changed.strip())
     if include_inferred and undeclared:
         from urllib.parse import unquote, urlsplit
         import re
