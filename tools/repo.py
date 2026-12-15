@@ -11,6 +11,7 @@ Commands:
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
   gate-diff --base REF             compare review decisions against the working tree
+  gate-fuzz --base REF             generate and shrink variations for changed gate rules
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish] [--perf-runs N]  verify release preconditions; dry run unless --publish
 
@@ -279,13 +280,14 @@ def build_parser():
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def add(name, help_text, example):
+    def add(name, help_text, example, *, full=True):
         p = sub.add_parser(
             name, help=help_text, description=help_text, epilog="example: python3 tools/repo.py " + example,
             formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, width=154),
         )
         p.add_argument("--root", default=REPO_ROOT, help="repository root (default: this repository)")
-        p.add_argument("--full", action="store_true", help="print every line and remove the list caps")
+        if full:
+            p.add_argument("--full", action="store_true", help="print every line and remove the list caps")
         return p
 
     c = add("check", "run repo-wide rules", "check --base origin/main")
@@ -331,6 +333,9 @@ def build_parser():
     gates.add_argument("--head", metavar="REF", help="use a trusted local primary ref and skip forge discovery")
     gates.add_argument("--pr", action="append", type=int, default=[], metavar="NUMBER",
                        help="focus sandboxed discovery on an open PR (repeatable)")
+    fuzz = add("gate-fuzz", "find a counterexample for changed gate rules", "gate-fuzz --base origin/main", full=False)
+    fuzz.add_argument("--base", required=True, help="base Git ref")
+    fuzz.add_argument("--output", metavar="FILE", type=Path, help="write the counterexample to a new file (default: stdout)")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
     e.add_argument("--live", action="store_true", help="opt into paired model runs (default: offline replay)")
     e.add_argument("--adapter", metavar="FILE", help="executable harness adapter")
@@ -394,6 +399,9 @@ def main(argv=None):
             parser.error("--with, --queue-ref, --story, --head and --pr require --combine")
         from . import gate_diff
         return gate_diff.run(Path(a.root).resolve(), a.base, full=a.full)
+    if a.cmd == "gate-fuzz":
+        from . import gate_fuzz
+        return gate_fuzz.run(Path(a.root).resolve(), a.base, output=a.output)
     if a.cmd == "golden-diff":
         return cmd_golden_diff(os.path.abspath(a.root), a.base, full=a.full)
     if a.cmd == "behaviour":

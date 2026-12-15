@@ -23,8 +23,17 @@ REPLAY_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, Attribute
 PROFILE = Path(__file__).with_name("gate_profile.py")
 
 
-def short_value(value):
-    value = value if len(value) <= 320 else value[:317] + "..."
+def clip_detail(value, limit, *, keep_end=False):
+    if len(value) <= limit:
+        return value
+    if keep_end:
+        start = limit // 3
+        return value[:start] + "..." + value[-(limit - start - 3):]
+    return value[:limit - 3] + "..."
+
+
+def short_value(value, *, keep_end=False):
+    value = clip_detail(value, 320, keep_end=keep_end)
     return json.dumps(value, ensure_ascii=True).translate(str.maketrans({";": r"\u003b", "$": r"\u0024", "`": r"\u0060"}))
 
 
@@ -183,7 +192,7 @@ def profile_story(tree, story, baseline):
     try:
         rows = gates.replay_story(tree, tree, story, invoke=invoke, baseline=baseline)
     except gates.ReplayError as exc:
-        return Replay((), frozenset(coverage), exc)
+        return Replay(exc.rows, frozenset(coverage), exc)
     return Replay(tuple(rows), frozenset(coverage))
 
 
@@ -221,17 +230,25 @@ class Replays:
 
 @dataclass(frozen=True)
 class Failure:
-    index: int
+    index: int | None
     field: str
     detail: str
     design: bool = False
 
+    @property
+    def message(self):
+        return short_value(self.detail, keep_end=self.field == "replay")
+
 
 def failures(story, base, replay, indices):
+    if replay.error and replay.error.prefix is None:
+        return [Failure(None, "replay", replay.error.detail)]
+    if base.error and base.error.prefix is None:
+        return [Failure(None, "replay", f"baseline: {base.error.detail}")]
     if replay.error:
         index = indices[replay.error.prefix - 1]
-        return [Failure(index, "replay", str(replay.error.__cause__))] if (
-            not base.error or str(base.error.__cause__) != str(replay.error.__cause__)
+        return [Failure(index, "replay", replay.error.detail)] if (
+            not base.error or base.error.detail != replay.error.detail
             or base.error.prefix != replay.error.prefix
         ) else []
     old = base.rows if not base.error else ({},) * len(indices)
@@ -346,8 +363,9 @@ class Check:
             indices = tuple(range(len(self.stories[name]["events"])))
             if found := self.evaluate((branch,), name, indices):
                 failure = found[0]
-                self.warn(f"{display_name(branch.label)} alone: {display_name(name)} event {failure.index + 1}"
-                          f" — {short_value(failure.detail)}",
+                location = "without a confirmed event" if failure.index is None else f"event {failure.index + 1}"
+                self.warn(f"{display_name(branch.label)} alone: {display_name(name)} {location}"
+                          f" — {failure.message}",
                           self.retry((branch,), name))
 
     def group(self, branches, names, *, queued=False):
@@ -365,6 +383,12 @@ class Check:
                       self.retry(branches, None))
 
     def shrink(self, branches, name, indices, target, queued):
+        if target.index is None:
+            label = ", ".join(display_name(branch.label) for branch in branches)
+            self.warn(f"combination {label}: {display_name(name)} without a confirmed event"
+                      f" — {target.message}", self.retry(branches, name))
+            return
+
         def same(group, events):
             if len(group) >= 2 and target.index in events:
                 with suppress(MergeConflict):
@@ -376,7 +400,7 @@ class Check:
         label = ", ".join(display_name(branch.label) for branch in sorted(minimal, key=lambda b: (b != self.primary, b.label)))
         kind = "design decision" if target.design else "incompatible combination"
         numbers = ", ".join(str(i + 1) for i in events)
-        self.warn(f"{kind} {label}: {display_name(name)} events [{numbers}] — {short_value(target.detail)}",
+        self.warn(f"{kind} {label}: {display_name(name)} events [{numbers}] — {target.message}",
                   self.retry(minimal, name))
         if queued:
             self.out(f"note: gate-combine: reproduced on the accumulated queue candidate ({label})")
@@ -506,7 +530,7 @@ def worker():
     indices = job["indices"]
     result = dict(job["key"], coverage=sorted(str(path) for path in replay.coverage))
     if replay.error:
-        result["error"] = [indices[replay.error.prefix - 1], str(replay.error.__cause__)[:512]]
+        result["error"] = [indices[replay.error.prefix - 1], clip_detail(replay.error.detail, 512, keep_end=True)]
     else:
         result["events"] = list(zip(indices, replay.rows, strict=True))
     print(json.dumps(result))
@@ -528,7 +552,8 @@ def read_replay(output, key, indices, tree):
         index, detail = result["error"]
         if type(index) is not int or index not in indices or not isinstance(detail, str):
             raise ValueError("sandbox replay returned an invalid error")
-        return Replay((), coverage, gates.ReplayError(tree, indices.index(index) + 1, ValueError(detail[:512])))
+        return Replay((), coverage, gates.ReplayError(
+            tree, indices.index(index) + 1, clip_detail(detail, 512, keep_end=True)))
     events = result["events"]
     if [index for index, _ in events] != list(indices) or any(
             type(index) is not int or not isinstance(row, dict) for index, row in events):
@@ -548,9 +573,13 @@ def protected_replay(prefix, tree, story, baseline, name, indices, branches):
                                 env={"PATH": "/usr/bin:/bin", "HOME": "/tmp", "GIT_CONFIG_NOSYSTEM": "1",
                                      "TMPDIR": "/tmp"})
         return read_replay(result.stdout, key, indices, tree)
+    except subprocess.TimeoutExpired:
+        detail = "sandbox replay worker timed out"
+    except subprocess.CalledProcessError as exc:
+        detail = f"sandbox replay worker exited with status {exc.returncode}"
     except REPLAY_ERRORS:
-        error = ValueError("sandbox replay failed or returned an invalid record")
-        return Replay((), frozenset(), gates.ReplayError(tree, 1, error))
+        detail = "sandbox replay failed or returned an invalid record"
+    return Replay((), frozenset(), gates.ReplayError(tree, None, detail))
 
 
 def run(root, base, refs=(), queue_ref=None, story_name=None, head_ref=None, out=print, *, discovery=discover, prs=()):

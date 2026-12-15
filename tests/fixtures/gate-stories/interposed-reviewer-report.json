@@ -1,0 +1,37 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "example#7",
+  "max_rounds": 1,
+  "events": [
+    {
+      "event": "report",
+      "run": "initial",
+      "result": "findings",
+      "expect": {
+        "action": "cap"
+      }
+    },
+    {
+      "event": "cap",
+      "expect": {
+        "action": "select"
+      }
+    },
+    {
+      "event": "report",
+      "run": "replacement",
+      "result": "clean",
+      "expect": {
+        "action": "cap",
+        "rc": 1
+      }
+    }
+  ]
+}

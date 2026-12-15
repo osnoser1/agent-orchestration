@@ -19,6 +19,7 @@ STORIES = Path("tests/fixtures/gate-stories")
 SKILL = Path(behaviour.SKILL_PATH)
 REVIEWER = "pool-b:engine-b@high"
 AVAILABLE = "pool-a:engine-a,pool-b:engine-b"
+GENERATED_CYCLE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 
 
 def git(root, *args):
@@ -56,14 +57,26 @@ def overlay_worktree(root, destination):
     return paths
 
 
+def stage_trees(root, base, temp):
+    old, new = temp / "base", temp / "branch"
+    start = archive(root, base, old)
+    end = archive(root, "HEAD", new)
+    changed = overlay_worktree(root, new)
+    return old, new, start, end, changed
+
+
 class History:
     def __init__(self, root, cwd, story, *, invoke=None):
         self.cwd = cwd
         self.call_orch = invoke or behaviour.call_orch
-        self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
-        inputs = root / behaviour.FIXTURES / "inputs"
-        for name in ("catalog.yaml", "pools.yaml"):
-            shutil.copy(inputs / name, cwd)
+        self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0",
+                        AO_HOST_ID="gate-story-host")
+        self.inputs = inputs = root / behaviour.FIXTURES / "inputs"
+        pools = story.get("pools_fixture", "pools.yaml")
+        if Path(pools).name != pools:
+            raise ValueError("set pools_fixture to a fixture filename under tests/fixtures/behaviour/inputs")
+        shutil.copy(inputs / "catalog.yaml", cwd)
+        shutil.copyfile(inputs / pools, cwd / "pools.yaml")
         if "max_rounds" in story:
             with (cwd / "pools.yaml").open("a") as stream:
                 stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
@@ -82,6 +95,7 @@ class History:
         self.git("update-ref", topology["target"], self.base)
         self.target = topology["target"]
         self.actions = {}
+        self.cycles = {}
 
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
@@ -151,6 +165,9 @@ class History:
                     "--observed", "observed.json"]
         elif kind == "land-check":
             args = ["land-check", "--repo", "checkout", "--risk", self.risk, *span, "--available", AVAILABLE]
+            if target := event.get("forge_target"):
+                shutil.copy(self.inputs / "landing-adapter", self.cwd)
+                args += ["--adapter", "./landing-adapter", "--target", target, "--operation", "merge"]
         else:
             raise ValueError(f"unknown event {kind}")
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
@@ -212,17 +229,29 @@ class History:
         result = self.invoke(script, args)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
-        if not actions or result.returncode not in (0, 1, 3):
+        if not actions and event.get("forge_target"):
+            actions = re.findall(r"^held: .*?; action: (.+)$", output, re.M)
+            if result.returncode == 0 and not actions:
+                actions = re.findall(r"^(queued|merged)$", output, re.M)
+        codes = (0, 1, 3, 4) if args[0] == "select" else (0, 1, 3)
+        if not actions or result.returncode not in codes:
             raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
+        if args[0] == "review-round" and "--cap" in args:
+            for row in rows:
+                cycle = row.get("cycle")
+                if row["event"] == "review-cap" and isinstance(cycle, str) and GENERATED_CYCLE.fullmatch(cycle):
+                    self.cycles.setdefault(cycle, f"{{cycle-{len(self.cycles) + 1}}}")
         decision = observe(result.returncode, output, actions[-1], rows)
         self.actions.update(decision["next"])
         encoded = json.dumps(decision).replace(str(self.cwd.resolve()), "<workspace>")
         encoded = encoded.replace(str(script.parents[3]), "<tree>")
         for name, sha in self.names.items():
             encoded = encoded.replace(sha, "{" + name + "}")
+        for cycle, symbol in self.cycles.items():
+            encoded = encoded.replace(cycle, symbol)
         return json.loads(encoded)
 
 
@@ -240,6 +269,10 @@ def action_commands(action):
 def observe(rc, output, action, rows):
     decision = {"rc": rc, "text": action, "output": output.splitlines(),
                 "action": action.split(";")[0], "next": action_commands(action)}
+    decision["ledger_delta"] = [
+        {key: value for key, value in row.items() if key not in {"ts", "idempotency_key", "skill_version"}}
+        for row in rows
+    ]
     decision["commands"] = list(decision["next"])
     select = decision["next"].get("select", [])
     decision["selection"] = select[select.index("--run-id") + 1] if "--run-id" in select else None
@@ -279,22 +312,29 @@ def observe_receipts(decision, rows):
 
 
 class ReplayError(ValueError):
-    def __init__(self, tree, prefix, cause):
-        super().__init__(f"{tree.name} prefix {prefix}: {cause}")
+    def __init__(self, tree, prefix, detail, *, rows=()):
+        location = tree.name if prefix is None else f"{tree.name} prefix {prefix}"
+        super().__init__(f"{location}: {detail}")
         self.prefix = prefix
+        self.rows = tuple(rows)
+        self.detail = detail
 
 
 def replay_story(root, tree, story, *, existing=False, invoke=None, baseline=None):
+    """Use a stable workspace name for commands that infer the repo from cwd."""
     baseline = tree.name == "base" if baseline is None else baseline
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
-        history = History(root, Path(folder).resolve(), story, invoke=invoke)
+        workspace = Path(folder).resolve() / "workspace"
+        workspace.mkdir()
+        history = History(root, workspace, story, invoke=invoke)
         rows = []
-        for i, event in enumerate(story["events"], 1):
+        for event in story["events"]:
             try:
                 rows.append(history.run(tree / SKILL / "scripts/orch.py", event,
                                         base=baseline, existing=existing))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
-                raise ReplayError(tree, i, exc) from exc
+                detail = str(exc).replace(str(workspace), "<workspace>").replace(str(tree), "<tree>")
+                raise ReplayError(tree, len(rows) + 1, detail, rows=rows) from exc
         return rows
 
 
@@ -309,17 +349,26 @@ def mismatches(expected, actual, prefix=""):
                 continue
             wanted = wanted["$optional"]
         value = actual.get(key, MISSING)
+        if wanted == MISSING:
+            if key in actual:
+                yield field, wanted, value
+            continue
         if isinstance(wanted, dict) and key in actual and isinstance(value, dict):
             yield from mismatches(wanted, value, field + ".")
         elif key not in actual or wanted != value or type(wanted) is not type(value):
             yield field, wanted, value
 
 
-def differences(expected, actual):
+def changed_fields(expected, actual):
     for key in sorted(expected.keys() | actual.keys()):
         left, right = expected.get(key, MISSING), actual.get(key, MISSING)
-        if left != right or type(left) is not type(right):
-            yield f"{key}: {left!r} -> {right!r}"
+        if (key in expected) != (key in actual) or left != right or type(left) is not type(right):
+            yield key, left, right
+
+
+def differences(expected, actual):
+    for key, left, right in changed_fields(expected, actual):
+        yield f"{key}: {left!r} -> {right!r}"
 
 
 def expectation_errors(event, old, new, prefix):
@@ -380,10 +429,7 @@ def evaluate(root, base, temp, advisory):
     stories = sorted((root / STORIES).glob("*.json"))
     if not stories:
         raise ValueError(f"add a story under {STORIES}")
-    old, new = temp / "base", temp / "branch"
-    start = archive(root, base, old)
-    end = archive(root, "HEAD", new)
-    changed = overlay_worktree(root, new)
+    old, new, start, end, changed = stage_trees(root, base, temp)
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
     modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
     warnings, errors, unchanged = [], [], []

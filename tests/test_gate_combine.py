@@ -1,9 +1,12 @@
 """Provisional Git merges and offline combination replay."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -206,6 +209,40 @@ if sys.argv[1] == "land-check":
                 combos.read_replay(json.dumps(dict(record, **edit)), key, (1,), self.root)
         with self.assertRaises(ValueError):
             combos.read_replay(json.dumps(record) + "\nwarning: forged", key, (1,), self.root)
+
+    def test_worker_round_trip_preserves_the_replay_error_and_event(self):
+        key = {"name": STORY, "branches": ["#12"]}
+        indices = (0, 4)
+        detail = "land-check exited 1: " + "trace " * 100 + "stopped at <workspace>/checkout"
+        error = combos.gates.ReplayError(self.root, 2, detail, rows=({"action": "ok"},))
+        failed = combos.Replay(error.rows, frozenset(), error)
+        job = StringIO(json.dumps({"key": key, "story": {}, "baseline": False, "indices": indices}))
+        output = StringIO()
+        with (patch.object(sys, "stdin", job), redirect_stdout(output),
+              patch.object(combos, "profile_story", return_value=failed)):
+            combos.worker()
+        replay = combos.read_replay(output.getvalue(), key, indices, self.root)
+        base = combos.Replay((), frozenset())
+        failure, = combos.failures({}, base, replay, indices)
+        self.assertEqual((failure.index, failure.field), (4, "replay"))
+        self.assertLessEqual(len(failure.detail), 512)
+        self.assertIn("land-check exited 1:", failure.message)
+        self.assertIn("stopped at <workspace>/checkout", failure.message)
+
+    def test_sandbox_worker_failure_has_no_confirmed_event(self):
+        branch = combos.Branch("candidate", self.base, self.base)
+        indices = (0, 4)
+        with patch.object(combos.subprocess, "run", side_effect=subprocess.CalledProcessError(7, ["worker"])):
+            replay = combos.protected_replay([], self.root, {}, False, STORY, indices, (branch,))
+        failure, = combos.failures({}, combos.Replay((), frozenset()), replay, indices)
+        self.assertIsNone(failure.index)
+        self.assertIn("worker exited with status 7", failure.detail)
+        lines = []
+        check = combos.Check(None, {STORY: {"events": [{}, {}]}}, branch, lines.append, lambda *_: "rerun")
+        with patch.object(check, "evaluate", return_value=[failure]):
+            check.single(branch, (STORY,))
+        self.assertIn("without a confirmed event", lines[0])
+        self.assertNotIn("event 1", lines[0])
 
     def test_forge_excludes_forks_by_default_and_supports_paginated_gh(self):
         self.git("remote", "add", "origin", "https://github.com/example/project.git")

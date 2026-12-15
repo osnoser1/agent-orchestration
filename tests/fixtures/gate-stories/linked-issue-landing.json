@@ -1,0 +1,15 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {"origin": "https://forge.example/test/checkout.git"}
+  },
+  "ref": "forge.example/test/checkout#17",
+  "risk": "high",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "report", "run": "linked-review", "result": "clean", "expect": {"rc": 0, "action": "review complete"}},
+    {"event": "land-check", "forge_target": "forge.example/test/checkout#42", "expect": {"rc": 0, "action": "queued"}}
+  ]
+}

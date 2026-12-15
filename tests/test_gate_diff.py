@@ -15,6 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GateDiff(unittest.TestCase):
+    def test_generated_review_cycle_is_stable_across_replays(self):
+        story = json.loads((ROOT / gates.STORIES / "reviewer-replacement.json").read_text())
+        story["events"] = story["events"][:4]
+        with patch.object(gates.behaviour, "call_orch", run_cli):
+            before = gates.replay_story(ROOT, ROOT, story)
+            after = gates.replay_story(ROOT, ROOT, story)
+        self.assertEqual(before, after)
+        self.assertEqual([step["ledger_delta"][0]["cycle"] for step in before[2:]], ["{cycle-1}", "{cycle-1}"])
+
     def test_empty_delta_mutation(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
