@@ -607,7 +607,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
                 or row.get("relation") not in (None, core._review_relation(author_family, family))
                 or row.get("author_family") != author_family
                 or row.get("implementer") != author_model["id"] or row.get("dirty") is not False
-                or not isinstance(row.get("run_id"), str) or not core.RUN_ID.fullmatch(row["run_id"])
+                or not isinstance(row.get("run_id"), str) or not core._runs.key(row["run_id"])
                 or not isinstance(pointers, list) or not all(core._review_pointer(p) for p in pointers)
                 or (row.get("report") is not None and not core._review_report(row["report"]))
                 or not (pointers or row.get("report")) or not core._review_row_shape(row) or not row.get("base")
@@ -710,7 +710,8 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
     # Ranged candidates passed exact-range or patch-equivalence validation in _landing_review.
     if ((not review.get("base") and review.get("head") != head) or evidence.get("signal") != signal
             or str(evidence.get("head")).lower() != head
-            or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
+            or not core._runs.same(review.get("run_id"), evidence.get("run_id"))
+            or not review.get("provider") or review["provider"] != evidence.get("provider")):
         return None
     try:
         reviewer_attempt = core._ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True)
@@ -727,7 +728,7 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
             or core.review_family(reviewer[1]) == core.review_family(implementer[1]) != same_family):
         return None
     if evidence.get("posted_by") == "reviewer":
-        valid = evidence.get("author_run_id") == review["run_id"]
+        valid = core._runs.same(evidence.get("author_run_id"), review["run_id"])
     else:
         author = core._process_choice(policy, "Review-attest", core._preference(assets, "review.attest"), "reviewer")
         valid = (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"

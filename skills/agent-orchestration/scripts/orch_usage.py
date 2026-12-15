@@ -15,6 +15,9 @@ from typing import NamedTuple
 from importlib.util import module_from_spec, spec_from_file_location
 
 
+_spec = spec_from_file_location("orch_gate_identity_runs", Path(__file__).with_name("orch_gate_identity_runs.py"))
+_runs = module_from_spec(_spec)
+_spec.loader.exec_module(_runs)
 _spec = spec_from_file_location("orch_usage_reports", Path(__file__).with_name("orch_usage_reports.py"))
 _reports = module_from_spec(_spec)
 _spec.loader.exec_module(_reports)
@@ -113,7 +116,7 @@ def _field(value, provenance="observed", **metadata):
 
 
 def _run_key(source, run_id):
-    if source not in SOURCES or not RUN_ID.fullmatch(run_id):
+    if source not in SOURCES or not _runs.key(run_id):
         raise UsageError("pass a harness run or turn ID of 1–200 letters, digits, dots, underscores, colons or dashes")
     return sha256(json.dumps([source, run_id]).encode()).hexdigest()
 
@@ -217,7 +220,7 @@ def _t3_observation(thread, run):
 
 
 def _t3(data, run_id):
-    matches = [(thread, run) for thread, run in _t3_rows(data) if run.get("runId") == run_id]
+    matches = [(thread, run) for thread, run in _t3_rows(data) if _runs.same(run.get("runId"), run_id)]
     if len(matches) != 1:
         raise UsageError("pass a T3 thread read with exactly one matching recentRuns entry")
     thread, run = matches[0]
@@ -490,7 +493,7 @@ def _claude_requests(data, record=None, *, damaged=False):
         run = None
         if isinstance(request, str) and RUN_ID.fullmatch(request):
             run = sha256(json.dumps([kind, request]).encode()).hexdigest()
-            if run in seen:
+            if _runs.key(run) in seen:
                 continue
             seen.add(run)
         total = _metric(fresh + cache_read + cache_write) if None not in (fresh, cache_read, cache_write) else None
@@ -505,7 +508,7 @@ def _claude_requests(data, record=None, *, damaged=False):
 
 def _codex(data, run_id):
     for observation in _codex_turns(data):
-        if observation.run_id == run_id:
+        if _runs.same(observation.run_id, run_id):
             return observation
     raise UsageError("pass a Codex rollout with both the start and terminal events for the requested turn")
 
@@ -578,7 +581,7 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
 def prepare(a, limit, resolve_model, attribution, repo):
     if not a.run_id or not a.role:
         raise UsageError("pass --run-id and --role for a single run, --sessions for bulk Claude or Codex, or --input without --run-id for bulk T3")
-    run = _run_key(a.source, a.run_id)
+    usage_key = _run_key(a.source, a.run_id)
     previous = None
     if a.refresh_from is not None:
         source, _, run_id = a.refresh_from.partition(":")
@@ -590,7 +593,7 @@ def prepare(a, limit, resolve_model, attribution, repo):
             previous = _run_key(source, run_id)
         except UsageError:
             raise UsageError("pass --refresh-from SOURCE:ID with a valid preceding turn ID") from None
-        if previous == run:
+        if previous == usage_key:
             raise UsageError("link the refresh to a different run")
     quality = _assignments(a.quality, QUALITY, "--quality")
     estimates = _assignments(a.estimate, METRICS, "--estimate")
@@ -737,7 +740,7 @@ def _bulk_jsonl(parse, data, record, counts, live_tail, skip_incomplete):
 
 def _bulk_rows(observations, source, since, resolve_model, attribution, counts):
     for observation in observations:
-        if not isinstance(observation.run_id, str) or not RUN_ID.fullmatch(observation.run_id):
+        if not isinstance(observation.run_id, str) or not _runs.key(observation.run_id):
             counts["invalid"] += 1
             continue
         if since is not None:

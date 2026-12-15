@@ -260,7 +260,7 @@ def _refusal_step(core, assets, provider, final, attempts, limit, count, max_fam
 
 def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction, *, repo, role, capped):
     provider, run = core._opt_str(a, "provider"), core._opt_str(a, "run_id")
-    if (provider is not None and not core.RUN_ID.fullmatch(provider)) or (run and not core.RUN_ID.fullmatch(run)):
+    if (provider is not None and not core.RUN_ID.fullmatch(provider)) or (run and not core._runs.key(run)):
         core._action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
     try:
@@ -290,7 +290,7 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
                         families.add(row["family"])
                     else:
                         unattributed += 1
-                    if run and replay is None and run == row.get("run_id"):
+                    if run and replay is None and core._runs.same(run, row.get("run_id")):
                         replay = (other, prior, set(refused), set(families), unattributed)
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
                     attempts_by, refused, families, unattributed = {}, set(), set(), 0
@@ -356,7 +356,8 @@ def _refusal_run_recorded(core, path, repo, ref, role, run):
         return False
     try:
         return any(row.get("event") == "friction" and row.get("category") == "refusal"
-                   and (row.get("repo"), core._ledger_ref_key(row.get("ref")), core._entry_role(row), row.get("run_id")) == (repo, ref, role, run)
+                   and (row.get("repo"), core._ledger_ref_key(row.get("ref")), core._entry_role(row)) == (repo, ref, role)
+                   and core._runs.same(row.get("run_id"), run)
                    for _, row in core._ledger.backend(path).iter_entries(strict=False))
     except (OSError, UnicodeError, ValueError):
         return False

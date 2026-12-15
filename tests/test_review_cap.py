@@ -241,3 +241,25 @@ class ReviewCapTests(RetroWorkspace):
         rc, out = self.orch(*land, "--base", tip, "--head", rebased)
         self.assertEqual(rc, 3, out)
         self.assertIn(f"--base {tip} --head {rebased}", out)
+
+    def test_equivalent_ref_cannot_reassign_evidence(self):
+        self.seed_rounds(0)
+        base, head = self.checkout()
+        args = ("review-round", "--run-id", "same", "--base", base, "--result", "clean", "--evidence", "tests:passed",
+                "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        self.assertEqual(self.orch(*args, "--ref", "PR-7", "--head", head)[0], 0)
+        before = self.rows()
+        self.assertEqual(self.orch(*args, "--ref", "app#7", "--head", head)[0], 0)
+        self.assertEqual(self.rows(), before)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "New")
+        rc, out = self.orch(*args, "--ref", "app#7", "--head", self.git("rev-parse", "HEAD"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("action:", out)
+        self.assertIn("fresh reviewer", out)
+        self.assertEqual(self.rows(), before)
+
+    def test_failure_accepts_encoded_run(self):
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+                            "--ref", "PR-7", "--role", "reviewer", "--run-id", "r%253Ax")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(any(r.get("run_id") == "r%253Ax" for r in self.rows()))

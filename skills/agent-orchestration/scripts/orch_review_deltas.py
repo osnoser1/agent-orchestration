@@ -201,7 +201,7 @@ class _DeltaEvidence:
 
 def _contained_fix_qualifier(core, catalog, author_for, allow_same_family, author_runs=(), *, required=True):
     def qualifies(row, reviewed, *, enclosing=None):
-        if row.get("run_id") in author_runs:
+        if core._runs.key(row.get("run_id")) in author_runs:
             return False
         examined = row["base"], row["head"]
         author = author_for(*examined)
@@ -263,7 +263,7 @@ def _delta_review_requirements(core, rows, n, row, options, rebase_errors, *, re
                 if (not historical or i < n) and (prior.get("base"), prior.get("head")) in ranges
                 and prior.get("dirty") is False and prior.get("run_id")
                 and core._review_outcome(prior, i, options) not in ("clean", "nonblocking")
-                and prior["run_id"] not in resolved}
+                and core._runs.key(prior["run_id"]) not in resolved}
     return required, nested
 
 

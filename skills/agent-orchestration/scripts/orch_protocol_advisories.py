@@ -55,7 +55,7 @@ def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_re
             if isinstance(run, int):
                 continue
             ref = row["ref"]
-            if core._review_outcome(row, number, options) == "redesign" and (key, run) not in redesigns:
+            if core._review_outcome(row, number, options) == "redesign" and (key, core._runs.key(run)) not in redesigns:
                 command = core._orch_command(
                     a, "log", "--event", "friction", "--ref", ref, "--run-id", run, "--repo", repo, "--ledger", ledger,
                     preserve=("assets",),
@@ -95,7 +95,7 @@ def _review_cap_actions(core, a, key, recorded, decision, options, ledger):
     actions = []
     repo, ref = key
     maximum = options["max_rounds"]
-    final = recorded.get(decision.get("worker_run"), (None, {}))[1]
+    final = recorded.get(core._runs.key(decision.get("worker_run")), (None, {}))[1]
     outcome = final.get("cap_decision") or decision.get("decision")
     ordinary = cap.ordinary_rounds((row for _, row in recorded.values()), options)
     if ordinary > maximum:
@@ -126,4 +126,4 @@ def _cap_row(repos, key, event):
 
 
 def _round_identity(core, run, position):
-    return run if isinstance(run, str) and core.RUN_ID.fullmatch(run) else position
+    return run if isinstance(run, str) and core._runs.key(run) else position

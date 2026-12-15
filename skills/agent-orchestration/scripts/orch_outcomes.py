@@ -132,6 +132,7 @@ def _continuation_hours(core, assets):
 
 class Evidence:
     def __init__(self, core, aliases, canonical, rows, now, continuation_hours):
+        self.run_key = core._runs.key
         self.attempts = []
         self.by_item = defaultdict(dict)
         self.by_run = defaultdict(list)
@@ -182,7 +183,7 @@ class Evidence:
         return max(active or candidates, key=lambda attempt: (attempt.activity, attempt.order), default=None)
 
     def bind(self, item, attempt, run):
-        if run and run not in attempt.worker_runs:
+        if run and self.run_key(run) not in attempt.worker_runs:
             attempt.worker_runs.add(run)
             self.by_run[item, run].append(attempt)
 
@@ -353,7 +354,7 @@ def review_context(core, path, aliases, row, now, catalog, assets):
 
 
 def _turn_tokens(module, usage, canonical, run, start, attempt_model):
-    if not module.RUN_ID.fullmatch(run):
+    if not module._runs.key(run):
         return None
     observations = []
     for source in module.SOURCES:

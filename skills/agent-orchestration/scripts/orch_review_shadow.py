@@ -19,7 +19,7 @@ def records(core, policy, legacy):
         if "result" not in row:
             continue
         run = row.get("run_id")
-        if not isinstance(run, str) or not core.RUN_ID.fullmatch(run) or row["result"] not in core.REVIEW_RESULTS:
+        if not isinstance(run, str) or not core._runs.key(run) or row["result"] not in core.REVIEW_RESULTS:
             raise ValueError("repair the malformed review round in the review ledger")
         yield {"event": "ReviewRoundRecorded", "run_id": run, "result": row["result"]}
 

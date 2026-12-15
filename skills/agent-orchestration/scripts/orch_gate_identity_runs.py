@@ -1,0 +1,113 @@
+"""Opaque turn identities. Decoding is only for validation and historical aliases."""
+
+import re
+from typing import NamedTuple
+
+
+PLAIN = re.compile(r"[A-Za-z0-9._:/-]+")
+_ESCAPE = re.compile(r"%([0-9a-fA-F]{2})")
+
+
+class Run(NamedTuple):
+    raw: str
+
+    @property
+    def key(self):
+        """Preserve harness spelling, including escape case."""
+        return self.raw
+
+
+def _decoded(value):
+    for _ in range(4):
+        if "%" not in value:
+            break
+        value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
+    return value
+
+
+def parse(value):
+    if not isinstance(value, str):
+        reason = "expected a string"
+    elif len(value) > 200:
+        reason = "over 200 characters"
+    elif not PLAIN.fullmatch(_decoded(value)):
+        reason = "invalid character or escape"
+    else:
+        return Run(value)
+    shown = repr(value[:80]) if isinstance(value, str) else type(value).__name__
+    raise ValueError(f"invalid run ID {shown}: {reason}; expected {PLAIN.pattern} after up to four percent decodes")
+
+
+def key(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 200:
+        return None
+    return Run(value).key if PLAIN.fullmatch(_decoded(value)) else None
+
+
+def same(left, right):
+    return (identity := key(left)) is not None and identity == key(right)
+
+
+def legacy_keys(rows):
+    """Resolve a historical decoded spelling only with one encoded candidate.
+
+    Never equate two encoded spellings, or fold a known exact plain ID. The
+    caller supplies a single history scope. No stored row is changed.
+    """
+    candidates = {}
+    exact = set()
+    for row in rows:
+        value = key(row.get("worker_run", row.get("run_id")))
+        if not value:
+            continue
+        if row.get("exact_run"):
+            exact.add(value)
+        if "%" in value:
+            candidates.setdefault(_decoded(value), set()).add(value)
+    return {alias: next(iter(values)) for alias, values in candidates.items()
+            if len(values) == 1 and alias not in exact}
+
+
+def historical(rows):
+    """Project legacy run references onto exact keys in a read-only view."""
+    aliases = legacy_keys(row for _, row in rows)
+    if not aliases:
+        return rows
+    result = []
+    for pos, row in rows:
+        if not row.get("exact_run"):
+            field = "worker_run" if "worker_run" in row else "run_id"
+            value = key(row.get(field))
+            changes = {field: aliases[value]} if value in aliases else {}
+            if isinstance(row.get("resolves"), list):
+                changes["resolves"] = [aliases.get(r, r) if isinstance(r, str) else r for r in row["resolves"]]
+            if changes:
+                row = {**row, **changes}
+        result.append((pos, row))
+    return result
+
+
+class ReviewAttempt(NamedTuple):
+    cycle: str
+    base: str
+    head: str
+    selection: str | None
+    run: str
+
+
+def claim(decision, selection, run, base, head, stamp):
+    """Return the first binding, or None for an exact replay."""
+    pinned = decision["base"], decision["head"]
+    cycle = decision.get("cycle") or decision.get("ts")
+    if not cycle:
+        raise ValueError("restore the timestamp of the original review-cap decision and rerun dispatch-check")
+    requested = ReviewAttempt(cycle, base or pinned[0], head or pinned[1], selection, parse(run).key)
+    if requested[1:3] != pinned:
+        raise ValueError(f"rerun dispatch-check --final-review with --base {pinned[0]} --head {pinned[1]}")
+    if decision.get("worker_run"):
+        bound = ReviewAttempt(cycle, *pinned, decision.get("selection", selection), key(decision["worker_run"]))
+        if requested != bound:
+            raise ValueError("rerun dispatch-check --final-review with the original --selection and --worker-run")
+        return None
+    return {**{k: v for k, v in decision.items() if k != "idempotency_key"},
+            "cycle": cycle, "selection": selection, "worker_run": run, "exact_run": True, "ts": stamp}

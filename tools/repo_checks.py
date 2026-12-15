@@ -38,6 +38,40 @@ _CI_WEIGHT_REFRESH = ("after a full validate run, refresh weights with python3 -
                       "--record-weights-from-ci <run-id of a green full validate run for this commit>")
 
 
+_RUN_FIELDS = {"run_id", "worker_run", "author_run_id", "runId", "childRunId", "complete_event", "run"}
+
+
+def _raw_run(node):
+    if isinstance(node, ast.Name):
+        return node.id in _RUN_FIELDS
+    if isinstance(node, ast.Attribute):
+        return node.attr in _RUN_FIELDS
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return any(_raw_run(item) for item in node.elts)
+    if isinstance(node, ast.Subscript):
+        field = node.slice
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
+        field = node.args[0]
+    else:
+        return False
+    return isinstance(field, ast.Constant) and field.value in _RUN_FIELDS
+
+
+def check_run_comparisons(tree, path, report):
+    if path == ORCH_SCRIPTS + "orch_gate_identity_runs.py":
+        return
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Compare):
+            continue
+        left = node.left
+        for op, right in zip(node.ops, node.comparators):
+            direct = isinstance(op, (ast.Eq, ast.NotEq)) and (_raw_run(left) or _raw_run(right))
+            membership = isinstance(op, (ast.In, ast.NotIn)) and _raw_run(left)
+            if direct or membership:
+                report.error("run-identity", f"{path}:{node.lineno}: use core._runs.same or core._runs.key for turn comparisons")
+            left = right
+
+
 def check_python_floor_declarations(root, texts, cli_description, report):
     skill = SKILL_PATH + "SKILL.md"
     compatibility = re.search(r"^compatibility: (.*)$", texts.get(skill, ""), re.M)
@@ -149,6 +183,7 @@ def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
                 source = path.read_text(encoding="utf-8")
                 if source_root == target_root and path.is_relative_to(Path(source_root) / ORCH_SCRIPTS):
                     tree = ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
+                    check_run_comparisons(tree, path.relative_to(source_root).as_posix(), report)
                     if path.relative_to(source_root).as_posix() == _ORCH_CLI:
                         cli_description = _cli_description(tree)
             except FileNotFoundError:

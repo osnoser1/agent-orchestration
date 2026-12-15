@@ -119,7 +119,8 @@ SEVERITY_SCALE = {
 }
 
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
+_runs = _sibling_module("orch_gate_identity_runs")
+RUN_ID = _runs.PLAIN
 APPROVAL_RESET = re.compile(r"reset(?::[A-Za-z0-9][A-Za-z0-9_-]*)?")
 
 

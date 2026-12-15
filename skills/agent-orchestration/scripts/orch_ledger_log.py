@@ -82,6 +82,8 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
                 # Keep the key of the original attempt. This completion cannot confer forge identity.
                 clean_ref, attempt = legacy, prior
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
+    if outcome in core.HANDBACK_OUTCOMES and a.handback_selection and a.handback_selection.get("provider"):
+        prior_select = a.handback_selection
     return (raw_tier, raw_surface, surface_rule, fclass, specified_role, role, handback, rubric,
             clean_ref, assets, repo, prior_select, prior_complete)
 
@@ -183,10 +185,10 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
     run_id = core._opt_str(a, "run_id")
     if outcome in core.HANDBACK_OUTCOMES:
         entry["run_id"] = run_id
-    elif event == "select" and run_id and role == "implementer" and core.RUN_ID.fullmatch(run_id):
+    elif event == "select" and run_id and role == "implementer" and core._runs.key(run_id):
         entry["run_id"] = run_id
     elif run_id is not None:
-        if not core.RUN_ID.fullmatch(run_id):
+        if not core._runs.key(run_id):
             print(f"error: invalid --run-id {run_id!r}; expected a turn ID matching {core.RUN_ID.pattern}")
         core._action("use a valid --run-id on an implementer select or a handback")
         return 1
@@ -214,7 +216,7 @@ def _handback_log_args(core, a, event, root, ap, ledger_path, *, catalog=None):
     repo = _log_repo(core, a, aliases, root)
     now = core.get_now(core._opt_str(a, "now"))
     _, hours = core._sibling_module("orch_ranking").early_handback_settings(core, assets)
-    ref, run, effective, _ = handback_module.resolve(
+    ref, run, effective, receipt = handback_module.resolve(
         core, a, ledger_path, repo, aliases, root, now=now, hours=hours, catalog=catalog)
     handback_module.report_invalid_values(core, a)
     invalid = [flag for flag, value in (
@@ -233,8 +235,9 @@ def _handback_log_args(core, a, event, root, ap, ledger_path, *, catalog=None):
         print("error: implementer handback receipt needs corrections to " + ", ".join(invalid + missing))
         core._action(handback_module.log_command(core, a, repo, ref, run, effective, a.outcome))
         return None
+    selected = receipt if core._runs.same(receipt.get("worker_run", receipt.get("run_id")), run) else None
     return core.argparse.Namespace(**(vars(a) | {"repo": repo, "ref": ref, "run_id": run, "effective": effective,
-                                            "role": "implementer"}))
+                                            "role": "implementer", "handback_selection": selected}))
 
 
 def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handback_report):
@@ -487,7 +490,7 @@ def _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo):
     elif core._opt_bool(a, "unlinked"):
         entry["unlinked"] = True
     run_id = core._opt_str(a, "run_id")
-    if run_id and core.RUN_ID.fullmatch(run_id):
+    if run_id and core._runs.key(run_id):
         entry["run_id"] = run_id
     return core._ledger_writes().record_note_event(a, ledger_path, entry, core._shown(repo), core._append_ledger)
 
