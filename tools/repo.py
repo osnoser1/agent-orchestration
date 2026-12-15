@@ -10,7 +10,7 @@ Commands:
   load                             estimate Markdown loaded by common workflows
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
-  gate-diff --base REF             compare review decisions against HEAD
+  gate-diff --base REF             compare review decisions against the working tree
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish] [--perf-runs N]  verify release preconditions; dry run unless --publish
 
@@ -317,7 +317,7 @@ def build_parser():
                       help="warn above this number of unweighted discovered tests (default: 20)")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
-    gates = add("gate-diff", "compare gate stories against committed HEAD", "gate-diff --base origin/main")
+    gates = add("gate-diff", "compare gate stories against the working tree", "gate-diff --base origin/main")
     gates.add_argument("--base", required=True, help="base Git ref")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
     e.add_argument("--live", action="store_true", help="opt into paired model runs (default: offline replay)")

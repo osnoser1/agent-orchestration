@@ -34,6 +34,26 @@ def archive(root, ref, destination):
     return revision
 
 
+def overlay_worktree(root, destination):
+    tracked = git(root, "diff", "--no-renames", "--name-only", "-z", "HEAD", "--", str(SKILL))
+    untracked = git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", str(SKILL))
+    paths = {Path(os.fsdecode(p)) for p in (tracked + untracked).split(b"\0") if p}
+    for path in sorted(paths):
+        source, target = root / path, destination / path
+        if source.is_symlink() or not source.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"replace the symlink at {path} with a regular file")
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        else:
+            target.unlink(missing_ok=True)
+    return paths
+
+
+class UnsupportedFlag(ValueError):
+    """The base CLI explicitly rejected the event's declared prerequisite."""
+
+
 class History:
     def __init__(self, root, cwd, story):
         self.cwd = cwd
@@ -50,6 +70,7 @@ class History:
         topology = story["topology"]
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
         self.ref = story["ref"]
+        self.risk = story.get("risk", "low")
         for remote, url in topology.get("remotes", {}).items():
             self.git("remote", "add", remote, url)
             self.git("update-ref", f"refs/remotes/{remote}/main", self.base)
@@ -112,6 +133,9 @@ class History:
                     "--reviewer", REVIEWER, "--implementer", "engine-a", "--evidence", "checks:green"]
         elif kind == "cap":
             args = ["review-round", "--cap", *repo, *span]
+        elif kind == "dispatch" and event.get("role") == "implementer":
+            args = ["dispatch-check", *repo, "--role", "implementer",
+                    "--expected", "pool-a:engine-a@high", "--worker-run", event["run"]]
         elif kind == "dispatch":
             args = ["dispatch-check", *repo, "--final-review", "--role", "reviewer",
                     "--expected", REVIEWER, "--worker-run", event["run"]]
@@ -120,7 +144,7 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
-            args = ["land-check", "--repo", "checkout", "--risk", "low", *span, "--available", AVAILABLE]
+            args = ["land-check", "--repo", "checkout", "--risk", self.risk, *span, "--available", AVAILABLE]
         else:
             raise ValueError(f"unknown event {kind}")
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
@@ -132,8 +156,12 @@ class History:
             return None
         values = {"$REVIEW_REPORT": "report.txt", "$REVIEW_REPORT_FILE": "report.txt", "$REVIEW_RUN_ID": event.get("run"),
                   "$REVIEWER": REVIEWER, "$IMPLEMENTER": "engine-a", "$REVIEW_EVIDENCE": "checks:green",
-                  "$REVIEW_RISK": "low", "$AVAILABLE_MODELS": AVAILABLE, "$TASK_COMPLEXITY": "hard"}
+                  "$REVIEW_RISK": self.risk, "$AVAILABLE_MODELS": AVAILABLE, "$TASK_COMPLEXITY": "hard"}
         args = [values.get(arg, arg) for arg in self.actions[command]]
+        if command == "select" and "--run-id" in args:
+            index = args.index("--run-id") + 1
+            if args[index] == "auto":
+                args[index] = event["run"]
         for flag in ("--observed", "--from-report"):
             if flag in args:
                 path = (self.cwd / args[args.index(flag) + 1]).resolve()
@@ -157,14 +185,22 @@ class History:
                                      text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
+        required = event.get("requires")
+        if required is not None and (not re.fullmatch(r"--[a-z][a-z0-9-]*", required) or required not in args):
+            raise ValueError("set requires to a flag in this event's arguments")
+        if required and result.returncode == 2:
+            rejected = re.search(r"error: unrecognized arguments: (.+)", output)
+            if rejected and required in rejected[1].split():
+                raise UnsupportedFlag(required)
         if not actions or result.returncode not in (0, 1, 3):
-            raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:]}")
+            raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
         decision = observe(result.returncode, output, actions[-1], rows)
         self.actions.update(decision["next"])
         encoded = json.dumps(decision).replace(str(self.cwd.resolve()), "<workspace>")
+        encoded = encoded.replace(str(script.parents[3]), "<tree>")
         for name, sha in self.names.items():
             encoded = encoded.replace(sha, "{" + name + "}")
         return json.loads(encoded)
@@ -182,8 +218,10 @@ def action_commands(action):
 
 
 def observe(rc, output, action, rows):
-    decision = {"rc": rc, "action": action.split(";")[0], "next": action_commands(action)}
+    decision = {"rc": rc, "output": output.splitlines(), "action": action.split(";")[0], "next": action_commands(action)}
     decision["commands"] = list(decision["next"])
+    select = decision["next"].get("select", [])
+    decision["selection"] = select[select.index("--run-id") + 1] if "--run-id" in select else None
     if decision["next"] and (action.startswith("run orch.py ") or action.startswith("record that review")):
         decision["action"] = next(iter(decision["next"]))
     decision["close_and_redesign"] = "--close-and-redesign" in decision["next"].get("review-round", [])
@@ -226,73 +264,123 @@ def replay_story(root, tree, story):
         for i, event in enumerate(story["events"], 1):
             try:
                 rows.append(history.run(tree / SKILL / "scripts/orch.py", event))
+            except UnsupportedFlag as exc:
+                if tree.name == "base":
+                    return rows, f"prefix {i} requires {exc}"
+                raise ValueError(f"branch prefix {i} lacks {exc}") from exc
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
                 raise ValueError(f"{tree.name} prefix {i}: {exc}") from exc
-        return rows
+        return rows, None
 
 
-def differences(expected, actual, *, subset=False):
-    keys = expected.keys() if subset else sorted(expected.keys() | actual.keys())
-    for key in keys:
-        if subset and isinstance(expected[key], dict) and isinstance(actual.get(key), dict):
-            for mismatch in differences(expected[key], actual[key], subset=True):
-                yield f"{key}.{mismatch}"
-        elif (key not in actual or key not in expected or expected[key] != actual[key]
-              or type(expected[key]) is not type(actual[key])):
-            yield f"{key}: {expected.get(key)!r} -> {actual.get(key)!r}"
+MISSING = {"$missing": True}
 
 
-def compare_story(path, story, before, after, modules, retry):
-    lines = []
-    failures = []
+def mismatches(expected, actual, prefix=""):
+    for key, wanted in expected.items():
+        field = prefix + key
+        if isinstance(wanted, dict) and "$optional" in wanted:
+            if key not in actual:
+                continue
+            wanted = wanted["$optional"]
+        value = actual.get(key, MISSING)
+        if isinstance(wanted, dict) and key in actual and isinstance(value, dict):
+            yield from mismatches(wanted, value, field + ".")
+        elif key not in actual or wanted != value or type(wanted) is not type(value):
+            yield field, wanted, value
+
+
+def differences(expected, actual):
+    for key in sorted(expected.keys() | actual.keys()):
+        left, right = expected.get(key, MISSING), actual.get(key, MISSING)
+        if left != right or type(left) is not type(right):
+            yield f"{key}: {left!r} -> {right!r}"
+
+
+def expectation_errors(event, old, new, prefix):
+    expected = event["expect"]
+    if not isinstance(expected, dict) or not expected:
+        raise ValueError(f"{prefix} needs expectations")
+    pins = event.get("known_actual", {})
+    if not isinstance(pins, dict):
+        raise ValueError(f"{prefix} needs a known_actual object")
+    previous = {key: value for key, _, value in mismatches(expected, old)} if old is not None else {}
+    known, failures = [], []
+    for key, wanted, value in mismatches(expected, new):
+        msg = f"{prefix} {key}: {wanted!r} -> {value!r}"
+        if (key in pins and key in previous and type(pins[key]) is type(value) is type(previous[key])
+                and pins[key] == value == previous[key]):
+            known.append(msg)
+        else:
+            failures.append(msg)
+    return known, failures
+
+
+def compare_story(path, story, before, after, modules, *, advisory=False):
+    lines, failures, known = [], [], []
     marker = story.get("known_failure")
     if marker is not None and not re.fullmatch(r"#[1-9]\d*", marker):
         raise ValueError("known_failure must name an issue")
+    if bool(marker) != any("known_actual" in event for event in story["events"]):
+        raise ValueError("pair known_failure with known_actual on each affected event")
     first = None
-    for i, (event, old, new) in enumerate(zip(story["events"], before, after, strict=True), 1):
+    file = STORIES / path.name
+    for i, (event, new) in enumerate(zip(story["events"], after, strict=True), 1):
         prefix = f"{path.stem} prefix {i} ({event['event']})"
-        if delta := ", ".join(differences(old, new)):
+        old = before[i - 1] if i <= len(before) else None
+        if old is not None and (delta := ", ".join(differences(old, new))):
             first = first or i
-            lines.append(f"warning: {prefix}, first difference {first}, modules {modules}, base -> branch {delta}; action: {retry}")
-        if not isinstance(event["expect"], dict) or not event["expect"]:
-            raise ValueError(f"{prefix} needs expectations")
-        if mismatch := ", ".join(differences(event["expect"], new, subset=True)):
-            failures.append(f"{prefix}, expected -> branch {mismatch}")
-    if marker:
-        if failures:
-            lines.append(f"warning: known failure {marker}: {' | '.join(failures)}; action: {retry}")
+            lines.append(f"warning: {prefix}, first difference {first}, modules {modules}, base -> branch {delta}; "
+                         f"action: assert the intended change in {file} at prefix {i} or restore the base decision in {SKILL}/scripts")
+        pinned, unexpected = expectation_errors(event, old, new, prefix)
+        known.extend(pinned)
+        if unexpected:
+            failures.append(" | ".join(unexpected))
+    if marker and not failures:
+        if not known:
+            lines.append(f"warning: {path.stem} now passes {marker}; action: drop known_failure and known_actual from {file}")
+        elif advisory:
+            lines.append(marker)
         else:
-            lines.append(f"warning: {path.stem} now passes {marker}; action: drop known_failure from {STORIES / path.name}")
-        failures = []
+            lines.append(f"warning: known failure {marker}: {' | '.join(known)}; "
+                         f"action: remove known_failure and known_actual from {file} once {marker} passes")
     return lines, failures
 
 
-def evaluate(root, base, temp, retry):
+def evaluate(root, base, temp, advisory):
     stories = sorted((root / STORIES).glob("*.json"))
     if not stories:
         raise ValueError(f"add a story under {STORIES}")
     old, new = temp / "base", temp / "branch"
     start = archive(root, base, old)
     end = archive(root, "HEAD", new)
+    changed = overlay_worktree(root, new)
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
-    modules = ", ".join(Path(p).name for p in paths) or "none"
-    warnings, errors = [], []
-    compare = partial(evaluate_story, root, old, new, modules, retry)
+    modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
+    warnings, errors, unchanged = [], [], []
+    compare = partial(evaluate_story, root, old, new, modules, advisory)
     with ThreadPoolExecutor(max_workers=4) as pool:
         for lines, failures in pool.map(compare, stories):
-            warnings.extend(lines)
+            for line in lines:
+                (unchanged if line.startswith("#") else warnings).append(line)
             errors.extend(failures)
+    if unchanged:
+        warnings.append(f"note: gate-diff: {len(unchanged)} unchanged known failure(s) ({', '.join(unchanged)})")
     return len(stories), warnings, errors
 
 
-def evaluate_story(root, old, new, modules, retry, path):
+def evaluate_story(root, old, new, modules, advisory, path):
     try:
         story = json.loads(path.read_text())
         if not story["events"]:
             raise ValueError("empty history")
-        before = replay_story(root, old, story)
-        after = replay_story(root, new, story)
-        return compare_story(path, story, before, after, modules, retry)
+        before, unsupported = replay_story(root, old, story)
+        after, _ = replay_story(root, new, story)
+        lines, errors = compare_story(path, story, before, after, modules, advisory=advisory)
+        if unsupported:
+            lines.append(f"warning: {path.stem}: new behaviour, base cannot replay {unsupported}; "
+                         f"action: verify branch expectations in {STORIES / path.name} and remove requires once the base supports it")
+        return lines, errors
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
         return [], [f"{path.name}: {exc}"]
 
@@ -300,12 +388,16 @@ def evaluate_story(root, old, new, modules, retry, path):
 def run(root, base, out=print, *, full=False, advisory=False):
     location = [] if Path(root).resolve() == Path.cwd() else ["--root", str(root)]
     retry = shlex.join(["python3", "tools/repo.py", "gate-diff", "--base", base, "--full", *location])
+    action = f"correct the reported gate or expectation in {STORIES}, then run {retry}"
     try:
         with tempfile.TemporaryDirectory(prefix="gate-diff-") as folder:
-            count, warnings, errors = evaluate(Path(root), base, Path(folder), retry)
+            count, warnings, errors = evaluate(Path(root), base, Path(folder).resolve(), advisory)
     except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         count, warnings, errors = 0, [], [str(exc)]
-    lines = [f"{'warning' if advisory else 'error'}: gate-diff: {msg}; action: {retry}" for msg in errors] + warnings
+        if isinstance(exc, subprocess.CalledProcessError) and "rev-parse" in exc.cmd:
+            action = f"use an existing --base ref or run git fetch origin && {retry}"
+    lines = [f"{'warning' if advisory else 'error'}: gate-diff: {' '.join(msg.splitlines())}; action: {action}"
+             for msg in errors] + warnings
     for line in lines if full else lines[:10]:
         out(line)
     if len(lines) > 10 and not full:
@@ -313,7 +405,7 @@ def run(root, base, out=print, *, full=False, advisory=False):
     if advisory:
         return 0
     if errors:
-        out(f"error: {len(errors)} problem(s); action: fix the gate or story and rerun {retry}")
+        out(f"error: {len(errors)} problem(s); action: {action}")
         return 1
     out(f"ok: {count} gate stories, {len(warnings)} warning(s)")
     return 0

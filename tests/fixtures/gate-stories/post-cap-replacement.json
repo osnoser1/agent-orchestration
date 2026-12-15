@@ -9,8 +9,8 @@
     {"event": "cap", "expect": {"decision": "final-review"}},
     {"event": "commit", "head": "H1", "expect": {"range": "{B}..{H1}"}},
     {"event": "land-check", "expect": {"rc": 3}},
-    {"event": "follow", "command": "select", "expect": {"rc": 0}},
-    {"event": "follow", "command": "dispatch-check", "run": "w1", "expect": {"worker_run": "w1"}},
-    {"event": "land-check", "expect": {"rc": 3, "commands": ["review-round", "land-check"]}}
+    {"event": "follow", "command": "select", "expect": {"rc": 0}, "known_actual": {"rc": {"$missing": true}}},
+    {"event": "follow", "command": "dispatch-check", "run": "w1", "expect": {"worker_run": "w1"}, "known_actual": {"worker_run": {"$missing": true}}},
+    {"event": "land-check", "expect": {"rc": 3, "commands": ["review-round", "land-check"]}, "known_actual": {"commands": ["review-round"]}}
   ]
 }
