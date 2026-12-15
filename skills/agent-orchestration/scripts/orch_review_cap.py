@@ -2,6 +2,7 @@
 
 import os
 import re
+from functools import partial
 
 
 POLICIES = ("final-review", "close-and-redesign", "ask")
@@ -15,27 +16,38 @@ def valid_policy(value):
 
 def cap_ref_key(core, ref):
     key = core._ledger_ref_key(ref)
+    if key and (url := core._legacy_pr_url_key(ref.strip())):
+        return "PR-" + url[1]
     if key and (match := re.fullmatch(r"(?:pr-|.*#)([0-9]+)", ref.strip(), re.IGNORECASE)):
         return "PR-" + (match[1].lstrip("0") or "0")
     return key
 
 
+def cap_item_key(core, ref):
+    if isinstance(ref, str) and core.ForgeItem.parse(ref):
+        return core._forge.landing_ref_key(core, ref, owner_transfer=False)
+    return partial(cap_ref_key, core)
+
+
 def history(core, path, repo, ref, assets, entries=None):
     aliases = core._repo_aliases(assets)
-    ref_key = cap_ref_key(core, ref)
+    key = cap_item_key(core, ref)
+    ref_key = key(ref)
     reader = core._sibling_module("orch_selection_history")
     rows = reader.ranking_rows(core, path, strict=True) if entries is None else entries
     scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
               and core._repo_identity.matches_row(core, row, {repo}, aliases)
-              and cap_ref_key(core, row.get("ref")) == ref_key]
-    rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
+              and key(row.get("ref")) == ref_key]
+    rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=key,
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
     final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") == decision.get("worker_run")), {})
     return rounds, decision, final
 
 
-def recorded_ref(rounds, decision, fallback):
+def recorded_ref(core, rounds, decision, fallback):
+    if core.ForgeItem.parse(fallback):
+        return core._forge.canonical_review_ref(core, fallback)
     return decision.get("ref") or (rounds[-1]["ref"] if rounds else fallback)
 
 
@@ -126,7 +138,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 return None
         elif not decision and ordinary_rounds(rounds, options) < options["max_rounds"]:
             return None
-        canonical = recorded_ref(rounds, decision, ref)
+        canonical = recorded_ref(core, rounds, decision, ref)
         checkout = root if core._opt_str(a, "repo_dir") else None
         return cap_action(core, a, canonical, repo, options, checkout, decision.get("decision"))
 
@@ -137,8 +149,8 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
 
 
 def _redesign(core, a, path, assets, repo, ref):
-    rounds = core._review_rows(path, repo, cap_ref_key(core, ref), aliases=core._repo_aliases(assets),
-                               ref_key=lambda value: cap_ref_key(core, value),
+    key = cap_item_key(core, ref)
+    rounds = core._review_rows(path, repo, key(ref), aliases=core._repo_aliases(assets), ref_key=key,
                                strict=True, defer_range_diff_validation=True)
     print(f"redesign evidence for {ref}:")
     for row in rounds:
@@ -200,7 +212,7 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         rounds, decision, final = history(core, path, repo, ref, assets)
-        ref = recorded_ref(rounds, decision, ref)
+        ref = recorded_ref(core, rounds, decision, ref)
         count = ordinary_rounds(rounds, options)
         if not decision and count < options["max_rounds"]:
             core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
@@ -266,7 +278,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
     record_patch(core, repo_dir, row, rounds)
     if not decision:
         if ordinary_rounds(rounds, options) >= options["max_rounds"]:
-            ref = recorded_ref(rounds, decision, row["ref"])
+            ref = recorded_ref(core, rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
         return
     if final.get("cap_decision") == "land":
@@ -277,7 +289,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
     else:
         check_result(core, command_args, row, decision, final, repo_dir, retry)
     if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True,
-                                                 key=lambda label: cap_ref_key(core, label)):
+                                                 key=cap_item_key(core, row["ref"])):
         command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
         raise ValueError(f"run {command} and record the independent reviewer run")
 
@@ -347,9 +359,9 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
         return False
     update = core._sibling_module("orch_cap_update")
     authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row), a=a)
+    key = cap_item_key(core, row["ref"])
     if row["run_id"] in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
-                                                 key=lambda label: cap_ref_key(core, label),
-                                                 roles=("implementer", "orchestrator")):
+                                                 key=key, roles=("implementer", "orchestrator")):
         return False
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
                                            core._opt_str(a, "assets") or core.def_assets())
@@ -362,7 +374,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     receipts = {}
     started = bound = False
     for _, entry in core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True):
-        if (cap_ref_key(core, entry.get("ref")) != cap_ref_key(core, row["ref"])
+        if (key(entry.get("ref")) != key(row["ref"])
                 or not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)):
             continue
         event, run = entry.get("event"), entry.get("run_id")
@@ -446,10 +458,11 @@ def check_cap_rebase(core, a, row, final, rounds, root):
 
 
 def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
+    key = core._forge.review_ref_key(core, policy.ref, legacy=preflight.item is None)
     for row in reversed(rounds):
         if (row.get("full_rebase") is not True or row.get("cap_decision") != "land"
                 or _reviewed_range(row) != (base, head)
-                or (row["ref"] if preflight.item else core._ledger_ref_key(row["ref"])) != policy.ref
+                or key(row["ref"]) != policy.ref
                 or not selected_review(core, policy.ledger_path, policy.aliases, row, final, preflight.repo_dir,
                                        a, policy.assets, policy.options, required=policy.required)):
             continue
@@ -471,7 +484,7 @@ def landing_recovery(core, a, preflight, policy, entries):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
     if not decision and ordinary_rounds(rounds, policy.options) < policy.options["max_rounds"]:
         return None, None, None
-    ref = recorded_ref(rounds, decision, policy.ref)
+    ref = recorded_ref(core, rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
     gate = preflight.gate

@@ -1,5 +1,6 @@
 """Repository identity alias resolution."""
 
+from pathlib import Path
 import unittest
 
 from tests._isolation import isolate_module
@@ -15,6 +16,23 @@ class RepoIdentityTests(unittest.TestCase):
         aliases = orch._repo_aliases(assets)
         self.assertEqual(aliases["legacy"], "new-app")
         self.assertEqual(aliases["old-app"], "new-app")
+
+    def test_review_ref_forms_share_one_key(self):
+        normalize = orch._forge.canonical_review_ref
+        expected = "github.com/team/example-app#7"
+        for ref in ("github.com/team/example-app#7", "GITHUB.COM:0443/Team/Example-App.GIT#7",
+                    "github.com-team-example-app#7", "team-example-app#7", "Team/Example-App.git#7"):
+            with self.subTest(ref=ref):
+                self.assertEqual(normalize(orch, ref, "github.com/team/example-app"), expected)
+        self.assertEqual(normalize(orch, "FORGE.EXAMPLE:443/Team/Example.git#7"), "forge.example/Team/Example#7")
+
+    def test_review_ref_keys_preserve_distinct_repositories(self):
+        normalize = orch._forge.canonical_review_ref
+        repo = "github.com/team-a/example"
+        refs = ["github.com/team-a/example#7", "github.com/team/a-example#7",
+                "github.com/other/example#7", "github.com:8443/team-a/example#7",
+                "forge.example/team-a/example#7", "forge.example/team-a/Example#7"]
+        self.assertEqual(len({normalize(orch, ref, repo) for ref in refs}), len(refs))
 
 
 from tests.test_retro_stack import NOW, RetroWorkspace  # noqa: E402
@@ -33,6 +51,46 @@ class IdentityLandingTests(RetroWorkspace):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
                  "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
         return self.git("rev-parse", "HEAD", cwd=checkout)
+
+    def test_review_and_scope_reuse_legacy_qualified_refs(self):
+        import json
+
+        checkout = self.review_checkout()
+        self.git("remote", "add", "origin", "https://GitHub.com:443/Team/Example.git", cwd=checkout)
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
+        common = ("--base", base, "--head", head)
+        review = ("review-round", "--repo-dir", checkout, "--run-id", "clean", "--result", "clean",
+                  "--evidence", "tests:passed", *common)
+        catalog = Path(__file__).parent / "fixtures/behaviour/inputs/catalog.yaml"
+        scope = ("scope", "--repo", checkout, "--author", "pool-a:engine-a@high", "--author-role", "implementer",
+                 "--catalog", catalog, *common)
+        ref = "github.com/team/example#7"
+        self.assertEqual(self.orch(*review, "--ref", "Team/Example#7")[0], 0)
+        rc, out = self.orch(*scope, "--ref", "github.com-team-example#7")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"implementation receipt: {ref}", out)
+        rows = self.rows()
+        self.assertEqual([row["ref"] for row in rows if row["event"] in ("review-round", "implementation")], [ref, ref])
+        for row in rows:
+            if row["event"] == "review-round":
+                row["ref"] = "team-example#7"
+            elif row["event"] == "implementation":
+                row["ref"] = "github.com-team-example#7"
+                repeat = {**row, "ref": "Team/Example#7", "ts": "2026-11-20T21:00:01+00:00"}
+        rows.append(repeat)
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        rc, out = self.orch(*review, "--ref", ref)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("round: 1/3", out)
+        self.assertEqual(self.orch(*scope, "--ref", ref)[0], 0)
+        self.assertEqual(sum(row["event"] == "review-round" for row in self.rows()), 1)
+        self.assertEqual(sum(row["event"] == "implementation" for row in self.rows()), 2)
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", ref, "--risk", "low", *common)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: land now", out)
 
     def test_landing_requires_a_readable_ledger_for_ranges_and_signals(self):
         self.ledger.write_bytes(b"\xff")

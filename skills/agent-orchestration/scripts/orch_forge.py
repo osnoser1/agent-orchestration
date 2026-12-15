@@ -16,7 +16,7 @@ def _land_ref_key(core, ref):
 
 _LANDING_PATH_PART = r"[A-Za-z0-9_.~-]+"
 _LANDING_PATH = rf"{_LANDING_PATH_PART}(?:/{_LANDING_PATH_PART})*"
-_LANDING_REPO = rf"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/{_LANDING_PATH}"
+_LANDING_REPO = rf"[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]+)?/{_LANDING_PATH}"
 _LANDING_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]*"
 _LANDING_ITEM = re.compile(rf"(?P<repo>{_LANDING_REPO})#(?P<item>{_LANDING_ID})")
 _LEGACY_QUALIFIED_REF = re.compile(rf"(?P<path>{_LANDING_PATH_PART}/{_LANDING_PATH})#(?P<item>{_LANDING_ID})")
@@ -34,7 +34,9 @@ def _policy_forge_repo(repo, default_port=None):
     name, separator, port = host.lower().partition(":")
     if default_port and port.lstrip("0") == default_port:
         separator, port = "", ""
-    return _forge_repo_identity(f"{name}{separator}{port}/{path.removesuffix('.git')}")
+    if name == "github.com" and not separator:
+        path = path.lower()
+    return f"{name}{separator}{port}/{path.removesuffix('.git')}"
 
 
 def _legacy_pr_url_key(ref):
@@ -105,46 +107,36 @@ def github_receipt_key(core, ref):
     return key if key(core, ref) else None
 
 
-def landing_ref_key(core, ref, *, issues=()):
+def landing_ref_key(core, ref, *, issues=(), owner_transfer=True):
     """Use review-round keys only after checking the qualified repository."""
     target = core.ForgeItem.parse(ref)
     cap_key = core._sibling_module("orch_review_cap").cap_ref_key
-    items = (target, *(core.ForgeItem.parse(issue) for issue in issues))
+    items = [ForgeItem(*item.policy_key) for label in (ref, *issues) if (item := ForgeItem.parse(label))]
     aliases = {}
     for item in items:
-        if item is None:
-            continue
         if item.policy_key[0] == target.policy_key[0]:
             aliases[cap_key(core, item.ref)] = ref
-        flat = core._ledger_ref_key(item.ref)
-        if flat.endswith("#" + item.item_id):
-            aliases[flat.casefold()] = ref
         for route in ("pull", "issues"):
             url = f"https://{item.repo}/{route}/{item.item_id}"
             flat = core._ledger_ref_key(url)
             if flat.endswith("-" + item.item_id):
-                aliases[flat.casefold()] = ref
-    qualified = {item.policy_key for item in items if item}
-    historic = github_receipt_key(core, ref)
+                aliases[flat] = ref
+    keys = {item.ref: review_ref_key(core, item.ref) for item in items}
+    historic = github_receipt_key(core, ref) if owner_transfer else None
 
     def key(label):
         if not isinstance(label, str):
             return None
         value = label.strip()
+        if any(match(value) == item_ref for item_ref, match in keys.items()):
+            return ref
         if historic and historic(core, value):
             return ref
-        if (item := core.ForgeItem.parse(value)) and item.policy_key in qualified:
-            return ref
-        if (url_key := _legacy_pr_url_key(value)) and url_key in qualified:
-            return ref
-        if "/" in value and not value.lower().startswith(("http://", "https://")):
-            item = core.ForgeItem.parse(f"{target.repo.split('/', 1)[0]}/{value}")
-            return ref if item and item.policy_key in qualified else value
         if re.fullmatch(r"(?:pr-|#)?[0-9]+", value, re.I):
             if value.isdecimal():
                 value = "PR-" + value
             return aliases.get(cap_key(core, value), value)
-        return aliases.get(value.casefold(), value)
+        return aliases.get(value, value)
 
     return key
 
@@ -191,12 +183,45 @@ def _checkout_has_forge_repo(core, root, repo):
     return next(core._checkout_forge_remotes(root, repo), None) is not None
 
 
-def _review_checkout_ref(core, root, ref):
-    label = ref.strip()
-    if (item := ForgeItem.parse(label)) and core._checkout_has_forge_repo(root, item.repo):
-        return label
-    # A dotted first segment can be a historical namespace. Only retain forge refs verified by Git.
+def canonical_review_ref(core, ref, repo=None):
+    """Normalize an item ref. Flattened aliases need a known repository because they lack separators."""
+    if not isinstance(ref, str) or not (label := ref.strip()):
+        return None
+    if url_key := _legacy_pr_url_key(label):
+        return ForgeItem(*url_key).ref
+    repo = _policy_forge_repo(repo, "443") if repo else None
+    slug, hash_mark, number = label.rpartition("#")
+    if repo and hash_mark and re.fullmatch(_LANDING_ID, number):
+        compare = str.casefold if repo.startswith("github.com/") else str
+        path = repo.split("/", 1)[1]
+        if any(compare(slug).removesuffix(".git") == compare(prefix.replace("/", "-")) for prefix in (repo, path)):
+            return ForgeItem(repo, number).ref
+    first = slug.split("/", 1)[0]
+    host = repo.split("/", 1)[0] if repo else None
+    if host and _LEGACY_QUALIFIED_REF.fullmatch(label) and (qualified := ForgeItem.parse(f"{host}/{label}")):
+        if qualified.policy_key[0] == repo or (slug.count("/") == 1 and "." not in first and first.lower() != host):
+            return ForgeItem(*qualified.policy_key).ref
+    if (item := ForgeItem.parse(label)) and (slug.count("/") >= 2 or "." in first or ":" in first or first.lower() == host):
+        return ForgeItem(*item.policy_key).ref
     return core._clean_ref(label)
+
+
+def review_ref_key(core, ref, *, legacy=False):
+    """Match ref aliases without flattening qualified repositories in ledger joins."""
+    item = ForgeItem.parse(ref) if isinstance(ref, str) else None
+    if item:
+        from functools import partial
+
+        return partial(canonical_review_ref, core, repo=item.repo)
+    return core._ledger_ref_key if legacy else lambda label: label
+
+
+def _review_checkout_ref(core, root, ref, *, repo=None):
+    if "#" in ref and repo is None:
+        status, url = core._git(root, "remote", "get-url", "--", "origin")
+        if status == 0:
+            repo = _landing_remote_repo(url.strip())
+    return canonical_review_ref(core, ref, repo)
 
 
 class ForgeRange(TypedDict):

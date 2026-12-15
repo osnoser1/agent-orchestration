@@ -75,11 +75,18 @@ except ModuleNotFoundError:
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
                  validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None):
     rounds = {}
+    if ref_key is None and ref is not None:
+        ref_key = core._forge.review_ref_key(core, ref, legacy=legacy)
+    expected = ref_key(ref) if ref_key and ref is not None else ref
     if entries is None:
         entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
+    names = names if names is not None else {repo}
     for pos, row in entries:
+        if (row.get("event") != event or not core._repo_identity.matches_row(core, row, names, aliases or {})
+                or (row_filter is not None and not row_filter(row))):
+            continue
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
-        if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
+        if ref is None or row_ref == expected:
             remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
     return list(rounds.values())
 
@@ -93,7 +100,7 @@ def remember_round(core, rounds, row_ref, pos, row, validate=False, defer_range_
 
 
 def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("implementer",), key=None):
-    key = key or core._ledger_ref_key
+    key = key or core._forge.review_ref_key(core, ref, legacy=True)
     ref_key = key(ref)
     return {
         run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
@@ -205,7 +212,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         failed_checks, ci_fixes = [], []
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
             return len(rows), record, (ci_lines, failed_checks, ci_fixes)
-        previous = rows[n - 1] if n <= len(rows) else {}
+        previous = {**rows[n - 1], "ref": record["ref"]} if n <= len(rows) else {}
         earlier = rows[:n - 1]
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
             record["checkout_head"] = checkout_head
@@ -427,10 +434,13 @@ def _load_selection(core, a):
             receipts = core._sibling_module("orch_selection_receipts")
             receipt, bound = receipts.lookup(
                 core, selection, core._assets_at(ap), path, core.get_now(a.now))
+            key = core._forge.review_ref_key(core, a.ref, legacy=True)
+            if receipt.get("ref"):
+                receipt = {**receipt, "ref": key(receipt["ref"])}
             if receipt["role"] != "reviewer" or (bound and bound["role"] != "reviewer"):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
             if (not bound or a.run_id or a.reviewer
-                    or bound["ref"] != core._ledger_ref_key(a.ref)
+                    or key(bound["ref"]) != a.ref
                     or ((bound.get("base") is not None or bound.get("head") is not None)
                         and (bound.get("base"), bound.get("head")) != (a.base, a.head))):
                 dispatch = receipts.retry_dispatch(core, a, receipt)
@@ -448,6 +458,8 @@ def _load_selection(core, a):
 
 def review_round_cmd(core, a):
     core._begin(a)
+    root = os.path.expanduser(core._opt_str(a, "repo_dir") or ".")
+    a.ref = core._review_checkout_ref(root, a.ref)
     return _load_selection(core, a) or _review_round(core, a)
 
 
@@ -500,7 +512,7 @@ def _review_round(core, a):
         policy = core._project_options(repo_dir, strict_review=a.text_only) if use_local_policy else {}
         options = _review_options(core, assets, policy)
         self_limit = options["max_self_passes"]
-        ref = core._review_checkout_ref(repo_dir, a.ref)
+        ref = a.ref
         if a.cap:
             cap = core._sibling_module("orch_review_cap")
             return cap.decide(core, a, repo_dir, repo, ref, path, assets, options, now, receipt_fields)
@@ -554,8 +566,10 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
     if not implementer or not repo:
         return 0
     rounds = {}
+    key = core._forge.review_ref_key(core, ref, legacy=True)
+    expected = key(ref)
     for pos, row in core._ledger.backend(path).iter_entries(strict=True):
-        if core._alias_repo(row.get("repo"), aliases) != repo or core._ledger_ref_key(row.get("ref")) != core._ledger_ref_key(ref):
+        if core._alias_repo(row.get("repo"), aliases) != repo or key(row.get("ref")) != expected:
             continue
         if row.get("event") == "escalate" and core._entry_role(row) == "implementer":
             rounds.clear()
@@ -567,9 +581,10 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
 
 def _selected_rung(core, path, repo, ref, implementer, aliases):
     rung = None
+    key = core._forge.review_ref_key(core, ref)
     for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if (row.get("event") == "select" and core._entry_role(row) == "implementer"
-                and core._alias_repo(row.get("repo"), aliases) == repo and row.get("ref") == ref):
+                and core._alias_repo(row.get("repo"), aliases) == repo and key(row.get("ref")) == ref):
             candidate = row.get("effective") or row.get("requested")
             parsed = core._parse_pme(candidate, allow_slash=True) if isinstance(candidate, str) else None
             if parsed and (not implementer or parsed[1] == implementer):

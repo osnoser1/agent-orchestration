@@ -145,7 +145,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if isinstance(verified, int):
         return verified
     signal, attestation, adapter_attestation = verified
-    ref = item.ref if item is not None else core._clean_ref(a.ref)
+    ref = item.ref if item is not None else a.ref
     now = core.get_now(core._opt_str(a, "now"))
     aliases = core._repo_aliases(assets)
     explicit = core._opt_str(a, "repo_name")

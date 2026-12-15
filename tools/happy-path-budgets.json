@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "land-with-canonical-review-ref": 3,
     "merge-after-resolved-delta": 5,
     "merge-after-follow-up-delta": 5,
     "count-conflict-fix": 4,

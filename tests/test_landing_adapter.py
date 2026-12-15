@@ -269,7 +269,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
             self.assertIn("verify the live review attestation", self.execute(operation, *options, rc=3))
         self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "merge"])
 
-    def test_legacy_owner_repo_ref_keeps_historical_ledger_normalization(self):
+    def test_review_and_scope_resolve_owner_repo_against_origin(self):
         (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 6}}\n")
         for index, ref in enumerate(("team/example#7", "team.example/example#7", "team.example/sub/example#7")):
             self.ref = ref
@@ -279,8 +279,9 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                      "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--provider", "pool-b",
                      "--model", "engine-b", "--effort", "high")
             rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-            self.assertEqual([row["ref"] for row in rows[-3:]], [ref.replace("/", "-")] * 3)
-            rc = 3 if orch.ForgeItem.parse(ref) else 0
+            expected = f"forge.example/{ref}" if index == 0 else ref
+            self.assertEqual([row["ref"] for row in rows[-3:]], [expected, expected, ref.replace("/", "-")])
+            rc = 3 if index else 0
             out = self.land(rc=rc)
             self.assertIn(f"run legacy-{index}", out)
             if rc:

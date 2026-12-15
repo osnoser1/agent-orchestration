@@ -59,20 +59,26 @@ def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTH
 
 
 def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implementation",), ref_key=None):
-    expected = ref_key(core, ref) if ref_key else ref
+    from functools import partial
+
+    key = partial(ref_key, core) if ref_key else core._forge.review_ref_key(core, ref, legacy=legacy)
+    expected = key(ref)
     for _, row in core._ledger.backend(path).iter_entries(strict=True):
         if row.get("event") not in events or not core._repo_identity.matches_row(core, row, {repo}, aliases):
             continue
         label = row.get("ref")
-        actual = ref_key(core, label) if ref_key else (core._ledger_ref_key(label) if legacy else label)
-        if actual == expected:
-            yield {**row, "ref": ref} if legacy or ref_key else row
+        if key(label) == expected:
+            yield {**row, "ref": ref} if label != ref else row
 
 
 def _unique_scope_receipt(rows):
-    if rows and any(row != rows[0] for row in rows):
+    if not rows:
+        return {}
+    first = rows[0]
+    evidence = {key: value for key, value in first.items() if key != "ts"}
+    if any({key: value for key, value in row.items() if key != "ts"} != evidence for row in rows[1:]):
         raise ValueError("reconcile conflicting scope author receipts for the current range")
-    return rows[0] if rows else {}
+    return first
 
 
 def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legacy=False, ref_key=None):

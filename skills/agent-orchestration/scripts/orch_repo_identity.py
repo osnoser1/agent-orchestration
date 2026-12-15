@@ -28,9 +28,11 @@ def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
     import os
     import subprocess
 
+    key = core._forge.review_ref_key(core, ref, legacy=True)
+    expected = key(ref)
     rows = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=strict)
             if (events is None or row.get("event") in events)
-            and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref)]
+            and key(row.get("ref")) == expected]
     fields = ("base", "head", "delta_from", "old_base", "old_head", "checkout_head")
     commits = {value for _, row in rows for field in fields
                if isinstance(value := row.get(field), str) and core.COMMIT_SHA.fullmatch(value)}

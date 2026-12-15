@@ -678,10 +678,13 @@ def _repo_alias_map(value):
     return isinstance(value, dict) and all(_valid_repo_alias(old, new) for old, new in value.items())
 
 
-def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
+def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False, ref_key=None):
     current = {}
-    for _, row in backend(path).attempt_rows(ref, role, strict=strict):
-        if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
+    ledger = backend(path)
+    entries = ledger.iter_entries(strict=strict) if ref_key else ledger.attempt_rows(ref, role, strict=strict)
+    for _, row in entries:
+        label = row.get("ref")
+        if ((ref_key(label) if ref_key else label) != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
                 or _alias_repo(row.get("repo"), aliases) != repo):
             continue
         if row["event"] == "select":

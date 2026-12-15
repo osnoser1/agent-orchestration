@@ -262,6 +262,8 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
 
 def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, delta=None, rebase=None,
                         resolves=(), amend=None):
+    item = core.ForgeItem.parse(core._opt_str(a, "ref") or "")
+    ref = core._review_checkout_ref(repo_dir, ref, repo=item.repo if item else None)
     args = ["--repo-dir", repo_dir, *(("--repo", repo) if repo else ()), "--ref", ref]
     if amend:
         args.extend(("--run-id", amend))

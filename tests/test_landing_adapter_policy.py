@@ -24,9 +24,11 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                  "--role", "reviewer", "--complexity", "standard", "--risk", "high",
                  "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        self.assertEqual([row["ref"] for row in rows[-2:]], [self.ref.replace("/", "-")] * 2)
+        self.assertEqual([row["ref"] for row in rows[-2:]], [self.ref, self.ref.replace("/", "-")])
         self.assertNotIn("merge", self.operations())
         self.git("remote", "add", "upstream", "https://forge.example/team/example.git")
+        self.assertIn("receipt does not match current policy or evidence", self.execute("merge", rc=3))
+        self.prepare()
         self.execute("merge")
 
     def test_github_fetch_paths_are_case_insensitive_only_on_github(self):
@@ -37,7 +39,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.scope()
         self.review("github", "pool-b", "engine-b")
         self.set_forge(repo="github.com/team/example", target=self.ref)
-        self.prepare()
+        self.prepare("--ref", "Team/Example.git#7", "--target", "github.com-team-example#7")
 
     def test_github_ssh_over_443_is_an_effective_fetch_identity(self):
         self.ref = "github.com/team/example#7"
@@ -129,7 +131,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         legacy = [dict(json.loads(line), ref=historical) for line in rows.splitlines()]
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in legacy))
         self.assertIn("run cross", self.land())
-        self.assertIn("record scope", self.prepare(rc=3))
+        self.prepare()
 
     def test_pr_url_scope_and_association_share_default_ports_and_tabs(self):
         offers = ("--available", "pool-b:engine-b")

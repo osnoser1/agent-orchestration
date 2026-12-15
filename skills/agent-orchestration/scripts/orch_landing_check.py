@@ -60,6 +60,12 @@ class _LandingReviewApproval(NamedTuple):
 
 
 def land_check_cmd(core, a):
+    root = os.path.expanduser(core._opt_str(a, "repo") or ".")
+    target_ref = core._opt_str(a, "target")
+    if target_ref:
+        a.target = target_ref = core._review_checkout_ref(root, target_ref)
+    target = core.ForgeItem.parse(target_ref) if target_ref else None
+    a.ref = core._review_checkout_ref(root, a.ref, repo=target.repo if target and "/" not in a.ref else None)
     if core._opt_bool(a, "status"):
         return core._landing_preflight.queue_status(core, a)
     if core._opt_bool(a, "plan"):
@@ -303,6 +309,18 @@ def _github_receipt_key(core, ref):
     return core._forge.github_receipt_key(core, ref)
 
 
+def _receipt_ref_key(core, ref):
+    historic = _github_receipt_key(core, ref)
+    canonical = core._forge.review_ref_key(core, ref)
+
+    def key(core, label):
+        if historic and historic(core, label):
+            return ref
+        return canonical(label)
+
+    return key
+
+
 def _one_call_evidence_keys(core, a, policy):
     forge = core._sibling_module("orch_forge")
     pr = forge.landing_ref_key(core, policy.ref)
@@ -373,7 +391,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     catalog = None
 
     author_receipts = {}
-    pr_key = ref_key = _github_receipt_key(core, ref) if preflight.item else None
+    pr_key = ref_key = _receipt_ref_key(core, ref) if preflight.item else None
     key = partial(ref_key, core) if ref_key else None
 
     def author_for(base, head):
@@ -425,7 +443,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         if all_rows:
             author_key = key
             if vars(a).get("cap_source"):
-                author_key = partial(core._sibling_module("orch_review_cap").cap_ref_key, core)
+                author_key = core._sibling_module("orch_review_cap").cap_item_key(core, ref)
 
             implementer_runs = core._review_author_runs(
                 policy.ledger_path, ref, policy.names, policy.aliases, key=author_key, strict=strict,
@@ -604,11 +622,14 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     reviewed = ((chain["review_base"], chain["review_head"])
                 if chain and "review_run" in chain else (base, head))
     source = vars(a).get("cap_source")
-    ref_key = None if legacy else _github_receipt_key(core, ref)
+    ref_key = None if legacy else _receipt_ref_key(core, ref)
     if keys := vars(a).get("_landing_ref_keys"):
         ref_key = keys[1] if reviewed == (base, head) else keys[0]
     if source:
-        ref_key = core._sibling_module("orch_review_cap").cap_ref_key
+        key = core._sibling_module("orch_review_cap").cap_item_key(core, ref)
+
+        def ref_key(_, label):
+            return key(label)
     author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy, ref_key=ref_key)
     if not author and source:
         author = core._implementation_receipt(path, repo, ref, aliases, *source, legacy=legacy, ref_key=ref_key)
@@ -680,7 +701,7 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
         return None
     aliases = core._repo_aliases(assets)
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    ref = item.ref if item is not None else review["ref"]
+    ref = item.ref if item is not None else core._opt_str(a, "ref") or review["ref"]
     if (item is not None or "target" in evidence) and evidence.get("target") != ref:
         return None
     # Ranged candidates passed exact-range or patch-equivalence validation in _landing_review.
@@ -689,8 +710,9 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
             or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
         return None
     try:
-        reviewer_attempt = core._ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True)
-        implementer_attempt = core._ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True)
+        ref_key = core._forge.review_ref_key(core, ref) if core.ForgeItem.parse(ref) else None
+        reviewer_attempt = core._ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True, ref_key=ref_key)
+        implementer_attempt = core._ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True, ref_key=ref_key)
         reviewer = core._review_effective(reviewer_attempt, catalog)
         implementer = core._review_effective(implementer_attempt, catalog)
     except (ValueError, OSError):

@@ -156,7 +156,9 @@ def _review_forge_ci(core, path, ref, head, *, emit):
             raise ValueError(f"no reviewed head for {path!r}")
         if state.get("head") != head:
             raise ValueError(f"head {state.get('head')!r} does not match reviewed head {head}")
-        if state.get("target") != ref:
+        target = state.get("target")
+        if target != ref and (not isinstance(target, str) or not core.ForgeItem.parse(target)
+                              or core._forge.canonical_review_ref(core, target) != ref):
             raise ValueError(f"target {state.get('target')!r} does not match reviewed ref {ref!r}")
         checks = state.get("checks")
         if not isinstance(checks, list):
@@ -272,10 +274,13 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
     if (not isinstance(current, dict) or set(current) - {"draft", "checks", "merge_queue", "linked_issues"} != _RANGE_FIELDS
             or not all(isinstance(current[key], str) and current[key] for key in _RANGE_FIELDS)
             or not isinstance(current.get("merge_queue", False), bool)
-            or current["target"] != a.target
             or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
             or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
         raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    item = core.ForgeItem.parse(current["target"])
+    if not item or item.repo != current["repo"] or core._forge.canonical_review_ref(core, item.ref) != a.target:
+        raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    current = {**current, "target": a.target, "repo": item.policy_key[0]}
     issues = current.get("linked_issues", [])
     if not isinstance(issues, list) or any(not isinstance(ref, str) or not core.ForgeItem.parse(ref) for ref in issues):
         path = a.forge_state or a.adapter
@@ -325,7 +330,7 @@ def _read_landing_range(core, a, repo_dir, one_call):
         else:
             once._adapter_admission(core, a, current)
             a._linked_issues = tuple(current.get("linked_issues", ()))
-        key = core._sibling_module("orch_forge").landing_ref_key(core, item.ref, issues=a._linked_issues)
+        key = core._forge.landing_ref_key(core, item.ref, issues=a._linked_issues, owner_transfer=False)
         if key(a.ref) != key(item.ref):
             raise ValueError("use the PR ref or a forge-confirmed linked issue with --ref")
     elif a.ref != item.ref:

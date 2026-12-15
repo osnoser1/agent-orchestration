@@ -58,7 +58,11 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
 
     ref = core._opt_str(a, "ref")
     try:
-        clean_ref = core._review_checkout_ref(root, ref) if ref else None
+        clean_ref = None
+        if ref:
+            label = ref.strip()
+            item = core.ForgeItem.parse(label)
+            clean_ref = label if item and core._checkout_has_forge_repo(root, item.repo) else core._clean_ref(label)
     except ValueError as exc:
         core._action(str(exc))
         return None

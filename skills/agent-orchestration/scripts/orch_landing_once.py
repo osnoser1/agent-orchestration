@@ -25,7 +25,8 @@ def missing_target(core, a, root):
             if rc == 0 and (repo := core._landing_remote_repo(url.strip())):
                 repos.add(repo)
     if len(repos) == 1:
-        a._landing_recovery = core._land_check_command(a, "--target", f"{repos.pop()}#{number[3:]}")
+        target = core._forge.canonical_review_ref(core, f"{repos.pop()}#{number[3:]}")
+        a._landing_recovery = core._land_check_command(a, "--target", target)
     else:
         a._landing_recovery = core.shlex.join(("git", "-C", root, "remote", "-v"))
 
