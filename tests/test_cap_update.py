@@ -73,32 +73,87 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                  "--expected", "pool-b:engine-b@high", "--worker-run", "final")
         self.record("final", self.head)
 
-    def pending_fix(self):
+    def pending_fix(self, policy=None, *, bound=None):
         self.ref = "EX-800"
         self.pin_review(pending=True)
+        self.post_cap_policy(policy)
+        if bound:
+            self.bind_pinned(bound)
+        self.pinned = self.head
         self.advance("fix the finding")
+
+    def post_cap_policy(self, value):
+        extra = f", post_cap_fix_review: {value}" if value else ""
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(f"preferences: {{review: {{max_rounds: 1{extra}}}}}\n")
+
+    def bind_pinned(self, run):
+        return self.cli("dispatch-check", "--final-review", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                        "--role", "reviewer", "--expected", "pool-b:engine-b@high", "--worker-run", run)
+
+    def cap(self, *options, rc=0):
+        return self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref, *options, rc=rc)
+
+    def land_from_checkout(self, rc=0):
+        return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", rc=rc)
+
+    def fix_chain(self, offers="pool-a:engine-a,pool-b:engine-b"):
+        action = self.land("--available", offers, rc=3).splitlines()[-1]
+        return [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")
+                if part.startswith("run orch.py ")]
+
+    def observe(self, dispatch, run):
+        observation = dict(run=run, provider="pool-b", model="engine-b", effort="high", service_tier="default")
+        (self.root / dispatch[dispatch.index("--observed") + 1]).write_text(json.dumps(observation))
+
+    def bound_record(self, action):
+        self.assertNotIn("select --role reviewer", action)
+        return shlex.split(action.split("run orch.py ", 1)[1].split("; run orch.py land-check")[0])
+
+    def rebase_onto_new_main(self, name):
+        old_base, old_head = self.base, self.head
+        self.git("checkout", "--quiet", "--detach", old_base)
+        (self.checkout / name).write_text("upstream\n")
+        self.git("add", name)
+        self.git("commit", "-qm", name)
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("cherry-pick", f"{old_base}..{old_head}")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
 
     def test_first_final_on_fix_lands_once(self):
         self.pending_fix()
         review, land = self.bind_update()
         self.assertIn("orch.py land-check", self.cli(*review))
-        self.assertIn("land now", self.cli(*land))
+        landed = self.cli(*land)
+        self.assertIn("land now", landed)
+        self.assertNotIn("--close-and-redesign", landed)
         self.advance("second change")
-        self.assertIn("--close-and-redesign", self.cli(*land, rc=3))
+        replay = self.cli(*land, rc=3).splitlines()[-1]
+        self.assertIn("checkout is at another PR head", replay)
+        self.assertNotIn("--close-and-redesign", replay)
         self.assertIn("--close-and-redesign", self.land(rc=3))
         self.assertIn("--close-and-redesign", self.record("another", self.head, rc=1))
+        self.assertIn("--close-and-redesign", self.cap(*self.range, rc=3))
+
+    def test_target_update_after_fix_review_redesigns(self):
+        self.pending_fix()
+        review, land = self.bind_update()
+        self.cli(*review)
+        self.rebase_onto_new_main("upstream-after-fix.txt")
+        self.assertIn("--close-and-redesign", self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3))
 
     def test_stale_bound_worker_cannot_consume_fix_review(self):
-        self.ref = "EX-800"
-        self.pin_review(pending=True)
-        self.cli("dispatch-check", "--final-review", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                 "--role", "reviewer", "--expected", "pool-b:engine-b@high", "--worker-run", "old-worker")
-        old = self.head
-        self.advance("fix the finding")
+        self.pending_fix(bound="old-worker")
         before = self.ledger.read_text()
-        self.assertIn("orch.py land-check", self.record("old-worker", old, rc=1))
+        self.assertIn("select --role reviewer", self.record("old-worker", self.head, rc=1))
         self.assertEqual(self.ledger.read_text(), before)
         review, land = self.bind_update()
+        before = self.ledger.read_text()
+        self.assertIn("reviewer run run-api is bound", self.record("old-worker", self.pinned, rc=1))
+        self.assertEqual(self.ledger.read_text(), before)
+        self.assertIn("reviewer run run-api is bound", self.cap())
         self.cli(*review)
         self.assertIn("land now", self.cli(*land))
 
@@ -115,7 +170,8 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         old = self.head
         self.pending_fix()
         review, _ = self.bind_update()
-        self.assertIn("orch.py land-check", self.record("run-api", self.head, base=self.first_commit, rc=1))
+        self.assertIn("recover the full range with orch.py land-check",
+                      self.record("run-api", self.head, base=self.first_commit, rc=1))
         for flag, value in (("--head", old), ("--base", self.first_commit), ("--delta-from", old)):
             with self.subTest(flag=flag):
                 wrong = review.copy()
@@ -124,7 +180,9 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                 else:
                     wrong.extend([flag, value])
                 self.assertIn("orch.py", self.cli(*wrong, rc=1))
-                self.assertIn("hold landing", self.land(rc=3))
+                hold = self.land(rc=3).splitlines()[-1]
+                self.assertIn("reviewer run run-api is bound", hold)
+                self.assertNotIn("--close-and-redesign", hold)
 
     def test_fix_rejects_implementer_run(self):
         self.pending_fix()
@@ -134,11 +192,114 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         review, _ = self.bind_update()
         self.assertIn("select --role reviewer", self.cli(*review, rc=1))
 
-    def test_fix_review_disabled(self):
+    def test_fix_rejects_the_implementer_family(self):
         self.pending_fix()
-        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
-            "preferences: {review: {max_rounds: 1, post_cap_fix_review: never}}\n")
+        select = self.fix_chain("pool-a:engine-a")[0]
+        self.assertIn("independent reviewer", self.cli(*select, rc=3))
+        self.bind_update()
+        before = self.ledger.read_text()
+        self.assertIn("select --role reviewer", self.record("run-api", self.head, reviewer="pool-a:engine-a@high", rc=1))
+        self.assertEqual(self.ledger.read_text(), before)
+
+    def test_second_reviewer_cannot_replace_a_bound_fix_review(self):
+        self.pending_fix()
+        first = self.fix_chain()
+        self.cli(*first[0])
+        second = self.fix_chain()
+        self.assertNotEqual(first[0], second[0])
+        self.cli(*second[0])
+        self.observe(first[1], "w1")
+        self.assertIn("dispatch verified", self.cli(*first[1]))
+        self.observe(second[1], "w2")
+        self.assertIn("reviewer run w1 is bound", self.cli(*second[1], rc=3))
+        retry = first[0].copy()
+        retry[retry.index("--run-id") + 1] = "another-selection"
+        self.assertIn("reviewer run w1 is bound", self.cli(*retry, rc=3))
+        record = self.bound_record(self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1])
+        self.assertIn("w1", record)
+        (self.root / second[2][second[2].index("--from-report") + 1]).write_text("VERDICT: clean\n")
+        self.assertIn("orch.py", self.cli(*second[2], rc=1))
+        (self.root / record[record.index("--from-report") + 1]).write_text(
+            "VERDICT: findings\nFINDINGS: regression-vs-base=1\n")
+        self.assertIn("close or park the PR", self.cli(*record))
         self.assertIn("--close-and-redesign", self.land(rc=3))
+        before = self.ledger.read_text()
+        self.cli(*second[2], rc=1)
+        self.assertIn("review-round --cap", self.cli(*second[1], rc=3))
+        self.assertEqual(self.ledger.read_text(), before)
+
+    def assert_pinned_route_off_the_pr(self, policy):
+        self.ref = "EX-800"
+        self.pin_review(pending=True)
+        self.post_cap_policy(policy)
+        self.bind_pinned("final")
+        self.git("checkout", "--quiet", "--detach", self.base)
+        brief = self.cap()
+        self.assertIn(f"review range: {self.base}..{self.head} (full)", brief)
+        self.assertIn("--run-id final", brief)
+        self.assertNotIn("--close-and-redesign", self.land_from_checkout(rc=3))
+        self.assertIn("review cap: EX-800: land", self.record("final", self.head))
+        self.assertIn("orch.py land-check", self.cap())
+        self.assertNotIn("--close-and-redesign", self.land_from_checkout(rc=3))
+        self.assertIn("land now", self.land())
+
+    def test_checkout_off_the_pr_keeps_the_pinned_route(self):
+        self.assert_pinned_route_off_the_pr(None)
+
+    def test_checkout_off_the_pr_keeps_the_pinned_route_without_fix_reviews(self):
+        self.assert_pinned_route_off_the_pr("never")
+
+    def test_fix_route_uses_the_explicit_head_off_the_pr(self):
+        self.pending_fix()
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.assertIn('--head "$PR_HEAD"', self.land_from_checkout(rc=3).splitlines()[-1])
+        review, land = self.bind_update()
+        self.git("checkout", "--quiet", "--detach", self.pinned)
+        self.assertIn("checkout is at another PR head", self.cli(*review, rc=1))
+        self.git("checkout", "--quiet", "--detach", self.base)
+        self.cli(*review)
+        self.assertIn("land now", self.cli(*land))
+
+    def assert_preserved_rebases_keep_the_pinned_route(self, policy):
+        self.ref = "EX-800"
+        self.pin_review(pending=True)
+        self.post_cap_policy(policy)
+        self.bind_pinned("final")
+        pinned_base, pinned_head = self.base, self.head
+        self.rebase_onto_new_main("upstream-1.txt")
+        hold = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1]
+        self.assertIn("review-round --cap", hold)
+        self.assertNotIn("--close-and-redesign", hold)
+        self.assertIn(f"review range: {pinned_base}..{pinned_head} (full)", self.cap())
+        self.assertIn("review cap: EX-800: land", self.record("final", pinned_head, base=pinned_base))
+        self.route()
+        self.rebase_onto_new_main("upstream-2.txt")
+        self.route(run="run-api-2")
+
+    def test_preserved_rebases_keep_the_pinned_route(self):
+        self.assert_preserved_rebases_keep_the_pinned_route(None)
+
+    def test_preserved_rebase_keeps_the_pinned_route_without_fix_reviews(self):
+        self.assert_preserved_rebases_keep_the_pinned_route("never")
+
+    def assert_fix_review_disabled(self):
+        hold = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1]
+        self.assertIn("review-round --cap", hold)
+        self.assertNotIn("--close-and-redesign", hold)
+        self.assertIn(f"review range: {self.base}..{self.pinned} (full)", self.cap(*self.range))
+        self.bind_pinned("final")
+        self.assertIn("review cap: EX-800: land", self.record("final", self.pinned))
+        self.assertIn("PR patch changed after the cap (index.txt)", self.land(rc=3))
+
+    def test_fix_review_disabled(self):
+        self.pending_fix("never")
+        self.assert_fix_review_disabled()
+
+    def test_repo_policy_disables_fix_review(self):
+        self.pending_fix()
+        self.policy.write_text(self.policy.read_text().replace(
+            '"cross_family_high_risk": true}', '"cross_family_high_risk": true, "post_cap_fix_review": "never"}'))
+        self.assert_fix_review_disabled()
 
     def bind_update(self, *, retry=False, run="run-api", model="engine-b"):
         action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]
@@ -170,8 +331,8 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             self.assertIn("then run orch.py review-round", self.cli(*wrong, rc=1))
         return review, land
 
-    def route(self, *, retry=False, model="engine-b"):
-        review, land = self.bind_update(retry=retry, model=model)
+    def route(self, *, retry=False, model="engine-b", run="run-api"):
+        review, land = self.bind_update(retry=retry, model=model, run=run)
         self.assertIn("review complete", self.cli(*review))
         decision = self.cli(*land)
         self.assertIn("land now", decision)
