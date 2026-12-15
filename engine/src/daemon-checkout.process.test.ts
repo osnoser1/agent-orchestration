@@ -197,6 +197,33 @@ await test("off and kill switch never connect, auto and on fall back directly", 
   assert.equal(lstatSync(socketPath() + ".fallbacks").size, 2);
 });
 
+await test("off mode loads no daemon-only module", (t) => {
+  const { dir } = isolate(t, false);
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: off\n");
+  writeFileSync(
+    dir + "/hooks.mjs",
+    `import { registerHooks } from "node:module";
+const seen = new Set();
+registerHooks({ resolve(specifier, context, next) { const result = next(specifier, context); seen.add(result.url); return result; } });
+process.on("exit", () => process.stderr.write(JSON.stringify([...seen].filter((url) => url.includes("/daemon-")))));
+`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    ["--import", dir + "/hooks.mjs", "src/cli.ts", "--rpc"],
+    {
+      input: query(1),
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.stdout, direct(query(1)), result.stderr);
+  const loaded = JSON.parse(result.stderr) as string[];
+  assert.deepEqual(
+    loaded.map((url) => url.split("/").pop()),
+    ["daemon-rpc.ts"],
+  );
+});
+
 await test("Python creating __pycache__ during startup is harmless", async (t) => {
   const { dir, start, cli } = isolate(t);
   writeFileSync(
