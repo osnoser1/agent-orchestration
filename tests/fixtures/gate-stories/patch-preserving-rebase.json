@@ -1,0 +1,25 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main"
+  },
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings"}},
+    {"event": "cap", "expect": {"rc": 0, "action": "select", "decision": "final-review"}},
+    {"event": "dispatch", "run": "final", "expect": {"rc": 0, "action": "record the unverified settings in the report", "worker_run": "final"}},
+    {"event": "rebase", "base": "B1", "head": "H1", "expect": {"rc": 0, "action": "ok", "range": "{B1}..{H1}"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "cap"}},
+    {"event": "follow", "command": "review-round", "expect": {"rc": 0, "action": "review-round"}},
+    {"event": "follow", "command": "review-round", "expect": {"rc": 0, "range": "{B}..{H}", "cap_decision": "land"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "hold landing"}},
+    {"event": "follow", "command": "select", "run": "update-selection", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "update", "expect": {"rc": 0, "worker_run": "update"}},
+    {"event": "follow", "command": "dispatch-check", "run": "replacement", "expect": {"rc": 1}},
+    {"event": "follow", "command": "review-round", "expect": {"rc": 0, "range": "{B1}..{H1}"}},
+    {"event": "follow", "command": "land-check", "expect": {"rc": 0, "action": "land now", "used": "update"}}
+  ]
+}
