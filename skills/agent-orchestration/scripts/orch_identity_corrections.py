@@ -83,7 +83,7 @@ def _same_repo(core, claim, repo, project):
     path = repo.split("/", 1)[1]
     if "/" in claim:
         return fold(claim.removesuffix(".git")) == fold(path)
-    names = (repo.replace("/", "-"), path.replace("/", "-"), path.rsplit("/", 1)[1], project)
+    names = (repo.replace("/", "-"), path.replace("/", "-"), path.rsplit("/", 1)[-1], project)
     return any(isinstance(name, str) and fold(claim.removesuffix("-")) == fold(name) for name in names)
 
 

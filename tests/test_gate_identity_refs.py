@@ -382,6 +382,18 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.assertEqual(review["ref"], self.ref)
         self.assertEqual(refs.classify_refs(orch, selection, review), "same")
 
+    def test_checkout_reader_compares_only_rows_with_commit_evidence(self):
+        identity = orch._sibling_module("orch_repo_identity")
+        bare = dict(event="dispatch-check", repo="elsewhere", ref="PR-7")
+        backed = dict(event="review-round", repo="example", ref="PR-7", head=self.head)
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in (bare, backed)))
+        names = set()
+        with patch.object(refs, "shadow_match", side_effect=lambda row, admitted, *_, **__: admitted) as match:
+            rows = identity.ref_rows(orch, str(self.ledger), "PR-7", names, str(self.checkout), None)
+        self.assertEqual([row["repo"] for _, row in rows], ["example"])
+        self.assertEqual([call.args[0]["repo"] for call in match.call_args_list], ["example"])
+        self.assertEqual(names, {orch._repo_key("example")})
+
     def test_default_checkout_writes_what_the_explicit_checkout_writes(self):
         repo = "github.com/team/example"
         self.git("remote", "add", "origin", f"https://{repo}.git")
