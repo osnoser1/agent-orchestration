@@ -73,7 +73,9 @@ except ModuleNotFoundError:
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
-                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None, recording_run=None):
+                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None,
+                 recording_run=None, peers=None):
+    """`peers` collects the rows of `recording_run` outside this repo and ref."""
     rounds = {}
     if entries is None:
         entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
@@ -82,8 +84,8 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
         if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
             matched.append(((pos, row_ref), row))
-        elif recording_run and row.get("event") == "review-round" and core._runs.same(row.get("run_id"), recording_run):
-            raise ValueError("dispatch a fresh reviewer turn and rerun review-round with --run-id $REVIEW_RUN_ID")
+        elif recording_run and row.get("event") == event and core._runs.same(row.get("run_id"), recording_run):
+            peers.append(row)
     for (pos, row_ref), row in core._runs.historical(matched) if ref is not None else matched:
         remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
     return list(rounds.values())
@@ -196,6 +198,24 @@ def _merge_request(core, repo_dir, record, command_args):
     return requested
 
 
+_EVIDENCE = ("base", "head", "delta_from", "scope", "old_base", "old_head", "result", "finding_classes")
+
+
+def _evidence(row):
+    return [(row.get(field) or DEFAULT_REVIEW_RESULT) if field == "result" else (row.get(field) or None) for field in _EVIDENCE]
+
+
+def _moved_review(core, peers, record, names, aliases):
+    """Return this turn's row under an equivalent ref of the same PR with other evidence (#818).
+
+    Identical evidence is a replay under another spelling. Other PRs keep their own rows, as stack reviews need.
+    """
+    cap_key = core._sibling_module("orch_review_cap").cap_ref_key
+    target = cap_key(core, record["ref"])
+    return next((row for row in peers if core._repo_identity.matches_row(core, row, names, aliases)
+                 and cap_key(core, row.get("ref")) == target and _evidence(row) != _evidence(record)), None)
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -205,8 +225,9 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
+        peers = []
         rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names,
-                            recording_run=run_id if event == "review-round" else None)
+                            recording_run=run_id if event == "review-round" else None, peers=peers)
         n = next((i for i, row in enumerate(rows, 1) if core._runs.same(row.get("run_id"), run_id)), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []
@@ -226,6 +247,10 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             record["scope"] = scope
             if merge_from is not None and options.get("chain_automatic_merges"):
                 requested = _merge_request(core, repo_dir, record, command_args)
+        if not previous and (moved := _moved_review(core, peers, record, names, aliases)):
+            raise ValueError(f"review turn {run_id} is already recorded for {moved.get('repo')} {moved.get('ref')} "
+                             f"at head {moved.get('head') or '(none)'} with other evidence; replay it only with that "
+                             f"record's range and result, or dispatch a fresh reviewer turn and record it with {retry(record, ())}")
 
         explicit = record.get("resolves", [])
         saved = previous.get("resolves") or []

@@ -62,6 +62,14 @@ def observed_hint(hint, observed, entries):
     return True
 
 
+def replays(row, field, observed, entries):
+    """Match a bound turn, or a binding stored before exact spellings by its unique observed spelling.
+
+    `entries` is read only for a legacy binding. The stored row stays as it is.
+    """
+    return same(row.get(field), observed) or (not row.get("exact_run") and observed_hint(row.get(field), observed, entries))
+
+
 def legacy_keys(rows):
     """Resolve a historical decoded spelling only with one encoded candidate.
 

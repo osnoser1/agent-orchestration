@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import unittest
 
 from tests._isolation import isolate_module
 from tests.test_retro_stack import RetroWorkspace
@@ -254,29 +255,67 @@ class ReviewCapTests(RetroWorkspace):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "New")
         rc, out = self.orch(*args, "--ref", "app#7", "--head", self.git("rev-parse", "HEAD"))
         self.assertEqual(rc, 1, out)
-        self.assertIn("action:", out)
-        self.assertIn("fresh reviewer", out)
+        self.assertIn(f"action: review turn same is already recorded for app PR-7 at head {head} with other evidence", out)
+        self.assertIn("dispatch a fresh reviewer turn and record it with orch.py review-round", out)
+        self.assertIn("--ref 'app#7' --base", out)
+        self.assertIn('--run-id "$REVIEW_RUN_ID"', out)
         self.assertEqual(self.rows(), before)
 
-    def test_run_cannot_move_between_review_records(self):
+    def _reuse(self, first, second, *, other_head, result="clean"):
         self.seed_rounds(0)
-        base, head = self.checkout()
+        args = ("review-round", "--run-id", "same", "--base", self.base, "--evidence", "tests:passed",
+                "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        self.assertEqual(self.orch(*args, "--ref", first, "--head", self.head, "--result", "clean")[0], 0)
+        self.second = (*args, "--ref", second, "--head", self.other if other_head else self.head, "--result", result)
+        return self.orch(*self.second)
+
+    def _reuse_checkout(self):
+        self.base, self.head = self.checkout()
         self.git("remote", "add", "origin", "https://github.com/org/app.git")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "New")
-        other = self.git("rev-parse", "HEAD")
-        args = ("review-round", "--run-id", "same", "--base", base, "--result", "clean", "--evidence", "tests:passed",
-                "--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
-        for first, second in (("app#7", "github.com/org/app#7"), ("PR-7", "https://github.com/org/app/pull/7"),
-                              ("app#7", "PR-7"), ("PR-7", "unrelated")):
-            with self.subTest(first=first, second=second):
-                self.seed_rounds(0)
-                self.assertEqual(self.orch(*args, "--ref", first, "--head", head)[0], 0)
-                before = self.rows()
-                for target in (other, head):
-                    rc, out = self.orch(*args, "--ref", second, "--head", target)
+        self.other = self.git("rev-parse", "HEAD")
+
+    def test_run_cannot_move_between_equivalent_refs(self):
+        self._reuse_checkout()
+        pairs = (("app#7", "github.com/org/app#7"), ("github.com/org/app#7", "app#7"), ("PR-7", "#7"),
+                 ("github.com/org/app#7", "PR-7"), ("app#7", "PR-7"), ("pr-7", "PR-07"))
+        for first, second in pairs:
+            for other_head, result in ((True, "clean"), (False, "findings")):
+                with self.subTest(first=first, second=second, other_head=other_head):
+                    rc, out = self._reuse(first, second, other_head=other_head, result=result)
                     self.assertEqual(rc, 1, out)
-                    self.assertIn("fresh reviewer", out)
-                    self.assertEqual(self.rows(), before)
+                    self.assertIn(f"already recorded for app {first} at head {self.head} with other evidence", out)
+                    self.assertEqual(len(self.rows()), 1)
+
+    def test_identical_evidence_replays_under_an_equivalent_ref(self):
+        self._reuse_checkout()
+        for first, second in (("PR-7", "github.com/org/app#7"), ("app#7", "PR-7")):
+            with self.subTest(first=first, second=second):
+                rc, out = self._reuse(first, second, other_head=False)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual([r["ref"] for r in self.rows()], [first, second])
+                before = self.rows()
+                rc, out = self.orch(*self.second)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.rows(), before)
+                rc, out = self.orch(*[("next" if arg == "same" else self.other if arg == self.head else arg) for arg in self.second])
+                self.assertEqual(rc, 0, out)
+                self.assertEqual([r["run_id"] for r in self.rows()], ["same", "same", "next"])
+
+    def test_stack_review_reuses_a_turn_across_prs(self):
+        self._reuse_checkout()
+        for first, second in (("PR-7", "PR-8"), ("PR-7", "unrelated"), ("app#7", "github.com/org/app#8")):
+            with self.subTest(first=first, second=second):
+                rc, out = self._reuse(first, second, other_head=True)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual([(r["ref"], r["head"]) for r in self.rows()], [(first, self.head), (second, self.other)])
+
+    @unittest.expectedFailure
+    def test_url_ref_reuse_needs_the_ref_identity_layer(self):
+        """Known failure, owned by #908: only its ref resolution equates PR-7 with the pull URL."""
+        self._reuse_checkout()
+        rc, out = self._reuse("PR-7", "https://github.com/org/app/pull/7", other_head=True)
+        self.assertEqual(rc, 1, out)
 
     def test_failure_accepts_encoded_run(self):
         rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",

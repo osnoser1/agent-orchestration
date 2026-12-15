@@ -16,7 +16,8 @@ class AddedCommentsTests(unittest.TestCase):
         self.assertEqual(added_comments(base, head), ['# new comment', '# new comment'])
 
     def test_directives_are_exempt(self):
-        head = '#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT\nx = 1  # noqa: F841\n# type: ignore\n# pragma: no cover\n'
+        head = ('#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT\nx = 1  # noqa: F841\n# type: ignore\n# pragma: no cover\n'
+                '# run-identity-exempt: snapshot change\n')
         self.assertEqual(added_comments('', head), [])
 
     def test_multiline_license_header(self):
