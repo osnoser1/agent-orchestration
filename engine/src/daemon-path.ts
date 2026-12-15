@@ -18,6 +18,9 @@ export function interpreter(): { path: string; id: string } | undefined {
   const search = process.env.PATH;
   if (search === undefined) return undefined;
   for (const dir of search.split(":")) {
+    // resolve() pins relative entries to this cwd and drops ".." before following symlinks,
+    // so leave both kinds to spawn.
+    if (!dir.startsWith("/") || dir.split("/").includes("..")) return undefined;
     const path = resolve(dir, "python3");
     try {
       accessSync(path, constants.X_OK);

@@ -291,6 +291,36 @@ await test("another interpreter or startup-only variable runs the caller locally
   }
 });
 
+await test("relative PATH entries and .. through a symlink run the caller locally", async (t) => {
+  const { dir, start, cli } = isolate(t);
+  const expected = direct(query(1));
+  const cwd = process.cwd();
+  process.chdir(dir);
+  t.after(() => process.chdir(cwd));
+  const child = start();
+  await once(child.stdout, "data");
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
+  mkdirSync(dir + "/bin/child", { recursive: true });
+  mkdirSync(dir + "/real");
+  symlinkSync(dir + "/bin/child", dir + "/real/link");
+  const result = { status: 0, stdout: "CALLER PATH python3\n", stderr: "" };
+  const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result });
+  for (const path of [dir + "/bin/python3", dir + "/python3"])
+    writeFileSync(path, `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${reply}'\n`, { mode: 0o700 });
+  const counter = socketPath() + ".fallbacks";
+  const run = (env: NodeJS.ProcessEnv) =>
+    spawnSync(process.execPath, [cli, "--rpc"], { env, input: query(1), encoding: "utf8" });
+  assert.equal(run(process.env).stdout, expected);
+  assert.equal(existsSync(counter), false);
+  for (const [index, entry] of [dir + "/real/link/..", "bin", "./bin", ""].entries()) {
+    const env = { ...process.env, PATH: entry + ":" + (process.env.PATH ?? "") };
+    const local = run({ ...env, AO_NO_DAEMON: "1" });
+    assert.ok(local.stdout.includes("CALLER PATH python3"), entry + local.stdout + local.stderr);
+    assert.equal(run(env).stdout, local.stdout, entry);
+    assert.equal(lstatSync(counter).size, index + 1, entry);
+  }
+});
+
 await test("EOF during a reply retries the original keyed CLI request locally", async (t) => {
   const { dir } = isolate(t, false);
   writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");

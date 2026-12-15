@@ -205,7 +205,7 @@ await test("off mode loads no daemon-only module", (t) => {
     `import { registerHooks } from "node:module";
 const seen = new Set();
 registerHooks({ resolve(specifier, context, next) { const result = next(specifier, context); seen.add(result.url); return result; } });
-process.on("exit", () => process.stderr.write(JSON.stringify([...seen].filter((url) => url.includes("/daemon-")))));
+process.on("exit", () => process.stderr.write(JSON.stringify([...seen].filter((url) => url.split("/").pop().startsWith("daemon-")))));
 `,
   );
   const result = spawnSync(
