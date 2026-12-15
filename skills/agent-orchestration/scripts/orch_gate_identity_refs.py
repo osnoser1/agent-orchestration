@@ -141,11 +141,11 @@ def classify_refs(core, left, right, *, aliases=None):
 
 
 def _compare_refs(core, first, second, aliases):
-    if first is None or second is None:
+    if first is None or second is None or "claim" in (first[0], second[0]):
         return "unresolved"
     if first == second:
         return "same"
-    if first[0] in ("local", "legacy", "claim") and second[0] in ("local", "legacy", "claim"):
+    if first[0] in ("local", "legacy") and second[0] in ("local", "legacy"):
         if aliases and aliases.get(first[1], first[1]) == aliases.get(second[1], second[1]):
             second = second[0], first[1], second[2]
         if first == second:
@@ -158,7 +158,7 @@ def _compare_refs(core, first, second, aliases):
                 return "same"
             if legacy[2] == core._clean_ref(local[2]):
                 return "unresolved"
-    return "unresolved" if "claim" in (first[0], second[0]) else "distinct"
+    return "distinct"
 
 
 def inherited_ref(core, row):

@@ -67,6 +67,10 @@ class RefIdentity(unittest.TestCase):
             self.assertEqual(fact["proof"], {"fetch": "forge.test/me/example"})
             self.assertEqual((fact["kind"], fact["item_id"]), ("pr", "7"))
 
+    def test_identical_unproven_claims_are_unresolved(self):
+        for label in ("PR-7", "example#7", "team/example#7", "github.com/team/example#7"):
+            self.assertEqual(refs.classify_refs(orch, stored(label), stored(label)), "unresolved")
+
     def test_unverified_kind_survives_missing_remote(self):
         for route, kind in (("issues", "issue"), ("pull", "pr"), ("-/merge_requests", "mr")):
             fact = stored(f"https://forge.test/team/example/{route}/7")["ref_identity"]
