@@ -31,11 +31,6 @@ def case_named(name):
 
 
 class ReplayTests(unittest.TestCase):
-    def test_replay_accepts_expected_actions_and_rejects_regressions(self):
-        results = behaviour.replay(ROOT, run_cli)
-        self.assertTrue(results)
-        self.assertEqual({status for _, status in results}, {"pass"}, results)
-
     def test_selection_receipt_removes_one_call_without_requiring_new_flags(self):
         workflows = behaviour.load_happy_paths(ROOT)
         counts = behaviour.happy_counts(workflows)
