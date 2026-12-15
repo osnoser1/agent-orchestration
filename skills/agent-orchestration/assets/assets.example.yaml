@@ -69,6 +69,7 @@ preferences:
   tier_floors: {T1: 20, T2: 40, T3: 50, T4: 57}
   handback:
     auto_classify: true  # false prints the recording command for manual execution
+    summary_bytes: 1280  # UTF-8 bytes including the newline, minimum 256
   select:
     tie_margin: 0.5  # evidence scores within this many points share a ranking band
     early_handback_limit: 2  # 0 disables implementer demotion

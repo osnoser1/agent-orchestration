@@ -51,7 +51,7 @@ PREFERENCE_KEYS = (
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
     "history.continuation_hours", "history.quality_window_minutes", "history.quality_min_turns", "history.quality_events",
-    "handback.auto_classify", "select.count_design_blocks", "select.early_handback_limit", "select.early_handback_window_hours",
+    "handback.auto_classify", "handback.summary_bytes", "select.count_design_blocks", "select.early_handback_limit", "select.early_handback_window_hours",
     "quota.pacing", "quota.reading_max_age_minutes", "quota.high_risk_reserve_percent", "select.tie_margin",
     "selection.calibration", "selection.calibration_prior_weight", "selection.calibration_half_life_days",
     "selection.calibration_scale_per_pct", "selection.calibration_max_points", "selection.tie_margin",

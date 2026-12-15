@@ -26,9 +26,9 @@ CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestratio
   orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] [--component project|skill:NAME] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
-  orch.py handback --ref ITEM --report FILE [--expect-pr] [--design-block] [--run-id ID --effective P:M@E]
+  orch.py handback --ref ITEM (--report FILE [--receipt FILE] [--expect-pr] [--design-block] | --query errors|summary)
+  orch.py digest   --from codex --input FILE | --from t3 --run-id ID [--state-db FILE] | orch.py export-sessions --from t3 --out FILE
   orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
-  orch.py export-sessions --from t3 --out FILE [--state-db FILE]
   orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
   orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
@@ -88,6 +88,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
     "handback": "handback --ref task-42 --report report.txt --expect-pr",
+    "digest": "digest --from codex --input rollout.jsonl",
     "item": 'item queue.md "Check dependency" --state pending --repo-dir .',
     "pause": 'pause --plan queue --item api --reason "Waiting for owner approval"',
     "resume": "resume --plan queue --item api",

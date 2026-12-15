@@ -35,6 +35,8 @@ Fill the common line and your role's line. Use `FIELD: value` on its own line. S
 
 Use `orch.py launch --check-brief FILE --brief-role ROLE` when the engine is available. The role defaults to a `ROLE:` block or is inferred from reviewer fields. Existing briefs can keep `REPORT (short, required):` with the landing directions in `CONSTRAINTS:` and the four `REVIEWER ONLY:` blocks.
 
+In `REPORT`, require the [handback receipt](escalation.md#receipt-format) with `STATUS`, `PR`, `HEAD`, `CHECKS`, `OBSTACLES`, `VERIFICATION`, and `SUMMARY`.
+
 *Done when*: each applicable field has a value and the brief preserves scope, policy, and independent review.
 
 ## Waiting
@@ -45,7 +47,7 @@ Use the child's [Wait entry](harnesses.md#harness-matrix) or one blocking comman
 
 For a worker on a non-notifying surface, use `--parent THREAD` to override the conversation ID inferred from the caller's harness. If the harness exposes no ID, supply it explicitly. For a hand-written brief, put the ID in `COORDINATOR:`. Have the child use the harness continuation tool at PR opening, landing or ejection, blockage, and completion.
 
-Start the report with `STATUS: DONE|BLOCKED|INCOMPLETE|ESCALATE`. Include changes, verification evidence, PR or commit, and `## Obstacles / not verified`. On `ESCALATE`, stop and report ASSESSMENT (rubric rescore), Goal, Findings, and Attempts. Follow [escalation](escalation.md) for the coordinator's response. File out-of-scope findings separately and link them from the PR.
+Start the report with `STATUS: DONE|BLOCKED|INCOMPLETE|ESCALATE`. Include changes, verification evidence, PR or commit, and `## Obstacles / not verified`. End with the fenced [handback receipt](escalation.md#receipt-format). On `ESCALATE`, stop and report ASSESSMENT (rubric rescore), Goal, Findings, and Attempts. Follow [escalation](escalation.md) for the coordinator's response. File out-of-scope findings separately and link them from the PR.
 
 ## Acknowledgment
 

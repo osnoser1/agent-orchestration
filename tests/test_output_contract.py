@@ -7,7 +7,6 @@ truncated by harnesses. Each command, run on a LARGE fixture, must:
 2. end with exactly one decision line (`action: …`, `ok: …`, or `error: N problem(s); action: …`);
 3. cap every list (10 items) with `… N more (rerun with --full)`, which `--full` removes.
 
-A new subcommand without a case below fails `test_every_subcommand_has_a_contract_case`.
 Structured output uses one budgeted schema-1 document with its decision in `decision`.
 """
 from contextlib import redirect_stdout
@@ -126,7 +125,8 @@ class OrchContract(unittest.TestCase):
         }
         cases["select"] += self.select_scenarios(w)
         cases["handback"] = [Case(["handback", "--ref", "work", "--report", w.write("STATUS: INCOMPLETE\n", "handback.txt"),
-                                   *w.common(assets)], 3, ORCH_FINAL, env=env, cwd=w.dir, shows=("--run-id '<run-id>'",))]
+                                   *w.common(assets)], 4, ORCH_FINAL, env=env, cwd=w.dir, shows=("--run-id '<run-id>'",))]
+        cases["digest"] = [Case(["digest", "--from", "codex", "--input", w.dir], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir)]
         cases["dispatch-check"] = [
             Case(["dispatch-check", "--ref", "work", "--expected", "claude:claude-opus-5-5@high",
                   "--provider", "claude", "--model", "claude-opus-5-5", "--effort", "medium",
