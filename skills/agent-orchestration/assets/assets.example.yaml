@@ -12,7 +12,7 @@ preferences:
     native: true  # Prefer native by default. AO_NATIVE=1 can enable it only without a false pin.
   daemon:
     mode: off  # auto or on connects engine --rpc to a running daemon. AO_NO_DAEMON=1 disables it.
-    idle_exit_seconds: 1800  # Override with daemon --idle-seconds N.
+    idle_exit_seconds: 1800  # Override with daemon --foreground --idle-seconds N.
   severity_scale: null  # null uses the default; override with all P0–P4 definitions
   models:
     avoid: []  # Catalog IDs or aliases to exclude across all providers and harnesses

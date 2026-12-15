@@ -81,18 +81,21 @@ Source edits stop the server on local Linux filesystems. File watching is
 unverified on macOS, remote filesystems such as NFS, and container bind mounts.
 Restart the daemon after changing the checkout on those systems.
 Each CLI call sends its environment and umask over the private user socket.
-The worker applies them under the execution lock and restores its state after
-the request. The CLI runs locally when the working directory, assets path or
-engine identity differs, or when the context exceeds 128 KiB. Use the daemon
-only within one trusted execution environment. It cannot reproduce a caller's
-sandbox, mount namespace, groups or a different interpreter behind the same
-`PATH`. Use `AO_NO_DAEMON=1` across those boundaries.
+The worker applies them under the execution lock, re-reads `TZ` and `TMPDIR`
+and restores its state after the request. The CLI runs locally when the working
+directory, assets path or engine identity differs, when the context exceeds
+128 KiB, when its `PATH` finds another `python3` (path, resolved file or file
+identity) or when `LANG`, `LC_ALL`, `LC_CTYPE`, `LD_LIBRARY_PATH`,
+`LD_PRELOAD` or `PYTHONTZPATH` differ from the daemon's, because they are read
+only at startup. Use the daemon only within one trusted execution environment.
+It cannot reproduce a caller's sandbox, mount namespace or groups. Use
+`AO_NO_DAEMON=1` across those boundaries.
 
 The CLI caches daemon settings in `d.sock.settings` beside the socket.
 The worker caches one parsed assets file in memory. Both check device,
-inode, size, mtime and ctime on the next call. Restart to change the running
-server's idle timeout. The native executable uses direct
-dispatch only. Set `preferences.daemon.mode` in assets to `auto`
+inode, size, mtime, ctime and a SHA-256 of the text on the next call.
+Restart to change the running server's idle timeout. The native executable
+uses direct dispatch only. Set `preferences.daemon.mode` in assets to `auto`
 or `on` for `--rpc` to try that server. Both fall back locally without
 starting it. The default is `off`. `AO_NO_DAEMON=1` disables both endpoints.
 `--idle-seconds N` overrides `preferences.daemon.idle_exit_seconds` (1800).
@@ -100,10 +103,13 @@ Send one JSON-RPC document per line (up to 1 MiB), with `engine_version`,
 `engine_root` (the absolute, resolved engine directory), `engine_id`
 (the directory's decimal `dev:ino`) and `scripts_id` (the decimal `dev:ino` of
 `skills/agent-orchestration/scripts`) on the first request.
-For a forwarded context include `cwd`, the absolute `assets` path and
-`context` with a string-to-string `env` map and integer `umask` (0–511) on
-`daemon.hello`. Each subsequent request uses that context until the next
-hello. Raw clients omitting context use the server's environment and umask.
+For a forwarded context include `cwd`, the absolute `assets` path, `python`
+and `context` with a string-to-string `env` map and integer `umask` (0–511) on
+`daemon.hello`. `python` is a string holding the JSON array of the `python3`
+path found on `PATH`, its resolved path and its decimal
+`dev:ino:size:mtime_ns`. Each subsequent request uses that context until the
+next hello. Raw clients omitting context use the server's environment and
+umask.
 Use `daemon.hello` before batches and `daemon.health` for daemon and
 worker PIDs, worker liveness and the approximate fallback count (capped at
 65535). The CLI keeps unkeyed mutations local so a lost reply

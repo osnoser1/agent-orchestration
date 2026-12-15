@@ -359,14 +359,17 @@ def _copy_yaml(value):
 def _read_mapping(fh, path, validation_errors, diagnostics):
     if _worker_cache is None or diagnostics is not None or validation_errors is not None:
         return _parse_assets(fh.read(), path, validation_errors, diagnostics=diagnostics)
+    import hashlib
     import stat
 
     info = os.fstat(fh.fileno())
+    text = fh.read()
     if not stat.S_ISREG(info.st_mode):
-        return _parse_assets(fh.read(), path)
-    key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return _parse_assets(text, path)
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    key = (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, digest)
     if key not in _worker_cache:
-        parsed = _parse_assets(fh.read(), path)
+        parsed = _parse_assets(text, path)
         _worker_cache.clear()
         _worker_cache[key] = parsed
     return _copy_yaml(_worker_cache[key])

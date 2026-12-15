@@ -28,7 +28,9 @@ export async function* frames(input: Readable, limit = Infinity): AsyncGenerator
   }
 }
 
-export function validContext(value: unknown): boolean {
+export function validContext(
+  value: unknown,
+): value is { env: Record<string, unknown>; umask: number } {
   if (!record(value) || Object.keys(value).length !== 2 || !record(value.env)) return false;
   const mask = value.umask;
   if (typeof mask !== "number" || !Number.isInteger(mask) || mask < 0 || mask > 0o777) return false;

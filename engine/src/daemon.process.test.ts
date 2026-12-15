@@ -5,6 +5,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -208,6 +209,7 @@ await test("the worker uses each caller’s state and creation permissions", asy
   const copy = await client(dir);
   const { remote } = copy;
   process.env.AO_HOST_ID = "daemon-host";
+  process.env.TZ = "UTC0";
   const original = process.umask(0o022);
   t.after(() => {
     process.umask(original);
@@ -227,14 +229,16 @@ await test("the worker uses each caller’s state and creation permissions", asy
   assert.equal(await remote(query(5)), direct(query(5)));
   process.env.AO_HOST_ID = "client-host";
   process.env.XDG_STATE_HOME = dir + "/state";
+  process.env.TZ = "XXX-14";
   const ledger = dir + "/client.jsonl";
   const input = mutation(ledger);
   const result = spawnSync(process.execPath, [cli, "--rpc"], { input, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, direct(input));
   assert.equal(existsSync(socketPath() + ".fallbacks"), false);
-  const row = JSON.parse(readFileSync(ledger, "utf8")) as { host_id: string };
+  const row = JSON.parse(readFileSync(ledger, "utf8")) as { host_id: string; ts: string };
   assert.equal(row.host_id, "client-host");
+  assert.ok(row.ts.endsWith("+14:00"), row.ts);
   assert.equal(lstatSync(ledger).mode & 0o077, 0);
   const restored = dir + "/restored.jsonl";
   const socket = createConnection(socketPath());
@@ -250,9 +254,41 @@ await test("the worker uses each caller’s state and creation permissions", asy
   );
   await once(socket, "data");
   socket.destroy();
-  const restoredRow = JSON.parse(readFileSync(restored, "utf8")) as { host_id: string };
+  const restoredRow = JSON.parse(readFileSync(restored, "utf8")) as { host_id: string; ts: string };
   assert.equal(restoredRow.host_id, "daemon-host");
+  assert.ok(restoredRow.ts.endsWith("+00:00"), restoredRow.ts);
   assert.equal(lstatSync(restored).mode & 0o077, 0o044);
+});
+
+await test("another interpreter or startup-only variable runs the caller locally", async (t) => {
+  const { dir, start, cli } = isolate(t);
+  const child = start();
+  await once(child.stdout, "data");
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
+  const python = spawnSync(
+    "python3",
+    ["-I", "-c", "import os, sys; print(os.path.realpath(sys.executable))"],
+    { encoding: "utf8" },
+  ).stdout.trim();
+  mkdirSync(dir + "/venv");
+  symlinkSync(python, dir + "/venv/python3");
+  const counter = socketPath() + ".fallbacks";
+  const expected = direct(query(1));
+  for (const [index, env] of [
+    process.env,
+    { ...process.env, PATH: dir + "/venv:" + (process.env.PATH ?? "") },
+    { ...process.env, LC_ALL: process.env.LC_ALL === "C" ? "C.UTF-8" : "C" },
+    { ...process.env, PYTHONTZPATH: dir },
+  ].entries()) {
+    const result = spawnSync(process.execPath, [cli, "--rpc"], {
+      env,
+      input: query(1),
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected);
+    assert.equal(existsSync(counter) ? lstatSync(counter).size : 0, index);
+  }
 });
 
 await test("EOF during a reply retries the original keyed CLI request locally", async (t) => {

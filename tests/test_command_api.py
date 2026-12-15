@@ -7,6 +7,7 @@ import json
 import os
 import time
 import subprocess
+import tempfile
 from unittest.mock import patch
 
 from tests._isolation import isolate_module, run_cli
@@ -228,6 +229,21 @@ class TestCommandApi(_OrchCliFixture):
         self.assertTrue(run.call_args.kwargs["capture_output"])
         self.assertIn("child stdout\n", stdout.getvalue())
         self.assertEqual(stderr.getvalue(), "child stderr\n")
+
+    def test_rpc_caller_rereads_timezone_and_temp_directory(self):
+        dispatcher = orch.command_dispatcher()
+        before = dict(os.environ), tempfile.tempdir, time.localtime().tm_gmtoff
+        for zone, offset in (("XXX-14", 14 * 3600), ("UTC0", 0)):
+            directory = self.root / zone
+            directory.mkdir()
+            env = {**os.environ, "TZ": zone, "TMPDIR": str(directory)}
+            with dispatcher.caller({"env": env, "umask": 0o022}):
+                self.assertEqual((tempfile.gettempdir(), time.localtime().tm_gmtoff), (str(directory), offset))
+        self.assertEqual((dict(os.environ), tempfile.tempdir, time.localtime().tm_gmtoff), before)
+        with patch.dict(os.environ, {"LC_CTYPE": "C.UTF-8"}):
+            env = {key: value for key, value in os.environ.items() if key != "LC_CTYPE"}
+            with dispatcher.caller({"env": env, "umask": 0o022}):
+                self.assertEqual(os.environ["LC_CTYPE"], "C.UTF-8")
 
     def test_hook_probe(self):
         for stdin, code in (('{"event":"probe"}', 0), ('["bad"]', 1)):

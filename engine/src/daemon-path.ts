@@ -1,14 +1,39 @@
 import { Buffer } from "node:buffer";
-import { existsSync, lstatSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 
-export const assets = (): string =>
-  resolve(
-    process.env.AGENT_ORCHESTRATION_ASSETS ??
-      join(homedir(), ".config/agent-orchestration/assets.yaml"),
-  );
+export { assets } from "./daemon-rpc.ts";
+
+// Keep the path as found: a virtual environment links the binary but loads its own packages.
+export function interpreter(): { path: string; id: string } | undefined {
+  const search = process.env.PATH;
+  if (search === undefined) return undefined;
+  for (const dir of search.split(":")) {
+    const path = resolve(dir, "python3");
+    try {
+      accessSync(path, constants.X_OK);
+      const stat = statSync(path, { bigint: true });
+      if (!stat.isFile()) continue;
+      const { dev, ino, size, mtimeNs } = stat;
+      return {
+        path,
+        id: JSON.stringify([path, realpathSync(path), `${dev}:${ino}:${size}:${mtimeNs}`]),
+      };
+    } catch {
+      // Keep searching, as execvp does.
+    }
+  }
+  return undefined;
+}
 
 export function socketPath(): string {
   const uid = process.getuid?.();

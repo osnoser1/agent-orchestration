@@ -17,10 +17,10 @@ import process from "node:process";
 
 import { record, isRpcResponse } from "./contracts.ts";
 import { frames, maxRequest, FrameOverflow } from "./daemon-frames.ts";
-import { assets, socketPath } from "./daemon-path.ts";
+import { assets, interpreter, socketPath } from "./daemon-path.ts";
 import { daemonReply } from "./dispatcher.ts";
 
-export { assets, socketPath };
+export { socketPath };
 export const engineRoot = realpathSync(new URL("../", import.meta.url));
 export function directoryId(path: string): string {
   const { dev, ino } = statSync(path, { bigint: true });
@@ -72,6 +72,7 @@ function hello(path: string): string {
     scripts_id: scriptsId,
     engine_root: engineRoot,
     cwd: process.cwd(),
+    python: interpreter()?.id,
     context: { env: process.env, umask: 0o777 ^ creationMode(path) },
     assets: assets(),
   });

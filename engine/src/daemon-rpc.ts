@@ -1,10 +1,18 @@
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import process from "node:process";
 
 import { record } from "./contracts.ts";
-import { assets } from "./daemon-path.ts";
 import { dispatch, emitReply, lossy, lossyEnvironment } from "./dispatcher.ts";
+
+// Keep the off-mode path free of daemon-only modules.
+export const assets = (): string =>
+  resolve(
+    process.env.AGENT_ORCHESTRATION_ASSETS ??
+      join(homedir(), ".config/agent-orchestration/assets.yaml"),
+  );
 
 export async function settings(server = false): Promise<{ enabled: boolean; idle: number }> {
   const defaults = { enabled: false, idle: 1800 };

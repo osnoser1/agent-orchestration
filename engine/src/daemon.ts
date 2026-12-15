@@ -5,7 +5,6 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
 import {
-  assets,
   directoryId,
   scriptsId,
   scriptsRoot,
@@ -15,7 +14,7 @@ import {
   socketPath,
 } from "./daemon-client.ts";
 import { frames, FrameOverflow, maxRequest, validContext } from "./daemon-frames.ts";
-import { settings } from "./daemon-rpc.ts";
+import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
 import { sqliteCode } from "./projection/sqlite.ts";
 
@@ -29,6 +28,7 @@ type Frame = {
   engine_root?: unknown;
   cwd?: unknown;
   assets?: unknown;
+  python?: unknown;
   context?: unknown;
 };
 function frame(line: string): Frame {
@@ -41,7 +41,13 @@ function frame(line: string): Frame {
   return {};
 }
 
-function matchesCaller(request: Frame): boolean {
+// Python and the loader read these only at startup.
+const startupOnly = ["LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONTZPATH"];
+function sameStartup(context: unknown): boolean {
+  return validContext(context) && startupOnly.every((key) => context.env[key] === process.env[key]);
+}
+
+function matchesCaller(request: Frame, python: string | undefined): boolean {
   return (
     request.engine_version === engineVersion &&
     request.engine_id === engineId &&
@@ -50,7 +56,9 @@ function matchesCaller(request: Frame): boolean {
     (request.context === undefined ||
       (request.cwd !== undefined &&
         request.assets !== undefined &&
-        validContext(request.context))) &&
+        python !== undefined &&
+        request.python === python &&
+        sameStartup(request.context))) &&
     (request.cwd === undefined || request.cwd === process.cwd()) &&
     (request.assets === undefined || request.assets === assets())
   );
@@ -71,7 +79,7 @@ async function serve(
     const header = { jsonrpc: "2.0", id: request.id ?? null };
     if (context === undefined || request.method === "daemon.hello") {
       if (!currentEngine()) return;
-      if (!matchesCaller(request)) {
+      if (!matchesCaller(request, worker.python)) {
         socket.end(
           JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } }) + "\n",
         );
@@ -135,11 +143,10 @@ export async function daemon(seconds?: string): Promise<number> {
         throw new Error(`Expected a socket; action: move the non-socket file at ${path} and retry`);
       unlinkSync(path);
     }
-    await listen(path, idle);
+    return await listen(path, idle);
   } finally {
     lock.close();
   }
-  return 0;
 }
 
 function changedDuringStartup(path: string): string | undefined {
@@ -199,7 +206,7 @@ function watchSources(signal: AbortSignal, stop: () => void) {
   }
 }
 
-async function listen(path: string, idle: number) {
+async function listen(path: string, idle: number): Promise<number> {
   const clients = new Set<Socket>();
   const server = createServer();
   const sources = new AbortController();
@@ -209,14 +216,23 @@ async function listen(path: string, idle: number) {
     server.close();
     for (const client of clients) client.destroy();
   };
+  let status = 0;
   // Node can throw synchronously while adding a recursive watch inside its callback.
-  function watchException(error: NodeJS.ErrnoException) {
-    if (error.code !== "ENOSPC" || error.syscall !== "watch") throw error;
-    if (!sources.signal.aborted)
-      console.error(watchFailure(error.path ?? engineRoot, error).message);
+  function uncaught(error: NodeJS.ErrnoException) {
+    const watching = error.syscall === "watch";
+    if (watching && sources.signal.aborted) return;
+    if (!watching || error.code !== "ENOSPC") {
+      status = 1;
+      process.exitCode = 1;
+    }
+    console.error(
+      watching
+        ? watchFailure(error.path ?? engineRoot, error).message
+        : `Daemon failed: ${JSON.stringify(String(error))}; action: restart daemon --foreground`,
+    );
     stop();
   }
-  process.on("uncaughtException", watchException);
+  process.on("uncaughtException", uncaught);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   try {
@@ -230,10 +246,11 @@ async function listen(path: string, idle: number) {
     }
   } finally {
     stop();
-    process.off("uncaughtException", watchException);
+    process.off("uncaughtException", uncaught);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
   }
+  return status;
 }
 
 async function runServer(

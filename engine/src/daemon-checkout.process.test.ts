@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   renameSync,
   utimesSync,
   readFileSync,
@@ -229,6 +230,32 @@ await test("watch exhaustion inside a recursive callback shuts down with one rep
   assert.equal(child.exitCode, 0, child.errors);
   assert.equal(child.errors.trim().split("\n").length, 1);
   assert.ok(child.errors.includes("action: raise fs.inotify.max_user_watches"), child.errors);
+  assert.equal(existsSync(socketPath()), false);
+});
+
+await test("other errors inside a recursive watch callback exit 1 with one repair", async (t) => {
+  const { dir, start } = isolate(t);
+  const denied = dir + "/engine/src/__pycache__";
+  writeFileSync(
+    dir + "/watch-denied.cjs",
+    `const fs = require("node:fs");
+const watch = fs.watch;
+fs.watch = function (file, ...rest) {
+  if (file === ${JSON.stringify(denied)})
+    throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES", syscall: "watch", path: file });
+  return watch.call(this, file, ...rest);
+};
+`,
+  );
+  process.env.NODE_OPTIONS = "--require=" + dir + "/watch-denied.cjs";
+  const child = start();
+  await once(child.stdout, "data");
+  const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
+  mkdirSync(denied);
+  await closed;
+  assert.equal(child.exitCode, 1, child.errors);
+  assert.equal(child.errors.trim().split("\n").length, 1, child.errors);
+  assert.ok(child.errors.includes("EACCES") && child.errors.includes("; action: "), child.errors);
   assert.equal(existsSync(socketPath()), false);
 });
 
