@@ -82,10 +82,11 @@ class TestRetroCheckCli(_OrchCliFixture):
         self.write_assets("  retro: {bypass_severity: off}\n")
         self.assertIn("(0 new friction row(s); a retro starts at 3 rows)", self.check())
 
-    def test_long_repo_name_is_not_repeated_in_the_command(self):
+    def test_long_repo_name_is_preserved_in_the_retry_command(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
         self.check("--dispatch", "a", repo="r" * 90)
-        self.assertIn("--repo <the same --repo>", self.check("--dispatch", "b", repo="r" * 90))
+        self.assertIn(f"rerun orch.py retro-check --repo {'r' * 90} --dispatch b",
+                      self.check("--dispatch", "b", repo="r" * 90))
 
     def test_row_ids_are_sorted_and_unique(self):
         self.seed(friction(), friction(), start())
@@ -121,10 +122,10 @@ class TestRetroCheckCli(_OrchCliFixture):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
         self.check("--dispatch", "ordinary")
 
-    def test_critical_filing_and_dispatch_bypass_the_cap_once(self):
+    def test_filing_after_cap_and_critical_dispatch_exemption(self):
         self.seed(friction(), start())
         self.fill_cap()
-        self.assertIn("exempt from the daily cap", self.file_("--rows", "1", "--severity", "P0"))
+        self.assertIn("action: file g1,", self.file_("--rows", "1", "--severity", "P0"))
         self.file_("--issue", "#10")
         self.assertIn("exempt from the daily cap", self.check("--dispatch", "#10"))
         self.assertIn("already dispatched", self.check("--dispatch", "#10"))
@@ -154,6 +155,7 @@ class TestRetroCheckCli(_OrchCliFixture):
                   filing("high", hours=30, issue="#3", severity="P1"),
                   filing("medium", hours=30, issue="#2", severity="P2"))
         self.fill_cap()
+        self.write_assets("  retro: {max_groups_per_day: 1, cap_exempt_severity: critical}\n")
         for ref in ("#1", "#3", "#2"):
             out = self.check("--dispatch", ref)
         self.assertIn("cap holds in priority order: #3 (P1), #2 (P2), #1 (P3)", out.splitlines()[-1])
@@ -170,10 +172,11 @@ class TestRetroCheckCli(_OrchCliFixture):
         self.seed(row, start(), filing(issue="#10"))
         self.assertIn("already linked", self.file_())
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        self.fill_cap()
         self.assertIn("hold #11 for the next batch", self.check("--dispatch", "#11"))
         action = self.check("--dispatch", "#12").splitlines()[-1]
         self.assertIn("#11 (P3), #12 (P3)", action)
-        self.assertIn("action: dispatch #10", self.check("--dispatch", "#10"))
+        self.assertIn("action: hold #10", self.check("--dispatch", "#10"))
 
     def test_repo_can_override_personal_exemption_threshold(self):
         self.seed(filing("high", hours=30, issue="#10", severity="P1"),
@@ -254,7 +257,7 @@ class TestRetroCheckCli(_OrchCliFixture):
     def test_held_list_filters_counted_closed_expired_and_dispatched_issues(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
         hold = {"event": "dispatch-hold", "repo": "demo-app", "ts": _hours_ago(1), "severity": "P1"}
-        self.seed(filing("counted", issue="counted"),
+        self.seed({"event": "dispatch", "repo": "demo-app", "ref": "counted", "ts": _hours_ago(2)},
                   {**hold, "ref": "counted"}, {**hold, "ref": "closed"},
                   {**hold, "ref": "expired", "ts": _hours_ago(24)},
                   {**hold, "ref": "dispatched"}, {**hold, "ref": "dispatched", "event": "dispatch-exempt"},
@@ -335,10 +338,10 @@ class TestRetroCheckCli(_OrchCliFixture):
     def test_cap_hold_retry_records_a_severity_change(self):
         self.fill_cap()
         self.check("--dispatch", "#21")
-        self.seed(filing("raised", hours=30, issue="#21", severity="P1"))
+        self.seed(filing("raised", hours=30, issue="#21", severity="P2"))
         self.check("--dispatch", "#21")
         self.assertEqual([(r["ref"], r["severity"]) for r in self.rows() if r["event"] == "dispatch-hold"],
-                         [("#21", "P3"), ("#21", "P1")])
+                         [("#21", "P3"), ("#21", "P2")])
 
     def test_status_summarizes_only_recent_exempt_dispatches_for_the_repo(self):
         self.assertNotIn("exempt dispatches:", self.check())

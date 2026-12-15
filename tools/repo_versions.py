@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 BUMP_LEVELS = ("patch", "minor", "major")
 RELEASE_CUT = "Release-Cut"
+RELEASE_WEIGHTS = "tools/suite-weights.json"
 NO_ORCHESTRATOR_CHANGES = "- No orchestrator-facing changes."
 CHANGELOG_BACKFILL = (
     "6479041c660b023cd93834ab92f9d51ca0efd7802657ecd5a7ea7a6e896fa403",
@@ -220,11 +222,25 @@ def matching_release(root, changed, run, head, plan):
     if plan is None:
         return None
     _, replacements, fragments = plan
-    if changed != set(replacements).union(fragments):
+    expected = set(replacements).union(fragments)
+    has_weights = RELEASE_WEIGHTS in changed and RELEASE_WEIGHTS not in expected
+    if changed != expected | ({RELEASE_WEIGHTS} if has_weights else set()):
         return None
+    if has_weights:
+        try:
+            contents = (git_output(root, run, "show", f"{head}:{RELEASE_WEIGHTS}") if head
+                        else Path(root, RELEASE_WEIGHTS).read_text(encoding="utf-8"))
+            weights = json.loads(contents)
+            if not isinstance(weights, dict) or not weights or any(
+                not isinstance(k, str) or type(v) not in (int, float) or not 0 <= v < math.inf
+                for k, v in weights.items()
+            ):
+                return None
+        except (OSError, ValueError, TypeError):
+            return None
     if head:
         modes = git_files(root, run, head, *sorted(changed))
-        if modes != dict.fromkeys(replacements, "100644"):
+        if modes != dict.fromkeys(set(replacements) | ({RELEASE_WEIGHTS} if has_weights else set()), "100644"):
             return None
         matches = all(git_output(root, run, "show", f"{head}:{path}") == text for path, text in replacements.items())
     else:
@@ -236,7 +252,7 @@ def matching_release(root, changed, run, head, plan):
     return plan if matches else None
 
 
-def release_base_compatible(root, run, cut, base, fragments):
+def release_base_compatible(root, run, cut, base, fragments, *, weights_changed=False):
     """Protect consumed inputs across each first-parent transition since the cut."""
     if not is_ancestor(root, run, cut, base):
         return False
@@ -244,6 +260,8 @@ def release_base_compatible(root, run, cut, base, fragments):
         return True
     entries = json.loads(git_output(root, run, "show", f"{cut}:{VERSIONS_PATH}"))["files"]
     protected = {CHANGELOG_PATH, *fragments}
+    if weights_changed:
+        protected.add(RELEASE_WEIGHTS)
     paths = [entry["file"] for entry in entries]
     commits = git_output(root, run, "log", "--full-history", "--first-parent", "--format=%H",
                          f"{cut}..{base}", "--", VERSIONS_PATH, *sorted(protected), f"{ARCHIVE_PREFIX}*.md", *paths).split()
@@ -293,7 +311,9 @@ def recorded_release(root, run, base, head, *, merge_group=False):
         if not (prior == base_tip or (merge_group and is_ancestor(root, run, base_tip, prior))):
             raise ValueError("release group does not apply the release directly onto its base")
         ahead = prior
-    if not release_base_compatible(root, run, cut, ahead, fragments):
+    source_base = prior if len(parents) == 1 and prior != cut else cut
+    weights_changed = RELEASE_WEIGHTS in changed_paths(root, source_base, original, run)
+    if not release_base_compatible(root, run, cut, ahead, fragments, weights_changed=weights_changed):
         raise ValueError("the base advanced across release inputs; regenerate the release from the current default branch")
     if prior != cut:
         applied = release_plan(root, prior, run, consumed=fragments)

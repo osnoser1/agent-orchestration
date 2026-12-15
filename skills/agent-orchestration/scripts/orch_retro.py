@@ -6,18 +6,15 @@ from datetime import timedelta
 from pathlib import Path, PurePosixPath
 
 RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity bypass does not apply
-RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
+RETRO_DAILY_CAP = 3
 RETRO_HOLD_DEDUPE_MINUTES = 60
 OWNER_APPROVAL_REF_LIMIT = 256
 RETRO_START_TIMEOUT = timedelta(hours=6)
 
 RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 RETRO_CAP_EXEMPT = ("off", "critical", "high")
+RETRO_CAP_EXEMPT_DEFAULT = "high"
 RETRO_DISPATCH_EVENTS = ("dispatch", "dispatch-exempt", "dispatch-hold")
-
-
-def _cmd_repo(name):
-    return name if len(name) <= 80 else "<the same --repo>"
 
 
 def _retro_state(core, ledger_path, repo, routes=None, *, entries=None):
@@ -61,7 +58,7 @@ def _retro_options(core, assets, policy):
         "hold_dedupe_minutes": project.get("hold_dedupe_minutes", RETRO_HOLD_DEDUPE_MINUTES),
         "gap": core._process_option(project, "min_gap_hours", core._preference(assets, "retro.min_gap_hours"), 6, valid["min_gap_hours"]),
         "cap_exempt": core._process_option(project, "cap_exempt_severity", core._preference(assets, "retro.cap_exempt_severity"),
-                                           "critical", valid["cap_exempt_severity"]),
+                                           RETRO_CAP_EXEMPT_DEFAULT, valid["cap_exempt_severity"]),
         "urgent": core._process_option(project, "bypass_severity", core._preference(assets, "retro.bypass_severity"), "high", valid["bypass_severity"]),
     }
 
@@ -150,22 +147,10 @@ def _retro_filings(rows):
             if row.get("event") == "filing" and isinstance(row.get("repo"), str) and isinstance(row.get("ref"), str)}
 
 
-def _retro_filing_events(core, path, repo, now, *, entries=None):
+def _retro_events(core, path, repo, *, entries=None):
     source = core._ledger.backend(path).iter_entries(strict=True) if entries is None else entries
-    events = [r for _, r in source if r.get("repo") == repo and r.get("event") in (*RETRO_DISPATCH_EVENTS, "filing")
-              and isinstance(r.get("ref"), str)]
-    filings = _retro_filings(events)
-    recent = {}
-    for row in events:
-        if row["event"] in ("dispatch-exempt", "dispatch-hold"):
-            continue
-        if row["event"] == "filing" and (row is not filings[repo, row["ref"]] or row.get("released") or row.get("cap_exempt")):
-            continue
-        stamp = core._ts(row)
-        if stamp and now - timedelta(days=1) < stamp <= now:
-            key = (row.get("issue") or row["ref"]) if row["event"] == "filing" else row["ref"]
-            recent[key] = max(stamp, recent.get(key, stamp))
-    return events, recent
+    return [row for _, row in source if row.get("repo") == repo
+            and row.get("event") in (*RETRO_DISPATCH_EVENTS, "filing") and isinstance(row.get("ref"), str)]
 
 
 def _retro_priority(core, rows):
@@ -208,6 +193,15 @@ def _recent_retro_dispatches(core, events, now, *, include_retained_holds=False)
             yield row
 
 
+def _retro_dispatch_usage(core, events, now):
+    recent = {}
+    for row in _recent_retro_dispatches(core, events, now):
+        if row["event"] == "dispatch":
+            ref, stamp = row["ref"], core._ts(row)
+            recent[ref] = max(stamp, recent.get(ref, stamp))
+    return recent
+
+
 def _record_retro_hold(core, ledger_path, events, hold, now, minutes):
     prior = next((row for row in reversed(events) if row["ref"] == hold["ref"]
                   and row["event"] in RETRO_DISPATCH_EVENTS), {})
@@ -244,7 +238,7 @@ def _retro_linked_rows(core, events, closed, now):
 
 
 def _retro_cap_until(recent, cap):
-    return (sorted(recent.values())[-cap] + timedelta(days=1)).isoformat(timespec="minutes")
+    return (sorted(recent.values())[-cap] + timedelta(days=1)).isoformat(timespec="seconds")
 
 
 def _retro_uncomment(line, in_comment):
@@ -507,7 +501,7 @@ def _retro_landing(core, a, assets):
     return 3 if owner else 0
 
 
-def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy, assets):
+def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, policy, assets):
     lane = lane_action = None
     approval = (core._opt_str(a, "owner_approved") or "").strip()
     if "Retro lanes" in policy:
@@ -523,7 +517,8 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
     prior = next((e for e in reversed(events) if e["event"] in ("dispatch", "dispatch-exempt") and e["ref"] == ref
                   and (not approval or e.get("owner_approved"))
                   and (stamp := core._ts(e)) and now - timedelta(days=1) < stamp <= now), None)
-    print(f"groups: {len(recent)} retro group(s) filed or dispatched for {name} in the last 24 h (cap {cap})")
+    recent = _retro_dispatch_usage(core, events, now)
+    print(f"groups: {len(recent)} retro group(s) counted toward the dispatch cap for {name} in the last 24 h (cap {cap})")
     needs_owner = lane == "owner-decision" and not approval
     verb = "hold" if needs_owner else "dispatch"
     if prior:
@@ -553,18 +548,17 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
         held = _retro_held_groups(core, a, events, recent, now)
         tail = f"; cap holds in priority order: {held}" if held else ""
         until = _retro_cap_until(recent, cap)
-        if lane:
-            retry = _retro_dispatch_retry(core, a, needs_owner=needs_owner)
-            core._action(f"hold {ref} (lane {lane}) for the next batch; {retry} after {until}{tail}")
-        else:
-            core._action(f"hold {ref} for the next batch; rerun retro-check --repo {_cmd_repo(repo)} --dispatch {ref} after {until}{tail}")
+        retry = _retro_dispatch_retry(core, a, needs_owner=needs_owner)
+        lane_note = f" (lane {lane})" if lane else ""
+        core._action(f"hold {ref}{lane_note} for the next batch; {retry} after {until}; "
+                     f"filing is still allowed with retro-check --file{tail}")
         return 0
     core._append_ledger(ledger_path, entry)
     core._action(f"{verb} {ref} ({len(recent) + (ref not in recent)}/{cap} for {name} in 24 h){next_step}")
     return 0
 
 
-def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
+def _retro_file(core, a, repo, path, now, events, routes):
     marker, _, candidates, _ = _retro_state(core, path, repo, routes)
     if not a.claim or not _live_retro_start(core, marker, now) or marker.get("claim") != a.claim:
         core._action("start a fresh retro and pass its active --claim before filing")
@@ -619,16 +613,9 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
                                      preserve=("repo_dir", "assets", "ledger", "now"))
         core._action(f"hold {ref}; confirm the priority and rerun {command}")
         return 1
-    exempt = _retro_cap_exempt(core, cfg, a.severity)
-    if not exempt and len(recent) >= cfg["cap"]:
-        core._action(f"hold {ref} for the next filing window after {_retro_cap_until(recent, cfg['cap'])}")
-        return 0
     entry = {"event": "filing", "repo": repo, "ref": ref, "ts": ts, "rows": rows, "claim": a.claim, "severity": a.severity}
-    if exempt:
-        entry["cap_exempt"] = True
     core._append_ledger(path, entry)
-    status = f" ({a.severity}, exempt from the daily cap)" if exempt else ""
-    core._action(f"file {ref}{status}, then record the issue with --file {ref} --claim <claim> --issue <ref>")
+    core._action(f"file {ref}, then record the issue with --file {ref} --claim <claim> --issue <ref>")
     return 0
 
 
@@ -675,7 +662,7 @@ def _retro_route(core, a, repo, path, now, approved, aliases):
             if not _live_retro_start(core, marker, now) or marker.get("claim") != a.claim:
                 core._action("pass the active retro's --claim before routing upstream")
                 return 1
-            events, _ = _retro_filing_events(core, path, repo, now)
+            events = _retro_events(core, path, repo)
             return core._sibling_module("orch_retro_upstream").route(core, a, repo, path, now, approved, aliases, events, marker)
     except (OSError, UnicodeError):
         core._action("restore access to the retro ledger and rerun retro-check")
@@ -683,7 +670,7 @@ def _retro_route(core, a, repo, path, now, approved, aliases):
 
 
 def retro_check_cmd(core, a):
-    """Check eligibility, or atomically count and link a filing or dispatch for the repo."""
+    """Check eligibility, or atomically record a filing or dispatch for the repo."""
     core._begin(a)
     issue = core._opt_str(a, "issue")
     dispatch, filing, claim = core._opt_str(a, "dispatch"), core._opt_str(a, "file"), core._opt_str(a, "claim")
@@ -707,7 +694,6 @@ def retro_check_cmd(core, a):
     policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch), check_settings=True)
     if policy is None:
         return 1
-    cfg = _retro_options(core, assets, policy)
     if (issue or core._opt_str(a, "rows") or a.release) and not filing:
         core._action("use --file GROUP for --rows, --issue, or --release")
         return 1
@@ -719,14 +705,16 @@ def retro_check_cmd(core, a):
     try:
         if dispatch or filing:
             with _retro_lock(core, ledger_path):
-                events, recent = _retro_filing_events(core, ledger_path, repo, now)
+                events = _retro_events(core, ledger_path, repo)
                 if dispatch:
-                    return _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy, assets)
-                return _retro_file(core, a, repo, ledger_path, now, cfg, events, recent, routes)
+                    cfg = _retro_options(core, assets, policy)
+                    return _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, policy, assets)
+                return _retro_file(core, a, repo, ledger_path, now, events, routes)
     except (OSError, UnicodeError):
         core._action("restore access to the retro ledger and rerun retro-check")
         return 1
     report = core._sibling_module("orch_retro_report")
+    cfg = _retro_options(core, assets, policy)
     return report.show(core, a, assets, ap, ledger_path, repo, now, cfg,
                        policy=policy, aliases=aliases, routes=routes, claim=claim)
 
@@ -748,7 +736,7 @@ def retro_advisory(core, a, assets, policy, ledger_path, repo, now, preference):
         routes = upstream.component_routes(core, upstream.configured_repos(core, assets), aliases)
         report = core._sibling_module("orch_retro_report")
         entries = list(report._report_entries(core, ledger_path, full=False))
-        events, _ = _retro_filing_events(core, ledger_path, repo, now, entries=entries)
+        events = _retro_events(core, ledger_path, repo, entries=entries)
         marker, since, rows, _ = report.candidate_rows(core, a, ledger_path, repo, now, routes, entries, events)
         if _live_retro_start(core, marker, now):
             return None

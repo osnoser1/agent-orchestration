@@ -522,7 +522,7 @@ def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cf
                     core._retro_running(started)
                     return 0
                 if if_due:
-                    events, _ = core._retro_filing_events(ledger_path, repo, now)
+                    events = core._retro_events(ledger_path, repo)
                     occupied = core._retro_linked_rows(events, closed, now)
                     rows = [r for r in rows if r["line"] not in occupied]
                     if not core._retro_due(rows, cfg):

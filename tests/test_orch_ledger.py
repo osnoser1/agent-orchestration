@@ -390,8 +390,10 @@ class TestRetroLoop(unittest.TestCase):
         self.assertIn("(3/3 for my-app in 24 h)", self.last(out))
         rc, out = dispatch("retro-4", "2026-11-30T16:00:00Z")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; rerun retro-check --repo my-app --dispatch retro-4 "
-                                         "after 2026-12-01T10:00+00:00")
+        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; "
+                         "rerun orch.py retro-check --repo my-app --dispatch retro-4 "
+                         f"--ledger {self.ledger} after 2026-12-01T10:00:00+00:00; "
+                         "filing is still allowed with retro-check --file")
         rc, out = dispatch("retro-2", "2026-11-30T16:00:00Z")
         self.assertTrue(self.last(out).startswith("action: continue retro-2: already counted on 2026-11-30T10:00:00+00:00"), out)
         rc, out = dispatch("retro-1", "2026-11-30T16:00:00Z")  # a group from another repo never counts here
