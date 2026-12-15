@@ -21,10 +21,13 @@ class RepoIdentityTests(unittest.TestCase):
         normalize = orch._forge.canonical_review_ref
         expected = "github.com/team/example-app#7"
         for ref in ("github.com/team/example-app#7", "GITHUB.COM:0443/Team/Example-App.GIT#7",
-                    "github.com-team-example-app#7", "team-example-app#7", "Team/Example-App.git#7"):
+                    "GITHUB.COM:0443-Team-Example-App.GIT#7", "github.com-team-example-app#7",
+                    "team-example-app#7", "Team/Example-App.git#7"):
             with self.subTest(ref=ref):
                 self.assertEqual(normalize(orch, ref, "github.com/team/example-app"), expected)
         self.assertEqual(normalize(orch, "FORGE.EXAMPLE:443/Team/Example.git#7"), "forge.example/Team/Example#7")
+        self.assertEqual(normalize(orch, "FORGE.EXAMPLE:443-Team-Example.git#7", "forge.example/Team/Example"),
+                         "forge.example/Team/Example#7")
 
     def test_review_ref_keys_preserve_distinct_repositories(self):
         normalize = orch._forge.canonical_review_ref

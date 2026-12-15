@@ -191,13 +191,14 @@ def canonical_review_ref(core, ref, repo=None):
         return ForgeItem(*url_key).ref
     repo = _policy_forge_repo(repo, "443") if repo else None
     slug, hash_mark, number = label.rpartition("#")
-    if repo and hash_mark and re.fullmatch(_LANDING_ID, number):
+    host, _, path = repo.partition("/") if repo else ("", "", "")
+    if repo and hash_mark and "/" not in slug and re.fullmatch(_LANDING_ID, number):
         compare = str.casefold if repo.startswith("github.com/") else str
-        path = repo.split("/", 1)[1]
-        if any(compare(slug).removesuffix(".git") == compare(prefix.replace("/", "-")) for prefix in (repo, path)):
+        host_pattern = re.escape(host) + (r"(?::0*443)?" if ":" not in host else "")
+        flat_path = re.sub(rf"^{host_pattern}-", "", slug, count=1, flags=re.I)
+        if compare(path.replace("/", "-")) in (compare(slug).removesuffix(".git"), compare(flat_path).removesuffix(".git")):
             return ForgeItem(repo, number).ref
     first = slug.split("/", 1)[0]
-    host = repo.split("/", 1)[0] if repo else None
     if host and _LEGACY_QUALIFIED_REF.fullmatch(label) and (qualified := ForgeItem.parse(f"{host}/{label}")):
         if qualified.policy_key[0] == repo or (slug.count("/") == 1 and "." not in first and first.lower() != host):
             return ForgeItem(*qualified.policy_key).ref
