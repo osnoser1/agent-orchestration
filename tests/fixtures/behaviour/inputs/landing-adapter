@@ -13,10 +13,10 @@ def commit(revision):
 
 request = json.load(sys.stdin)
 repo, number = request["target"].split("#")
-assert repo == "forge.example/test/checkout" and number in ("41", "42", "43", "44", "45", "46")
+assert repo == "forge.example/test/checkout" and number in ("41", "42", "43", "44", "45", "46", "47")
 legacy = request["target"].endswith("#43")
 checkout = "legacy/checkout" if legacy else "checkout"
-queue = number in ("42", "44", "45", "46")
+queue = number in ("42", "44", "45", "46", "47")
 state = dict(repo="forge.example/test/checkout", target=request["target"], merge_queue=queue, base_ref="main",
              base=commit("HEAD^"), head=commit("HEAD"))
 if legacy:
@@ -34,7 +34,8 @@ if request["operation"] == "read":
             state["base_ref"] = "changed"
     print(json.dumps(state))
 elif request["operation"] == "status":
-    print(json.dumps({"status": "not admitted"}))
+    pending = number == "47" and Path("queued-47").is_file()
+    print(json.dumps({"status": "pending" if pending else "not admitted"}))
 else:
     if number == "45":
         print("Queue temporarily locked", file=sys.stderr)
@@ -47,3 +48,11 @@ else:
     assert request == dict(operation=expected, target=state["target"], repo=state["repo"],
                            expected_base=state["base"], expected_base_ref=state["base_ref"],
                            expected_head=state["head"])
+    if number == "47":
+        marker = Path("queued-47")
+        if marker.exists():
+            print("duplicate queue operation", file=sys.stderr)
+            sys.exit(1)
+        marker.touch()
+        print("HTTP 502 after queue admission", file=sys.stderr)
+        sys.exit(1)

@@ -233,7 +233,7 @@ def _local_landing_range(core, a, root, *, optional=False):
     return tip, remote
 
 
-def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
+def _landing_forge_call(core, a, operation, current=None, *, attestation=None, recover_queue=False):
     request = {"operation": operation, "target": a.target}
     if attestation is not None:
         request["attestation"] = attestation
@@ -262,10 +262,14 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
                 capture_output=True, encoding="utf-8", check=True,
             )
             current = json.loads(result.stdout) if operation in ("read", "status") else None
-        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             if operation in ("queue", "merge"):
                 module = core._sibling_module("orch_landing")
-                raise module.LandingRetry(f"forge adapter {operation} failed: {module._command_error(exc)}") from None
+                error = module.LandingRetry
+                if recover_queue and not module.adapter_queue_rejected(exc):
+                    error = module.QueueOutcomeUnknown
+                detail = module._command_error(exc, "adapter", redact=core._ledger.redact_secret_values)
+                raise error(f"forge adapter {operation} failed: {detail}") from None
             raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
     if operation != "read":
         return current
@@ -442,19 +446,19 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
                 return 0
             operation = "queue" if use_queue else a.operation
             if use_queue:
-                core._sibling_module("orch_landing").check_adapter_pending(live)
+                queue_receipt = core._sibling_module("orch_landing_queue_receipt")
                 print("status: " + _status_command(core, a))
-            result = _landing_forge_call(core, a, operation, current, attestation=adapter_attestation)
-            if use_queue:
-                decision["decision"] = "queued"
-                if result:
-                    decision["enqueued_at"] = result
-                try:
-                    core._atomic_text(os.path.expanduser(a.receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
-                except OSError:
-                    print("advisory: queued but receipt update failed; run the status command above before retrying")
-                final_action = "queued; run the status command above" + suffix
+                if a.adapter == "github":
+                    core._sibling_module("orch_landing").check_adapter_pending(live)
+                    result = _landing_forge_call(core, a, operation, current, attestation=adapter_attestation)
+                    queue_receipt.save_queued_receipt(core, a, decision, result)
+                    final_action = "queued; run the status command above" + suffix
+                else:
+                    final_action = queue_receipt.queue_with_executable(
+                        core, a, current, live, saved, decision, adapter_attestation,
+                    ) + suffix
             else:
+                _landing_forge_call(core, a, operation, current, attestation=adapter_attestation)
                 final_action = ("queued" if operation == "queue" else "merged") + suffix
     except OSError:
         gate.inputs = None

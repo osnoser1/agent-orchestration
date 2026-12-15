@@ -57,6 +57,83 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("action: pass the receipt", self.cli(*args))
         self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
 
+    def install_queue_recovery(self, failure, status):
+        settings = self.root / "queue-recovery.json"
+        settings.write_text(json.dumps(dict(failure=failure, status=status)))
+        with self.adapter.open("a") as script:
+            script.write("""
+if operation in ("status", "queue"):
+    settings = Path("queue-recovery.json")
+    config = json.loads(settings.read_text())
+    if operation == "status":
+        if config["status"] is None:
+            sys.exit(1)
+        print(json.dumps({"status": config["status"]}))
+    elif failure := config.pop("failure", None):
+        settings.write_text(json.dumps(config))
+        if isinstance(failure, dict):
+            print(json.dumps(failure))
+        else:
+            print(failure, file=sys.stderr)
+        sys.exit(1)
+""")
+        self.set_forge(merge_queue=True)
+        self.prepare()
+        return settings
+
+    def test_ambiguous_adapter_queue_skips_mutation_after_confirmed_admission(self):
+        self.install_queue_recovery("connection reset after upload", "pending")
+        receipt = self.receipt.read_bytes()
+        out = self.execute("merge", rc=3)
+        self.assertIn("queue outcome unknown; run orch.py land-check --status", out)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertIn("action: queued", self.execute("merge"))
+        self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "status"])
+        self.assertEqual(json.loads(self.receipt.read_text())["decision"], "queued")
+
+    def test_ambiguous_adapter_queue_retries_only_after_explicit_nonadmission(self):
+        self.install_queue_recovery("HTTP/1.1 502 Bad Gateway", "not admitted")
+        self.execute("merge", rc=3)
+        # A regenerated approval for the same range must retain the outstanding attempt.
+        self.prepare()
+        self.assertIn("action: queued", self.execute("merge"))
+        self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "status", "queue"])
+
+    def test_ambiguous_adapter_queue_without_status_routes_to_manual_check(self):
+        self.install_queue_recovery("timeout waiting for forge", None)
+        self.execute("merge", rc=3)
+        out = self.execute("merge", rc=3)
+        self.assertIn(f"check {self.ref} at {self.head} on main in the forge's merge queue", out)
+        self.assertIn("restore adapter status and run orch.py land-check --status", out)
+        self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "status"])
+        self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
+
+    def test_definite_adapter_queue_rejection_keeps_the_immediate_retry(self):
+        for failure in ("HTTP 403 Forbidden", {"errors": [{"message": "Permission denied"}]}):
+            with self.subTest(failure=failure):
+                adapter = self.adapter.read_text()
+                self.calls.unlink(missing_ok=True)
+                self.install_queue_recovery(failure, None)
+                out = self.execute("merge", rc=3)
+                self.assertIn("retry with orch.py land-check", out)
+                self.assertNotIn("queue outcome unknown", out)
+                self.assertIn("action: queued", self.execute("merge"))
+                self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "queue"])
+                self.adapter.write_text(adapter)
+
+    def test_adapter_stderr_redacts_bearer_and_query_token_but_preserves_head(self):
+        bearer = "ghp_" + "b" * 36
+        token = "test-query-value"
+        self.install_queue_recovery(
+            f"> \x1b[32mAuthorization: Bearer {bearer}\x1b[0m\n"
+            f"https://forge.example/queue?token={token}\nHTTP 403 head {self.head}",
+            None,
+        )
+        out = self.execute("merge", rc=3)
+        self.assertNotIn(bearer, out)
+        self.assertNotIn(token, out)
+        self.assertIn(f"Authorization=<redacted> https://forge.example/queue?token=<redacted> HTTP 403 head {self.head}", out)
+
     def test_stale_base_rerun_refreshes_forge_receipt(self):
         self.prepare()
         old_receipt = self.receipt.read_text()

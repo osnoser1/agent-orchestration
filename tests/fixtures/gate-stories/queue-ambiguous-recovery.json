@@ -1,0 +1,54 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://forge.example/test/checkout.git"
+    }
+  },
+  "ref": "forge.example/test/checkout#47",
+  "risk": "high",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "report", "run": "queue-review", "result": "clean", "expect": {"rc": 0, "action": "review complete"}},
+    {
+      "event": "land-check",
+      "forge_target": "forge.example/test/checkout#47",
+      "args": ["--write-receipt", "landing.json"],
+      "expect": {"rc": 0, "action": "pass the receipt to land-check --receipt FILE --operation merge"}
+    },
+    {
+      "event": "land-check",
+      "forge_target": "forge.example/test/checkout#47",
+      "args": ["--receipt", "landing.json"],
+      "expect": {
+        "rc": 3,
+        "action": "hold landing",
+        "commands": ["land-check"],
+        "text": "hold landing; forge adapter queue failed: HTTP 502 after queue admission; queue outcome unknown; run orch.py land-check --status --ref 'forge.example/test/checkout#47' --risk high --repo checkout --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#47' --receipt landing.json; if adapter status is unavailable, check forge.example/test/checkout#47 at {H} on main in the forge's merge queue"
+      }
+    },
+    {
+      "event": "land-check",
+      "forge_target": "forge.example/test/checkout#47",
+      "args": ["--receipt", "landing.json"],
+      "expect": {
+        "rc": 0,
+        "action": "queued",
+        "text": "queued; run the status command above",
+        "commands": [],
+        "ledger_delta": [
+          {
+            "event": "gate",
+            "gate": "land-check-merge",
+            "ref": "checkout/forge.example/test/checkout#47",
+            "reason": "resolved-unclassified",
+            "component": "skill:agent-orchestration",
+            "host_id": "gate-story-host"
+          }
+        ]
+      }
+    }
+  ]
+}
