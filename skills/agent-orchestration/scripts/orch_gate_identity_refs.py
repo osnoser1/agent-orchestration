@@ -185,6 +185,7 @@ class Change:
         self.root = os.path.expanduser(root or ".")
         self.checkout_names = set()
         self.differences = []
+        self.reported = False
         self._target = None
         self.admission = args.cmd in ("review-round", "scope", "land-check", "dispatch-check", "select", "escalate", "launch")
         self.claim = _claim(core, self.raw.strip()) if self.raw else None
@@ -307,7 +308,8 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
             # A repeated short claim (including the just-written round) adds no actionable
             # information to compact output. Keep the disagreement in the ledger.
             repeated = prior and prior[0] == "claim" and prior == decoded
-            if not change.differences and not repeated:
+            if not change.reported and not repeated:
+                change.reported = True
                 label = change.raw.strip()
                 if not label.isprintable() or "@" in label or re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:[\\/])", label):
                     label = "item"
