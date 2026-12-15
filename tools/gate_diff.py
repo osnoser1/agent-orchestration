@@ -1,5 +1,7 @@
 """Compare observable gate decisions from two archived CLIs on shared Git histories."""
 
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import io
 import json
 import os
@@ -275,19 +277,24 @@ def evaluate(root, base, temp, retry):
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
     modules = ", ".join(Path(p).name for p in paths) or "none"
     warnings, errors = [], []
-    for path in stories:
-        try:
-            story = json.loads(path.read_text())
-            if not story["events"]:
-                raise ValueError("empty history")
-            before = replay_story(root, old, story)
-            after = replay_story(root, new, story)
-            lines, failures = compare_story(path, story, before, after, modules, retry)
+    compare = partial(evaluate_story, root, old, new, modules, retry)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for lines, failures in pool.map(compare, stories):
             warnings.extend(lines)
             errors.extend(failures)
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
-            errors.append(f"{path.name}: {exc}")
     return len(stories), warnings, errors
+
+
+def evaluate_story(root, old, new, modules, retry, path):
+    try:
+        story = json.loads(path.read_text())
+        if not story["events"]:
+            raise ValueError("empty history")
+        before = replay_story(root, old, story)
+        after = replay_story(root, new, story)
+        return compare_story(path, story, before, after, modules, retry)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
+        return [], [f"{path.name}: {exc}"]
 
 
 def run(root, base, out=print, *, full=False, advisory=False):
