@@ -34,6 +34,7 @@ jobs:
             '.claude/settings.json' \
             '.codex/config.toml' \
             '.github/workflows/typescript.yml' \
+            '.swarmready/' \
             '.nvmrc' \
             'engine/' \
             'tools/added-comments/' \
@@ -66,7 +67,13 @@ jobs:
         if: steps.changes.outputs.run_suite != 'false'
         env:
           CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-        run: pnpm exec swarmready-config-ratchet --base "$CANDIDATE_BASE" --config engine/.oxlintrc.json
+        run: |
+          # Provisional pending swarm-ax/swarmready#306: surface fragments for cross-family review.
+          git -C .. diff --no-renames --diff-filter=A --name-only "$CANDIDATE_BASE...HEAD" -- .swarmready/config-ratchet/ | while IFS= read -r fragment; do
+            printf 'Ratchet exception requiring cross-family review: %s\n' "$fragment"
+          done
+          pnpm exec swarmready-config-ratchet --base "$CANDIDATE_BASE" --config engine/.oxlintrc.json
+          pnpm check:oxlint-config
       - run: pnpm check:runtime
         if: steps.changes.outputs.run_suite != 'false'
       - run: pnpm format:check
