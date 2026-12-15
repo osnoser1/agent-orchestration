@@ -319,6 +319,12 @@ def build_parser():
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
     gates = add("gate-diff", "compare gate stories against the working tree", "gate-diff --base origin/main")
     gates.add_argument("--base", required=True, help="base Git ref")
+    gates.add_argument("--combine", action="store_true", help="advise on provisional combinations of committed refs")
+    gates.add_argument("--with", dest="related", action="append", default=[], metavar="REF",
+                       help="use a trusted local candidate ref (repeatable, skips forge discovery)")
+    gates.add_argument("--queue-ref", metavar="REF", help="use a trusted local accumulated queue ref")
+    gates.add_argument("--story", metavar="FILE", help="focus combination replay on one story")
+    gates.add_argument("--head", metavar="REF", help="use a trusted local primary ref and skip forge discovery")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
     e.add_argument("--live", action="store_true", help="opt into paired model runs (default: offline replay)")
     e.add_argument("--adapter", metavar="FILE", help="executable harness adapter")
@@ -373,6 +379,11 @@ def main(argv=None):
     if a.cmd == "perf":
         return cmd_perf(a)
     if a.cmd == "gate-diff":
+        if a.combine:
+            from . import gate_combine
+            return gate_combine.run(Path(a.root).resolve(), a.base, a.related, a.queue_ref, a.story, a.head)
+        if a.related or a.queue_ref or a.story or a.head:
+            parser.error("--with, --queue-ref, --story and --head require --combine")
         from . import gate_diff
         return gate_diff.run(Path(a.root).resolve(), a.base, full=a.full)
     if a.cmd == "golden-diff":
