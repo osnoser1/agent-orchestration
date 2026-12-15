@@ -12,5 +12,5 @@
       }
     ]
   ],
-  "reason": "Retain the 0.5.0 preset options when the upgraded preset no longer supplies this rule; the base is evaluated with the installed 0.7.0 preset."
+  "reason": "Retain the 0.5.0 preset options when the upgraded preset no longer supplies this rule; the base is evaluated with the installed Swarmready preset."
 }

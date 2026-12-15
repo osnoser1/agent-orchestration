@@ -77,9 +77,13 @@ jobs:
           CANDIDATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
           # Provisional pending swarm-ax/swarmready#306: surface fragments for cross-family review.
-          git -C .. diff --no-renames --diff-filter=A --name-only "$CANDIDATE_BASE...HEAD" -- .swarmready/config-ratchet/ | while IFS= read -r fragment; do
-            printf 'Ratchet exception requiring cross-family review: %s\n' "$fragment"
-          done
+          fragments=$(git -C .. diff --no-renames --diff-filter=A --name-only "$CANDIDATE_BASE...HEAD" -- .swarmready/config-ratchet/ .swarmready/oxlint-nested/)
+          if [ -n "$fragments" ]; then
+            printf '### Policy exceptions requiring cross-family review\n\n' >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r fragment; do
+              printf '    %s\n' "$fragment" >> "$GITHUB_STEP_SUMMARY"
+            done <<< "$fragments"
+          fi
           pnpm exec swarmready-config-ratchet --base "$CANDIDATE_BASE" --config engine/.oxlintrc.json
           pnpm check:oxlint-config
       - run: pnpm check:runtime

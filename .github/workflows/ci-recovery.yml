@@ -37,4 +37,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SWARMREADY_CI_WORKFLOW_PATHS: .github/workflows/actionlint.yml,.github/workflows/concurrency.yml,.github/workflows/maintenance.yml,.github/workflows/native-engine.yml,.github/workflows/typescript.yml,.github/workflows/validate.yml
-        run: node .github/swarmready/ci-recovery/github.js
+        run: node .github/swarmready/ci-recovery/github.js .github/swarmready/ci-recovery/signatures.json
