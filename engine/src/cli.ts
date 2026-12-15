@@ -1,8 +1,9 @@
 import { Buffer } from "node:buffer";
 import { readSync } from "node:fs";
 import process from "node:process";
+import { parseArgs } from "node:util";
 
-import { dispatch } from "./dispatcher.ts";
+import { dispatch, rpcDispatch } from "./dispatcher.ts";
 import { contractStream } from "./encoding.ts";
 import { reviewStream } from "./reviews.ts";
 
@@ -55,6 +56,17 @@ async function main(): Promise<number | undefined> {
     run();
     return 0;
   }
+  if (process.argv[2] === "daemon") {
+    if (process.env.AO_NO_DAEMON === "1") return 0;
+    const { daemon } = await import("./daemon.ts");
+    const { values } = parseArgs({
+      args: process.argv.slice(3),
+      options: { foreground: { type: "boolean" }, "idle-seconds": { type: "string" } },
+    });
+    return daemon(values["idle-seconds"]);
+  }
+  if (process.argv.length === 3 && process.argv[2] === "--rpc" && process.env.AO_NO_DAEMON !== "1")
+    return rpcDispatch();
   if (process.argv[2] !== "hook") {
     return dispatch(process.argv.slice(2));
   }

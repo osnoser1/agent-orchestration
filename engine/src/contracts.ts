@@ -7,7 +7,7 @@ const cursor = pythonRegex(String.raw`\Ap[1-9][0-9]{0,8}-[a-f0-9]{16}\Z`);
 
 type RecordValue = Record<string, unknown>;
 
-function record(value: unknown): value is RecordValue {
+export function record(value: unknown): value is RecordValue {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
