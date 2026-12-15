@@ -1,0 +1,81 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://gitlab.example/team/example.git"
+    }
+  },
+  "ref": "https://gitlab.example/team/example/-/issues/7",
+  "initial_rows": [
+    {
+      "event": "review-round",
+      "role": "reviewer",
+      "repo": "example",
+      "ref": "gitlab.example/team/example#7",
+      "run_id": "run0",
+      "result": "findings",
+      "ref_identity": {
+        "version": 1,
+        "authority": "gitlab.example",
+        "repo_path": "team/example",
+        "kind": "pr",
+        "item_id": "7",
+        "proof": {
+          "fetch": "gitlab.example/team/example"
+        }
+      }
+    },
+    {
+      "event": "identity-correction",
+      "repo": "example",
+      "row_digest": "7afe9d19388a1e420befc0d68b8d6af0c7b01b78f32372423cd33f5a337c6587",
+      "identity": {
+        "version": 1,
+        "authority": "gitlab.example",
+        "repo_path": "team/example",
+        "kind": "issue",
+        "item_id": "7",
+        "proof": {
+          "fetch": "gitlab.example/team/example",
+          "route": "issues"
+        }
+      }
+    },
+    {
+      "event": "identity-correction",
+      "repo": "example",
+      "row_digest": "7afe9d19388a1e420befc0d68b8d6af0c7b01b78f32372423cd33f5a337c6587",
+      "identity": {
+        "version": 1,
+        "authority": "gitlab.example",
+        "repo_path": "team/example",
+        "kind": "pr",
+        "item_id": "7",
+        "proof": {
+          "fetch": "gitlab.example/team/example",
+          "route": "merge_requests"
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": "report",
+      "run": "run1",
+      "result": "clean",
+      "cwd": "checkout",
+      "expect": {
+        "rc": 0,
+        "output": [
+          "advisory: gitlab.example/team/example#7 (review-round) current=distinct shadow=unresolved",
+          "round: 1/3 for https:-gitlab.example-team-example---issues-7",
+          "review families: family-a -> family-b; run run1",
+          "evidence: {B}..{H} (full)",
+          "action: review complete"
+        ]
+      }
+    }
+  ]
+}

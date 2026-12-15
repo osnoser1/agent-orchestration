@@ -58,6 +58,8 @@ def _github_landing_state(core, a, *, reviewed=None):
     head, branch, status, issues = core._sibling_module("orch_landing").github_landing_state(
         a.target, retry_removed=vars(a).get("retry_removed"),
     )
+    if change := core._refs.current_change():
+        change.github_pull(a.target)
     if status in ("queued", "merged"):
         if reviewed is not None and issues != a._linked_issues:
             raise ValueError("forge linked issues changed while checking the reviewed range")

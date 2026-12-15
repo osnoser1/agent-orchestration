@@ -110,6 +110,14 @@ def _claim(core, value):
     return None
 
 
+def shared_numbers(repo):
+    return repo.startswith("github.com/")
+
+
+def uncertain_key(key):
+    return not key or key[0] in ("claim", "unknown")
+
+
 def _forge(repo, kind, item, proof):
     host, path = repo.split("/", 1)
     return dict(version=1, authority=host, repo_path=path, kind=kind, item_id=item, proof=proof)
@@ -155,7 +163,10 @@ def _resolve_input(value, claim, namespace, remotes):
             candidates.add(repo)
     if len(candidates) == 1:
         repo = candidates.pop()
-        return _forge(repo, kind or "pr", item, {"fetch": repo})
+        proof = {"fetch": repo}
+        if kind:
+            proof["route"] = _url_route(urlsplit(value))[2].lower()
+        return _forge(repo, kind or ("pr" if shared_numbers(repo) else "unknown"), item, proof)
     return _unverified(name if _REPO.fullmatch(name) else "", item, kind or "unknown")
 
 
@@ -171,23 +182,35 @@ def _decode(core, row):
                 kind = "claim" if fact.get("external") else "local"
                 return kind, fact["namespace"], fact["local_id"]
             return None
-        if (fact.get("kind") not in ("pr", "issue")
+        if (fact.get("kind") not in ("pr", "issue", "unknown")
                 or set(fact) != {"version", "kind", "authority", "repo_path", "item_id", "proof"}):
             return None
         if not all(isinstance(fact.get(k), str) and fact[k] for k in ("authority", "repo_path", "item_id")):
             return None
         repo = fact["authority"] + "/" + fact["repo_path"]
-        if ("/" in fact["authority"] or _repository(repo) != repo or not _ITEM.fullmatch(fact["item_id"])
-                or fact.get("proof") != {"fetch": repo}):
+        item, kind, proof = fact["item_id"], fact["kind"], fact["proof"]
+        if "/" in fact["authority"] or _repository(repo) != repo or not _ITEM.fullmatch(item):
             return None
-        return fact["kind"], repo, fact["item_id"]
+        if (proof == {"adapter": "github", "target": f"{repo}#{item}"} and kind == "pr"
+                and repo.count("/") == 2 and re.fullmatch("[1-9][0-9]*", item)):
+            return "github", repo, item
+        if proof == {"fetch": repo}:
+            if kind == "pr" and not shared_numbers(repo):
+                kind = "unknown"
+        elif isinstance(proof, dict) and set(proof) == {"fetch", "route"} and proof["fetch"] == repo:
+            routes = ("issues",) if kind == "issue" else ("pull", "pulls", "pull-requests", "merge_requests")
+            if kind == "unknown" or proof["route"] not in routes or not re.fullmatch("[1-9][0-9]*", item):
+                return None
+        else:
+            return None
+        return kind, repo, item
     value, namespace = row.get("ref"), row.get("repo")
     if not isinstance(value, str) or not value:
         return None
     if claim := _claim(core, value):
         name, kind, item = claim
         if repo := (name if "://" in value else _qualified(name)):
-            return kind or "pr", repo, item
+            return kind or ("pr" if shared_numbers(repo) else "unknown"), repo, item
         return None
     if len(value) == 64:
         return None
@@ -197,7 +220,7 @@ def _decode(core, row):
 
 
 def _corrected(core, row, key, corrections):
-    if corrections and (not key or key[0] == "claim"):
+    if corrections and uncertain_key(key):
         return core._sibling_module("orch_identity_corrections").corrected(row, key, corrections)
     return key
 
@@ -212,6 +235,11 @@ def classify_refs(core, left, right, *, aliases=None, corrections=None):
 def _compare_refs(core, first, second, aliases):
     if first is None or second is None or "claim" in (first[0], second[0]):
         return "unresolved"
+    if first[1:] == second[1:] and all(k[0] in ("pr", "issue", "unknown", "github") for k in (first, second)):
+        if shared_numbers(first[1]) or "github" in (first[0], second[0]):
+            return "same"
+        if "unknown" in (first[0], second[0]):
+            return "unresolved"
     if first == second:
         return "same"
     if first[0] in ("local", "legacy") and second[0] in ("local", "legacy"):
@@ -288,6 +316,14 @@ class Change:
         remotes = self.remotes if named and (self.explicit or "://" in self.raw or _qualified(self.claim[0])) else ()
         return _resolve_input(self.raw.strip(), self.claim, None, remotes)
 
+    def github_pull(self, target):
+        """Called only after the live GitHub adapter reads this pull request."""
+        if self.raw == target and (item := self.core.ForgeItem.parse(target)):
+            if (repo := _repository(item.repo)) and (not shared_numbers(repo) or not self.fact.get("proof")):
+                self.fact = _forge(repo, "pr", item.item_id, {"adapter": "github", "target": target})
+                self._target = None
+                self.input_hold = None
+
     def target(self, namespace):
         if self._target is None:
             if self.fact and self.fact["kind"] == "local" and not namespace:
@@ -315,7 +351,7 @@ class Change:
 
     def historical_key(self, row):
         key = _decode(self.core, row)
-        if key and key[0] != "claim":
+        if not uncertain_key(key):
             return key
         return _corrected(self.core, row, key, self.corrections)
 
@@ -333,7 +369,7 @@ class Change:
                 and (self.admission or entry.get("event") in ("complete", "select"))):
             key, _ = self.target(repo)
             self.input_hold = ""
-            if not key or key[0] == "claim":
+            if uncertain_key(key):
                 self.input_hold = self.core._sibling_module("orch_identity_corrections").retry(self, repo)
                 print("advisory: unresolved input; " + self.input_hold)
         if self.differences:

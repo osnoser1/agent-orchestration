@@ -33,7 +33,8 @@
               "kind": "pr",
               "item_id": "7",
               "proof": {
-                "fetch": "github.com/team/example"
+                "fetch": "github.com/team/example",
+                "route": "pull"
               }
             },
             "host_id": "gate-story-host"

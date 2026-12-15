@@ -90,20 +90,56 @@ class Corrections(ReceiptFixture, unittest.TestCase):
         self.ref = "example#5"
         output = self.record("run0", self.head, "--full")
         self.assertIn("round: 1/3", output)
-        self.assertIn(f"candidates: {remote}#5;", output)
+        mr, issue = (f"https://{remote}/-/{route}/5" for route in ("merge_requests", "issues"))
+        self.assertIn(f"candidates: {mr}, {issue};", output)
         (_, row), = self.rows()
         self.assertEqual(row["ref_identity"], unverified("example", item="5"))
         other = dict(row, ref="other#5", run_id="other", ref_identity=unverified("other", item="5"))
         with self.ledger.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(other) + "\n")
         listing = self.correct("--dry-run")
-        self.assertIn(f"--digest {correction.digest(row)} --ref '{remote}#5'", listing)
+        for candidate in (mr, issue):
+            self.assertIn(f"--digest {correction.digest(row)} --ref {candidate}", listing)
         self.assertIn("skipped: review-round", listing)
         self.assertNotIn(correction.digest(other), listing)
         old = self.ledger.read_bytes()
-        self.assertIn("binding valid", self.correct("--digest", correction.digest(row), "--ref", remote + "#5", "--dry-run"))
-        self.correct("--digest", correction.digest(other), "--ref", remote + "#5", "--dry-run", rc=1)
+        self.assertIn("binding valid", self.correct("--digest", correction.digest(row), "--ref", mr, "--dry-run"))
+        self.correct("--digest", correction.digest(other), "--ref", mr, "--dry-run", rc=1)
         self.assertEqual(old, self.ledger.read_bytes())
+
+    def test_bind_missing_kind_by_digest_only(self):
+        for authority in ("host:443", "host:80", "forge.test:8443"):
+            repo = authority + "/team/example"
+            for kind in ("pr", "issue"):
+                url = correction.label(repo, "7", kind)
+                self.assertEqual(refs._claim(orch, url), (repo, kind, "7"))
+        remote = "forge.test/team/example"
+        self.git("remote", "set-url", "origin", f"https://{remote}.git")
+        self.ref = remote + "#7"
+        self.record("run0", self.head)
+        (_, row), = self.rows()
+        old = self.ledger.read_bytes()
+        args = ("--digest", correction.digest(row), "--ref")
+        mr, issue = (f"https://{remote}/-/{route}/7" for route in ("merge_requests", "issues"))
+        listing = self.correct("--dry-run")
+        for choice in (mr, issue):
+            self.assertIn("--ref " + choice, listing)
+            self.assertIn("binding valid", self.correct(*args, choice, "--dry-run"))
+        for wrong in (self.ref, mr[:-1] + "8", REF):
+            self.correct(*args, wrong, rc=1)
+        self.assertEqual(old, self.ledger.read_bytes())
+        self.assertIn("binding recorded", self.correct(*args, mr))
+        self.assertIn("already recorded", self.correct(*args, mr))
+        self.correct(*args, issue, rc=1)
+        self.assertTrue(self.ledger.read_bytes().startswith(old))
+        self.assertEqual(len(self.rows()), 2)
+        for _ in range(2):
+            compact = reader.ranking_rows(orch, str(self.ledger))[0][1]
+            self.assertEqual(correction.digest(compact), correction.digest(row))
+            bindings = correction.load_bindings(orch, str(self.ledger))
+            for url, answer in ((mr, "same"), (issue, "distinct")):
+                target = {"ref_identity": refs.resolve_ref(orch, url, "example", [remote])}
+                self.assertEqual(refs.classify_refs(orch, compact, target, corrections=bindings), answer)
 
     def test_first_write_and_exact_retry(self):
         output = self.record("run0", self.head, "--full", "--finding-class", "security",
