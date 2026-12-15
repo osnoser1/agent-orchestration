@@ -94,6 +94,8 @@ class History:
             self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
         self.git("update-ref", topology["target"], self.base)
         self.target = topology["target"]
+        if rows := story.get("initial_rows"):
+            (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
         self.cycles = {}
 
@@ -313,12 +315,14 @@ def observe(rc, output, action, rows):
 
 def observe_receipts(decision, rows):
     for row in rows:
+        if row["event"] == "gate" and "ref_shadow" in row:
+            decision["gate_shadow"] = row["ref_shadow"]
         if row["event"] in ("review-round", "review-cap", "implementation", "select"):
             decision["identity"] = row["ref"]
             if "base" in row and "head" in row:
                 decision["range"] = row["base"] + ".." + row["head"]
             for field in ("result", "decision", "cap_decision", "worker_run", "evidence", "resolves",
-                          "finding_classes", "relation", "delta_from", "merge_from", "run_id"):
+                          "finding_classes", "relation", "delta_from", "merge_from", "run_id", "ref_shadow"):
                 if field in row:
                     decision[field] = row[field]
 

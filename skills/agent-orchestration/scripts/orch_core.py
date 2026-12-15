@@ -547,6 +547,7 @@ _COMMAND_HANDLERS = {
     "tick": "tick_cmd",
     "rebalance": "rebalance_cmd",
     "surface": "surface_cmd",
+    "correct-identity": "orch_identity_corrections.correct",
     "review-round": "review_round_cmd",
     "prod-check": "prod_check_cmd",
     "report": "report_cmd",
@@ -555,7 +556,9 @@ _COMMAND_HANDLERS = {
 
 
 def _parse_command(argv, *, prog=None):
-    return _cli_module.build_parser(_core_globals, lazy=True, prog=prog).parse_args(argv)
+    parsed = _cli_module.build_parser(_core_globals, lazy=True, prog=prog).parse_args(argv)
+    parsed._identity_argv = tuple(argv)
+    return parsed
 
 
 def main(argv=None):

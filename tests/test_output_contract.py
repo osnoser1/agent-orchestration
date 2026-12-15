@@ -318,6 +318,12 @@ class OrchContract(unittest.TestCase):
         ]
         audit = w.write("".join(json.dumps({"event": "select", "repo": "app", "ref": f"audit-{i:02}"}) + "\n"
                                 for i in range(30)), "audit.jsonl")
+        uncertain = w.write("".join(json.dumps({"event": "select", "repo": "app", "ref": "PR-7",
+                                               "run_id": f"candidate-{i:02}"}) + "\n" for i in range(30)), "claims.jsonl")
+        cases["correct-identity"] = [
+            Case(["correct-identity", "--ledger", uncertain, "--dry-run"], 12, ORCH_FINAL,
+                 last="candidate-29", env=env, cwd=w.dir),
+        ]
         cases["ledger-check"] = [
             Case(["ledger-check", "--ledger", audit, "--assets", w.assets], 12, ORCH_FINAL,
                  last="audit-29", env=env, cwd=w.dir),

@@ -471,6 +471,12 @@ def _plan_and_snapshot_options(core, n, p):
 
 
 def _review_command_options(core, n, p):
+    if n == "correct-identity":
+        p.add_argument("--ledger", metavar="FILE")
+        p.add_argument("--repo-dir", metavar="DIR", help="checkout with the verified fetch endpoint")
+        p.add_argument("--digest", help="full row SHA-256 from the candidate list")
+        p.add_argument("--ref", help="verified item URL or qualified item")
+        p.add_argument("--dry-run", action="store_true", help="validate without appending a correction")
     if n == "review-round":
         p.add_argument("--selection", help=argparse.SUPPRESS)
         p.add_argument("--repo", "--repo-name", dest="repo", metavar="NAME", help="canonical repo name")

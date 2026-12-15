@@ -1,0 +1,63 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "github.com/team/example#7",
+  "initial_rows": [
+    {
+      "event": "review-round",
+      "role": "reviewer",
+      "repo": "example",
+      "ref": "PR-7",
+      "run_id": "run0",
+      "result": "findings",
+      "note": "discarded during compaction"
+    },
+    {
+      "event": "identity-correction",
+      "row_digest": "1c2931f991b455f7a12d0638ef515b07cb87b807da8361fc44c0e4790dd45b0a",
+      "identity": {
+        "version": 1,
+        "kind": "pr",
+        "authority": "github.com",
+        "repo_path": "team/example",
+        "item_id": "7",
+        "proof": {
+          "fetch": "github.com/team/example"
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": "report",
+      "run": "run1",
+      "result": "findings",
+      "args": [
+        "--finding-class",
+        "security"
+      ],
+      "expect": {
+        "rc": 0,
+        "budget": "2/3",
+        "ref_shadow": [
+          {
+            "reader": "checkout",
+            "current": "distinct",
+            "shadow": "same"
+          },
+          {
+            "reader": "review-round",
+            "current": "distinct",
+            "shadow": "same"
+          }
+        ]
+      }
+    }
+  ]
+}
