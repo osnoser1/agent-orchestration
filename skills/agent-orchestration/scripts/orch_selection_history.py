@@ -8,7 +8,7 @@ from hashlib import sha256
 from time import time_ns
 
 
-_COMMON_FIELDS = ("event", "repo", "ref", "ts", "exact_run")
+_COMMON_FIELDS = ("event", "repo", "ref", "ref_identity", "ts", "exact_run")
 _FIELDS = {
     "capacity": ("provider", "model", "step", "until", "run_id"),
     "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run", "executed_model", "verified"),
@@ -27,7 +27,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 13
+_SUMMARY_FORMAT = 14
 BACKLOG_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _BACKLOG_BYTES = tuple(f'"{event}"'.encode("ascii") for event in BACKLOG_EVENTS)

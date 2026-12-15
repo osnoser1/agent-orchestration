@@ -89,9 +89,9 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
         if not core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}):
             continue
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
-        if ref is None or row_ref == ref:
+        if ref is None or core._refs.shadow_match(row, row_ref == ref, event, repo):
             matched.append(((pos, row_ref), row))
-        if candidate and cap_key(core, row_ref) == target:
+        if candidate and core._refs.shadow_match(row, cap_key(core, row_ref) == target, "peers", repo):
             peers[(row_ref, core._runs.key(row.get("run_id")))] = row
     if ref is not None:
         matched = core._runs.historical(matched, evidence=_round_evidence, candidate=candidate)
@@ -118,7 +118,7 @@ def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("impl
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
-        and key(row.get("ref")) == ref_key
+        and core._refs.shadow_match(row, key(row.get("ref")) == ref_key, "author", row.get("repo"))
         and core._repo_identity.matches_row(core, row, names, aliases)
     }
 
@@ -222,7 +222,8 @@ def _moved_review(core, peers, record):
             continue
         stored, incoming = _round_evidence(row), _round_evidence(record)
         if core._runs.same(original, record["run_id"]):
-            if ref == record["ref"] or all(old in (None, new) for old, new in zip(stored, incoming)):
+            if (core._refs.shadow_match(row, ref == record["ref"], "moved", record["repo"])
+                    or all(old in (None, new) for old, new in zip(stored, incoming))):
                 continue
         elif stored == incoming:
             continue
@@ -320,15 +321,21 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
         if effective != previous:
-            effective["exact_run"] = True
-            effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
-            effective.pop("resolves_added", None)
-            effective.pop("resolves_amended_at", None)
-            if previous and added:
-                effective["resolves_added"] = added
-                effective["resolves_amended_at"] = now.isoformat(timespec="seconds")
-            core._append_ledger(path, {k: v for k, v in effective.items() if k != "idempotency_key"})
+            _append_review(core, path, effective, previous, added, now)
         return n, effective, (ci_lines, failed_checks, ci_fixes)
+
+
+def _append_review(core, path, effective, previous, added, now):
+    if previous:
+        effective["ref_identity"] = core._refs.inherited_ref(core, previous)
+    effective["exact_run"] = True
+    effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
+    effective.pop("resolves_added", None)
+    effective.pop("resolves_amended_at", None)
+    if previous and added:
+        effective["resolves_added"] = added
+        effective["resolves_amended_at"] = now.isoformat(timespec="seconds")
+    core._append_ledger(path, {k: v for k, v in effective.items() if k != "idempotency_key"})
 
 
 def _record_review_ci(core, args, row, emit):
@@ -481,7 +488,7 @@ def _load_selection(core, a):
             if receipt["role"] != "reviewer" or (bound and bound["role"] != "reviewer"):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
             if (not bound or a.run_id or a.reviewer
-                    or bound["ref"] != core._ledger_ref_key(a.ref)
+                    or not core._refs.shadow_match(bound, bound["ref"] == core._ledger_ref_key(a.ref), "binding", bound["repo"])
                     or ((bound.get("base") is not None or bound.get("head") is not None)
                         and (bound.get("base"), bound.get("head")) != (a.base, a.head))):
                 dispatch = receipts.retry_dispatch(core, a, receipt)

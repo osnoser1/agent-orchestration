@@ -146,6 +146,8 @@ def _log_attempt_entry(core, a, event, outcome, now, repo, clean_ref, role, spec
         entry["ref"] = clean_ref
     if fclass:
         entry["failure_class"] = fclass
+    if event == "complete" and prior_select and prior_select.get("ref"):
+        entry["ref_identity"] = core._refs.inherited_ref(core, prior_select)
     if event == "complete" and not prior_select:
         entry["select_missing"] = True
         role = specified_role or "unknown"

@@ -374,9 +374,9 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
     receipt, bound = loaded if loaded is not None else receipts.lookup(core, a.selection, assets, path, now)
     bound = bound or {}
     ref_key = core._ledger_ref_key(ref)
-    if bound and bound.get("ref") != ref_key:
+    if bound and not core._refs.shadow_match(bound, bound.get("ref") == ref_key, "dispatch", bound.get("repo")):
         raise ValueError("receipt already bound; rerun select with a fresh --run-id for this item")
-    if receipt["ref"] and receipt["ref"] != ref_key:
+    if receipt["ref"] and not core._refs.shadow_match(receipt, receipt["ref"] == ref_key, "dispatch", receipt.get("repo")):
         raise ValueError("pass the same --ref used for select")
     run = core._opt_str(a, "worker_run")
     if run is not None:

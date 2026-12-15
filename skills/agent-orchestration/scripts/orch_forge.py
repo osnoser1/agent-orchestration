@@ -174,7 +174,7 @@ def _landing_remote_repo(url):
         return None
 
 
-def _checkout_forge_remotes(core, root, repo, names=None):
+def fetch_repositories(core, root, names=None):
     # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
     rc, names = core._git(root, "remote") if names is None else (0, names)
     if rc == 0:
@@ -183,8 +183,14 @@ def _checkout_forge_remotes(core, root, repo, names=None):
             if status:
                 continue
             actual = _landing_remote_repo(url.strip())
-            if actual and (repo is None or _forge_repo_identity(actual) == _forge_repo_identity(repo)):
-                yield name
+            if actual:
+                yield name, _forge_repo_identity(actual)
+
+
+def _checkout_forge_remotes(core, root, repo, names=None):
+    for name, actual in fetch_repositories(core, root, names):
+        if repo is None or actual == _forge_repo_identity(repo):
+            yield name
 
 
 def _checkout_has_forge_repo(core, root, repo):
@@ -193,7 +199,7 @@ def _checkout_has_forge_repo(core, root, repo):
 
 def _review_checkout_ref(core, root, ref):
     label = ref.strip()
-    if (item := ForgeItem.parse(label)) and core._checkout_has_forge_repo(root, item.repo):
+    if (item := ForgeItem.parse(label)) and core._refs.input_remote(core, root, _forge_repo_identity(item.repo)):
         return label
     # A dotted first segment can be a historical namespace. Only retain forge refs verified by Git.
     return core._clean_ref(label)

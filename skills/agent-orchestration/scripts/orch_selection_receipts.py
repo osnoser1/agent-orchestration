@@ -194,6 +194,8 @@ def bind(core, path, receipt, ref, now, check, *, companion=None):
         "provider": provider, "model": model, "effort": effort, "verified": verified,
         "provider_instance": provider if verified else receipt.get("provider_instance", provider),
     }
+    if receipt.get("ref"):
+        row["ref_identity"] = core._refs.inherited_ref(core, receipt)
     if verified:
         row.update(effective=f"{provider}:{model}@{effort}", effective_service_tier=observed["service_tier"])
     if _valid_id(core, worker):

@@ -25,6 +25,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                  "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         self.assertEqual([row["ref"] for row in rows[-2:]], [self.ref.replace("/", "-")] * 2)
+        self.assertEqual([row["ref_identity"]["kind"] for row in rows[-2:]], ["unverified"] * 2)
         self.assertNotIn("merge", self.operations())
         self.git("remote", "add", "upstream", "https://forge.example/team/example.git")
         self.execute("merge")
@@ -127,6 +128,9 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("engine-b", self.cli("history", "--ref", self.ref))
 
         legacy = [dict(json.loads(line), ref=historical) for line in rows.splitlines()]
+        for row in legacy:
+            row.pop("ref_identity", None)
+            row.pop("ref_shadow", None)
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in legacy))
         self.assertIn("run cross", self.land())
         self.assertIn("record scope", self.prepare(rc=3))
