@@ -252,14 +252,16 @@ def matching_release(root, changed, run, head, plan):
     return plan if matches else None
 
 
-def release_base_compatible(root, run, cut, base, fragments):
+def release_base_compatible(root, run, cut, base, fragments, *, weights_changed=False):
     """Protect consumed inputs across each first-parent transition since the cut."""
     if not is_ancestor(root, run, cut, base):
         return False
     if cut == base:
         return True
     entries = json.loads(git_output(root, run, "show", f"{cut}:{VERSIONS_PATH}"))["files"]
-    protected = {CHANGELOG_PATH, RELEASE_WEIGHTS, *fragments}
+    protected = {CHANGELOG_PATH, *fragments}
+    if weights_changed:
+        protected.add(RELEASE_WEIGHTS)
     paths = [entry["file"] for entry in entries]
     commits = git_output(root, run, "log", "--full-history", "--first-parent", "--format=%H",
                          f"{cut}..{base}", "--", VERSIONS_PATH, *sorted(protected), f"{ARCHIVE_PREFIX}*.md", *paths).split()
@@ -309,7 +311,9 @@ def recorded_release(root, run, base, head, *, merge_group=False):
         if not (prior == base_tip or (merge_group and is_ancestor(root, run, base_tip, prior))):
             raise ValueError("release group does not apply the release directly onto its base")
         ahead = prior
-    if not release_base_compatible(root, run, cut, ahead, fragments):
+    source_base = prior if len(parents) == 1 and prior != cut else cut
+    weights_changed = RELEASE_WEIGHTS in changed_paths(root, source_base, original, run)
+    if not release_base_compatible(root, run, cut, ahead, fragments, weights_changed=weights_changed):
         raise ValueError("the base advanced across release inputs; regenerate the release from the current default branch")
     if prior != cut:
         applied = release_plan(root, prior, run, consumed=fragments)

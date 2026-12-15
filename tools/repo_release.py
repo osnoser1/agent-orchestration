@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from .repo_release_weights import refresh_release_weights, release_weights_body
+from .repo_release_weights import WEIGHTS_RUN_TRAILER, refresh_release_weights, release_weights_body
 from .repo_checks import run_checks
 from .repo_common import CHANGELOG_PATH, REPO_ROOT, Report, VERSIONS_PATH, capped, load_repo_tool, sh
 from .repo_golden import GOLDEN_DIR
@@ -229,13 +229,13 @@ def release_step(root, run, argv):
 
 
 def run_release_command(argv, root):
-    network = argv[0] == "gh" or argv[:2] in (["git", "fetch"], ["git", "ls-remote"], ["git", "push"])
+    network = (argv[0] == "gh" or "--record-weights-from-ci" in argv
+               or argv[:2] in (["git", "fetch"], ["git", "ls-remote"], ["git", "push"]))
     return sh(argv, root, timeout=RELEASE_NETWORK_TIMEOUT if network else None)
 
 
 def release_title(tag, cut):
     return f"Release {tag} (cut {cut})"
-
 
 
 def publish_release_commit(root, run, state):
@@ -266,13 +266,15 @@ def publish_release_commit(root, run, state):
                 Path(checkout, fragment).unlink()
             release_step(checkout, run, ["env", "GOLDEN_UPDATE=1", sys.executable, "-m", "unittest", "tests.test_golden"])
             expected = set(replacements).union(fragments)
-            if state["mode"] == "pr" and refresh_release_weights(checkout, run, state):
+            weights_run = refresh_release_weights(checkout, run, state) if state["mode"] == "pr" else None
+            if weights_run:
                 expected.add(RELEASE_WEIGHTS)
             git_output(checkout, run, "add", "--", *sorted(expected))
             untracked = git_output(checkout, run, "ls-files", "--others", "--exclude-standard", "--", GOLDEN_DIR)
             if untracked or changed_paths(checkout, head, None, run) != expected:
                 raise ValueError("release changed unexpected paths; normalize golden snapshots")
-            git_output(checkout, run, "commit", "-m", release_title("v" + version, head), "-m", f"{RELEASE_CUT}: {head}")
+            trailers = f"{RELEASE_CUT}: {head}" + (f"\n{WEIGHTS_RUN_TRAILER}: {weights_run}" if weights_run else "")
+            git_output(checkout, run, "commit", "-m", release_title("v" + version, head), "-m", trailers)
             sha = git_output(checkout, run, "rev-parse", "HEAD").strip()
             if run(["git", "merge-base", "--is-ancestor", head, sha], root)[0] or not mechanical_release(
                 root, head, changed_paths(root, head, sha, run), run, sha
@@ -449,7 +451,8 @@ def queue_release_needs_recut(root, run, pr, active, base, reason):
     if reason != "FAILED_CHECKS" and pr["state"] != "CLOSED":
         return False
     _, _, fragments = release_plan(root, active["cut"], run)
-    return not release_base_compatible(root, run, active["cut"], base, fragments)
+    weights_changed = RELEASE_WEIGHTS in changed_paths(root, active["cut"], active["sha"], run)
+    return not release_base_compatible(root, run, active["cut"], base, fragments, weights_changed=weights_changed)
 
 
 def retire_queue_release(root, run, active, pr):
