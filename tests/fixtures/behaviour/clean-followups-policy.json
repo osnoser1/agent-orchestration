@@ -72,7 +72,7 @@
         "--ledger",
         "allowed.jsonl"
       ],
-      "response": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger allowed.jsonl --risk \"$REVIEW_RISK\"",
+      "response": "action: group 1 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger allowed.jsonl --risk \"$REVIEW_RISK\"",
       "rc": 0
     },
     {
@@ -108,7 +108,7 @@
     {
       "action": "review_round",
       "policy": "off",
-      "decision": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger allowed.jsonl --risk \"$REVIEW_RISK\""
+      "decision": "action: group 1 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger allowed.jsonl --risk \"$REVIEW_RISK\""
     },
     {
       "action": "land_check",

@@ -36,7 +36,7 @@
         "result": "clean"
       },
       "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-686", "--base", "8b2baffcf985433d537d542586eebc51d4c7d637", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--run-id", "follow-up", "--result", "clean", "--finding-class", "follow-up", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
-      "response": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for EX-686, then run orch.py land-check --ref EX-686 --repo-name checkout --repo checkout --base 8b2baffcf985433d537d542586eebc51d4c7d637 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --risk \"$REVIEW_RISK\"",
+      "response": "action: group 1 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-686, then run orch.py land-check --ref EX-686 --repo-name checkout --repo checkout --base 8b2baffcf985433d537d542586eebc51d4c7d637 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --risk \"$REVIEW_RISK\"",
       "rc": 0
     },
     {
@@ -66,7 +66,7 @@
     {
       "action": "review_round",
       "result": "clean",
-      "decision": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for EX-686, then run orch.py land-check --ref EX-686 --repo-name checkout --repo checkout --base 8b2baffcf985433d537d542586eebc51d4c7d637 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --risk \"$REVIEW_RISK\""
+      "decision": "action: group 1 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-686, then run orch.py land-check --ref EX-686 --repo-name checkout --repo checkout --base 8b2baffcf985433d537d542586eebc51d4c7d637 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --risk \"$REVIEW_RISK\""
     },
     {
       "action": "land_check",

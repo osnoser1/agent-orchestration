@@ -15,7 +15,7 @@
         "action": "review_round",
         "scope": "full"
       },
-      "response": "action: file 1 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body for EX-211, then run orch.py land-check --ref EX-211 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --risk \"$REVIEW_RISK\"",
+      "response": "action: group 1 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-211, then run orch.py land-check --ref EX-211 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --risk \"$REVIEW_RISK\"",
       "rc": 0,
       "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--result", "findings", "--finding-class", "follow-up", "--evidence", "range-diff:passed", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original-review", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a"]
     },

@@ -302,7 +302,7 @@ class ReviewConvergenceTests(RetroWorkspace):
                 rc, out = self.orch(*args, "--finding-class", f"{kind}=2", "--finding-class", kind)
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(self.rows()[-1]["finding_classes"], {kind: 3})
-                action = "file 3 follow-up issue(s) and add 0 line(s) to Accepted risk" if kind == "other" else "run orch.py review-round --cap"
+                action = "group 3 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk" if kind == "other" else "run orch.py review-round --cap"
                 self.assertIn("action: " + action, out)
                 self.assertIn("action: " + action, self.orch(*args)[1])
         self.assertEqual(len(self.rows()), 4)
@@ -321,7 +321,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch(*args, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk",
                             "--finding-class", "accepted-risk=2")
         self.assertEqual(rc, 0, out)
-        action = "action: file 2 follow-up issue(s) and add 3 line(s) to Accepted risk in the PR body for PR-7"
+        action = "action: group 2 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 3 line(s) to Accepted risk in the PR body for PR-7"
         self.assertIn(action + ", then run orch.py land-check --ref PR-7", out)
         self.assertEqual(self.orch(*args)[1].splitlines()[-1], out.splitlines()[-1])
         self.assertEqual([r["finding_classes"] for r in self.rows()], [{"follow-up": 2, "accepted-risk": 3}])
@@ -329,7 +329,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         other = ("review-round", "--ref", "PR-8", "--run-id", "review-2", "--finding-class", "accepted-risk=2")
         rc, out = self.orch(*other)
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk", out)
+        self.assertIn("action: group 0 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 2 line(s) to Accepted risk", out)
         rc, out = self.orch("review-round", "--ref", "PR-9", "--run-id", "review-3",
                             "--finding-class", "accepted-risk", "--finding-class", "security")
         self.assertEqual(rc, 0, out)
@@ -341,17 +341,17 @@ class ReviewConvergenceTests(RetroWorkspace):
                 "--finding-class", "accepted-risk=2")
         rc, out = self.orch(*args)
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk", out)
+        self.assertIn("action: group 2 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk", out)
         target = self.root / "target"
         (target / ".agents").mkdir(parents=True)
         policy = target / ".agents/orchestration.md"
         policy.write_text('- Review-options: {"after_cap_nonblocking":["follow-up","accepted-risk"]}\n')
         rc, out = self.orch(*args, "--repo-dir", target)
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk", out)
+        self.assertIn("action: group 0 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 2 line(s) to Accepted risk", out)
         self.assets.write_text("preferences: {review: {max_rounds: 1}}\n")
         policy.write_text('- Review-options: {"after_cap_nonblocking":["follow-up"]}\n')
-        self.assertIn("action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk",
+        self.assertIn("action: group 2 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk",
                       self.orch(*args, "--repo-dir", target)[1])
         self.assertEqual([r["finding_classes"] for r in self.rows()], [{"accepted-risk": 2}])
 
@@ -383,7 +383,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         policy = target / ".agents/orchestration.md"
         policy.write_text('- Repo-name: app\n- Review-options: {"max_self_passes":0,"after_cap_blocking":["data-loss"]}\n')
         self.assertEqual(self.orch("policy", "--repo", target)[0], 0)
-        self.assertIn("action: file 1 follow-up issue(s)", self.orch(*args, "--repo-dir", target)[1])
+        self.assertIn("action: group 1 follow-up finding(s)", self.orch(*args, "--repo-dir", target)[1])
         rc, out = self.orch("review-round", "--repo-dir", target, "--ref", "PR-7", "--self", "--run-id", "pass-1")
         self.assertEqual(rc, 0, out)
         self.assertIn("self-review: 0/0", out)
@@ -420,7 +420,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch(*args, "--finding-class", "follow-up")
         self.assertEqual(rc, 0, out)
         self.assertIn("round: 1/1", out)
-        self.assertIn("action: file 1 follow-up issue", out)
+        self.assertIn("action: group 1 follow-up finding", out)
         self.assertEqual(self.rows()[-1]["result"], "regression")
         clean = ("review-round", "--ref", "PR-8", "--run-id", "review-2")
         self.assertEqual(self.orch(*clean, "--result", "clean")[0], 0)
@@ -559,7 +559,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
         rc, out = self.orch(*args, "--run-id", "review-1", "--finding-class", "accepted-risk")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: file 0 follow-up issue(s) and add 1 line(s) to Accepted risk", out)
+        self.assertIn("action: group 0 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 1 line(s) to Accepted risk", out)
         self.assert_unknown_target(*land, "--head", head)
         self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
         self.assertNotIn("require redesign", self.orch("tick", snapshot)[1])
