@@ -24,8 +24,13 @@ import { assets } from "./daemon-rpc.ts";
 import { daemonReply } from "./dispatcher.ts";
 
 export const engineRoot = realpathSync(new URL("../", import.meta.url));
-const { dev, ino } = statSync(engineRoot, { bigint: true });
-export const engineId = `${dev}:${ino}`;
+export function directoryId(path: string): string {
+  const { dev, ino } = statSync(path, { bigint: true });
+  return `${dev}:${ino}`;
+}
+export const engineId = directoryId(engineRoot);
+export const scriptsRoot = join(engineRoot, "../skills/agent-orchestration/scripts");
+export const scriptsId = directoryId(scriptsRoot);
 export const engineVersion = readFileSync(
   new URL("../../skills/agent-orchestration/SKILL.md", import.meta.url),
   "utf8",
@@ -103,6 +108,7 @@ function hello(path: string) {
     method: "daemon.hello",
     engine_version: engineVersion,
     engine_id: engineId,
+    scripts_id: scriptsId,
     engine_root: engineRoot,
     cwd: process.cwd(),
     context: contextDigest(path),
@@ -151,6 +157,7 @@ export async function remote(
       !record(handshake.result) ||
       handshake.result.engine_version !== engineVersion ||
       handshake.result.engine_id !== engineId ||
+      handshake.result.scripts_id !== scriptsId ||
       handshake.result.engine_root !== engineRoot
     )
       throw new Error("Handshake failed");

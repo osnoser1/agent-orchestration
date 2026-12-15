@@ -34,7 +34,7 @@ export function settings(server = false): { enabled: boolean; idle: number } {
         }))
     )
       return defaults;
-    const { stdout } = spawnSync("python3", ["-I", bridge, "--settings"], {
+    const { stdout } = spawnSync("python3", ["-I", "-B", bridge, "--settings"], {
       input,
       encoding: "utf8",
     });

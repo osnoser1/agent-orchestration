@@ -4,7 +4,16 @@ import { createServer, type Socket } from "node:net";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
-import { contextDigest, engineId, engineRoot, engineVersion, socketPath } from "./daemon-client.ts";
+import {
+  contextDigest,
+  directoryId,
+  scriptsId,
+  scriptsRoot,
+  engineId,
+  engineRoot,
+  engineVersion,
+  socketPath,
+} from "./daemon-client.ts";
 import { frames, FrameOverflow, maxRequest } from "./daemon-frames.ts";
 import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
@@ -16,6 +25,7 @@ type Frame = {
   method?: unknown;
   engine_version?: unknown;
   engine_id?: unknown;
+  scripts_id?: unknown;
   engine_root?: unknown;
   cwd?: unknown;
   assets?: unknown;
@@ -35,6 +45,7 @@ function matchesCaller(request: Frame, context: string): boolean {
   return (
     request.engine_version === engineVersion &&
     request.engine_id === engineId &&
+    request.scripts_id === scriptsId &&
     request.engine_root === engineRoot &&
     (request.context === undefined || request.context === context) &&
     (request.cwd === undefined || request.cwd === process.cwd()) &&
@@ -46,6 +57,8 @@ async function serve(
   socket: Socket,
   path: string,
   worker: ReturnType<typeof workerProcess>,
+  currentEngine: () => boolean,
+  timer: NodeJS.Timeout,
   dispatch: (line: string) => Promise<string>,
 ) {
   let first = true;
@@ -53,12 +66,16 @@ async function serve(
   for await (const line of frames(socket, maxRequest)) {
     const request = frame(line);
     const header = { jsonrpc: "2.0", id: request.id ?? null };
-    if (first && !matchesCaller(request, worker.context)) {
-      socket.end(
-        JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } }) + "\n",
-      );
-      return;
+    if (first || request.method === "daemon.hello") {
+      if (!currentEngine()) return;
+      if (!matchesCaller(request, worker.context)) {
+        socket.end(
+          JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } }) + "\n",
+        );
+        return;
+      }
     }
+    timer.refresh();
     first = false;
     if (
       request.jsonrpc === "2.0" &&
@@ -69,6 +86,7 @@ async function serve(
       const result = {
         engine_version: engineVersion,
         engine_id: engineId,
+        scripts_id: scriptsId,
         engine_root: engineRoot,
         pid: process.pid,
         worker_pid: worker.child.pid,
@@ -100,7 +118,12 @@ export async function daemon(seconds?: string): Promise<number> {
     lock.exec("BEGIN IMMEDIATE");
   } catch (error) {
     lock.close();
-    if (sqliteCode(error) === 5) return 0;
+    if (sqliteCode(error) === 5) {
+      console.error(
+        "daemon already running; action: use the existing daemon or stop it before restarting",
+      );
+      return 0;
+    }
     throw error;
   }
   try {
@@ -116,75 +139,119 @@ export async function daemon(seconds?: string): Promise<number> {
   return 0;
 }
 
-function changedDuringStartup(path: string): boolean {
+function changedDuringStartup(path: string): string | undefined {
   const stat = lstatSync(path);
-  if (stat.mtimeMs >= performance.timeOrigin) return true;
-  return (
-    stat.isDirectory() &&
-    readdirSync(path).some(
-      (name) => name !== "__pycache__" && changedDuringStartup(path + "/" + name),
-    )
-  );
+  if (stat.ctimeMs >= performance.timeOrigin) return path;
+  if (!stat.isDirectory()) return undefined;
+  for (const name of readdirSync(path)) {
+    if (name === "__pycache__") continue;
+    const changed = changedDuringStartup(path + "/" + name);
+    if (changed !== undefined) return changed;
+  }
+  return undefined;
 }
 
-function watchFailure(error: unknown) {
-  if (error instanceof Error && "code" in error && error.code === "ENOSPC")
-    return new Error(
-      "Source watch limit reached; action: raise fs.inotify.max_user_watches or set preferences.daemon.mode to off",
-      { cause: error },
-    );
-  return error;
+function watchFailure(path: string, error: unknown) {
+  const reason =
+    error instanceof Error && "code" in error && error.code === "ENOSPC"
+      ? "Source watch limit reached; action: raise fs.inotify.max_user_watches or set preferences.daemon.mode to off"
+      : `${JSON.stringify(String(error))}; action: restart daemon --foreground`;
+  return new Error(`${JSON.stringify(path)}: ${reason}`, { cause: error });
 }
 
 function watchSources(signal: AbortSignal, stop: () => void) {
-  const paths = [
-    engineRoot + "/src",
-    engineRoot + "/../skills/agent-orchestration/scripts",
-    engineRoot + "/bridge.py",
-  ];
-  try {
-    for (const path of paths) {
-      watch(path, { recursive: !path.endsWith("/bridge.py"), signal }, (_, file) => {
-        if (file === null || !file.split("/").includes("__pycache__")) stop();
-      }).on("error", (error) => {
-        stop();
-        console.error(String(watchFailure(error)));
-      });
-    }
-  } catch (error) {
-    throw watchFailure(error);
+  const paths = [engineRoot + "/src", scriptsRoot, engineRoot + "/bridge.py"];
+  function changed(path: string) {
+    if (signal.aborted) return;
+    console.error(`Source changed at ${JSON.stringify(path)}; action: restart daemon --foreground`);
+    stop();
   }
-  if (paths.some(changedDuringStartup)) stop();
+  for (const path of paths) {
+    try {
+      watch(path, { recursive: !path.endsWith("/bridge.py"), signal }, (_, file) => {
+        if (file === null || !file.split("/").includes("__pycache__"))
+          changed(file === null || path.endsWith("/bridge.py") ? path : path + "/" + file);
+      }).on("error", (error) => {
+        if (signal.aborted) return;
+        console.error(watchFailure(path, error).message);
+        stop();
+      });
+    } catch (error) {
+      throw watchFailure(path, error);
+    }
+  }
+  for (const path of paths) {
+    const source = changedDuringStartup(path);
+    if (source !== undefined) {
+      changed(source);
+      break;
+    }
+  }
 }
 
 async function listen(path: string, idle: number) {
   const clients = new Set<Socket>();
-  const state = { stopRequested: false };
+  const server = createServer();
+  const sources = new AbortController();
   const stop = () => {
-    state.stopRequested = true;
+    sources.abort();
     if (!server.listening) return;
     server.close();
     for (const client of clients) client.destroy();
   };
-  const dispatcher = workerProcess(stop, contextDigest(path));
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  try {
+    watchSources(sources.signal, stop);
+    const dispatcher = workerProcess(stop, contextDigest(path));
+    try {
+      await runServer(server, path, idle, dispatcher, clients, stop, sources.signal);
+    } finally {
+      dispatcher.close();
+      if (dispatcher.alive()) await once(dispatcher.child, "exit");
+    }
+  } finally {
+    stop();
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+  }
+}
+
+async function runServer(
+  server: ReturnType<typeof createServer>,
+  path: string,
+  idle: number,
+  dispatcher: ReturnType<typeof workerProcess>,
+  clients: Set<Socket>,
+  stop: () => void,
+  signal: AbortSignal,
+) {
   let pending = 0;
   const timer = setTimeout(() => {
     if (pending === 0) stop();
   }, idle * 1000);
   async function dispatch(line: string) {
     pending++;
-    timer.refresh();
     try {
       return await dispatcher.dispatch(line);
     } finally {
       if (--pending === 0) timer.refresh();
     }
   }
-  const server = createServer((socket) => {
+  function currentEngine() {
+    try {
+      if (directoryId(engineRoot) === engineId) return true;
+    } catch {
+      // A missing checkout is stale too.
+    }
+    stop();
+    return false;
+  }
+  server.on("connection", (socket) => {
     clients.add(socket);
     socket.once("close", () => clients.delete(socket));
-    socket.on("data", () => timer.refresh());
-    void serve(socket, path, dispatcher, dispatch).catch((error: unknown) => {
+
+    void serve(socket, path, dispatcher, currentEngine, timer, dispatch).catch((error: unknown) => {
       if (error instanceof FrameOverflow) {
         socket.end(
           JSON.stringify({
@@ -196,25 +263,17 @@ async function listen(path: string, idle: number) {
       } else socket.destroy();
     });
   });
-  const sources = new AbortController();
   try {
-    watchSources(sources.signal, stop);
     await once(dispatcher.child, "spawn");
     server.listen(path);
     await once(server, "listening");
     chmodSync(path, 0o600);
-    process.once("SIGTERM", stop);
-    process.once("SIGINT", stop);
     console.log("listening", path);
     const closed = once(server, "close");
-    if (state.stopRequested) stop();
+    if (signal.aborted) stop();
     await closed;
   } finally {
     stop();
-    sources.abort();
     clearTimeout(timer);
-    process.off("SIGTERM", stop);
-    process.off("SIGINT", stop);
-    dispatcher.close();
   }
 }

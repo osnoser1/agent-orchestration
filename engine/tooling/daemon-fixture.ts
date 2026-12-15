@@ -1,14 +1,31 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import process from "node:process";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
+function copyCheckout(dir: string) {
+  cpSync("src", dir + "/engine/src", {
+    recursive: true,
+    filter: (path) => !path.startsWith("src/regex-fixture-"),
+  });
+  cpSync("bridge.py", dir + "/engine/bridge.py");
+  cpSync("package.json", dir + "/engine/package.json");
+  const skill = "/skills/agent-orchestration/";
+  cpSync(".." + skill + "SKILL.md", dir + skill + "SKILL.md");
+  cpSync(".." + skill + "scripts", dir + skill + "scripts", {
+    recursive: true,
+    filter: (path) => !path.endsWith("__pycache__"),
+  });
+  return dir + "/engine/src/cli.ts";
+}
+
 export function isolate(t: TestContext): {
   dir: string;
-  start: (idle?: string, cli?: string) => ChildProcessByStdio<null, Readable, null>;
+  cli: string;
+  start: (idle?: string | null) => ChildProcessByStdio<null, Readable, null>;
 } {
   const dir = mkdtempSync("/tmp/ao-test-");
   const env = process.env;
@@ -30,14 +47,17 @@ export function isolate(t: TestContext): {
     process.env = env;
     rmSync(dir, { recursive: true, force: true });
   });
-  function start(idle = "60", cli = "src/cli.ts") {
-    const child = spawn(process.execPath, [cli, "daemon", "--foreground", "--idle-seconds", idle], {
+  const cli = copyCheckout(dir);
+  function start(idle: string | null = "60") {
+    const args = [cli, "daemon", "--foreground"];
+    if (idle !== null) args.push("--idle-seconds", idle);
+    const child = spawn(process.execPath, args, {
       stdio: ["ignore", "pipe", "inherit"],
     });
     children.push(child);
     return child;
   }
-  return { dir, start };
+  return { dir, cli, start };
 }
 
 export const query = (id: number): string =>
@@ -46,4 +66,10 @@ export function direct(input: string): string {
   const result = spawnSync("python3", ["-I", "bridge.py"], { input, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
+}
+
+export async function client(dir: string): Promise<typeof import("../src/daemon-client.ts")> {
+  return (await import(
+    dir + "/engine/src/daemon-client.ts"
+  )) as typeof import("../src/daemon-client.ts");
 }

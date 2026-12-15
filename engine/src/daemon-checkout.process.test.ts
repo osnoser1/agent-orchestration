@@ -8,38 +8,46 @@ import {
   lstatSync,
   renameSync,
   utimesSync,
+  readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createConnection } from "node:net";
 import process from "node:process";
 import test, { type TestContext } from "node:test";
 
-import { direct, isolate, query } from "../tooling/daemon-fixture.ts";
-import { engineId, engineRoot, engineVersion, remote, socketPath } from "./daemon-client.ts";
+import { client, direct, isolate, query } from "../tooling/daemon-fixture.ts";
+import {
+  engineId,
+  scriptsId,
+  engineRoot,
+  engineVersion,
+  remote,
+  socketPath,
+} from "./daemon-client.ts";
 import { settings } from "./daemon-rpc.ts";
 
-function copyCheckout(dir: string) {
-  cpSync("src", dir + "/engine/src", { recursive: true });
-  cpSync("bridge.py", dir + "/engine/bridge.py");
-  cpSync("package.json", dir + "/engine/package.json");
-  const skill = "/skills/agent-orchestration/";
-  cpSync(".." + skill + "SKILL.md", dir + skill + "SKILL.md");
-  cpSync(".." + skill + "scripts", dir + skill + "scripts", {
-    recursive: true,
-    filter: (path) => !path.endsWith("__pycache__"),
-  });
-  return dir + "/engine/src/cli.ts";
-}
-
-async function launchCopy(t: TestContext, future = false) {
-  const { dir, start } = isolate(t);
-  const cli = copyCheckout(dir);
-  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
-  if (future) {
-    const time = new Date(Date.now() + 60000);
-    utimesSync(dir + "/engine/src/daemon.ts", time, time);
+async function launchCopy(t: TestContext, edit = false) {
+  const { dir, start, cli } = isolate(t);
+  writeFileSync(
+    dir + "/assets.yaml",
+    "preferences:\n  daemon:\n    mode: on\n    idle_exit_seconds: 60\n",
+  );
+  const source = dir + "/engine/src/daemon.ts";
+  const future = new Date(Date.now() + 60000);
+  utimesSync(source, future, future);
+  if (edit) {
+    writeFileSync(
+      cli,
+      `
+      import { appendFileSync, utimesSync } from "node:fs";
+      appendFileSync("${source}", " ");
+      utimesSync("${source}", 1, 1);
+    ` + readFileSync(cli, "utf8"),
+    );
   }
-  const child = start("60", cli);
+  assert.equal(existsSync(dir + "/skills/agent-orchestration/scripts/__pycache__"), false);
+  const child = start(null);
   const message: unknown = (
     await once(child.stdout, "data", { signal: AbortSignal.timeout(10000) })
   )[0];
@@ -74,6 +82,7 @@ await test("a matching version in another checkout still falls back locally", as
     id: 0,
     method: "daemon.hello",
     engine_id: engineId,
+    scripts_id: scriptsId,
     engine_root: engineRoot,
     engine_version: engineVersion,
   };
@@ -100,15 +109,65 @@ await test("a source modified during startup stops the listener", async (t) => {
   assert.equal(existsSync(socketPath()), false);
 });
 
-await test("replacing the engine at the same path forces local dispatch", async (t) => {
-  const { dir, cli, input, child } = await startCopy(t);
-  renameSync(dir + "/engine", dir + "/previous");
-  cpSync(dir + "/previous", dir + "/engine", { recursive: true });
-  const result = spawnSync(process.execPath, [cli, "--rpc"], { input, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.includes('"pid":' + String(child.pid)), false);
-  assert.equal(existsSync(socketPath() + ".fallbacks"), true);
+await test("a fresh checkout stays up with configured idle time and future mtimes", async (t) => {
+  const { child } = await startCopy(t);
+  assert.equal(child.exitCode, null);
 });
+
+await test("SIGTERM before listening waits for the worker before removing its directory", async (t) => {
+  const { dir, start } = isolate(t);
+  const daemon = dir + "/engine/src/daemon.ts";
+  writeFileSync(
+    daemon,
+    readFileSync(daemon, "utf8").replace(
+      "server.listen(path);",
+      `
+    console.log(dispatcher.child.pid);
+    await once(process, "SIGTERM");
+    server.listen(path);
+  `,
+    ),
+  );
+  const marker = dir + "/worker/done";
+  writeFileSync(
+    dir + "/engine/bridge.py",
+    `
+import pathlib, sys
+sys.stdin.read()
+done = pathlib.Path("${marker}")
+done.parent.mkdir(exist_ok=True)
+done.touch()
+`,
+  );
+  const child = start();
+  const signal = AbortSignal.timeout(10000);
+  const pid = Number((await once(child.stdout, "data", { signal }))[0]);
+  assert.ok(Number.isSafeInteger(pid) && pid > 0);
+  const closed = once(child, "close", { signal });
+  child.kill();
+  await closed;
+  assert.equal(child.exitCode, 0);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.ok(existsSync(marker));
+  rmSync(dir, { recursive: true });
+  assert.equal(existsSync(dir), false);
+});
+
+for (const folder of ["engine", "skills"]) {
+  await test("replacing " + folder + " at the same path forces local dispatch", async (t) => {
+    const { dir, cli, input, child } = await startCopy(t);
+    const copy = await client(dir);
+    assert.ok((await copy.remote(query(1))) !== undefined);
+    const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
+    renameSync(dir + "/" + folder, dir + "/previous");
+    cpSync(dir + "/previous", dir + "/" + folder, { recursive: true });
+    const result = spawnSync(process.execPath, [cli, "--rpc"], { input, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.includes('"pid":' + String(child.pid)), false);
+    assert.equal(existsSync(socketPath() + ".fallbacks"), true);
+    if (folder === "engine") await closed;
+  });
+}
 
 await test("off and kill switch never connect, auto and on fall back directly", (t) => {
   const { dir } = isolate(t);

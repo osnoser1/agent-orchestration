@@ -87,8 +87,9 @@ or `on` for `--rpc` to try that server. Both fall back locally without
 starting it. The default is `off`. `AO_NO_DAEMON=1` disables both endpoints.
 `--idle-seconds N` overrides `preferences.daemon.idle_exit_seconds` (1800).
 Send one JSON-RPC document per line (up to 1 MiB), with `engine_version`,
-`engine_root` (the absolute, resolved engine directory) and `engine_id`
-(the directory's decimal `dev:ino`) on the first request.
+`engine_root` (the absolute, resolved engine directory), `engine_id`
+(the directory's decimal `dev:ino`) and `scripts_id` (the decimal `dev:ino` of
+`skills/agent-orchestration/scripts`) on the first request.
 Use `daemon.hello` before batches and `daemon.health` for daemon and
 worker PIDs, worker liveness and the approximate fallback count (capped at
 65535). The CLI keeps unkeyed mutations local so a lost reply
