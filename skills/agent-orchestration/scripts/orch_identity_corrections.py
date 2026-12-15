@@ -75,12 +75,16 @@ def proven(core, fact):
     return key if key and key[0] in ("pr", "issue") else None
 
 
-def _same_repo(core, claim, repo):
-    """A stored repository claim names the bound host/path, or its owner/repo path."""
+def _same_repo(core, claim, repo, project):
+    """Match the stored name against repository spellings and the literal project, without aliases."""
     fold = str.lower if repo.startswith("github.com/") else str
     if full := core._refs._qualified(claim):
         return fold(full) == fold(repo)
-    return "/" in claim and fold(claim.removesuffix(".git")) == fold(repo.split("/", 1)[1])
+    path = repo.split("/", 1)[1]
+    if "/" in claim:
+        return fold(claim.removesuffix(".git")) == fold(path)
+    names = (repo.replace("/", "-"), path.replace("/", "-"), path.rsplit("/", 1)[-1], project)
+    return any(isinstance(name, str) and fold(claim.removesuffix("-")) == fold(name) for name in names)
 
 
 def _flat_claim(core, value):
@@ -116,6 +120,7 @@ def compatible(core, row, key, scope=None):
     stated = refs._candidate_number(core, row)
     if stated and stated != item:
         return False
+    claims = [fact.get("claim")] if fact.get("kind") == "unverified" else []
     kinds = {fact.get("item_kind")}
     for value in labels:
         if _FLAT_URL.match(value):
@@ -124,17 +129,14 @@ def compatible(core, row, key, scope=None):
         elif claim := refs._claim(core, value):
             if "://" in value and claim != (repo, kind, item):
                 return False
+            claims.append(claim[0])
             kinds.add(claim[1])
     if kinds & {"pr", "issue"} - {kind}:
         return False
     token = re.compile(r"(?<![A-Za-z0-9])" + re.escape(item) + r"(?![A-Za-z0-9])")
     if not stated and any(re.search(r"[0-9]", value) and not token.search(value) for value in labels):
         return False
-    claims = [fact.get("claim")] if fact.get("kind") == "unverified" else []
-    value = row.get("ref")
-    if "ref_identity" not in row and isinstance(value, str) and (claim := refs._claim(core, value)):
-        claims.append(claim[0])
-    return not any(isinstance(name, str) and "/" in name and not _same_repo(core, name, repo) for name in claims)
+    return all(isinstance(name, str) and (not name or _same_repo(core, name, repo, row.get("repo"))) for name in claims)
 
 
 def _resolve(core, corrections, matches):
@@ -336,7 +338,7 @@ def retry(change, repo):
         project, aliases = _scope(core, change.args, change.root)
         if project and core._alias_repo(repo, aliases) == project:
             row = {"repo": repo, "ref": "#" + item}
-            if isinstance(name, str) and "/" in name:
+            if name:
                 row["ref_identity"] = core._refs._unverified(name, item, kind or "unknown")
             choices = list(_remote_choices(change, row, item, kind, (project, aliases)))
     flag = "--target" if change.args.cmd == "land-check" and core._opt_str(change.args, "target") else "--ref"

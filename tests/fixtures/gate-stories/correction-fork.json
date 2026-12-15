@@ -1,0 +1,59 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "github.com/team/example#7",
+  "initial_rows": [
+    {
+      "event": "review-round",
+      "role": "reviewer",
+      "repo": "example",
+      "ref": "github.com-me-example#7",
+      "run_id": "run0",
+      "result": "clean",
+      "note": "discarded during compaction"
+    },
+    {
+      "event": "identity-correction",
+      "repo": "example",
+      "row_digest": "b978877a14a0c76f0b5c9c16edbd98386427091913f9976a02ccbe6431c95eb9",
+      "identity": {
+        "version": 1,
+        "kind": "pr",
+        "authority": "github.com",
+        "repo_path": "team/example",
+        "item_id": "7",
+        "proof": {
+          "fetch": "github.com/team/example"
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": "report",
+      "run": "run1",
+      "result": "findings",
+      "args": [
+        "--finding-class",
+        "security"
+      ],
+      "expect": {
+        "rc": 0,
+        "budget": "2/3",
+        "output": [
+          "advisory: github.com/team/example#7 (review-round) current=distinct shadow=unresolved",
+          "round: 2/3 for github.com/team/example#7",
+          "review families: family-a -> family-b; run run1",
+          "evidence: {B}..{H} (full)",
+          "action: fix the findings and re-review the delta"
+        ]
+      }
+    }
+  ]
+}
