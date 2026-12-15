@@ -10,6 +10,11 @@ def review_entries(entries):
             yield pos, row
 
 
+def _canonical_runs(core, row):
+    return {key: core._legacy_run_id(value) if key in ("run_id", "worker_run") else value
+            for key, value in row.items()}
+
+
 def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_repos=()):
     blocking_classes = core._review_rounds.REVIEW_BLOCKING_CLASSES
 
@@ -21,6 +26,7 @@ def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_re
     for pos, row in entries:
         repo = core._alias_repo(row.get("repo"), aliases)
         key = repo, cap.cap_ref_key(core, row.get("ref"))
+        row = _canonical_runs(core, row)
         event, run = row.get("event"), row.get("run_id")
         if key not in targets and not _cap_row(cap_repos, key, event):
             continue

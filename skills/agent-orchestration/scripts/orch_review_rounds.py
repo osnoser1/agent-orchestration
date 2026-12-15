@@ -85,6 +85,11 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
 
 
 def remember_round(core, rounds, row_ref, pos, row, validate=False, defer_range_diff_validation=False):
+    row = dict(row)
+    if "run_id" in row:
+        row["run_id"] = core._legacy_run_id(row["run_id"])
+    if isinstance(row.get("resolves"), list):
+        row["resolves"] = [core._legacy_run_id(run) for run in row["resolves"]]
     validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
     if validate_row and not _review_row_shape(core, row):
         raise ValueError("repair the malformed review round in the review ledger")
@@ -96,7 +101,7 @@ def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("impl
     key = key or core._ledger_ref_key
     ref_key = key(ref)
     return {
-        run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
+        core._legacy_run_id(run) for _, row in core._ledger.backend(path).iter_entries(strict=strict)
         if isinstance(run := row.get("run_id"), str)
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
@@ -439,7 +444,7 @@ def _load_selection(core, a):
                                            "--selection=" + selection, "--from-report", a.from_report or selection + ".md",
                                            "--evidence", selection, preserve=("repo_dir", "implementer", "assets", "catalog", "ledger"))
                 raise ValueError(f"run {dispatch}, then run {retry}")
-            a.run_id = bound["worker_run"]
+            a.run_id = core._canonical_run_id(bound["worker_run"])
             a.reviewer = bound.get("effective") or bound["rung"]
         except (OSError, ValueError) as exc:
             core._action(str(exc))

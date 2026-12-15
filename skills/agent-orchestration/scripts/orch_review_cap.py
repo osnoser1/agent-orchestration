@@ -31,6 +31,8 @@ def history(core, path, repo, ref, assets, entries=None):
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
+    if decision.get("worker_run"):
+        decision = {**decision, "worker_run": core._legacy_run_id(decision["worker_run"])}
     final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") == decision.get("worker_run")), {})
     return rounds, decision, final
 
@@ -365,7 +367,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
         if (cap_ref_key(core, entry.get("ref")) != cap_ref_key(core, row["ref"])
                 or not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)):
             continue
-        event, run = entry.get("event"), entry.get("run_id")
+        event, run = entry.get("event"), core._legacy_run_id(entry.get("run_id"))
         if event == "review-round":
             if run == row["run_id"]:
                 break
@@ -375,7 +377,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
             continue
         if event == "select-receipt":
             receipts[run] = entry.get("rung")
-        if (event == "select" and entry.get("worker_run") == row["run_id"]
+        if (event == "select" and core._legacy_run_id(entry.get("worker_run")) == row["run_id"]
                 and receipts.get(run) and receipts[run] == entry.get("requested")
                 and all(entry.get(k) == row.get(k) for k in ("provider", "effort"))
                 and isinstance(model := entry.get("model"), str) and resolve(model)[0] == reviewer):

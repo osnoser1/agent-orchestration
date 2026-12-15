@@ -310,8 +310,12 @@ def _item_completion(core, a, plan, row, state, options, now, *, emit=True):
     key = _completion_key(item, a.thread[0], a.complete_event)
     receipts = _dispatch_receipts(core, path)
     binding = core._current_dispatch_worker(row, a.thread[0], receipts)
-    if binding and binding["run"] != a.complete_event:
+    if binding and core._canonical_run_id(binding["run"]) != a.complete_event:
         raise ValueError("use the run ID recorded by item --dispatch")
+    if key not in receipts:
+        key = next((old_key for old_key, old in receipts.items() if old_key.startswith("complete-")
+                    and old.get("item") == item and old.get("thread") == a.thread[0]
+                    and core._legacy_run_id(old.get("step")) == a.complete_event), key)
     record = receipts.get(key)
     if record and record["target"] != state:
         raise ValueError("reuse the state already recorded for this completion")

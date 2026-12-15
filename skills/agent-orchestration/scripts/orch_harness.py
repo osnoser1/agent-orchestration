@@ -223,7 +223,7 @@ def _t3_dispatch(raw, effort_key, tier_key, expected_tier):
             "executed_model": raw.get("executedModel"),
             "service_tier": raw.get("effectiveServiceTier") or usage.get("serviceTier") or raw.get("serviceTier") or tier,
             "worker": raw.get("childThreadId") or thread, "task": raw.get("taskId"), "launch_thread": launched,
-            "run": raw.get("runId")}
+            "run": raw.get("childRunId") or raw.get("runId")}
 
 
 def dispatch_observation(adapter, data, effort_key, tier_key, *, expected_tier=None):

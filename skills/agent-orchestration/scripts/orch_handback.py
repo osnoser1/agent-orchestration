@@ -97,7 +97,10 @@ def _expected_repo(core, a, root, repo):
 
 
 def _run_id(core, value):
-    return value if isinstance(value, str) and core.RUN_ID.fullmatch(value) else None
+    try:
+        return core._canonical_run_id(value)
+    except ValueError:
+        return None
 
 
 def _rung(core, row):
@@ -222,7 +225,13 @@ def report_invalid_values(core, a):
          "provider:model@effort with a recognized effort"),
     ):
         if raw is not None and not valid:
-            print(f"error: invalid {flag} {raw!r}; expected {expected}")
+            if flag == "--run-id":
+                try:
+                    core._canonical_run_id(raw)
+                except ValueError as exc:
+                    print(f"error: invalid {flag} {raw[:80]!r}; expected {expected}; {exc}")
+            else:
+                print(f"error: invalid {flag} {raw!r}; expected {expected}")
             invalid = True
     return invalid
 

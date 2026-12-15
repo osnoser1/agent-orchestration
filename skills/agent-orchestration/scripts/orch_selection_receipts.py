@@ -165,8 +165,9 @@ def fresh_reviewer(core, a, receipt, bound):
 
 
 def require_worker_run(core, run):
-    if not _valid_id(core, run):
+    if run is None:
         raise ValueError("pass the worker turn ID in --observed or with --worker-run")
+    return core._canonical_run_id(run)
 
 
 def bind(core, path, receipt, ref, now, check):
@@ -195,7 +196,8 @@ def bind(core, path, receipt, ref, now, check):
     if core._append_ledger(path, row, ("event", "run_id")):
         return
     prior = next((item for item in _rows(core, path, row["run_id"]) if item.get("event") == "select"), {})
-    if (any(prior.get(key) != row.get(key) for key in ("worker_run", "ref"))
+    if (core._legacy_run_id(prior.get("worker_run")) != row.get("worker_run")
+            or prior.get("ref") != row.get("ref")
             or prior.get("worker") and row.get("worker") and prior["worker"] != row["worker"]):
         raise ValueError("receipt already bound; rerun select with a fresh --run-id for a different worker turn")
 

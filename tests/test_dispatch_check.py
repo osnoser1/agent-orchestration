@@ -54,6 +54,33 @@ class DispatchCheckTests(unittest.TestCase):
         self.catalog = inputs / "catalog.yaml"
         return json.loads((inputs / "dispatch-observation.json").read_text())
 
+    def test_encoded_child_run_is_stored_and_matches_legacy_binding(self):
+        observation = self.receipt_fixture()
+        observation.pop("runId")
+        observation["childRunId"] = "run%253Achild"
+        self.select_receipt()
+        self.bind_receipt(data=observation)
+        rows = self.rows()
+        self.assertEqual(rows[1]["worker_run"], "run:child")
+        ledger = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for row in ledger:
+            if row.get("worker_run") == "run:child":
+                row["worker_run"] = "run%253Achild"
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in ledger))
+        self.bind_receipt(data=observation)
+
+    def test_explicit_encoded_run_and_invalid_run_errors(self):
+        observation = self.receipt_fixture()
+        observation["runId"] = "run:child"
+        self.select_receipt()
+        self.cli("dispatch-check", "--selection", "selection-api", "--ref", "api", "--harness", "t3",
+                 "--catalog", self.catalog, "--worker-run", "run%3Achild", "--observed", "-", data=observation)
+        self.assertEqual(self.rows()[1]["worker_run"], "run:child")
+        out = self.check(EXPECTED, "--worker-run", "bad%20run", want=1)
+        self.assertIn("bad%20run", out)
+        self.assertIn("invalid character", out)
+        self.assertIn("[A-Za-z0-9._:/-]+", out)
+
     def test_bound_implementer_selection_recovers_with_a_fresh_reviewer(self):
         observation = self.receipt_fixture()
         self.select_receipt()

@@ -60,13 +60,16 @@ def _dispatch_observed(core, a, catalog, assets, harness, *, expected_tier=None)
     if not isinstance(data, dict):
         raise ValueError("pass one JSON object with the worker's observed settings")
     adapter = getattr(assets, "adapters", {}).get("dispatch", harness)
-    return core._harness_config().dispatch_observation(
+    observed = core._harness_config().dispatch_observation(
         adapter, data, lambda provider: core._effort_option_key(assets, provider) if isinstance(provider, str) else None,
         lambda provider: core._provider_quirk(
             catalog=catalog, assets=assets, provider=provider, field="t3_tier_option",
         ) if isinstance(provider, str) else None,
         expected_tier=expected_tier,
     )
+    if observed.get("run") is not None:
+        observed["run"] = core._canonical_run_id(observed["run"])
+    return observed
 
 
 def _dispatch_value(raw):
@@ -135,7 +138,7 @@ def _dispatch_mismatches(core, effective, expected):
 
 
 def _binding_inputs(receipt, raw, worker, run, executed):
-    if receipt is None:
+    if receipt is None and not (raw.get("run") or run):
         return {}
     return {"binding": {"run": raw.get("run") or run, "worker": raw.get("worker") or worker, "executed": executed}}
 
@@ -150,7 +153,7 @@ def _checked_observation(core, a, catalog, assets, harness, worker, run, *, expe
 
 def _dispatch_off(core, a, assets, harness, receipt, worker, run):
     inputs = None
-    if receipt is not None:
+    if receipt is not None or core._opt_bool(a, "final_review"):
         raw = _checked_observation(core, a, {}, assets, harness, worker, run)
         inputs = _binding_inputs(receipt, raw, worker, run, _dispatch_value(raw.get("executed_model")))
     return "off", [], [], None, inputs
@@ -355,6 +358,8 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
     if receipt["ref"] and receipt["ref"] != ref_key:
         raise ValueError("pass the same --ref used for select")
     run = core._opt_str(a, "worker_run")
+    if bound.get("worker_run"):
+        bound = {**bound, "worker_run": core._canonical_run_id(bound["worker_run"])}
     if any(given and bound.get(field) not in (None, given)
            for field, given in (("worker_run", run), ("worker", worker))):
         raise ValueError("use the worker and turn already bound to this selection receipt")
@@ -363,7 +368,7 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
         receipt=receipt, run=run or bound.get("worker_run"), worker=worker or bound.get("worker"),
     )
     if check[0] != "mismatch":
-        receipts.require_worker_run(core, check[-1]["binding"]["run"])
+        check[-1]["binding"]["run"] = receipts.require_worker_run(core, check[-1]["binding"]["run"])
     return check, receipt
 
 
@@ -398,7 +403,7 @@ def dispatch_check_cmd(core, a):
             check = _check_dispatch(core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS,
                                     run=a.worker_run)
         if a.final_review and check[0] != "mismatch":
-            run = (check[-1] or {}).get("binding", {}).get("run") if receipt else a.worker_run
+            run = (check[-1] or {}).get("binding", {}).get("run") or a.worker_run
             if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, run=run, now=now):
                 core._action(hold)
                 return 3

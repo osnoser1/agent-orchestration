@@ -1,0 +1,18 @@
+{
+  "taskId": "task-api",
+  "childThreadId": "worker-api",
+  "providerInstanceId": "pool-b",
+  "model": "engine-b",
+  "executedModel": "engine-b",
+  "options": [
+    {
+      "id": "effort",
+      "value": "high"
+    },
+    {
+      "id": "fastMode",
+      "value": false
+    }
+  ],
+  "childRunId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aabc%253Adelegate-task%253Axyz:ordinal:1"
+}

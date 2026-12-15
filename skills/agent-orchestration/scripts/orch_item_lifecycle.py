@@ -30,6 +30,7 @@ def _lifecycle_event(core, raw, options):
             or any(not isinstance(v, str) or (v and not v.isprintable()) for v in raw.values())):
         raise ValueError("give the verified lifecycle event its item, worker, harness, run_id and kind")
     item, worker, harness, run = (raw[k] for k in ("item", "worker", "harness", "run_id"))
+    run = core._canonical_run_id(run)
     if (not core._ITEM_ID.fullmatch(item) or not core._thread_id(worker, options["thread_id_max_chars"])
             or not core._THREAD_HARNESS.fullmatch(harness) or not core.RUN_ID.fullmatch(run)
             or (harness == "codex" and not core._codex_session_id(worker))):
@@ -38,7 +39,7 @@ def _lifecycle_event(core, raw, options):
     state = core._state_kind(changes.get("state", ""), options)
     if ("state" in changes and not state) or ("owner" in changes and not core._OWNER_RE.fullmatch(changes["owner"])):
         raise ValueError("use a configured state and a valid Needs owner cell")
-    event = {**raw, **changes}
+    event = {**raw, **changes, "run_id": run}
     event_id, request = raw.get("event_id", ""), raw.get("request_id", "")
     if raw["kind"] == "terminal" and state and changes.keys() == {"state"} and "request_id" not in raw:
         if "event_id" not in raw or core.RUN_ID.fullmatch(event_id):
@@ -58,7 +59,8 @@ def _lifecycle_worker(core, event, row, receipts):
     if request and record.get("item") == row["id"] and core._unsettled_dispatch(record):
         return request
     if (current and (not request or record is current) and worker in row["threads"]
-            and row["thread_harnesses"].get(worker) == harness and (current["harness"], current["run"]) == (harness, run)):
+            and row["thread_harnesses"].get(worker) == harness
+            and (current["harness"], core._legacy_run_id(current["run"])) == (harness, run)):
         return None
     raise ValueError("match the recorded worker, harness and run; to bind a verified run use "
                      "item PLAN ID --dispatch STEP --thread ID --thread-harness HARNESS --worker-run RUN")

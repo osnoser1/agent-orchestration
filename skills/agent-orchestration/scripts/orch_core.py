@@ -5,6 +5,7 @@ import hashlib as hashlib
 import json as json
 import os, re, subprocess, tempfile
 import shlex
+from urllib.parse import unquote
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache, partial
 from importlib.util import module_from_spec, spec_from_file_location
@@ -120,6 +121,32 @@ SEVERITY_SCALE = {
 
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
+
+
+def _canonical_run_id(value):
+    """Decode escaped harness IDs before checking the common run-ID contract."""
+    if not isinstance(value, str):
+        raise ValueError(f"invalid run ID {value!r}; expected {RUN_ID.pattern}")
+    decoded = value
+    for _ in range(4):
+        next_value = unquote(decoded)
+        if next_value == decoded:
+            break
+        decoded = next_value
+    if not decoded or len(decoded) > 200 or not RUN_ID.fullmatch(decoded):
+        reason = "over 200 characters" if len(decoded) > 200 else "empty or invalid character"
+        shown = repr(value[:80] + ("…" if len(value) > 80 else ""))
+        raise ValueError(f"invalid run ID {shown}: {reason}; expected {RUN_ID.pattern}")
+    return decoded
+
+
+def _legacy_run_id(value):
+    try:
+        return _canonical_run_id(value)
+    except ValueError:
+        return value
+
+
 APPROVAL_RESET = re.compile(r"reset(?::[A-Za-z0-9][A-Za-z0-9_-]*)?")
 
 
@@ -579,9 +606,33 @@ def hook_cmd(a):
     return _sibling_module("orch_hook").main([a.operation])
 
 
+def _normalize_run_arguments(a):
+    fields = {
+        "dispatch-check": ("worker_run",), "review-round": ("run_id",),
+        "log": ("run_id",), "item": ("worker_run", "complete_event"),
+    }.get(a.cmd, ())
+    for field in fields:
+        value = getattr(a, field, None)
+        if value is not None:
+            try:
+                setattr(a, field, _canonical_run_id(value))
+            except ValueError as exc:
+                _action(f"{exc}; pass a valid --{field.replace('_', '-')}")
+                return False
+    if a.cmd == "review-round":
+        try:
+            a.resolves = [_canonical_run_id(value) for value in a.resolves]
+        except ValueError as exc:
+            _action(f"{exc}; pass a valid --resolves")
+            return False
+    return True
+
+
 def _run_command(a):
     global _CURRENT_HARNESS, _FULL
     _CURRENT_HARNESS, _FULL = None, False
+    if not _normalize_run_arguments(a):
+        return 1
     if not getattr(a, "json", False) and any(getattr(a, flag, None) for flag in ("fields", "limit", "cursor", "exceptions")):
         _action("pass --json with structured output options")
         return 1
