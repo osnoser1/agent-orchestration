@@ -315,7 +315,7 @@ def _report_retro_preferences(core, a, path, assets, namespace, *, validate_valu
     elif unknown:
         keys = ", ".join(sorted(repr(key) for key in unknown))
         repair = f"remove or correct unknown keys {keys} in {namespace} (valid keys: {', '.join(sorted(valid_keys))})"
-    elif core._preference(assets, "retro.cap_exempt_severity", "critical") not in core.RETRO_CAP_EXEMPT:
+    elif core._preference(assets, "retro.cap_exempt_severity", core.RETRO_CAP_EXEMPT_DEFAULT) not in core.RETRO_CAP_EXEMPT:
         field = f"{namespace}.cap_exempt_severity"
         choices = ", ".join(core.RETRO_CAP_EXEMPT)
         print(f"error: {field}: expected {choices}")

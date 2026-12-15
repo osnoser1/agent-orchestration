@@ -1,7 +1,7 @@
 """Retro cap configuration fails closed before changing the ledger."""
 
 from tests._isolation import isolate_module
-from tests._orch_test_support import CLI_NOW, _OrchCliFixture
+from tests._orch_test_support import CLI_NOW, _hours_ago, _OrchCliFixture
 from tests.test_orch_retro import filing, friction, start
 
 setUpModule = isolate_module
@@ -26,7 +26,7 @@ class TestRetroCapConfig(_OrchCliFixture):
     def seed_at_cap(self):
         self.ledger.unlink(missing_ok=True)
         self.seed(friction(severity="P0"), start(),
-                  {**filing("counted", issue="#9"), "rows": [2]},
+                  {"event": "dispatch", "repo": "demo-app", "ref": "#9", "ts": _hours_ago(1)},
                   {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
 
     def assert_rejected(self, args, flags, *diagnostic):
@@ -112,11 +112,10 @@ class TestRetroCapConfig(_OrchCliFixture):
                 with self.assets.open("a", encoding="utf-8") as fh:
                     fh.write(f"harnesses:\n  demo:\n    preferences:\n      retro:{value}\n")
                 self.seed_at_cap()
-                before = self.ledger.read_bytes()
                 args, flags = self.commands()[2]
                 out = self.cli("--harness", "demo", *args, flags=flags)
-                self.assertIn("action: hold critical-group for the next filing window", out)
-                self.assertEqual(self.ledger.read_bytes(), before)
+                self.assertIn("action: file critical-group,", out)
+                self.assertNotIn("cap_exempt", self.rows()[-1])
                 args, flags = self.commands()[3]
                 out = self.cli("--harness", "demo", *args, flags=flags)
                 self.assertIn("action: hold #10 for the next batch", out)
@@ -264,7 +263,7 @@ class TestRetroCapConfig(_OrchCliFixture):
                     for args, flags in self.commands()[2:]:
                         self.seed_at_cap()
                         out = self.cli("--harness", "demo", *args, flags=flags)
-                        self.assertIn("exempt from the daily cap", out)
+                        self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_malformed_provider_fields_do_not_crash_retro_or_policy(self):
         for provider in ("groups: 5", "policy: []", "policy: {a: 1}", "groups: [{models: 5}]"):
@@ -282,7 +281,7 @@ class TestRetroCapConfig(_OrchCliFixture):
                     with self.subTest(command=args):
                         self.seed_at_cap()
                         out = self.cli('--harness', 'demo', *args, flags=flags)
-                        self.assertIn('exempt from the daily cap', out)
+                        self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_discarded_ambiguous_overlay_forms_block_exemption(self):
         for line in (
@@ -326,7 +325,7 @@ class TestRetroCapConfig(_OrchCliFixture):
                     with self.subTest(command=args):
                         self.seed_at_cap()
                         out = self.cli("--harness", "demo", *args, flags=flags)
-                        self.assertIn("exempt from the daily cap", out)
+                        self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_discarded_dotted_overlay_namespaces_block_exemption(self):
         for line in (
@@ -404,7 +403,7 @@ class TestRetroCapConfig(_OrchCliFixture):
                     with self.subTest(command=args):
                         self.seed_at_cap()
                         out = self.cli('--harness', 'demo', *args, flags=flags)
-                        self.assertIn('exempt from the daily cap', out)
+                        self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_invalid_default_lane_holds_even_with_a_valid_policy_default(self):
         (self.root / "AGENTS.md").write_text(

@@ -7,12 +7,12 @@
     "labels": ["retro", "retro:pr-only"]
   },
   "passages": [
-    ["references/improvement.md", "include the publish lane in the brief", "61536975a194218d3d6de7be5bae90b9a2ef63507708c57902a849fcfa13c701"]
+    ["references/improvement.md", "include the publish lane in the brief", "aaa01544ebd3341602959f3006da368e123b13c2a20d1a0f2f2b11642cd464de"]
   ],
   "replay": [
     {
       "call": {"action": "retro_check", "issue": "#21"},
-      "response": "groups: 0 retro group(s) filed or dispatched for example in the last 24 h (cap 3)\naction: dispatch #21 (1/3 for example in 24 h) through Steps 2-5 with its lane (references/improvement.md)",
+      "response": "groups: 0 retro group(s) counted toward the dispatch cap for example in the last 24 h (cap 3)\naction: dispatch #21 (1/3 for example in 24 h) through Steps 2-5 with its lane (references/improvement.md)",
       "orch": ["retro-check", "--repo", "example", "--dispatch", "#21", "--now", "2026-11-20T21:00:00Z"],
       "rc": 0
     },

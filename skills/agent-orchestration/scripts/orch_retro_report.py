@@ -65,7 +65,7 @@ def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, r
         core._action("restore access to the retro ledger and rerun retro-check")
         return 1
     retro = core._sibling_module("orch_retro")
-    events, _ = core._retro_filing_events(ledger_path, repo, now, entries=entries)
+    events = core._retro_events(ledger_path, repo, entries=entries)
     name = core._shown(repo)
     marker, since, rows, cutoff = candidate_rows(core, a, ledger_path, repo, now, routes, entries, events, claim)
     gate_friction = core._report_gate_friction(ledger_path, repo, core._ts({"ts": since}), cfg, routes=routes, entries=entries)

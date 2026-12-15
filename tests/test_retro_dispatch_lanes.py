@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from tests._isolation import isolate_module, run_cli
-from tests._orch_test_support import CLI_NOW, ORCH, REPO_ROOT, _OrchCliFixture, orch
+from tests._orch_test_support import CLI_NOW, ORCH, REPO_ROOT, _hours_ago, _OrchCliFixture, orch
 
 from tests.test_orch_retro import filing
 
@@ -111,7 +111,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         args = ("retro-check", "--repo", "demo-app", "--dispatch", "#21")
         self.assertEqual(
             self.cli(*args),
-            "groups: 0 retro group(s) filed or dispatched for demo-app in the last 24 h (cap 3)\n"
+            "groups: 0 retro group(s) counted toward the dispatch cap for demo-app in the last 24 h (cap 3)\n"
             "action: dispatch #21 (1/3 for demo-app in 24 h) through Steps 2-5 with its lane (references/improvement.md)\n",
         )
 
@@ -514,7 +514,8 @@ class TestRetroDispatchLanes(_OrchCliFixture):
             with self.subTest(severity=severity):
                 self.write_assets(f"  retro: {{max_groups_per_day: 1{config}}}\n")
                 self.ledger.write_text("", encoding="utf-8")
-                self.seed(filing("priority", hours=30, issue="#21", severity=severity), filing("other"))
+                self.seed(filing("priority", hours=30, issue="#21", severity=severity),
+                          {"event": "dispatch", "repo": "demo-app", "ref": "other", "ts": _hours_ago(1)})
                 approved = (*args, "--owner-approved", "decision-7")
                 out = self.cli(*approved)
                 self.assertIn(f"action: dispatch #21 ({severity}, exempt from the daily cap); lane owner-decision", out)
@@ -527,11 +528,12 @@ class TestRetroDispatchLanes(_OrchCliFixture):
 
     def test_approval_obeys_cap_and_is_preserved_in_retry(self):
         args = self.policy({"default": "owner-decision"})
-        for config, severity in (("", "P1"), (", cap_exempt_severity: off", "P0")):
+        for config, severity in ((", cap_exempt_severity: critical", "P1"), (", cap_exempt_severity: off", "P0")):
             with self.subTest(severity=severity):
                 self.write_assets(f"  retro: {{max_groups_per_day: 1{config}}}\n")
                 self.ledger.write_text("", encoding="utf-8")
-                self.seed(filing("priority", hours=30, issue="#21", severity=severity), filing("other"))
+                self.seed(filing("priority", hours=30, issue="#21", severity=severity),
+                          {"event": "dispatch", "repo": "demo-app", "ref": "other", "ts": _hours_ago(1)})
                 approved = (*args, "--owner-approved", "decision-7")
                 out = self.cli(*approved)
                 self.assertIn("action: hold #21 (lane owner-decision) for the next batch", out)
@@ -546,7 +548,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
     def test_approval_replaces_a_deduped_cap_hold_at_the_same_time(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
         args = self.policy({"default": "owner-decision"})
-        self.seed(filing("other"))
+        self.seed({"event": "dispatch", "repo": "demo-app", "ref": "other", "ts": _hours_ago(1)})
         out = self.cli(*args)
         self.assertIn("only after the owner authorizes dispatch", out)
         self.assertIn("--owner-approved <evidence>", out)

@@ -312,7 +312,7 @@ class OrchContract(unittest.TestCase):
             Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
                  env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
             Case(["retro-check", "--repo", "big", "--dispatch", "retro-new", "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
-                 env=env, cwd=w.dir, shows=("groups: 500 retro group(s) filed or dispatched", "action: hold retro-new")),
+                 env=env, cwd=w.dir, shows=("groups: 500 retro group(s) counted toward the dispatch cap", "action: hold retro-new")),
             Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
             Case(["retro-check", "--repo", "y" * 300, "--dispatch", "z" * 300, "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
                  env=env, cwd=w.dir, shows=("action: dispatch",)),
