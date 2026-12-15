@@ -19,6 +19,51 @@ def stored(value, *remotes, namespace="example"):
 
 
 class RefIdentity(unittest.TestCase):
+    def test_only_allowlisted_credential_query_parameters_are_removed(self):
+        url = "https://storage.example/object"
+        cases = (
+            (url, "access_token"),
+            (url, "private_token"),
+            (url, "X-Amz-Signature"),
+            (url, "X-Amz-Credential"),
+            (url, "X-Amz-Security-Token"),
+            ("https://github.com/settings/profile", "token"),
+            ("https://gitlab.com/users/sign_in", "token"),
+        )
+        for base, key in cases:
+            with self.subTest(base=base, key=key):
+                dirty = f"{base}?id=101&{key.upper()}=FAKE-TOKEN&next=a%2Fb#details"
+                self.assertEqual(refs.strip_url_credentials(dirty), f"{base}?id=101&next=a%2Fb#details")
+        self.assertEqual(refs.strip_url_credentials(f"{url}?access%5Ftoken=FAKE-TOKEN;id=101"), f"{url}?id=101")
+        for base in (url, "https://github.com.example/settings/profile", "https://github.com@tracker.example/view"):
+            dirty = (f"{base}?key=ABC-101&issue=7&bug=8&change=9&c=10&p=11&number=12&token=public"
+                     "&custom_token=public&apikey=public&client_secret=public&session=public&sig=public"
+                     "&access-token=public&X-Amz-Date=public#access_token=public")
+            with self.subTest(base=base):
+                self.assertEqual(refs.strip_url_credentials(dirty), dirty.replace("github.com@", ""))
+
+    def test_sanitized_url_corpus_preserves_distinct_item_refs(self):
+        corpus = (
+            ("https://jira.example/secure/ViewIssue.jspa?key=ABC-{}&access_token=FAKE-TOKEN",
+             "https://jira.example/secure/ViewIssue.jspa?key=ABC-{}"),
+            ("https://bugzilla.example/show_bug.cgi?id={}&private_token=FAKE-TOKEN",
+             "https://bugzilla.example/show_bug.cgi?id={}"),
+            ("https://review.example.org/?access_token=FAKE-TOKEN#/c/{}/",
+             "https://review.example.org/#/c/{}/"),
+            ("https://gitlab.com/team/example/-/merge_requests/{}?private_token=FAKE-TOKEN#discussion",
+             "https://gitlab.com/team/example/-/merge_requests/{}"),
+            ("https://github.com/team/example/pull/{}?tab=files#discussion",
+             "https://github.com/team/example/pull/{}"),
+            ("ssh://git:FAKE-TOKEN@[2001:db8::1]:22/team/example?rev={}#stable",
+             "ssh://[2001:db8::1]:22/team/example?rev={}#stable"),
+        )
+        for raw, public in corpus:
+            with self.subTest(url=public):
+                clean = [refs.strip_url_credentials(raw.format(number)) for number in (101, 202)]
+                self.assertEqual(clean, [public.format(number) for number in (101, 202)])
+                self.assertNotEqual(*clean)
+        self.assertEqual(refs.strip_url_credentials("git@forge.test:team/example"), "git@forge.test:team/example")
+
     def test_versioned_rows_ignore_labels_and_invalid_proofs(self):
         repo = "forge.test/group/sub/example"
         target = stored(repo + "#7", repo)
@@ -125,6 +170,83 @@ class RefIdentity(unittest.TestCase):
 class ChangeLedger(ReceiptFixture, unittest.TestCase):
     def rows(self, event):
         return [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row["event"] == event]
+
+    def test_query_and_fragment_changes_do_not_inherit_landing_or_review_evidence(self):
+        for index, template in enumerate((
+            "https://bugzilla.example/show_bug.cgi?id={}",
+            "https://review.example.org/#/c/{}/",
+            "https://jira.example/secure/ViewIssue.jspa?key=ABC-{}",
+        )):
+            with self.subTest(template=template):
+                case = self.root / f"items-{index}"
+                case.mkdir()
+                self.ledger = case / "ledger.jsonl"
+                self.env["AGENT_ORCHESTRATION_ASSETS"] = str(case / "assets.yaml")
+                self.ref = template.format(101)
+                self.scope()
+                self.assertIn("round: 1/3", self.record("a1", self.head))
+                self.assertIn("action: land now", self.land())
+                self.ref = template.format(202)
+                self.assertIn("action: hold landing", self.land(rc=3))
+                self.advance(f"change {index}")
+                self.ref = template.format(101)
+                self.assertIn("round: 2/3", self.record("a2", self.head))
+                self.ref = template.format(202)
+                self.assertIn("round: 1/3", self.record("b1", self.head))
+
+    def test_ref_credentials_are_removed_before_recording_or_output(self):
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        web = "https://github.com/team/example/pull/7"
+        gitlab = "https://gitlab.test/g/r/-/merge_requests/7"
+        jira = "https://jira.example/secure/ViewIssue.jspa"
+        ssh = "git@forge.test:team/example"
+        for index, (raw, clean) in enumerate((
+            ("https://FAKE-USER:FAKE-TOKEN-1@github.com/team/example/pull/7", web),
+            ("https://FAKE-TOKEN-2@github.com/team/example/pull/7", web),
+            (web + "?private_token=FAKE-TOKEN-3", web),
+            (web + "?access_token=FAKE-TOKEN-4#FAKE-FRAGMENT", web),
+            (gitlab + "?private_token=FAKE-TOKEN-5", gitlab),
+            (jira + "?key=ABC-101&private_token=FAKE-TOKEN-6&X-Amz-Signature=FAKE-TOKEN-7",
+             jira + "?key=ABC-101"),
+            (ssh, ssh),
+        )):
+            self.ledger = self.root / f"ref-{index}.jsonl"
+            for event, options in (
+                ("gate", ["land-check", "--risk", "high", *self.range]),
+                ("implementation", ["scope", "--base", self.base, "--author", "pool-a:engine-a@high",
+                                    "--author-role", "orchestrator"]),
+                ("review-round", ["review-round", "--run-id", "review", "--result", "clean",
+                                  "--evidence", "checks:green", "--implementer", "engine-a",
+                                  "--reviewer", "pool-b:engine-b@high", *self.range]),
+                ("select-receipt", ["select", "--role", "reviewer", "--implementer", "engine-a",
+                                    "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b",
+                                    "--run-id", "select"]),
+                ("friction", ["log", "--event", "friction", "--note", "slow checks",
+                              "--category", "automated-checks", "--severity", "P3"]),
+            ):
+                with self.subTest(ref=raw, command=options[0]):
+                    result = run_cli(SKILL / "scripts/orch.py", *options, "--ref", raw,
+                                     "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+                                     cwd=self.checkout, env=self.env, capture_output=True, text=True)
+                    for output in (result.stdout, result.stderr, self.ledger.read_text()):
+                        self.assertNotIn("FAKE-", output)
+                        self.assertNotIn("_token=", output)
+                    self.assertEqual(result.returncode, 3 if event == "gate" else 0, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr.count("advisory: removed URL credentials"), int(raw != clean))
+                    row = self.rows(event)[-1]
+                    if event != "gate":
+                        self.assertEqual(row["ref"], orch._clean_ref(clean))
+                        if raw == ssh:
+                            self.assertEqual(row["ref_identity"]["local_id"], ssh)
+
+    def test_ref_credentials_are_removed_from_corrected_commands(self):
+        raw = "https://FAKE-TOKEN-1@forge.test/g/r/pull/7?access_token=FAKE-TOKEN-2"
+        result = run_cli(SKILL / "scripts/orch.py", "land-check", f"--ref={raw}", "--risk", "low",
+                         "--repo-dir", "missing", cwd=self.checkout, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("FAKE-TOKEN", result.stderr)
+        self.assertIn("--ref=https://forge.test/g/r/pull/7", result.stderr)
+        self.assertEqual(result.stderr.count("advisory: removed URL credentials"), 1)
 
     def test_f3_disk_round_trip_and_shadow_only(self):
         repo = "git.test/" + "long-group-" * 6 + "/example"

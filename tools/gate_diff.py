@@ -1,5 +1,6 @@
 """Compare observable gate decisions from two archived CLIs on shared Git histories."""
 
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 import io
@@ -13,7 +14,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from . import behaviour
+from . import behaviour, gate_observations
 
 STORIES = Path("tests/fixtures/gate-stories")
 SKILL = Path(behaviour.SKILL_PATH)
@@ -378,9 +379,32 @@ def changed_fields(expected, actual):
             yield key, left, right
 
 
-def differences(expected, actual):
-    for key, left, right in changed_fields(expected, actual):
-        yield f"{key}: {left!r} -> {right!r}"
+def compare_decisions(before, after):
+    changes = {key: (left, right) for key, left, right in changed_fields(before, after)}
+    observations = Counter()
+    old_output, new_output = before.get("output"), after.get("output")
+    if "output" in changes and isinstance(old_output, list) and isinstance(new_output, list):
+        output_observations = gate_observations.output_changes(old_output, new_output)
+        if output_observations is not None:
+            observations.update(output_observations)
+            del changes["output"]
+    old_rows, new_rows = before.get("ledger_delta"), after.get("ledger_delta")
+    if isinstance(old_rows, list) and isinstance(new_rows, list) and len(old_rows) == len(new_rows):
+        ledger_changed = False
+        for old, new in zip(old_rows, new_rows, strict=True):
+            if not isinstance(old, dict) or not isinstance(new, dict):
+                ledger_changed = True
+                continue
+            row_changes = gate_observations.ledger_row_changes(old, new)
+            if row_changes is None:
+                ledger_changed = True
+            else:
+                observations.update(row_changes)
+        if ledger_changed:
+            changes["ledger_delta"] = (old_rows, new_rows)
+        else:
+            changes.pop("ledger_delta", None)
+    return changes, observations
 
 
 def expectation_errors(event, old, new, prefix):
@@ -392,17 +416,20 @@ def expectation_errors(event, old, new, prefix):
         raise ValueError(f"{prefix} needs a known_actual object")
     known, failures = [], []
     recovered = set(pins)
+    old_values = {key: value for key, _, value in mismatches(expected, old)} if pins else {}
+    same_decision = bool(pins) and not compare_decisions(old, new)[0]
     for key, wanted, value in mismatches(expected, new):
         recovered.discard(key)
         msg = f"{prefix} {key}: {wanted!r} -> {value!r}"
-        if key in pins and type(pins[key]) is type(value) and pins[key] == value and old == new:
+        if (same_decision and key in old_values and type(old_values[key]) is type(value)
+                and old_values[key] == value and key in pins and type(pins[key]) is type(value) and pins[key] == value):
             known.append(msg)
         else:
             failures.append(msg)
     return known, failures, sorted(recovered)
 
 
-def compare_story(path, story, before, after, modules, *, advisory=False):
+def compare_story(path, story, before, after, modules, *, advisory=False, observations=None):
     lines, failures, known, recovered = [], [], [], []
     marker = story.get("known_failure")
     if marker is not None and not re.fullmatch(r"#[1-9]\d*", marker):
@@ -413,7 +440,11 @@ def compare_story(path, story, before, after, modules, *, advisory=False):
     file = STORIES / path.name
     for i, (event, old, new) in enumerate(zip(story["events"], before, after, strict=True), 1):
         prefix = f"{path.stem} prefix {i} ({event['event']})"
-        if delta := ", ".join(differences(old, new)):
+        changes, row_observations = compare_decisions(old, new)
+        if observations is not None:
+            observations.update(row_observations)
+        if changes:
+            delta = ", ".join(f"{key}: {left!r} -> {right!r}" for key, (left, right) in sorted(changes.items()))
             first = first or i
             lines.append(f"warning: {prefix}, first difference {first}, modules {modules}, base -> branch {delta}; "
                          f"action: assert the intended change in {file} at prefix {i} or restore the base decision in {SKILL}/scripts")
@@ -445,16 +476,27 @@ def evaluate(root, base, temp, advisory):
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
     modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
     warnings, errors, unchanged = [], [], []
+    observation_counts, observation_stories = Counter(), Counter()
     names = git(root, "ls-tree", "-rz", "--name-only", start, "--", str(STORIES))
     base_stories = {os.fsdecode(name): start for name in names.split(b"\0") if name}
     compare = partial(evaluate_story, root, old, new, modules, advisory, base_stories=base_stories)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for lines, failures in pool.map(compare, stories):
+        for lines, failures, observations in pool.map(compare, stories):
+            observation_counts.update(observations)
+            observation_stories.update(observations.keys())
             for line in lines:
                 (unchanged if line.startswith("#") else warnings).append(line)
             errors.extend(failures)
     if unchanged:
         warnings.append(f"note: gate-diff: {len(unchanged)} unchanged known failure(s) ({', '.join(unchanged)})")
+    summaries = defaultdict(list)
+    for (field, direction), count in sorted(observation_counts.items()):
+        story_count = observation_stories[field, direction]
+        unit = "lines" if field == gate_observations.OUTPUT_FIELD else "rows"
+        summaries[field].append(f"{direction} in {count} {unit} across {story_count} stories")
+    for field, parts in summaries.items():
+        subject = field if field == gate_observations.OUTPUT_FIELD else f"field {field}"
+        warnings.append(f"note: gate-diff: {subject} {' and '.join(parts)}")
     return len(stories), warnings, errors
 
 
@@ -473,14 +515,15 @@ def evaluate_story(root, old, new, modules, advisory, path, *, base_stories):
                     raise ValueError(f"prefix {i + 1}: declare {flag} in a new story and keep {file} comparable on both trees")
         before = replay_story(root, old, story, existing=revision is not None)
         after = replay_story(root, new, story)
-        lines, errors = compare_story(path, story, before, after, modules, advisory=advisory)
+        observations = Counter()
+        lines, errors = compare_story(path, story, before, after, modules, advisory=advisory, observations=observations)
         for i, event in enumerate(story["events"], 1):
             if flag := event.get("requires"):
                 lines.append(f"warning: {path.stem} prefix {i}: replayed base without {flag}; "
                              f"action: remove requires at prefix {i} in {file} once the base supports {flag}")
-        return lines, errors
+        return lines, errors, observations
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
-        return [], [f"{path.name}: {exc}"]
+        return [], [f"{path.name}: {exc}"], Counter()
 
 
 def run(root, base, out=print, *, full=False, advisory=False):
@@ -506,5 +549,6 @@ def run(root, base, out=print, *, full=False, advisory=False):
     if errors:
         out(f"error: {len(errors)} problem(s); action: {action}")
         return 1
-    out(f"ok: {count} gate stories, {len(warnings)} warning(s)")
+    warning_count = sum(line.startswith("warning:") for line in warnings)
+    out(f"ok: {count} gate stories, {warning_count} warning(s)")
     return 0
