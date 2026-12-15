@@ -1,5 +1,6 @@
 {
   "entry": [
+    "src/native.ts!",
     "src/index-store/entry.ts!",
     "src/index-store/fixture.ts",
     "tooling/guard/pre-tool-use.mjs!",
