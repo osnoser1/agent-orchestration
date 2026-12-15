@@ -547,6 +547,7 @@ _COMMAND_HANDLERS = {
     "tick": "tick_cmd",
     "rebalance": "rebalance_cmd",
     "surface": "surface_cmd",
+    "correct-identity": "orch_identity_corrections.correct",
     "review-round": "review_round_cmd",
     "prod-check": "prod_check_cmd",
     "report": "report_cmd",
@@ -555,7 +556,11 @@ _COMMAND_HANDLERS = {
 
 
 def _parse_command(argv, *, prog=None):
-    return _cli_module.build_parser(_core_globals, lazy=True, prog=prog).parse_args(argv)
+    parser = _cli_module.build_parser(_core_globals, lazy=True, prog=prog)
+    parsed = parser.parse_args(argv)
+    # Retry advice quotes the arguments after the parser removed URL credentials.
+    parsed._identity_argv = tuple(parser._input_args)
+    return parsed
 
 
 def main(argv=None):

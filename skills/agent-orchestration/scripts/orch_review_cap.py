@@ -164,10 +164,15 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
     return check()
 
 
-def _redesign(core, a, path, assets, repo, ref):
-    rounds = core._review_rows(path, repo, cap_ref_key(core, ref), aliases=core._repo_aliases(assets),
-                               ref_key=lambda value: cap_ref_key(core, value),
-                               strict=True, defer_range_diff_validation=True)
+def redesign_rounds(core, path, assets, repo, ref):
+    return core._review_rows(path, repo, cap_ref_key(core, ref), aliases=core._repo_aliases(assets),
+                             ref_key=lambda value: cap_ref_key(core, value),
+                             strict=True, defer_range_diff_validation=True)
+
+
+def _redesign(core, a, path, assets, repo, ref, rounds=None):
+    if rounds is None:
+        rounds = redesign_rounds(core, path, assets, repo, ref)
     print(f"redesign evidence for {ref}:")
     for row in rounds:
         details = [row.get("run_id"), row.get("result"), row.get("report"), *(row.get("evidence") or [])]
@@ -194,13 +199,13 @@ def _land(core, a, root, repo, ref, row, options):
     core._action(f'{retry_ci}{followups}run {command_line} --risk "$REVIEW_RISK" and follow its landing action')
 
 
-def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options):
+def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options, *, rounds=None):
     outcome = "close-and-redesign" if decision["decision"] == "close-and-redesign" else (final.get("cap_decision") or decision["decision"])
     print(f"review cap: {ref}: {outcome}")
     if outcome == "land":
         _land(core, a, root, repo, ref, final, options)
     elif outcome == "close-and-redesign":
-        _redesign(core, a, path, assets, repo, ref)
+        _redesign(core, a, path, assets, repo, ref, rounds)
     elif outcome == "ask":
         core._action("report it to the user with the round evidence and ask whether to land or close and redesign")
     else:
@@ -297,7 +302,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
         if ordinary_rounds(rounds, options) >= options["max_rounds"]:
             ref = recorded_ref(rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
-        return
+        return rounds, decision, final
     if final.get("cap_decision") == "land":
         check_cap_rebase(core, command_args, row, final, rounds, repo_dir)
         if not selected_review(core, path, aliases, row, final, repo_dir, command_args, assets, options):
@@ -309,10 +314,16 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
                                                  key=lambda label: cap_ref_key(core, label)):
         command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
         raise ValueError(f"run {command} and record the independent reviewer run")
+    return rounds, decision, final
 
 
-def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, options):
-    rounds, decision, final = history(core, path, repo, ref, assets)
+def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, options, snapshot):
+    rounds, decision, _ = snapshot
+    # An amendment can add evidence such as --report to a round in the pre-write snapshot.
+    if any(core._runs.same(row.get("run_id"), recorded["run_id"]) for row in rounds):
+        rounds = [recorded if core._runs.same(row.get("run_id"), recorded["run_id"]) else row for row in rounds]
+    else:
+        rounds = [*rounds, recorded]
     number = next((count for count, row in numbered_rounds(rounds, options)
                    if core._runs.same(row.get("run_id"), recorded["run_id"])), n)
     if not recorded.get("cap_decision"):
@@ -321,7 +332,7 @@ def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, opt
         core._action("review complete")
         return number, True
     print(f"round: {number + 1}/{options['max_rounds']} for {ref} (final review)")
-    report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options)
+    report_cap_decision(core, a, root, repo, ref, path, assets, decision, recorded, options, rounds=rounds)
     return number, True
 
 

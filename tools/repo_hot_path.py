@@ -17,6 +17,8 @@ READERS = {"_ledger_entries", "iter_entries", "_ledger_lines", "_ledger_snapshot
 EXCEPTIONS = {
     ("orch_selection_history", "ranking_rows", "_ledger_snapshot"): "shared cached reader owns snapshots",
     ("orch_selection_history", "ranking_rows", "iter_entries"): "legacy encoding fallback",
+    ("orch_identity_corrections", "load_bindings", "_ledger_snapshot"):
+        "cached correction index rescans only new segments and appended bytes",
     ("orch_calibration_cache", "selection_fit", "Dataset"): "cached fit rebuilds on a miss or earlier cutoff",
     ("orch_capacity", "state", "iter_entries"): "strict capacity read, tracked in #555",
     ("orch_escalation", "escalate_cmd", "iter_entries"): "counts escalations for all roles, tracked in #555",

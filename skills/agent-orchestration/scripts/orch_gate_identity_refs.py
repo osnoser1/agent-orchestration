@@ -196,9 +196,17 @@ def _decode(core, row):
     return None
 
 
-def classify_refs(core, left, right, *, aliases=None):
+def _corrected(core, row, key, corrections):
+    if corrections and (not key or key[0] == "claim"):
+        return core._sibling_module("orch_identity_corrections").corrected(row, key, corrections)
+    return key
+
+
+def classify_refs(core, left, right, *, aliases=None, corrections=None):
     """Compare stored facts without resolving historical rows against current remotes."""
-    return _compare_refs(core, _decode(core, left), _decode(core, right), aliases)
+    first = _corrected(core, left, _decode(core, left), corrections)
+    second = _corrected(core, right, _decode(core, right), corrections)
+    return _compare_refs(core, first, second, aliases)
 
 
 def _compare_refs(core, first, second, aliases):
@@ -245,6 +253,8 @@ def project_name(core, args):
 class Change:
     def __init__(self, core, args):
         self.core = core
+        self.args = args
+        self.input_hold = None
         self.raw = (core._opt_str(args, "target") if args.cmd == "land-check" else None) or core._opt_str(args, "ref")
         # The parser marks a command whose --repo is the checkout (metavar DIR). Elsewhere --repo
         # names the project, even when a directory of that name exists.
@@ -294,6 +304,21 @@ class Change:
             return dict(self.fact, namespace=namespace)
         return self.fact
 
+    @cached_property
+    def corrections(self):
+        path = self.core._opt_str(self.args, "ledger") or self.core.def_ledger(
+            self.core._opt_str(self.args, "assets") or self.core.def_assets())
+        try:
+            return self.core._sibling_module("orch_identity_corrections").load_bindings(self.core, path)
+        except (OSError, ValueError, RecursionError):
+            return {}
+
+    def historical_key(self, row):
+        key = _decode(self.core, row)
+        if key and key[0] != "claim":
+            return key
+        return _corrected(self.core, row, key, self.corrections)
+
     def decorate(self, entry):
         label = entry.get("ref")
         if not isinstance(label, str) or not label:
@@ -303,6 +328,14 @@ class Change:
         telemetry = entry.get("event") == "gate" or entry.get("component") == self.core._ledger.SKILL_COMPONENT
         if not telemetry and repo and "ref_identity" not in row:
             row["ref_identity"] = self.identity(repo) or resolve_ref(self.core, label, repo, ())
+        # Advisory until A1b-3: compute the retry only when --full prints it.
+        if (not telemetry and self.raw and self.input_hold is None and getattr(self.args, "full", False)
+                and (self.admission or entry.get("event") in ("complete", "select"))):
+            key, _ = self.target(repo)
+            self.input_hold = ""
+            if not key or key[0] == "claim":
+                self.input_hold = self.core._sibling_module("orch_identity_corrections").retry(self, repo)
+                print("advisory: unresolved input; " + self.input_hold)
         if self.differences:
             row["ref_shadow"] = list(self.differences)
         return row
@@ -315,6 +348,10 @@ def change_input(core, args):
         yield
     finally:
         _current.reset(token)
+
+
+def current_change():
+    return _current.get()
 
 
 def checkout_names(names):
@@ -352,7 +389,9 @@ def _candidate_number(core, row):
 
 
 def comparison_target(core, row):
-    return _decode(core, row), _candidate_number(core, row)
+    change = _current.get()
+    key = change.historical_key(row) if change else _decode(core, row)
+    return key, _candidate_number(core, row)
 
 
 def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None):
@@ -365,7 +404,7 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if row.get("component") == change.core._ledger.SKILL_COMPONENT:
         return admitted
     decoded, item = target or change.target(namespace)
-    prior = _decode(change.core, row)
+    prior = change.historical_key(row)
     if prior and decoded and prior[1] in change.checkout_names and decoded[1] in change.checkout_names:
         aliases = {**(aliases or {}), prior[1]: decoded[1], decoded[1]: decoded[1]}
     answer = _compare_refs(change.core, prior, decoded, aliases)
@@ -376,8 +415,7 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if answer != old:
         diff = {"reader": reader, "current": old, "shadow": answer}
         if diff not in change.differences:
-            # A repeated short claim (including the just-written round) adds no actionable
-            # information to compact output. Keep the disagreement in the ledger.
+            # A repeated short claim adds no actionable information to compact output.
             repeated = prior and prior[0] == "claim" and prior == decoded
             if not change.reported and not repeated:
                 change.reported = True

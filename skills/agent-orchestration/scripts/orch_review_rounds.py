@@ -247,7 +247,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         ci_lines = []
         failed_checks, ci_fixes = [], []
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
-            return len(rows), record, (ci_lines, failed_checks, ci_fixes)
+            return len(rows), record, (ci_lines, failed_checks, ci_fixes), (None, 0, None)
         previous = rows[n - 1] if n <= len(rows) else {}
         earlier = rows[:n - 1]
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
@@ -282,6 +282,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 message += "; record the new report with " + retry(previous, explicit)
             raise ValueError(message)
         effective = dict(previous) if previous and added else {**previous, **record}
+        snapshot = None
         if event == "review-round":
             if not previous:
                 effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
@@ -306,8 +307,11 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result == "clean" and any(k not in REVIEW_NONBLOCKING_CLASSES for k in effective.get("finding_classes", {})):
                 raise ValueError("pass only follow-up or accepted-risk --finding-class for a clean review")
             effective["result"] = result
-            if not previous:
-                core._sibling_module("orch_review_cap").validate_new_round(
+            cap = core._sibling_module("orch_review_cap")
+            if previous:
+                snapshot = cap.history(core, path, record["repo"], record["ref"], assets)
+            else:
+                snapshot = cap.validate_new_round(
                     core, path, effective, assets, command_args, repo_dir, retry, names, aliases, options,
                 )
             core._sibling_module("orch_review_receipts").validate_review_evidence(
@@ -320,9 +324,26 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
+        report = _report_inputs(core, path, record, effective, previous, aliases, assets, snapshot)
         if effective != previous:
             _append_review(core, path, effective, previous, added, now)
-        return n, effective, (ci_lines, failed_checks, ci_fixes)
+        return n, effective, (ci_lines, failed_checks, ci_fixes), report
+
+
+def _report_inputs(core, path, record, effective, previous, aliases, assets, snapshot):
+    """Gather reporting inputs under the review lock before the new row is visible."""
+    if not snapshot:
+        return None, 0, None
+    repo, ref, author = record["repo"], record["ref"], effective.get("implementer")
+    if effective.get("cap_decision"):
+        if effective["cap_decision"] == "close-and-redesign":
+            # The compact cap projection intentionally omits report and evidence.
+            evidence = core._sibling_module("orch_review_cap").redesign_rounds(core, path, assets, repo, ref)
+            snapshot = evidence, snapshot[1], snapshot[2]
+        return snapshot, 0, None
+    pending = effective if effective != previous else None
+    total = _finding_total(core, path, repo, ref, author, aliases, pending)
+    return snapshot, total, _selected_rung(core, path, repo, ref, author, aliases)
 
 
 def _append_review(core, path, effective, previous, added, now):
@@ -593,7 +614,7 @@ def _review_round(core, a):
                 row["finding_classes"] = counts
             if a.resolves:
                 row["resolves"] = list(dict.fromkeys(a.resolves))
-        n, recorded, ci = _record_review(
+        n, recorded, ci, report = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
             rebase_from=a.rebase_from, merge_from=a.merge_from, assets=assets, options=options, command_args=a, retry=retry,
             catalog=lambda: review_catalog if review_catalog is not None else
@@ -604,17 +625,19 @@ def _review_round(core, a):
         return 1
     except ValueError as exc:
         return _report_review_record_error(core, exc)
-    return _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate, self_limit,
-                             n, recorded, row, retry, ci)
+    return _finish_recording(core, a, path, repo_dir, repo, ref, options, gate, self_limit,
+                             n, recorded, row, retry, ci, report)
 
 
-def _finding_total(core, path, repo, ref, implementer, aliases):
+def _finding_total(core, path, repo, ref, implementer, aliases, pending=None):
     if not implementer or not repo:
         return 0
     rounds = {}
     scoped = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=True)
               if row.get("event") in ("review-round", "escalate") and core._alias_repo(row.get("repo"), aliases) == repo
               and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref)]
+    if pending:
+        scoped.append((scoped[-1][0] + 1 if scoped else 0, dict(pending, exact_run=True)))
     start = max((i for i, (_, row) in enumerate(scoped, 1)
                  if row.get("event") == "escalate" and core._entry_role(row) == "implementer"), default=0)
     current = [(pos, row) for pos, row in scoped[start:] if row.get("event") == "review-round"]
@@ -635,15 +658,14 @@ def _selected_rung(core, path, repo, ref, implementer, aliases):
                 rung = candidate
     return rung or "<provider:model@effort>"
 
-def _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate, self_limit, n, recorded, row, retry, ci):
+def _finish_recording(core, a, path, repo_dir, repo, ref, options, gate, self_limit, n, recorded, row, retry, ci, report):
+    snapshot, total, rung = report
     try:
         if not a.self_review:
             cap = core._sibling_module("orch_review_cap")
-            n, handled = cap.report_recorded_cap(core, a, repo_dir, repo, ref, path, gate.assets, n, recorded, options)
+            n, handled = cap.report_recorded_cap(core, a, repo_dir, repo, ref, path, gate.assets, n, recorded, options, snapshot)
             if handled:
                 return 0
-        total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases)
-        rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)
     except (OSError, UnicodeError, ValueError):
         core._action("restore ledger access before reading review findings")
         return 1
