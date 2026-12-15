@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.97.4
+
+- Land-check reports pending required checks, enqueue errors, and the reason a pull request is missing from the merge queue, with a command to retry.
+
 ## 0.97.3
 
 - Forward each local RPC caller's environment and umask, run callers with another interpreter or startup locale locally, and refresh cached daemon settings and parsed assets after file changes.
