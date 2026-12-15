@@ -68,8 +68,11 @@ def main():
         return
     if sys.argv[1:] == ["--serve"]:
         dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
+        dispatcher.core._assets._worker_cache = {}
         for line in sys.stdin.buffer:
-            reply = dispatch(line, script, dispatcher)
+            context, raw = line.split(b"\t", 1)
+            with dispatcher.caller(json.loads(context)):
+                reply = dispatch(raw, script, dispatcher)
             print(reply, flush=True)
         return
     reply = dispatch(sys.stdin.buffer.read(), script)

@@ -56,13 +56,29 @@ elif args[0] == "graphql":
     if "enqueuePullRequest" in args[2]:
         assert "id=PR_7" in args and "head=" + state["head"] in args
         if state.get("rejected"):
+            print("gh: Queue temporarily locked\\nTry again", file=sys.stderr)
             sys.exit(1)
+        if state.get("graphql_error"):
+            print(json.dumps(dict(errors=[dict(message="Queue permission denied\\nRetry after restoring access")])))
+            sys.exit()
         if "closingIssuesReferences" in state.get("status", {}):
             state["status"]["mergeQueueEntry"] = {"id": "E"}
             path.write_text(json.dumps(state))
         print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="E", enqueuedAt="2026-01-02T00:00:00Z"))))))
     elif "timelineItems" in args[2] or "closingIssuesReferences" in args[2]:
-        status = {"timelineItems": {"nodes": []}, **state["status"]}
+        if state.get("checks_unavailable") and "statusCheckRollup" in args[2]:
+            print(state.get("checks_error", "gh: denied access to checks"), file=sys.stderr)
+            sys.exit(1)
+        status = dict(headRefOid=state["head"], baseRefName=state["base_ref"], merged=False,
+                      mergeQueueEntry=None, mergeStateStatus="BLOCKED", timelineItems={"nodes": []})
+        status.update(state.get("status", {}))
+        if "statusCheckRollup" in args[2]:
+            contexts = {"nodes": state.get("required_checks", [])}
+            if "cursor=next" in args:
+                contexts = {"nodes": state["required_checks_next"]}
+            elif "required_checks_next" in state:
+                contexts["pageInfo"] = {"hasNextPage": True, "endCursor": "next"}
+            status["commits"] = {"nodes": [{"commit": {"statusCheckRollup": {"contexts": contexts}}}]}
         if "closingIssuesReferences" in args[2]:
             kinds = {"RemovedFromMergeQueueEvent": "REMOVED_FROM_MERGE_QUEUE_EVENT",
                      "HeadRefForcePushedEvent": "HEAD_REF_FORCE_PUSHED_EVENT",
@@ -207,6 +223,14 @@ else:
             },
         ))
         options = ("--ref", issue, "--operation", "merge")
+        state = json.loads(self.forge.read_text())
+        self.set_forge(**state, required_checks=[{"context": "Build", "state": "EXPECTED", "isRequired": True}])
+        held = self.github_gate(*options, rc=3).splitlines()[-1]
+        self.assertIn(f"held: wait for required checks on {self.head}, then rerun this command (pending: Build)", held)
+        self.assertIn("--operation merge", held)
+        self.assertNotIn("--plan", held)
+        self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
+        self.set_forge(**state)
         self.assertEqual(self.github_gate(*options).splitlines()[-1], "queued")
         self.assertFalse(self.receipt.exists())
         self.assertEqual(self.github_gate(*options).splitlines()[-1], "queued")
@@ -298,9 +322,98 @@ else:
         self.set_forge(pr_base=self.base, queue={"id": "Q"}, rejected=True)
         self.github_gate("--write-receipt", str(self.receipt))
         out = self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
-        self.assertIn("--status", out)
+        self.assertIn("GitHub enqueuePullRequest failed: gh: Queue temporarily locked Try again", out)
+        self.assertRegex(out, r"retry with orch\.py land-check .*--operation merge .*--receipt")
         self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
         self.assertNotIn('"PUT"', self.github_calls.read_text())
+
+    def test_required_checks_wait_then_queue_with_same_receipt(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, required_checks=[
+            {"context": "Lint", "state": "PENDING", "isRequired": False},
+        ], required_checks_next=[
+            {"name": "Build", "conclusion": None, "isRequired": True},
+        ])
+        self.github_gate("--write-receipt", str(self.receipt))
+        args = ("--receipt", str(self.receipt))
+        execute = (*args, "--operation", "merge")
+        out = self.github_gate(*execute, rc=3)
+        self.assertIn(f"wait for required checks on {self.head}, then rerun this command (pending: Build)", out)
+        self.assertNotIn("--plan", out)
+        self.assertNotIn("--write-receipt", out)
+        self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
+        self.assertIn(f"required checks pending on {self.head} (Build)", self.github_gate(*args, "--status"))
+        self.set_forge(pr_base=self.base, queue={"id": "Q"})
+        self.assertIn("action: queued", self.github_gate(*execute))
+
+    def test_status_of_queued_pr_degrades_when_checks_are_unreadable(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"})
+        self.github_gate("--write-receipt", str(self.receipt))
+        args = ("--receipt", str(self.receipt))
+        self.github_gate(*args, "--operation", "merge")
+
+        for state, expected in [
+            ({"mergeQueueEntry": {"id": "E"}}, "pending; recheck with"),
+            ({"merged": True, "mergeCommit": {"oid": self.base}}, f"merged at {self.base}"),
+            ({}, "no queue entry and GitHub supplied no reason"),
+        ]:
+            with self.subTest(state=state):
+                self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=state, checks_unavailable=True)
+                out = self.github_gate(*args, "--status")
+                self.assertIn(expected, out)
+                self.assertIn("GitHub checks unreadable: gh: denied access to checks", out)
+
+        self.github_gate("--write-receipt", str(self.receipt))
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, checks_unavailable=True,
+                       status={"mergeQueueEntry": {"id": "E"}})
+        out = self.github_gate(*args, "--status")
+        self.assertIn("pending; recheck with", out)
+        self.assertIn("GitHub checks unreadable: gh: denied access to checks", out)
+
+    def test_not_admitted_with_inaccessible_checks_guides_token_recovery(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"})
+        self.github_gate("--write-receipt", str(self.receipt))
+        error = "gh: Resource not accessible by integration (HTTP 403)"
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, checks_unavailable=True, checks_error=error)
+
+        out = self.github_gate("--receipt", str(self.receipt), "--status")
+        self.assertIn(f"note: GitHub checks unreadable: {error}", out)
+        action = out.splitlines()[-1]
+        self.assertIn("not admitted; no queue entry (merge state BLOCKED)", action)
+        self.assertIn("grant the token read access to check runs and commit statuses", action)
+        self.assertIn("recheck with orch.py land-check --status", action)
+        self.assertNotIn("--operation merge", out)
+        self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
+
+    def test_required_check_wait_records_a_gate_without_friction(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, required_checks=[
+            {"name": "Build", "conclusion": None, "isRequired": True},
+        ])
+        self.github_gate("--write-receipt", str(self.receipt))
+        before = len(self.ledger.read_text().splitlines())
+        self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
+        events = [json.loads(line) for line in self.ledger.read_text().splitlines()[before:]]
+        self.assertEqual([row["reason"] for row in events if row["event"] == "gate"], ["checks-pending"])
+        self.assertFalse(any(row["event"] == "friction" for row in events))
+
+    def test_queue_check_read_failure_names_the_precheck(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, checks_unavailable=True)
+        self.github_gate("--write-receipt", str(self.receipt))
+        out = self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
+        self.assertIn("enqueue pre-check failed (read required checks): gh: denied access to checks", out)
+        self.assertIn("--operation merge", out.splitlines()[-1])
+        self.assertNotIn("enqueuePullRequest(", self.github_calls.read_text())
+
+    def test_graphql_enqueue_error_is_reported_on_one_line(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, graphql_error=True)
+        self.github_gate("--write-receipt", str(self.receipt))
+        out = self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
+        self.assertIn("GitHub enqueuePullRequest failed: Queue permission denied Retry after restoring access", out)
 
     def test_required_verifies_queue_and_never_falls_back_to_merge(self):
         self.install_github_double()
@@ -355,7 +468,7 @@ else:
         for nodes in ([], [old]):
             self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=dict(status, timelineItems={"nodes": nodes}))
             out = self.github_gate(*args, "--status")
-            self.assertIn("not admitted", out)
+            self.assertIn("not admitted; no queue entry (merge state BLOCKED)", out)
             self.assertNotIn("removed:", out)
         self.github_gate(*args, "--operation", "merge")
         out = self.github_gate(*args, "--status")

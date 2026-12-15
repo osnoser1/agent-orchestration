@@ -43,6 +43,20 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.execute("merge")
         self.assertEqual(self.operations(), ["read", "read", "read", "queue", "read", "read", "merge"])
 
+    def test_status_advice_for_queued_receipt_does_not_loop(self):
+        with self.adapter.open("a") as script:
+            script.write('if operation == "status":\n    print(json.dumps({"status": "not admitted"}))\n')
+        self.set_forge(merge_queue=True)
+        self.prepare()
+        self.execute("merge")
+        self.assertEqual(json.loads(self.receipt.read_text())["decision"], "queued")
+
+        out = self.gate("--receipt", str(self.receipt), "--status")
+        self.assertIn("action: not admitted", out)
+        _, *args = shlex.split(out[out.index("orch.py "):])
+        self.assertIn("action: pass the receipt", self.cli(*args))
+        self.assertEqual(json.loads(self.receipt.read_text())["decision"], "land")
+
     def test_stale_base_rerun_refreshes_forge_receipt(self):
         self.prepare()
         old_receipt = self.receipt.read_text()
