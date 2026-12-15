@@ -1,0 +1,160 @@
+"""Run spelling, historical projections and the final review claim."""
+
+from concurrent.futures import ThreadPoolExecutor
+from itertools import product
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import orch
+from tests.test_land_receipts import ReceiptFixture, SKILL
+
+setUpModule = isolate_module
+runs = orch._runs
+
+
+class RunIdentity(unittest.TestCase):
+    def test_key_is_injective_over_escape_spellings_and_depths(self):
+        parts = ("x", "9", ":", "%3A", "%3a", "%253A", "%25253A", "/", "%2F", "%2f", "%252F", "%78")
+        seen = {}
+        for length in range(1, 5):
+            for tokens in product(parts, repeat=length):
+                raw = "".join(tokens)
+                turn = runs.parse(raw)
+                self.assertEqual(turn.raw, raw)
+                self.assertEqual(runs.key(raw), turn.key)
+                self.assertEqual(seen.setdefault(turn.key, raw), raw)
+
+    def test_invalid_runs_never_match(self):
+        for bad in (None, {}, 1, "", "%", "%G1", "%00", "%20", "%FF", "%C0%BA", "%252525253A", "x" * 201):
+            with self.subTest(bad=bad):
+                self.assertIsNone(runs.key(bad))
+                self.assertFalse(runs.same(bad, bad))
+                with self.assertRaises(ValueError):
+                    runs.parse(bad)
+
+    def test_legacy_projection_never_guesses_or_mutates(self):
+        first = {"worker_run": "x:y"}
+        rows = [(1, first), (2, {"run_id": "x%3Ay", "resolves": ["x:y"]})]
+        view = runs.historical(rows)
+        self.assertEqual(view[0][1]["worker_run"], "x%3Ay")
+        self.assertEqual(view[1][1]["resolves"], ["x%3Ay"])
+        self.assertEqual(first, {"worker_run": "x:y"})
+        for extra in ({"run_id": "x%253Ay"}, {"run_id": "x:y", "exact_run": True}):
+            ambiguous = [*rows, (3, extra)]
+            self.assertEqual(runs.historical(ambiguous), ambiguous)
+
+    def test_findings_coalesce_only_unambiguous_historical_runs(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "ledger.jsonl"
+            row = dict(event="review-round", repo="app", ref="PR-7", implementer="author", finding_classes={"security": 1})
+            for ids, expected in [(("x:y", "x%3Ay"), 1), (("x:y", "x%3Ay", "x%253Ay"), 3)]:
+                path.write_text("".join(json.dumps(dict(row, run_id=value)) + "\n" for value in ids))
+                self.assertEqual(orch._review_rounds._finding_total(orch, str(path), "app", "PR-7", "author", {}), expected)
+
+    def test_cap_history_matches_legacy_only_when_unambiguous(self):
+        decision = {"event": "review-cap", "worker_run": "x:y", "repo": "app", "ref": "PR-7"}
+        final = {"event": "review-round", "run_id": "x%3Ay", "repo": "app", "ref": "PR-7", "cap_decision": "land"}
+        cap = orch._sibling_module("orch_review_cap")
+        rows = [(1, decision), (2, final)]
+        self.assertEqual(cap.history(orch, None, "app", "PR-7", {}, entries=rows)[2], final)
+        rows.append((3, {**final, "run_id": "x%253Ay"}))
+        self.assertFalse(cap.history(orch, None, "app", "PR-7", {}, entries=rows)[2])
+
+    def test_legacy_tier_selection_uses_exact_usage_key(self):
+        usage = orch._usage_module()
+        tiers = orch._sibling_module("orch_usage_tiers")
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "ledger.jsonl"
+            ids = ["a/b", "a%2Fb", "a%252Fb"]
+            rows = [dict(event="select", ts="2026-11-20T20:59:59Z", worker_run=value) for value in ids]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            lookup = tiers._tier_selection_lookup(orch, usage, str(path), {}, None, None, None)
+            for value in ids:
+                match = lookup({"run_key": usage._run_key("t3", value)}, None)
+                self.assertEqual(match["worker_run"], value)
+
+    def test_failed_paired_write_does_not_claim_cap(self):
+        receipts = orch._sibling_module("orch_selection_receipts")
+        receipt = {"run_id": "pick", "rung": "pool-b:engine-b@high"}
+        check = ("off", [], [], None, {"binding": {"run": "w", "worker": None, "executed": None}})
+        decision = {"base": "base", "head": "head", "ts": "start", "event": "review-cap"}
+        claim = runs.claim(decision, "pick", "w", None, None, "now")
+        with patch.object(orch, "_append_ledger", side_effect=OSError) as append:
+            with self.assertRaises(OSError):
+                receipts.bind(orch, "ledger", receipt, "PR-7", orch.get_now(None), check, companion=claim)
+        append.assert_called_once()
+        self.assertEqual(append.call_args.kwargs["companion"], claim)
+        self.assertEqual(append.call_args.args[1]["worker_run"], "w")
+        self.assertNotIn("worker_run", decision)
+
+
+class ReviewAttempts(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.scope()
+        self.review_limit(1)
+        self.record("initial", self.head, result="findings")
+        self.args = ("--repo-dir", str(self.checkout), "--ref", self.ref)
+        self.cli("review-round", "--cap", *self.args, *self.range)
+        self.run_id = "run:thread:mcp%3Alaunch%3Aabc:ordinal:1"
+        self.obs = self.root / "obs.json"
+        self.obs.write_text(json.dumps(dict(run=self.run_id, provider="pool-b", model="engine-b",
+                                            effort="high", service_tier="default")))
+
+    def claims(self):
+        return [json.loads(line) for line in self.ledger.read_text().splitlines() if "worker_run" in line
+                and json.loads(line).get("event") in ("select", "review-cap")]
+
+    def test_replay_claim_and_refuse_selection_or_run_substitution(self):
+        for pick in ("one", "two"):
+            self.cli("select", "--final-review", "--role", "reviewer", *self.args, "--run-id", pick,
+                     "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b")
+        args = ("dispatch-check", "--final-review", *self.args, "--observed", str(self.obs), "--selection")
+        self.cli(*args, "one")
+        claimed = self.claims()
+        self.assertEqual([row["event"] for row in claimed], ["select", "review-cap"])
+        decision = claimed[-1]
+        self.assertEqual((decision["base"], decision["head"], decision["selection"], decision["worker_run"]),
+                         (self.base, self.head, "one", self.run_id))
+        self.assertTrue(decision["cycle"])
+        self.cli(*args, "one")
+        self.cli(*args, "two", rc=1)
+        self.cli(*args, "one", "--worker-run", "another", rc=1)
+        self.assertEqual(self.claims(), claimed)
+
+    def test_racing_dispatches_leave_one_consistent_pair(self):
+        def dispatch(pick):
+            return run_cli(SKILL / "scripts/orch.py", "dispatch-check", "--final-review", *self.args,
+                           "--worker-run", "turn-" + pick, "--selection", pick, "--catalog", str(self.catalog),
+                           cwd=self.root, env=self.env, capture_output=True, text=True)
+
+        for pick in ("a", "b"):
+            self.cli("select", "--final-review", "--role", "reviewer", *self.args, "--run-id", pick,
+                     "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(dispatch, ("a", "b")))
+        self.assertEqual(sorted(p.returncode for p in results), [0, 3], results)
+        selection, decision = self.claims()
+        self.assertEqual(selection["run_id"], decision["selection"])
+        self.assertEqual(selection["worker_run"], decision["worker_run"])
+        self.assertEqual(decision["worker_run"], "turn-" + decision["selection"])
+
+    def test_observed_run_without_receipt(self):
+        args = ("dispatch-check", "--final-review", *self.args, "--role", "reviewer",
+                "--expected", "pool-b:engine-b@high", "--observed", str(self.obs))
+        self.cli(*args, "--worker-run", "wrong", rc=1)
+        self.cli(*args, "--base", self.head, "--head", self.base, rc=1)
+        self.assertFalse(self.claims())
+        self.cli(*args)
+        self.assertEqual(self.claims()[0]["worker_run"], self.run_id)
+
+    def test_observed_run_with_verification_off(self):
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "preferences: {review: {max_rounds: 1}, dispatch: {verify: off}}\n")
+        self.cli("dispatch-check", "--final-review", *self.args, "--role", "reviewer",
+                 "--expected", "pool-b:engine-b@high", "--observed", str(self.obs))
+        self.assertEqual(self.claims()[0]["worker_run"], self.run_id)

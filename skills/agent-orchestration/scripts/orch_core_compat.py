@@ -594,10 +594,10 @@ _EXPORTS = (
         '_review_pointer',
         '_review_report',
         '_has_range_diff',
-        '_unresolved_reviews',
         '_review_blocking_classes',
         '_review_nonblocking_classes',
     ), (
+        '_unresolved_reviews',
         '_review_rows',
         '_review_author_runs',
         '_review_resolution_rows',

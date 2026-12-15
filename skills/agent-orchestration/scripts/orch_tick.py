@@ -80,19 +80,19 @@ def _tick_stalls(core, threads, options, now, previous):
         if thread.get("notifies") or thread.get("pending_work") is False:
             continue
         tid = thread["id"]
-        run = [thread["ref"], thread.get("run_id")]
+        clock_key = [thread["ref"], thread.get("run_id")]
         if thread["state"] not in ("running", "waiting", "idle") or thread.get("wait_kind"):
-            clocks[tid] = {"run": run, "waiting": True}
+            clocks[tid] = {"run": clock_key, "waiting": True}
             continue
         old = core._map(previous.get(tid))
         past_run = old.get("run")
-        if old.get("waiting") and isinstance(past_run, list) and past_run[:1] == run[:1]:
+        if old.get("waiting") and isinstance(past_run, list) and past_run[:1] == clock_key[:1]:
             resumed = now
         else:
-            resumed = core._ts(old) if past_run == run else None
+            resumed = core._ts(old) if past_run == clock_key else None
         progress = core._ts({"ts": thread.get("progress_at")})
         if resumed and (not progress or resumed > progress):
-            clocks[tid] = {"run": run, "ts": resumed.isoformat()}
+            clocks[tid] = {"run": clock_key, "ts": resumed.isoformat()}
             since, source = resumed, "runnable since"
         else:
             since, source = progress, "last progress"
@@ -104,7 +104,7 @@ def _tick_stalls(core, threads, options, now, previous):
         if age >= limit:
             stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
             label = core._shown(core._clean_ref(tid), 50)
-            key = json.dumps([tid, *run, since.astimezone(timezone.utc).isoformat()], separators=(",", ":"))
+            key = json.dumps([tid, *clock_key, since.astimezone(timezone.utc).isoformat()], separators=(",", ":"))
             key = f"stall:{key}"
             crossings[key] = f"{label}: no progress for {age} min ({source} {stamp}; {core._shown(work, 50)} limit {limit} min)"
             labels[key] = core._clean_ref(thread["ref"])
@@ -141,7 +141,7 @@ def _managed_tick(core, snapshot, plan, options):
                 or t["id"] not in row["threads"]):
             continue
         done = core._state_kind(row["state"], options) == "done"
-        if not isinstance(run, str) or not core.RUN_ID.fullmatch(run):
+        if not isinstance(run, str) or not core._runs.key(run):
             if done:
                 continue
             raise ValueError("refresh the managed snapshot with the closed child's verified run_id")

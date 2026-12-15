@@ -299,6 +299,8 @@ def self_test_cases():
          lambda r: _append(r, "AGENTS.md", "\nRun `orch.py check --full`, then `orch.py select --full`; `--bogus` outside a mention is ignored.\n"), None),
         ("subcommand missing from README", "cli",
          lambda r: _edit(r, "README.md", ", `orch.py select --full`", ""), None),
+        ("raw worker turn comparison", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef matches(row, turn):\n    return row.get("worker_run") == turn\n'), None),
         ("unregistered preference", "knobs",
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo.missing", 3)\n'), None),
         ("undocumented preference", "knobs",

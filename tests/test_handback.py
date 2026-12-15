@@ -157,6 +157,13 @@ class HandbackTests(RetroWorkspace):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("handback: incomplete", result.stdout)
 
+    def test_encoded_select_and_handback_preserve_the_turn(self):
+        self.select("worker%253A1", provider="pool-a")
+        self.select("worker%3A1", provider="pool-b")
+        self.handback("STATUS: INCOMPLETE", "--run-id", "worker%253A1")
+        self.assertEqual(self.rows()[-1]["run_id"], "worker%253A1")
+        self.assertEqual(self.rows()[-1]["provider"], "pool-a")
+
     def test_records_selection_and_continued_turn_then_escalates(self):
         self.select("first")
         _, action = self.handback("Partial changes", "--expect-pr")

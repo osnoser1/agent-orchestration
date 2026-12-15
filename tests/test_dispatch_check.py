@@ -525,3 +525,51 @@ class DispatchCheckTests(unittest.TestCase):
         self.assertEqual((verified["run_id"], verified["effective"]), ("run-a", "pool-a:gpt-6-2-sol@high"))
         self.assets.write_text("preferences: {dispatch: {verify: off}}\n")
         self.assertTrue(self.cli(*record, data=raw).endswith("action: none; dispatch already recorded\n"))
+
+    def test_encoded_child_and_explicit_run_replay_only_exact_binding(self):
+        raw = self.receipt_fixture()
+        raw.pop("runId")
+        run = "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aabc:ordinal:1"
+        self.select_receipt()
+        self.cli("dispatch-check", "--selection", "selection-api", "--ref", "api", "--harness", "t3",
+                 "--catalog", self.catalog, "--worker-run", run, "--observed", "-", data=raw)
+        self.bind_receipt(data={**raw, "childRunId": run})
+        self.bind_receipt(data={**raw, "childRunId": run.replace("%253A", "%3A")}, want=1)
+        self.assertEqual([r["worker_run"] for r in self.rows() if r["event"] == "select"], [run])
+
+    def test_encoded_interrupt_and_unusable_optional_observations(self):
+        run = "run:thread:mcp%3Alaunch%3Aabc:ordinal:1"
+        raw = {"threadId": "thread-a", "projectId": "project-a", "runId": run,
+               "modelSelection": {"instanceId": "pool-a", "model": MODEL,
+                                  "options": {"reasoningEffort": "extra-high", "serviceTier": "standard"}}}
+        args = ("--harness", "t3", "--observed", "-")
+        self.assertIn(f'"runId":"{run}"', self.check(EXPECTED, *args, data=raw, want=3))
+
+    def test_unusable_optional_observation_is_ignored(self):
+        args = ("--harness", "t3", "--observed", "-")
+        raw = {"instanceId": "pool-a", "model": MODEL, "options": {"effort": "extra-high", "serviceTier": "standard"}}
+        for bad in ("bad id", 123, "x" * 250):
+            self.assertIn("dispatch-check: ok", self.check(f"pool-a:{MODEL}@xhigh", *args, data={**raw, "runId": bad}))
+
+    def test_invalid_optional_run_does_not_drop_friction(self):
+        result = run_cli(ORCH, "log", "--event", "friction", "--category", "navigation", "--ref", "task-0", "--note", "x",
+                 "--severity", "P3", "--unlinked", "--run-id", "bad id", "--assets", str(self.assets),
+                         cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("run_id", self.rows()[0])
+
+    def test_invalid_binding_is_actionable_and_bounded(self):
+        raw = self.receipt_fixture()
+        self.select_receipt()
+        for bad in ("bad%20id", "bad%", "x" * 201, {"x": "y" * 3000}):
+            out = self.bind_receipt(data={**raw, "runId": bad}, want=1)
+            self.assertIn("--worker-run", out)
+            self.assertIn("invalid run ID", out)
+            self.assertLess(len(out), 600)
+
+    def test_encoded_legacy_worker_passes_receipt_audit(self):
+        raw = self.receipt_fixture()
+        self.select_receipt()
+        self.bind_receipt(data=raw)
+        self.ledger.write_text(self.ledger.read_text().replace("run-api", "run%3Aapi"))
+        self.assertNotIn("invalid selection binding", self.cli("ledger-check"))

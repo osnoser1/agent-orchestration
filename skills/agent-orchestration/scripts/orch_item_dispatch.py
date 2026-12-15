@@ -194,7 +194,7 @@ def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, ass
     if record is not None and "thread" in record:
         if a.thread is not None and a.thread != [record["thread"]]:
             raise ValueError("use the child ID already recorded for this dispatch")
-        if a.worker_run and record.get("run") not in (None, a.worker_run):
+        if a.worker_run and "run" in record and not core._runs.same(record["run"], a.worker_run):
             raise ValueError("use the run ID already recorded for this dispatch")
         if a.worker_run and record.get("harness") not in (None, a.thread_harness):
             raise ValueError("use the harness already recorded for this dispatch")
@@ -224,7 +224,7 @@ def _record_item_dispatch(core, a, plan, row, changes, options, now, key, receip
         if not event or milestone.get("applied") or event.get("request_id") != key:
             continue
         if (thread != event["worker"] or a.thread_harness not in (None, event["harness"])
-                or a.worker_run not in (None, event["run_id"])):
+                or a.worker_run is not None and not core._runs.same(a.worker_run, event["run_id"])):
             raise ValueError("match the worker, harness and run in the interrupted milestone")
         if bind_selection is not None:
             bind_selection()
@@ -310,7 +310,7 @@ def _item_completion(core, a, plan, row, state, options, now, *, emit=True):
     key = _completion_key(item, a.thread[0], a.complete_event)
     receipts = _dispatch_receipts(core, path)
     binding = core._current_dispatch_worker(row, a.thread[0], receipts)
-    if binding and binding["run"] != a.complete_event:
+    if binding and not core._runs.same(binding["run"], a.complete_event):
         raise ValueError("use the run ID recorded by item --dispatch")
     record = receipts.get(key)
     if record and record["target"] != state:

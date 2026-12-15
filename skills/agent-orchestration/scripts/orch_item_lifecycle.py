@@ -31,7 +31,7 @@ def _lifecycle_event(core, raw, options):
         raise ValueError("give the verified lifecycle event its item, worker, harness, run_id and kind")
     item, worker, harness, run = (raw[k] for k in ("item", "worker", "harness", "run_id"))
     if (not core._ITEM_ID.fullmatch(item) or not core._thread_id(worker, options["thread_id_max_chars"])
-            or not core._THREAD_HARNESS.fullmatch(harness) or not core.RUN_ID.fullmatch(run)
+            or not core._THREAD_HARNESS.fullmatch(harness) or not core._runs.key(run)
             or (harness == "codex" and not core._codex_session_id(worker))):
         raise ValueError("use verified item, worker, harness and run IDs")
     changes = {key: raw[key].strip() for key in _LIFECYCLE_FIELDS if key in raw}
@@ -58,7 +58,8 @@ def _lifecycle_worker(core, event, row, receipts):
     if request and record.get("item") == row["id"] and core._unsettled_dispatch(record):
         return request
     if (current and (not request or record is current) and worker in row["threads"]
-            and row["thread_harnesses"].get(worker) == harness and (current["harness"], current["run"]) == (harness, run)):
+            and row["thread_harnesses"].get(worker) == harness and current["harness"] == harness
+            and core._runs.same(current["run"], run)):
         return None
     raise ValueError("match the recorded worker, harness and run; to bind a verified run use "
                      "item PLAN ID --dispatch STEP --thread ID --thread-harness HARNESS --worker-run RUN")

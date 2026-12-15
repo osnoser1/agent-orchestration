@@ -85,8 +85,8 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
     resolutions = []
     for run in runs:
         flag = "--resolves " + shlex.quote(run)
-        if run not in targets or run == run_id:
-            others = [value for value in runs if value != run]
+        if core._runs.key(run) not in targets or core._runs.same(run, run_id):
+            others = [value for value in runs if not core._runs.same(value, run)]
             raise ValueError(f"{flag} requires an earlier findings run for this item; find the recorded ID "
                              f"and add it to {retry(row, others)}")
         m, prior = targets[run]

@@ -97,7 +97,7 @@ def _expected_repo(core, a, root, repo):
 
 
 def _run_id(core, value):
-    return value if isinstance(value, str) and core.RUN_ID.fullmatch(value) else None
+    return value if isinstance(value, str) and core._runs.key(value) else None
 
 
 def _rung(core, row):
@@ -158,7 +158,7 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
                 active.pop((item, row_run), None)
                 if row.get("outcome") in core.HANDBACK_OUTCOMES:
                     recent[(item, _rung(core, row))] = row
-                    if row_run == run:
+                    if core._runs.same(row_run, run):
                         matching_run[(item, row_run)] = {**matching_run.get((item, row_run), {}), **row}
                 else:
                     matching_run.pop((item, row_run), None)
@@ -176,7 +176,7 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
             if row_run:
                 latest = latest_selection if event == "select" else latest_dispatch
                 latest[item] = key
-            if row_run and row_run == run:
+            if row_run and core._runs.same(row_run, run):
                 matching_run[key] = active[key]
 
     candidates = matching_run if run and matching_run else {
