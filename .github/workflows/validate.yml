@@ -91,6 +91,25 @@ jobs:
           else
             python3 -I tools/repo.py check
           fi
+      - name: Fuzz changed gate rules
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 2
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          story="$RUNNER_TEMP/gate-fuzz-counterexample.json"
+          rc=0
+          python3 -I tools/repo.py gate-fuzz --base "origin/$BASE_REF" --output "$story" || rc=$?
+          if [ "$rc" -eq 1 ]; then
+            echo "::warning::A gate decision changed. Review the counterexample in the job summary."
+            {
+              printf '### Gate counterexample\n\n```json\n'
+              cat "$story"
+              printf '```\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
       - name: Only agent-orchestration is installable
         run: |
           rc=0

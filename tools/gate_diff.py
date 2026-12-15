@@ -50,11 +50,20 @@ def overlay_worktree(root, destination):
     return paths
 
 
+def stage_trees(root, base, temp):
+    old, new = temp / "base", temp / "branch"
+    start = archive(root, base, old)
+    end = archive(root, "HEAD", new)
+    changed = overlay_worktree(root, new)
+    return old, new, start, end, changed
+
+
 class History:
     def __init__(self, root, cwd, story):
         self.cwd = cwd
-        self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
-        inputs = root / behaviour.FIXTURES / "inputs"
+        self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0",
+                        AO_HOST_ID="gate-story-host")
+        self.inputs = inputs = root / behaviour.FIXTURES / "inputs"
         for name in ("catalog.yaml", "pools.yaml"):
             shutil.copy(inputs / name, cwd)
         if "max_rounds" in story:
@@ -142,6 +151,9 @@ class History:
                     "--observed", "observed.json"]
         elif kind == "land-check":
             args = ["land-check", "--repo", "checkout", "--risk", self.risk, *span, "--available", AVAILABLE]
+            if target := event.get("forge_target"):
+                shutil.copy(self.inputs / "landing-adapter", self.cwd)
+                args += ["--adapter", "./landing-adapter", "--target", target, "--operation", "merge"]
         else:
             raise ValueError(f"unknown event {kind}")
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
@@ -203,6 +215,10 @@ class History:
         result = self.invoke(script, args)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
+        if not actions and event.get("forge_target"):
+            actions = re.findall(r"^held: .*?; action: (.+)$", output, re.M)
+            if result.returncode == 0 and not actions:
+                actions = re.findall(r"^(queued|merged)$", output, re.M)
         if not actions or result.returncode not in (0, 1, 3):
             raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
@@ -231,6 +247,10 @@ def action_commands(action):
 def observe(rc, output, action, rows):
     decision = {"rc": rc, "text": action, "output": output.splitlines(),
                 "action": action.split(";")[0], "next": action_commands(action)}
+    decision["ledger_delta"] = [
+        {key: value for key, value in row.items() if key not in {"ts", "idempotency_key", "skill_version"}}
+        for row in rows
+    ]
     decision["commands"] = list(decision["next"])
     select = decision["next"].get("select", [])
     decision["selection"] = select[select.index("--run-id") + 1] if "--run-id" in select else None
@@ -270,8 +290,11 @@ def observe_receipts(decision, rows):
 
 
 def replay_story(root, tree, story, *, existing=False):
+    """Use a stable workspace name for commands that infer the repo from cwd."""
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
-        history = History(root, Path(folder).resolve(), story)
+        workspace = Path(folder).resolve() / "workspace"
+        workspace.mkdir()
+        history = History(root, workspace, story)
         rows = []
         for i, event in enumerate(story["events"], 1):
             try:
@@ -293,17 +316,26 @@ def mismatches(expected, actual, prefix=""):
                 continue
             wanted = wanted["$optional"]
         value = actual.get(key, MISSING)
+        if wanted == MISSING:
+            if key in actual:
+                yield field, wanted, value
+            continue
         if isinstance(wanted, dict) and key in actual and isinstance(value, dict):
             yield from mismatches(wanted, value, field + ".")
         elif key not in actual or wanted != value or type(wanted) is not type(value):
             yield field, wanted, value
 
 
-def differences(expected, actual):
+def changed_fields(expected, actual):
     for key in sorted(expected.keys() | actual.keys()):
         left, right = expected.get(key, MISSING), actual.get(key, MISSING)
-        if left != right or type(left) is not type(right):
-            yield f"{key}: {left!r} -> {right!r}"
+        if (key in expected) != (key in actual) or left != right or type(left) is not type(right):
+            yield key, left, right
+
+
+def differences(expected, actual):
+    for key, left, right in changed_fields(expected, actual):
+        yield f"{key}: {left!r} -> {right!r}"
 
 
 def expectation_errors(event, old, new, prefix):
@@ -364,10 +396,7 @@ def evaluate(root, base, temp, advisory):
     stories = sorted((root / STORIES).glob("*.json"))
     if not stories:
         raise ValueError(f"add a story under {STORIES}")
-    old, new = temp / "base", temp / "branch"
-    start = archive(root, base, old)
-    end = archive(root, "HEAD", new)
-    changed = overlay_worktree(root, new)
+    old, new, start, end, changed = stage_trees(root, base, temp)
     paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
     modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
     warnings, errors, unchanged = [], [], []

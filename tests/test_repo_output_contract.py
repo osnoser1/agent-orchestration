@@ -221,6 +221,16 @@ class RepoContract(unittest.TestCase):
         self.assert_command_contract(Case(["gate-diff", "--base", "no-such-ref"], 2, CHECK_FINAL, rc=1,
                                           shows=("git fetch origin && python3 tools/repo.py gate-diff --base no-such-ref --full",)))
 
+    def test_gate_fuzz_contract(self):
+        root = self.fixture(self.repo._git_repo)
+        command = (REPO, "gate-fuzz", "--root", root, "--base")
+        clean = run_cli(*command, "HEAD", cwd=root, capture_output=True, text=True)
+        self.assertEqual((clean.returncode, clean.stdout, clean.stderr),
+                         (0, "ok: gate-fuzz: no mapped gate rule changed\n", ""))
+        invalid = run_cli(*command, "no-such-ref", cwd=root, capture_output=True, text=True)
+        self.assertEqual((invalid.returncode, invalid.stdout), (2, ""))
+        self.assertIn("action: ", invalid.stderr)
+
     def test_golden_diff_contract(self):
         self.assert_command_contract(self.golden_diff_case(), self.golden_diff_case(err=True))
 

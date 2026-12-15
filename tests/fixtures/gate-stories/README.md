@@ -11,6 +11,10 @@ Add a JSON file here. Use a reviewed policy or reproduction to write each
 `expect`. Every event ends a prefix. Only listed fields must match on the branch.
 The comparison includes all CLI output, even when a story asserts only the
 short action. Use `{"$optional": value}` for a field that must match if present.
+Use `{"$missing": true}` to require an absent field. Each prefix compares its
+ordered ledger rows with `ts`, `idempotency_key`, and `skill_version`
+omitted and a fixed synthetic host ID. The normalized rows are available to
+expectations as `ledger_delta`.
 
 For an outstanding issue, set `known_failure` on the story and pin each
 affected event's `known_actual` to the failing fields and values. Use dotted
@@ -38,6 +42,8 @@ replay path. Both CLIs must complete each event.
 - `report`, `cap`, `dispatch`, `observe` and `land-check` call the corresponding
   CLI with synthetic pools. Dispatch defaults to a final reviewer. Set
   `"role": "implementer"` for worker dispatch. Extra `args` accepts commit names in braces.
+  Set `forge_target` on `land-check` to exercise the linked-issue route using
+  the same offline forge fixture as the behaviour suite.
   `follow` runs the named command from the current action chain with a fake
   observation or verdict. Supply `run` to replace an automatic selection ID
   with a deterministic one. See [the rebase loop](rebased-final-review-loop.json).
@@ -45,3 +51,21 @@ replay path. Both CLIs must complete each event.
   `decision`, `cap_decision`, `budget` (used/limit), `identity`, `worker_run`,
   `range`, `mode`, `finding_classes`, `resolves`, `evidence`, `used` (receipt
   run), `close_and_redesign` or `interrupt` where emitted. Use symbolic ranges such as `{B}..{H}`.
+
+## Generated variations
+
+Run `python3 tools/repo.py gate-fuzz --base origin/main` after editing a gate.
+The command maps changed Python modules to the inputs their rules read and
+tries every pair of relevant input values on the applicable seeds. It varies
+ref spelling, run identity, report and dispatch order, and whether the cap is
+reached. Each event invokes a fresh CLI against the same ledger, including
+when a dispatch is retried. Update `MODULES` in `tools/gate_fuzz.py` when
+adding a rule module that reads one of these inputs.
+
+Exit 1 prints the first counterexample as JSON on stdout and diagnostics on
+stderr. Use `--output FILE` to save the JSON to a new file. The reducer
+removes events while preserving the first differing decision at the same
+trigger. Review the baseline expectations and save the story here to replay
+it with `gate-diff`. Exit 0 means no difference was found, or the diff has
+no mapped module. Exit 2 means the comparison could not run. In PR CI,
+counterexamples appear as warnings and the JSON is saved in the job summary.
