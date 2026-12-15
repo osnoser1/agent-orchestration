@@ -103,7 +103,9 @@ class History:
 
     def advance(self, event):
         kind = event["event"]
-        if kind == "merge":
+        if kind == "merge" and event.get("automatic"):
+            self.base, self.head = behaviour.fixture_automatic_merges(self.repo, self.env, self.base, self.head, 1)[0]
+        elif kind == "merge":
             self.base, self.head = behaviour.fixture_merge(self.repo, self.env, self.base, self.head)
         elif kind == "rebase":
             self.git("checkout", "--detach", self.base)

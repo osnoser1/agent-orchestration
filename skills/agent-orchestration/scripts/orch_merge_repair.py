@@ -24,21 +24,37 @@ def delta(core, root, source, base, head):
     return (tree, files.splitlines(), merge_rc) if not rc else None
 
 
-def moved_target_lands(core, root, assets):
-    """Mirror land-check: only a merge queue or a Merged-result check accepts a target that moved."""
-    try:
-        policy = core._project_options(root)
-    except core._policy_module.PolicyReadError:
-        return False
+def target_policy(core, root, tip):
+    loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=tip)
+    if loaded["errors"] or loaded.get("read_error"):
+        raise ValueError("repair the fetched target policy and rerun review-round --cap")
+    return loaded["parsed"]
+
+
+def moved_target_lands(core, policy, assets):
+    """An undeclared required queue still needs adapter confirmation at landing."""
     declared = policy.get("Merge-queue")
     queue = declared == "on" if declared is not None else core._preference(assets, "landing.merge_queue") == "required"
     return queue or bool(policy.get("Merged-result check"))
 
 
-def reserve(core, a, root, source, options, decision, authors, assets):
+def reserve(core, a, root, source, rounds, decision, authors, assets):
     """Return the repair to record, or the reason it is unavailable. Raise ValueError to hold."""
+    try:
+        tip, _ = core._landing_preflight._local_landing_range(core, a, root, optional=True)
+    except ValueError:
+        tip = None
+    if not tip:
+        return "the fetched default tip is unknown or excludes --base; fetch the default branch and set its remote HEAD"
+    try:
+        policy = target_policy(core, root, tip)
+    except ValueError as exc:
+        return str(exc)
+    options = core._review_options(assets, policy)
     if options["merge_repair"] != "once":
         return "merge_repair is never"
+    if not decision and core._sibling_module("orch_review_cap").ordinary_rounds(rounds, options) < options["max_rounds"]:
+        return "the fetched target review cap has not been reached"
     if (not source or source.get("red_ci") or source.get("dirty") is not False
             or not source.get("base") or not source.get("head") or not source.get("implementer")
             or core._runs.key(source.get("run_id")) in authors
@@ -50,18 +66,12 @@ def reserve(core, a, root, source, options, decision, authors, assets):
             or decision and (decision["decision"] != "final-review" or source.get("cap_decision") != "land")
             or not decision and options["on_cap"] != "final-review"):
         return "the capped review is not a clean final review or a non-blocking last round"
-    if not decision and not moved_target_lands(core, root, assets):
+    if not decision and not moved_target_lands(core, policy, assets):
         return ("a repair after a non-blocking last round needs Merge-queue: on or a Merged-result check "
                 "in the repo policy")
     patch = core._review_patch_id(root, source["base"], source["head"])
     if not patch or source.get("patch_id") != patch[0].decode("ascii") + ":" + patch[1].hex():
         return "the reviewed range no longer has its recorded patch"
-    try:
-        tip, _ = core._landing_preflight._local_landing_range(core, a, root, optional=True)
-    except ValueError:
-        tip = None
-    if not tip:
-        return "the fetched default tip is unknown or excludes --base; fetch the default branch and set its remote HEAD"
     if tip == source["base"]:
         return "the target has not moved since the reviewed base"
     redo = (f"To repair, merge {tip} directly into {source['head']}, commit fixes after the merge, "
@@ -116,9 +126,11 @@ def pending(core, a, root, repo, ref, source, decision):
     return cap.updated_range_action(core, a, root, repo, ref, source, decision["base"], decision["head"], repair=True)
 
 
-def dispatch_repair(core, a, path, assets, root, repo, ref, role, options, rounds, decision, final, run, now, bind):
+def dispatch_repair(core, a, path, assets, root, repo, ref, role, rounds, decision, run, now, bind):
     cap = core._sibling_module("orch_review_cap")
-    if (options["merge_repair"] == "never" or final or role != "reviewer" or not core._opt_bool(a, "final_review")
+    policy = target_policy(core, root, decision["base"])
+    options = core._review_options(assets, policy)
+    if (role != "reviewer" or not core._opt_bool(a, "final_review")
             or (a.base, a.head) != cap._reviewed_range(decision)):
         return cap.cap_action(core, a, ref, repo, options, root)
     source = original(core, rounds, decision)
@@ -128,7 +140,7 @@ def dispatch_repair(core, a, path, assets, root, repo, ref, role, options, round
         authors, _ = core._sibling_module("orch_cap_update").authors(
             core, root, path, repo, ref, core._repo_aliases(assets), source, a.base, a.head, a=a)
         a.review_cycle = decision["cycle"]
-        return cap._filter_authors(core, a, assets, root, repo, ref, authors)
+        return cap._filter_authors(core, a, assets, root, repo, ref, authors, policy=policy)
     if not core._opt_str(a, "selection"):
         return cap.cap_action(core, a, ref, repo, options, root)
     if bind:

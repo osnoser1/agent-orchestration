@@ -64,12 +64,13 @@ def cap_action(core, a, ref, repo, options, root=None, decision=None):
     return f"run {next_command}"
 
 
-def _filter_authors(core, a, assets, root, repo, ref, authors):
+def _filter_authors(core, a, assets, root, repo, ref, authors, *, policy=None):
     update = core._sibling_module("orch_cap_update")
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
                                            core._opt_str(a, "assets") or core.def_assets())
     offers = core._review_discovery(a)
-    policy = core._project_options(root)
+    if policy is None:
+        policy = core._project_options(root)
     options = core._review_options(assets, policy)
     required = options["cross_family_high_risk"] and a.risk == "high"
     families = core._review_families(core._exposed_review_models(catalog, assets, offers))
@@ -113,10 +114,11 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
 
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
-        if decision.get("repair"):
+        if decision.get("repair") and not final:
             return core._sibling_module("orch_merge_repair").dispatch_repair(
-                core, a, path, assets, root, repo, ref, role, options, rounds, decision, final, run, now, bind)
-        if role == "reviewer" and decision.get("decision") == "final-review" and final.get("cap_decision") == "land":
+                core, a, path, assets, root, repo, ref, role, rounds, decision, run, now, bind)
+        if (role == "reviewer" and decision.get("decision") in ("final-review", "merge-repair")
+                and final.get("cap_decision") == "land"):
             base, head = core._opt_str(a, "base"), core._opt_str(a, "head")
             if (base and head and base != head and head != final["head"]
                     and core._review_commit(root, head) == head and core._review_commit(root, base) == base
@@ -224,14 +226,12 @@ def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final,
                          '--complexity "$TASK_COMPLEXITY" --risk "$REVIEW_RISK"')
 
 
-def _reserve_repair(core, a, root, repo, ref, path, assets, options, now, decision, source):
+def _reserve_repair(core, a, root, repo, ref, path, assets, rounds, now, decision, source):
     repair = core._sibling_module("orch_merge_repair")
-    if options["merge_repair"] == "never":
-        return "merge_repair is never"
     aliases = core._repo_aliases(assets)
     authors = core._review_author_runs(path, ref, {repo}, aliases, strict=True,
                                        key=lambda label: cap_ref_key(core, label), roles=("implementer", "orchestrator"))
-    details = repair.reserve(core, a, root, source, options, decision, authors, assets)
+    details = repair.reserve(core, a, root, source, rounds, decision, authors, assets)
     if isinstance(details, str):
         return details
     _, author = core._sibling_module("orch_cap_update").authors(
@@ -252,12 +252,9 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
         rounds, decision, final = history(core, path, repo, ref, assets)
         ref = recorded_ref(rounds, decision, ref)
         count = ordinary_rounds(rounds, options)
-        if not decision and count < options["max_rounds"]:
-            core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
-            return 3
-        if a.merge_repair and not a.close_and_redesign and not decision.get("repair"):
+        if a.merge_repair and rounds and not a.close_and_redesign and not decision.get("repair"):
             try:
-                reserved = _reserve_repair(core, a, root, repo, ref, path, assets, options, now,
+                reserved = _reserve_repair(core, a, root, repo, ref, path, assets, rounds, now,
                                            decision, final if decision else rounds[-1])
             except ValueError as exc:
                 core._action(str(exc))
@@ -266,17 +263,19 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
                 decision, final = reserved, {}
             else:
                 print(f"merge-repair unavailable: {reserved}. The regular cap route follows.")
-        if not a.close_and_redesign and decision.get("repair"):
+        if not decision and count < options["max_rounds"]:
+            core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
+            return 3
+        if not a.close_and_redesign and decision.get("repair") and not final:
             repair = core._sibling_module("orch_merge_repair")
-            close = "run " + close_cap_command(core, a, ref, repo, root)
-            if (options["merge_repair"] == "never" or a.head and a.head != decision["head"]
-                    or a.base and a.base != decision["base"]):
-                core._action(close)
-                return 3
-            if not final:
-                repair.brief(core, decision)
-                core._action(repair.pending(core, a, root, repo, ref, repair.original(core, rounds, decision), decision))
-                return 0
+            if a.head and a.head != decision["head"]:
+                hold = core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, decision, a.base, a.head)
+                if hold:
+                    core._action(hold)
+                    return 3
+            repair.brief(core, decision)
+            core._action(repair.pending(core, a, root, repo, ref, repair.original(core, rounds, decision), decision))
+            return 0
         if not a.close_and_redesign and final.get("cap_decision") == "land" and a.head and a.head != final["head"]:
             base = a.base or final["base"]
             hold = core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, a.head)
@@ -353,11 +352,11 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
             ref = recorded_ref(rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
         return
-    if decision.get("repair"):
+    if decision.get("repair") and not final:
         repair = core._sibling_module("orch_merge_repair")
         source = repair.original(core, rounds, decision)
         _check_bound_worker(core, command_args, row, decision, final, repo_dir)
-        if (options["merge_repair"] == "never" or _reviewed_range(row) != _reviewed_range(decision)
+        if (_reviewed_range(row) != _reviewed_range(decision)
                 or not selected_review(core, path, aliases, row, source, repo_dir, command_args, assets, options, repair=True)):
             raise ValueError("run " + cap_command(core, command_args, row["ref"], row["repo"], repo_dir))
         row["repair_tree"] = decision["repair"]["tree"]
@@ -484,12 +483,16 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
             break
     if not bound:
         return False
+    policy = (core._sibling_module("orch_merge_repair").target_policy(core, root, row["base"])
+              if repair else core._project_options(root))
+    if repair:
+        options = core._review_options(assets, policy)
     if required is None:
         required = options["cross_family_high_risk"] and bound.get("risk") == "high"
         families = set(bound.get("review_families", ()))
     else:
         families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
-    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
+    ids, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
     return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
 
 
@@ -579,36 +582,11 @@ def landing_recovery(core, a, preflight, policy, entries):
     root, repo = preflight.repo_dir, policy.repo
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
     gate = preflight.gate
-    if decision.get("repair"):
-        repair = core._sibling_module("orch_merge_repair")
-        repair.brief(core, decision)
-        source = repair.original(core, rounds, decision)
-        head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-        tip = preflight.target_tip or preflight.local_tip
-        base = (core._landing_preflight._landing_merge_base(core, root, tip, head) if tip and head
-                else core._opt_str(a, "base"))
-        close = "run " + close_cap_command(core, a, ref, repo, root)
-        if head and head == base:
-            retry = core._land_check_command(a, "--head", decision["head"], omit=("head",))
-            return gate.hold("review-cap", f"hold landing; verify the PR head and run {retry}"), None, None
-        if policy.options["merge_repair"] == "never" or (base, head) != _reviewed_range(decision):
-            return gate.hold("review-cap", f"hold landing; {close}"), None, None
-        if not final:
-            pending = repair.pending(core, a, root, repo, ref, source, decision)
-        elif (final["cap_decision"] != "land" or _reviewed_range(final) != (base, head)
-              or final.get("repair_tree") != decision["repair"]["tree"]
-              or not selected_review(core, policy.ledger_path, policy.aliases, final, source, root, a,
-                                     policy.assets, policy.options, required=policy.required, repair=True)):
-            return gate.hold("review-cap", f"hold landing; {close}"), None, None
-        else:
-            a.cap_source = _reviewed_range(source)
-            a.base = base
-            return None, None, final
-    if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final):
+    if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final and not decision.get("repair")):
         return gate.hold("review-cap", f"hold landing; {pending}"), None, None
-    if not final:
+    if not decision:
         return None, pending, None
-    if final["cap_decision"] != "land":
+    if final and final["cap_decision"] != "land":
         close = close_cap_command(core, a, ref, repo, root)
         return gate.hold("review-cap", f"hold landing; run {close}"), None, None
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
@@ -618,6 +596,31 @@ def landing_recovery(core, a, preflight, policy, entries):
         if not base:
             command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
             return gate.hold("review-cap", f"hold landing; run {command} and restore a unique merge base"), None, None
+    if decision.get("repair"):
+        repair = core._sibling_module("orch_merge_repair")
+        source = repair.original(core, rounds, decision)
+        close = "run " + close_cap_command(core, a, ref, repo, root)
+        if not head or not base or head == base:
+            retry = core._land_check_command(a, "--head", decision["head"], omit=("head",))
+            return gate.hold("review-cap", f"hold landing; verify the PR head and run {retry}"), None, None
+        if not final:
+            if (base, head) != _reviewed_range(decision):
+                hold = core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, decision, base, head)
+                if hold:
+                    return gate.hold("review-cap", f"hold landing; {hold}"), None, None
+            repair.brief(core, decision)
+            pending = repair.pending(core, a, root, repo, ref, source, decision)
+            return gate.hold("review-cap", f"hold landing; {pending}"), None, None
+        if (_reviewed_range(final) != _reviewed_range(decision)
+                or final.get("repair_tree") != decision["repair"]["tree"]
+                or not selected_review(core, policy.ledger_path, policy.aliases, final, source, root, a,
+                                       policy.assets, policy.options, required=policy.required, repair=True)):
+            return gate.hold("review-cap", f"hold landing; {close}"), None, None
+        if (base, head) == _reviewed_range(final):
+            repair.brief(core, decision)
+            a.cap_source = _reviewed_range(source)
+            a.base = base
+            return None, None, final
     if base and head and (base, head) != _reviewed_range(final):
         try:
             if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
@@ -626,6 +629,8 @@ def landing_recovery(core, a, preflight, policy, entries):
             if verified:
                 a.base = base
                 a.cap_source = _reviewed_range(final)
+                if final.get("repair_tree"):
+                    verified = dict(verified, repair_tree=final["repair_tree"])
                 return None, None, verified
             action = updated_range_action(core, a, root, repo, policy.ref, final, base, head, required=policy.required)
         except (OSError, ValueError) as exc:
@@ -636,12 +641,11 @@ def landing_recovery(core, a, preflight, policy, entries):
 
 
 def rebase_stale_action(core, a, root, repo, ref, final, tip):
-    if final.get("repair_tree"):
-        return ("the target moved after the one allowed repair, and neither a merge queue nor a passing "
-                "Merged-result check covers the new tip, so run " + close_cap_command(core, a, ref, repo, root))
     git = ("git", "-C", root)
     check = core.shlex.join((*git, "rev-parse", "HEAD"))
-    command = core.shlex.join((*git, "rebase", "--onto", tip, final["base"]))
+    # Rebasing a merge can discard the reviewed conflict resolution.
+    update = ("merge", "--no-ff", "--no-edit", tip) if final.get("repair_tree") else ("rebase", "--onto", tip, final["base"])
+    command = core.shlex.join((*git, *update))
     retry = core._land_check_command(a, "--base", tip, omit=("base", "head"))
     return f'run test "$({check})" = {final["head"]} && {command} && {retry} --head "$({check})"'
 
