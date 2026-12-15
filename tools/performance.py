@@ -5,7 +5,6 @@ Refresh test weights from the repository root with:
 The --record-weights fallback records local CPU seconds; do not commit those as CI weights.
 """
 
-from hashlib import sha256
 import io
 import json
 import math
@@ -566,11 +565,33 @@ class ProfiledSuite(unittest.TestSuite):
         self.fixtures.append((suite_cpu() - started, f"class setup {cls.__module__}.{cls.__qualname__}"))
 
 
-def suite_assignments(weights, count):
-    """Place heavier recorded tests first, breaking all ties deterministically."""
+BEHAVIOUR_CASE_SECONDS = 4.0
+BEHAVIOUR_CASE_PREFIXES = (
+    "test_repo_output_contract.RepoContract.test_behaviour_case_",
+    "test_repo_output_contract.RepoContract.test_behaviour_workflow_",
+)
+EMPTY_SUITE_TEST_SECONDS = 0.01
+
+
+def suite_assignments(weights, count, *, test_ids=None):
+    """Place recorded tests by descending cost, then unweighted tests by ID."""
+    test_ids = weights.keys() if test_ids is None else set(test_ids)
+    recorded = {name: weight for name, weight in weights.items() if name in test_ids}
+    ordered = sorted(recorded.items(), key=lambda item: (-item[1], item[0]))
+    missing = sorted(test_ids - recorded.keys())
+    if missing:
+        module_weights = {}
+        for name, weight in recorded.items():
+            module = name.rsplit(".", 2)[0]
+            module_weights.setdefault(module, []).append(weight)
+        medians = {module: statistics.median(values) for module, values in module_weights.items()}
+        fallback = statistics.median(recorded.values()) if recorded else EMPTY_SUITE_TEST_SECONDS
+        ordered.extend((name, BEHAVIOUR_CASE_SECONDS if name.startswith(BEHAVIOUR_CASE_PREFIXES)
+                        else medians.get(name.rsplit(".", 2)[0], fallback)) for name in missing)
+
     loads = [0.0] * count
     assignments = {}
-    for name, weight in sorted(weights.items(), key=lambda item: (-item[1], item[0])):
+    for name, weight in ordered:
         shard = min(range(count), key=lambda i: (loads[i], i))
         assignments[name] = shard
         loads[shard] += weight
@@ -581,12 +602,9 @@ def suite_shard(suite, index, count):
     if count == 1:
         return ProfiledSuite(test_cases(suite))
     weights = json.loads(Path(__file__).with_name("suite-weights.json").read_text(encoding="utf-8"))
-    assignments = suite_assignments(weights, count)
-    return ProfiledSuite(
-        test for test in test_cases(suite)
-        if assignments.get(test.id(), int.from_bytes(
-            sha256(test.id().encode("utf-8")).digest()[:8], "big") % count) == index - 1
-    )
+    cases = [(test.id(), test) for test in test_cases(suite)]
+    assignments = suite_assignments(weights, count, test_ids=(name for name, _ in cases))
+    return ProfiledSuite(test for name, test in cases if assignments[name] == index - 1)
 
 
 def run_suite(root, index, count, *, full=False):
