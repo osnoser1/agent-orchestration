@@ -35,6 +35,7 @@
           "land-check"
         ],
         "output": [
+          "advisory: forge.example/test/checkout#44 (checkout) current=same shadow=unresolved",
           "review receipt: cross-family; run linked-review; author role orchestrator; head {H}",
           "held: wait for required checks on {H}, then rerun this command (pending: Build); action: orch.py land-check --ref 'forge.example/test/checkout#44' --risk high --repo checkout --base {B} --head {H} --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml --adapter <workspace>/landing-adapter --target 'forge.example/test/checkout#44' --operation merge"
         ],
@@ -45,6 +46,12 @@
             "ref": "checkout/forge.example/test/checkout#44",
             "reason": "checks-pending",
             "component": "skill:agent-orchestration",
+            "ref_shadow": [
+              {"reader": "checkout", "current": "same", "shadow": "unresolved"},
+              {"reader": "cap", "current": "same", "shadow": "unresolved"},
+              {"reader": "review-round", "current": "same", "shadow": "unresolved"},
+              {"reader": "scope", "current": "same", "shadow": "unresolved"}
+            ],
             "host_id": "gate-story-host"
           }
         ]

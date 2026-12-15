@@ -12,11 +12,10 @@ from time import time_ns
 
 
 EVENT = "identity-correction"
-# Readers apply correction rows; the command that appends them ships in #908 stage A1b-3.
-PENDING = "recording identity corrections is not available yet (agent-orchestration #908, stage A1b-3)"
+PENDING = "recording a repository change is not available yet (#908)"
 # Bump when the segment index layout or its row filters change. Matches also follow the installed
 # release, whose rules decide which rows are uncertain; a release alone never rescans for corrections.
-_INDEX_FORMAT = 1
+_INDEX_FORMAT = 2
 _TELEMETRY = ("usage", "quota-sample")
 _NAME = re.compile(r"[A-Za-z0-9_.~-]+")
 _FLAT_URL = re.compile(r"(https?):-", re.I)
@@ -67,7 +66,7 @@ def uncertain(core, row):
     if row.get("component") == core._ledger.SKILL_COMPONENT:
         return False
     key = core._refs._decode(core, row)
-    return not key or key[0] == "claim"
+    return core._refs.uncertain_key(key)
 
 
 def proven(core, fact):
@@ -115,6 +114,9 @@ def compatible(core, row, key, scope=None):
     if scope and core._alias_repo(row.get("repo"), scope[1]) != scope[0]:
         return False
     refs = core._refs
+    stored = refs._decode(core, row)
+    if stored and stored[0] == "unknown":
+        return stored[1:] == key[1:] and kind in ("pr", "issue")
     fact = core._map(row.get("ref_identity"))
     labels = [value for value in (row.get("ref"), fact.get("local_id")) if isinstance(value, str) and value]
     stated = refs._candidate_number(core, row)
@@ -314,6 +316,10 @@ def load_bindings(core, path):
 
 
 def label(repo, item, kind):
+    if not repo.startswith("github.com/"):
+        route = "issues" if kind == "issue" else "merge_requests"
+        scheme = "http" if repo.partition("/")[0].endswith(":443") else "https"
+        return f"{scheme}://{repo}/-/{route}/{item}"
     return f"https://{repo}/issues/{item}" if kind == "issue" else f"{repo}#{item}"
 
 
@@ -325,8 +331,15 @@ def _scope(core, args, root):
 def _remote_choices(change, row, item, kind, scope):
     core = change.core
     for repo in sorted(change.remotes):
-        if (repo := core._refs._repository(repo)) and compatible(core, row, (kind or "pr", repo, item), scope):
-            yield label(repo, item, kind)
+        if not (repo := core._refs._repository(repo)):
+            continue
+        shared = core._refs.shared_numbers(repo)
+        if not shared and (not isinstance(item, str) or not re.fullmatch("[1-9][0-9]*", item)):
+            continue
+        kinds = (kind,) if kind else ("pr",) if shared else ("pr", "issue")
+        for candidate in kinds:
+            if compatible(core, row, (candidate, repo, item), scope):
+                yield label(repo, item, candidate)
 
 
 def retry(change, repo):
@@ -408,7 +421,7 @@ def _candidate_lines(core, change, entries, command, requested, key, verified, s
             continue
         if key:
             choices = [verified]
-        elif isinstance(value := row.get("ref"), str) and _FLAT_URL.match(value):
+        elif "ref_identity" not in row and isinstance(value := row.get("ref"), str) and _FLAT_URL.match(value):
             flat = _flat_claim(core, value)
             choices = list(_remote_choices(change, row, flat[2], flat[0], scope)) if flat else []
         elif item:
@@ -437,11 +450,12 @@ def _validate(core, entries, row_digest, key, scope, command):
     prior = bindings(core, entries)
     if row_digest in prior and prior[row_digest] != key:
         raise ValueError("conflicting correction; inspect the original evidence with " + command + " --dry-run")
-    return "already recorded" if row_digest in prior else "valid"
+    stored = core._refs._decode(core, row)
+    return ("already recorded" if row_digest in prior else "valid"), bool(stored and stored[0] == "unknown")
 
 
 def correct(core, a):
-    """Propose bindings and validate one. Recording them is not available yet; readers already apply them."""
+    """Append only missing kinds for a proven repository and item. Other bindings remain proposals."""
     core._begin(a)
     change = core._refs.current_change()
     path = a.ledger or core.def_ledger(a.assets or core.def_assets())
@@ -457,12 +471,22 @@ def correct(core, a):
         if not a.digest or not a.ref:
             for line in core._capped(_candidate_lines(core, change, entries, command, a.digest, key, verified, scope)):
                 print(line)
-            core._action("verify the row and item, then validate a candidate by adding --dry-run; " + PENDING)
+            core._action("verify the row and item, then validate a candidate by adding --dry-run")
             return 0
-        state = _validate(core, entries, a.digest, key, scope, command)
+        state, kind_only = _validate(core, entries, a.digest, key, scope, command)
         proposal = f"{command} --digest {a.digest} --ref {shlex.quote(verified)}"
-        if a.dry_run:
-            core._action(f"binding {state}; {PENDING}; keep {proposal}")
+        if not core._ledger_writes().may_write(a):
+            next_step = proposal if kind_only else f"{PENDING}; keep {proposal}"
+            core._action(f"binding {state}; {next_step}")
+            return 0
+        if kind_only:
+            if state == "valid":
+                entry = dict(event=EVENT, repo=scope[0], row_digest=a.digest, identity=change.fact,
+                             ts=core.get_now(core._opt_str(a, "now")).isoformat(timespec="seconds"))
+                core._append_ledger(path, entry, dedup_keys=("event", "row_digest"))
+                if load_bindings(core, path).get(a.digest) != key:
+                    raise ValueError("unresolved correction; inspect the bindings with " + command + " --dry-run")
+            core._action("binding recorded" if state == "valid" else "binding already recorded")
             return 0
         core._action(f"no correction written: {PENDING}; validate with {proposal} --dry-run")
     except (OSError, UnicodeError):

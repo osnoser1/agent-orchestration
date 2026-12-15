@@ -1,0 +1,49 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "team/example#7",
+  "initial_rows": [
+    {
+      "event": "review-round",
+      "role": "reviewer",
+      "repo": "example",
+      "ref": "github.com/team/example#7",
+      "run_id": "run0",
+      "result": "findings",
+      "ref_identity": {
+        "version": 1,
+        "authority": "github.com",
+        "repo_path": "team/example",
+        "kind": "issue",
+        "item_id": "7",
+        "proof": {
+          "fetch": "github.com/team/example"
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": "report",
+      "run": "run1",
+      "result": "clean",
+      "cwd": "checkout",
+      "expect": {
+        "rc": 0,
+        "output": [
+          "advisory: team/example#7 (review-round) current=distinct shadow=same",
+          "round: 2/3 for team-example#7",
+          "review families: family-a -> family-b; run run1",
+          "evidence: {B}..{H} (full)",
+          "action: review complete"
+        ]
+      }
+    }
+  ]
+}

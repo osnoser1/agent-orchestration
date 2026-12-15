@@ -66,7 +66,7 @@ class RefIdentity(unittest.TestCase):
 
     def test_versioned_rows_ignore_labels_and_invalid_proofs(self):
         repo = "forge.test/group/sub/example"
-        target = stored(repo + "#7", repo)
+        target = stored(f"https://{repo}/pull/7", repo)
         changed = dict(target, ref="PR-8", repo="renamed")
         self.assertEqual(refs.classify_refs(orch, target, changed), "same")
         for invalid in (None, [], {}, {"version": True}, {"version": 2}, {"proof": {}},
@@ -76,6 +76,47 @@ class RefIdentity(unittest.TestCase):
             self.assertEqual(refs.classify_refs(orch, target, bad), "unresolved")
             self.assertEqual(refs.classify_refs(orch, bad, bad), "unresolved")
 
+    def test_explicit_routes_and_ambiguous_legacy_facts(self):
+        for repo in ("github.example/team/example", "gitlab.example/team/example", "host:443/a/b"):
+            mr = stored(f"https://{repo}/-/merge_requests/7", repo)
+            issue = stored(f"https://{repo}/-/issues/7", repo)
+            old = dict(mr, ref_identity=dict(mr["ref_identity"], proof={"fetch": repo}))
+            if repo.startswith("host:"):
+                self.assertNotIn("proof", mr["ref_identity"])
+                continue
+            self.assertEqual(refs.classify_refs(orch, mr, issue), "distinct")
+            old_issue = dict(issue, ref_identity=dict(issue["ref_identity"], proof={"fetch": repo}))
+            self.assertEqual(refs.classify_refs(orch, old_issue, issue), "same")
+            for ambiguous in (old, stored(repo + "#7", repo), stored("team/example#7", repo), {"ref": repo + "#7"}):
+                for other in (ambiguous, mr, issue):
+                    self.assertEqual(refs.classify_refs(orch, ambiguous, other), "unresolved")
+                    self.assertEqual(refs.classify_refs(orch, other, ambiguous), "unresolved")
+                self.assertEqual(refs.classify_refs(orch, ambiguous, stored(repo + "#8", repo)), "distinct")
+
+    def test_live_github_proof_is_scoped_to_the_target(self):
+        from argparse import Namespace
+
+        repo = "code.example/team/example"
+        target = repo + "#7"
+        args = Namespace(cmd="land-check", target=target, adapter="github")
+        landing = orch._sibling_module("orch_landing")
+        once = orch._sibling_module("orch_landing_once")
+        issue = stored(f"https://{repo}/issues/7", repo)
+        with refs.change_input(orch, args), patch.object(orch._forge, "fetch_repositories", return_value=[("origin", repo)]):
+            change = refs.current_change()
+            self.assertEqual(change.target("example")[0][0], "unknown")
+            with patch.object(landing, "github_landing_state", side_effect=ValueError):
+                self.assertRaises(ValueError, once._github_landing_state, orch, args)
+            self.assertEqual(change.fact["kind"], "unknown")
+            with patch.object(landing, "github_landing_state", return_value=("a" * 40, "main", "open", ())):
+                once._github_landing_state(orch, args)
+            self.assertEqual(change.target("example")[0][0], "github")
+            row = change.decorate(dict(event="review-round", repo="example", ref=target))
+            self.assertEqual(refs.classify_refs(orch, row, issue), "same")
+            self.assertEqual(refs.classify_refs(orch, row, stored(target, repo)), "same")
+            row["ref_identity"] = dict(row["ref_identity"], item_id="8")
+            self.assertEqual(refs.classify_refs(orch, row, issue), "unresolved")
+
     def test_legacy_spelling_is_not_proof(self):
         repo = "github.com/team/example"
         target = stored(repo + "#7", repo)
@@ -84,10 +125,10 @@ class RefIdentity(unittest.TestCase):
             legacy = {"ref": label, "repo": "example"}
             self.assertEqual(refs.classify_refs(orch, target, legacy), "unresolved")
             self.assertNotIn("ref_identity", legacy)
-        for label in ("GitHub.com/TEAM/example.git#7", "https://github.com/team/example/pull/7/files?q=s#tab"):
-            self.assertEqual(refs.classify_refs(orch, target, {"ref": label}), "same")
-        for label in ("github.com/other/example#7", "github.com/team/example#8",
+        for label in ("GitHub.com/TEAM/example.git#7", "https://github.com/team/example/pull/7/files?q=s#tab",
                       "https://github.com/team/example/issues/7"):
+            self.assertEqual(refs.classify_refs(orch, target, {"ref": label}), "same")
+        for label in ("github.com/other/example#7", "github.com/team/example#8"):
             self.assertEqual(refs.classify_refs(orch, target, {"ref": label}), "distinct")
 
     def test_local_ids_are_lossless_and_namespaced(self):
@@ -109,7 +150,7 @@ class RefIdentity(unittest.TestCase):
         for route in ("pulls", "pull-requests", "pull", "-/merge_requests"):
             value = f"https://login:password@forge.test/me/example/{route}/7?diff=split#tab"
             fact = stored(value, "forge.test/me/example")["ref_identity"]
-            self.assertEqual(fact["proof"], {"fetch": "forge.test/me/example"})
+            self.assertEqual(fact["proof"], {"fetch": "forge.test/me/example", "route": route.split("/")[-1]})
             self.assertEqual((fact["kind"], fact["item_id"]), ("pr", "7"))
 
     def test_identical_unproven_claims_are_unresolved(self):
@@ -159,7 +200,8 @@ class RefIdentity(unittest.TestCase):
         for tab in ("files", "commits", "checks", "conversation", "changes"):
             url = f"https://user:pass@git.test:443/team/example/pull/7/{tab}?diff=split#discussion"
             fact = stored(url, web)
-            self.assertEqual(refs.classify_refs(orch, fact, b), "same")
+            self.assertEqual(refs.classify_refs(orch, fact, b), "unresolved")
+            self.assertEqual(refs.classify_refs(orch, fact, stored(f"https://{web}/pull/7", web)), "same")
             for token in ("user", "pass", "diff", "discussion"):
                 self.assertNotIn(token, json.dumps(fact["ref_identity"]))
         github = orch._landing_remote_repo("ssh://git@ssh.github.com:443/TEAM/EXAMPLE.git")
@@ -261,16 +303,17 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.advance("third change")
         output = self.record("third", self.head)
         self.assertIn("round: 1/3", output)
-        self.assertIn("current=distinct shadow=same", output)
+        self.assertIn("current=distinct shadow=unresolved", output)
         rows = self.rows("review-round")
         self.assertEqual(len(rows), 3)
         self.assertEqual(len(rows[0]["ref"]), 64)
         scope = self.rows("implementation")[0]
-        for i, row in enumerate(rows, 1):
+        for i, row in enumerate(rows[:2], 1):
             self.assertEqual(sum(refs.classify_refs(orch, prior, row) == "same" for prior in rows[:i]), i)
             self.assertEqual(row["ref_identity"], scope["ref_identity"])
-            self.assertEqual(row["ref_identity"]["proof"], {"fetch": repo})
-        self.assertIn({"reader": "cap", "current": "distinct", "shadow": "same"}, rows[-1]["ref_shadow"])
+            self.assertEqual(row["ref_identity"]["proof"], {"fetch": repo, "route": "pull"})
+        self.assertEqual(rows[-1]["ref_identity"]["kind"], "unknown")
+        self.assertIn({"reader": "cap", "current": "distinct", "shadow": "unresolved"}, rows[-1]["ref_shadow"])
 
     def test_f1_owner_change_and_amendment_keep_original_proof(self):
         self.git("remote", "add", "origin", "https://github.com/old/example.git")
