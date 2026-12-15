@@ -14,7 +14,9 @@ export const assets = (): string =>
       join(homedir(), ".config/agent-orchestration/assets.yaml"),
   );
 
-export async function settings(server = false): Promise<{ enabled: boolean; idle: number }> {
+export async function settings(
+  server = false,
+): Promise<{ enabled: boolean; idle: number; port?: number }> {
   const defaults = { enabled: false, idle: 1800 };
   if (process.env.AO_NO_DAEMON === "1") return defaults;
   try {

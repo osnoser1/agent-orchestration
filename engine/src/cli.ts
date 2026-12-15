@@ -11,13 +11,17 @@ async function nodeMain(): Promise<number | undefined> {
       const { daemon } = await import("./daemon.ts");
       const { values } = parseArgs({
         args: process.argv.slice(3),
-        options: { foreground: { type: "boolean" }, "idle-seconds": { type: "string" } },
+        options: {
+          foreground: { type: "boolean" },
+          "idle-seconds": { type: "string" },
+          "http-port": { type: "string" },
+        },
       });
       if (values.foreground !== true)
         throw new Error(
           "action: background mode arrives with automatic spawn; run daemon --foreground",
         );
-      return await daemon(values["idle-seconds"]);
+      return await daemon(values["idle-seconds"], values["http-port"]);
     } catch (error) {
       const message = String(error instanceof Error ? error.message : error)
         .replaceAll("\r", " ")

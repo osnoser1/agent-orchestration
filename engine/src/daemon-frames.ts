@@ -4,6 +4,12 @@ import type { Readable } from "node:stream";
 import { record } from "./contracts.ts";
 
 export const maxRequest = 1024 * 1024;
+export const oversizeReply =
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id: null,
+    error: { code: -32600, message: "Request exceeds 1 MiB" },
+  }) + "\n";
 export class FrameOverflow extends Error {}
 
 // Only LF commits a frame. EOF can interrupt a worker or socket write.
