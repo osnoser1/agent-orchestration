@@ -1,10 +1,10 @@
 import { once } from "node:events";
-import { chmodSync, existsSync, lstatSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, unlinkSync, watch } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
-import { contextDigest, engineVersion, socketPath } from "./daemon-client.ts";
+import { contextDigest, engineRoot, engineVersion, socketPath } from "./daemon-client.ts";
 import { frames, FrameOverflow, maxRequest } from "./daemon-frames.ts";
 import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
@@ -15,6 +15,7 @@ type Frame = {
   id?: unknown;
   method?: unknown;
   engine_version?: unknown;
+  engine_root?: unknown;
   cwd?: unknown;
   assets?: unknown;
   context?: unknown;
@@ -43,6 +44,7 @@ async function serve(
     if (
       first &&
       (request.engine_version !== engineVersion ||
+        request.engine_root !== engineRoot ||
         (request.context !== undefined && request.context !== worker.context) ||
         (request.cwd !== undefined && request.cwd !== process.cwd()) ||
         (request.assets !== undefined && request.assets !== assets()))
@@ -61,6 +63,7 @@ async function serve(
       const counter = path + ".fallbacks";
       const result = {
         engine_version: engineVersion,
+        engine_root: engineRoot,
         pid: process.pid,
         worker_pid: worker.child.pid,
         worker_alive: worker.alive(),
@@ -83,7 +86,7 @@ export async function daemon(seconds?: string): Promise<number> {
   const idle = Number(seconds ?? settings(true).idle);
   if (!Number.isSafeInteger(idle) || idle <= 0 || idle > 2147483)
     throw new Error(
-      "Invalid idle seconds action: set --idle-seconds or preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483",
+      "Invalid idle seconds; action: set --idle-seconds or preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483",
     );
   const path = socketPath();
   const lock = new DatabaseSync(path + ".lock.sqlite");
@@ -97,7 +100,7 @@ export async function daemon(seconds?: string): Promise<number> {
   try {
     if (existsSync(path)) {
       if (!lstatSync(path).isSocket())
-        throw new Error(`Expected a socket action: move the non-socket file at ${path} and retry`);
+        throw new Error(`Expected a socket; action: move the non-socket file at ${path} and retry`);
       unlinkSync(path);
     }
     await listen(path, idle);
@@ -105,6 +108,18 @@ export async function daemon(seconds?: string): Promise<number> {
     lock.close();
   }
   return 0;
+}
+
+function watchSources(signal: AbortSignal, stop: () => void) {
+  for (const path of [".", "../../skills/agent-orchestration/scripts", "../bridge.py"]) {
+    watch(
+      new URL(path, import.meta.url),
+      { recursive: path !== "../bridge.py", signal },
+      (_, file) => {
+        if (file === null || !file.split("/").includes("__pycache__")) stop();
+      },
+    ).on("error", stop);
+  }
 }
 
 async function listen(path: string, idle: number) {
@@ -144,7 +159,9 @@ async function listen(path: string, idle: number) {
       } else socket.destroy();
     });
   });
+  const sources = new AbortController();
   try {
+    watchSources(sources.signal, stop);
     await once(dispatcher.child, "spawn");
     server.listen(path);
     await once(server, "listening");
@@ -155,6 +172,7 @@ async function listen(path: string, idle: number) {
     await once(server, "close");
   } finally {
     stop();
+    sources.abort();
     clearTimeout(timer);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);

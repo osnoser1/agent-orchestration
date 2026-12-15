@@ -11,6 +11,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ import { frames, maxRequest, FrameOverflow } from "./daemon-frames.ts";
 import { assets } from "./daemon-rpc.ts";
 import { daemonReply } from "./dispatcher.ts";
 
+export const engineRoot = realpathSync(new URL("../", import.meta.url));
 export const engineVersion = readFileSync(
   new URL("../../skills/agent-orchestration/SKILL.md", import.meta.url),
   "utf8",
@@ -36,7 +38,7 @@ export function socketPath(): string {
   const path = join(dir, "d.sock");
   if (Buffer.byteLength(path) > 96)
     throw new Error(
-      "Daemon socket path exceeds 96 bytes action: set XDG_RUNTIME_DIR to a shorter private directory",
+      "Daemon socket path exceeds 96 bytes; action: set XDG_RUNTIME_DIR to a shorter private directory",
     );
   if (!existsSync(dir)) {
     try {
@@ -46,10 +48,12 @@ export function socketPath(): string {
     }
   }
   const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700)
+  if (!stat.isDirectory() || stat.uid !== uid)
     throw new Error(
-      `Unsafe daemon directory ${dir} action: set XDG_RUNTIME_DIR to a private directory with a user-owned 0700 ao subdirectory`,
+      `Unsafe daemon directory ${dir}; action: set XDG_RUNTIME_DIR to a private directory with a user-owned 0700 ao subdirectory`,
     );
+  if ((stat.mode & 0o777) !== 0o700)
+    throw new Error(`Unsafe daemon directory ${dir}; action: chmod 700 ${dir}`);
   return path;
 }
 
@@ -81,6 +85,7 @@ function countFallback(path: string): void {
 
 export function contextDigest(path: string): string {
   const env = Object.keys(process.env)
+    .filter((key) => !["_", "SHLVL", "OLDPWD", "PWD"].includes(key))
     .sort()
     .map((key) => [key, process.env[key]]);
   return createHash("sha256")
@@ -94,6 +99,7 @@ function hello(path: string) {
     id: 0,
     method: "daemon.hello",
     engine_version: engineVersion,
+    engine_root: engineRoot,
     cwd: process.cwd(),
     context: contextDigest(path),
     assets: assets(),
@@ -139,7 +145,8 @@ export async function remote(
       handshake.id !== 0 ||
       handshake.jsonrpc !== "2.0" ||
       !record(handshake.result) ||
-      handshake.result.engine_version !== engineVersion
+      handshake.result.engine_version !== engineVersion ||
+      handshake.result.engine_root !== engineRoot
     )
       throw new Error("Handshake failed");
 

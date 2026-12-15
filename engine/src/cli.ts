@@ -22,7 +22,7 @@ async function nodeMain(): Promise<number | undefined> {
         message.includes("action:")
           ? message
           : message +
-              " action: run node src/cli.ts daemon --foreground --idle-seconds 1800 with a writable private XDG_RUNTIME_DIR and python3 on PATH",
+              "; action: retry daemon --foreground with a writable private XDG_RUNTIME_DIR and python3 on PATH",
       );
       return 1;
     }

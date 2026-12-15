@@ -122,7 +122,12 @@ class EngineSettings(TestCase):
             ("idle_exit_seconds", ("-5", "abc", "true", "2147484"), "an integer from 1 to 2147483"),
         ):
             for value in values:
-                assets.write_text(f"preferences:\n  daemon:\n    {key}: {value}\n", encoding="utf-8")
+                settings = {"runtime": {"engine": "hybrid"}, "daemon": {key: value}}
+                with patch.dict(os.environ, AO_ENGINE="", AO_NATIVE=""):
+                    selected = orch._check_module.runtime_settings(orch, {"preferences": settings})
+                    self.assertEqual(selected[:3], ("hybrid", True, None))
+                assets.write_text(f"preferences:\n  runtime:\n    engine: hybrid\n  daemon:\n    {key}: {value}\n",
+                                  encoding="utf-8")
                 status, output = self.run_check(["check", "--assets", str(assets)], {})
                 self.assertEqual(status, 1, output)
                 self.assertIn(f"set preferences.daemon.{key} to {repair}", output)

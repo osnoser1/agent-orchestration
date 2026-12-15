@@ -17,7 +17,7 @@ import test, { type TestContext } from "node:test";
 
 import fc from "fast-check";
 
-import { remote, socketPath, engineVersion } from "./daemon-client.ts";
+import { remote, socketPath, engineRoot, engineVersion } from "./daemon-client.ts";
 import { settings } from "./daemon-rpc.ts";
 
 function isolate(t: TestContext) {
@@ -111,6 +111,7 @@ await test("dispatcher corpus and concurrent query streams are byte identical", 
       jsonrpc: "2.0",
       method: "daemon.hello",
       engine_version: engineVersion + "x",
+      engine_root: engineRoot,
     }) + "\n",
   );
   const line: unknown = (await once(socket, "data"))[0];
@@ -256,6 +257,8 @@ await test("a different caller context uses local state and creation permissions
   const child = start(t);
   await once(child.stdout, "data");
   writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
+  for (const key of ["_", "SHLVL", "OLDPWD", "PWD"]) process.env[key] = "changed";
+  assert.equal(await remote(query(5)), direct(query(5)));
   for (const key of ["AO_HOST_ID", "T3CODE_THREAD_ID", "CODEX_THREAD_ID", "XDG_STATE_HOME"]) {
     const env = process.env;
     process.env = { ...env, [key]: dir + "/client" };
@@ -285,7 +288,11 @@ await test("EOF during a reply retries the original keyed CLI request locally", 
   const committed = readFileSync(ledger);
   const server = createServer((socket) => {
     socket.once("data", () => {
-      const hello = { jsonrpc: "2.0", id: 0, result: { engine_version: engineVersion } };
+      const hello = {
+        jsonrpc: "2.0",
+        id: 0,
+        result: { engine_version: engineVersion, engine_root: engineRoot },
+      };
       socket.end(JSON.stringify(hello) + "\n" + expected.slice(0, -5));
     });
   });
@@ -371,13 +378,13 @@ await test("daemon startup errors give a single actionable line", (t) => {
   chmodSync(dir + "/ao", 0o755);
   for (const [idle, repair] of [
     ["-1", "--idle-seconds"],
-    ["42", dir + "/ao"],
+    ["42", "; action: chmod 700 " + dir + "/ao"],
   ] as const) {
     const result = spawnSync(process.execPath, ["src/cli.ts", "daemon", "--idle-seconds", idle], {
       encoding: "utf8",
     });
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim().split("\n").length, 1);
-    assert.ok(result.stderr.includes("action:") && result.stderr.includes(repair), result.stderr);
+    assert.ok(result.stderr.includes("; action:") && result.stderr.includes(repair), result.stderr);
   }
 });
