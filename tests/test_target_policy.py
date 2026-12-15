@@ -71,6 +71,16 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
         self.assertIn("independent reviewer", output)
         self.assertNotIn("select-receipt", self.ledger.read_text())
 
+    def test_remote_default_resolves_without_origin_head(self):
+        self.prepare(True)
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        self.git("branch", "published-target", self.base)
+        remote = self.root / "remote.git"
+        self.git("clone", "--bare", "--branch", "published-target", str(self.checkout), str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.assertIn("risk promoted to high", self.record("review", self.head, "--risk", "low"))
+        self.assertIn("land now", self.land(risk="low"))
+
     def test_missing_target_stops_before_receipts(self):
         self.prepare(True)
         self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")

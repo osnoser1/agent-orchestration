@@ -515,7 +515,7 @@ def _selection_hold(core, a, gate, ref, history):
     if pinned:
         reader = core._sibling_module("orch_review_inputs")
         root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
-        policy = reader.review_policy(core, a, root, ranged=True)
+        policy = reader.review_policy(core, a, root)
         a.head = core._review_commit(root, a.head or "HEAD")
         if not a.head:
             raise ValueError("pass the full reviewed commit SHA with --head and rerun select")

@@ -50,8 +50,13 @@ def recorded_ref(rounds, decision, fallback):
 def context(core, a, assets, repo=None):
     root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
     aliases = core._repo_aliases(assets)
-    policy = core._sibling_module("orch_review_inputs").review_policy(core, a, root)
-    repo = repo or core._log_repo(a, aliases, root, policy=policy)
+    if core._opt_str(a, "base") or hasattr(a, "_target_policy"):
+        policy = core._sibling_module("orch_review_inputs").review_policy(core, a, root)
+        repo = repo or core._log_repo(a, aliases, root, policy=policy)
+    else:
+        local = core._log_repo(None, aliases, root)
+        repo = repo or core._log_repo(a, aliases, root)
+        policy = core._project_options(root) if repo == local or core._opt_str(a, "repo_dir") else {}
     return root, repo, core._review_options(assets, policy)
 
 

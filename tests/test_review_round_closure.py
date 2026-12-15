@@ -152,7 +152,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             "preferences: {review: {reviewer_runs_ci_suites: true}}\n")
         self.assertIn("reviewer_runs_ci_suites: true", self.cli(*args))
-        self.advance_policy('- Repo-name: example\n- Review-options: {"reviewer_runs_ci_suites": false}\n')
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"reviewer_runs_ci_suites": false}\n')
         self.assertIn("reviewer_runs_ci_suites: false", self.cli(*args))
 
     def test_github_checks_use_only_success_from_the_review_head(self):

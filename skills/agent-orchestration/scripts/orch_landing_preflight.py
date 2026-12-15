@@ -190,17 +190,41 @@ def _local_default_branch_hint(core, root, remote="origin"):
     return None
 
 
+def _remote_default_tip(core, root, remote):
+    """Use an advertised default only when its exact commit is already local."""
+    if core._git(root, "remote", "get-url", "--", remote)[0]:
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", "--symref", "--", remote, "HEAD"], cwd=root, timeout=5,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    lines = result.stdout.splitlines()
+    if len(lines) != 2 or not re.fullmatch(r"ref: refs/heads/[^\s]+\tHEAD", lines[0]):
+        return None
+    tip, _, ref = lines[1].partition("\t")
+    if ref == "HEAD" and core.COMMIT_SHA.fullmatch(tip):
+        return core._review_commit(root, tip)
+    return None
+
+
 def _fetched_default_tips(core, root, item):
     remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
     tips = {}
     for remote in remotes:
         prefix = f"refs/remotes/{remote}/"
         rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
-        if rc or not ref.strip().startswith(prefix):
-            continue
-        rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
-        if rc == 0 and core.COMMIT_SHA.fullmatch(tip.strip()):
-            tips.setdefault(tip.strip(), remote)
+        tip = None
+        if not rc and ref.strip().startswith(prefix):
+            rc, value = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
+            if not rc and core.COMMIT_SHA.fullmatch(value.strip()):
+                tip = value.strip()
+        tip = tip or _remote_default_tip(core, root, remote)
+        if tip:
+            tips.setdefault(tip, remote)
     return remotes, tips
 
 

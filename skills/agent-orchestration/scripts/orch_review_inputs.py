@@ -299,12 +299,7 @@ def target_policy(core, a, root, *, tip=None, landing=False):
     return tip, remote, loaded
 
 
-def review_policy(core, a, root, *, ranged=False):
-    if not ranged and not core._opt_str(a, "base"):
-        # Standalone notes and self-passes can precede the first commit.
-        if core._git(root, "rev-parse", "--git-dir")[0] or (
-                core._opt_bool(a, "self_review") and not core._review_commit(root, "HEAD")):
-            return core._project_options(root)
+def review_policy(core, a, root):
     if not hasattr(a, "_target_policy"):
         tip, _, loaded = target_policy(core, a, root)
         a._target_tip = tip
@@ -313,10 +308,11 @@ def review_policy(core, a, root, *, ranged=False):
 
 
 def round_policy(core, a, root, aliases):
-    if not a.base and not a.repo_dir and a.repo:
-        if core._log_repo(a, aliases, root) != core._log_repo(None, aliases, root, policy={}):
-            return {}
-    return review_policy(core, a, root)
+    if a.base:
+        return review_policy(core, a, root)
+    if not a.repo_dir and a.repo and core._log_repo(a, aliases, root) != core._log_repo(None, aliases, root):
+        return {}
+    return core._project_options(root, strict_review=a.text_only)
 
 
 def promote(core, a, root, policy, base, head):
