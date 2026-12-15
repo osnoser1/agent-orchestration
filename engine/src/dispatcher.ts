@@ -3,8 +3,10 @@ import { type ChildProcess, spawn } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { isRpcResponse } from "./contracts.ts";
+import { isRpcResponse, record } from "./contracts.ts";
 import { exitStatus } from "./exit-status.ts";
+
+export const bridge = fileURLToPath(new URL("../bridge.py", import.meta.url));
 
 function recoverId(reply: unknown): string | number | null {
   if (typeof reply !== "object" || reply === null || !("id" in reply)) return null;
@@ -15,13 +17,26 @@ function recoverId(reply: unknown): string | number | null {
     : null;
 }
 
-function emitReply(raw: string): void {
+export function daemonReply(value: unknown): boolean {
+  return (
+    record(value) &&
+    value.jsonrpc === "2.0" &&
+    "id" in value &&
+    record(value.result) &&
+    Number.isInteger(value.result.pid) &&
+    typeof value.result.engine_version === "string"
+  );
+}
+
+export function emitReply(raw: string, daemon = false): void {
   if (raw === "") return;
   let reply: unknown = null;
   try {
     reply = JSON.parse(raw);
     if (
-      Array.isArray(reply) ? reply.length > 0 && reply.every(isRpcResponse) : isRpcResponse(reply)
+      Array.isArray(reply)
+        ? reply.length > 0 && reply.every(isRpcResponse)
+        : isRpcResponse(reply) || (daemon && daemonReply(reply))
     ) {
       process.stdout.write(raw);
       return;
@@ -37,26 +52,28 @@ function emitReply(raw: string): void {
   process.exitCode = 1;
 }
 
-function lossy(value: string): boolean {
+export function lossy(value: string): boolean {
   return value.includes("\uFFFD") || Buffer.from(value, "utf8").toString("utf8") !== value;
 }
 
-export function dispatch(argv: string[]): number | undefined {
-  if (
-    argv.some(lossy) ||
+export function lossyEnvironment(): boolean {
+  return (
     Object.getOwnPropertyNames(process.env).some(lossy) ||
     Object.entries(process.env).some(
       ([key, value]) => lossy(key) || value === undefined || lossy(value),
     )
-  ) {
+  );
+}
+
+export function dispatch(argv: string[], input?: Buffer): number | undefined {
+  if (argv.some(lossy) || lossyEnvironment()) {
     console.error(
       "action: use UTF-8 arguments and environment without U+FFFD or run python3 skills/agent-orchestration/scripts/orch.py directly",
     );
     return 2;
   }
   const rpc = argv.length === 1 && argv[0] === "--rpc";
-  const path = fileURLToPath(new URL("../bridge.py", import.meta.url));
-  const args = rpc ? ["-I", path] : ["-I", path, "--cli", ...argv];
+  const args = rpc ? ["-I", bridge] : ["-I", bridge, "--cli", ...argv];
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   let child: ChildProcess | undefined;
   let cancelled: number | undefined;
@@ -77,12 +94,18 @@ export function dispatch(argv: string[]): number | undefined {
     try {
       child = spawn("python3", args, {
         env: process.env,
-        stdio: ["inherit", rpc ? "pipe" : "inherit", "inherit"],
+        stdio: [input ? "pipe" : "inherit", rpc ? "pipe" : "inherit", "inherit"],
       });
     } catch (error) {
       cleanup();
       spawnFailure(rpc, error);
       return;
+    }
+    if (input) {
+      child.stdin?.on("error", () => {
+        /* Child exit determines the command status. */
+      });
+      child.stdin?.end(input);
     }
     readChild(child, rpc, cleanup);
   };

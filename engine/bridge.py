@@ -61,16 +61,33 @@ def main():
         sys.argv = [str(script), *sys.argv[2:]]
         runpy.run_path(str(script), run_name="__main__")
         return
+    if sys.argv[1:] == ["--settings"]:
+        assets = runpy.run_path(str(script.with_name("orch_assets.py")))
+        data = assets["load_yaml"](sys.stdin.read())
+        print(json.dumps(assets["daemon_settings"](data)))
+        return
+    if sys.argv[1:] == ["--serve"]:
+        dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
+        for line in sys.stdin.buffer:
+            reply = dispatch(line, script, dispatcher)
+            print(reply, flush=True)
+        return
+    reply = dispatch(sys.stdin.buffer.read(), script)
+    if reply:
+        print(reply)
+
+
+def dispatch(raw, script, dispatcher=None):
     try:
-        document = sys.stdin.buffer.read().decode("utf-8")
+        document = raw.decode("utf-8")
         request = parse_request(document)
     except (ValueError, RecursionError):
         response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
     else:
-        command = runpy.run_path(str(script))
-        response = command["_implementation"].command_dispatcher().dispatch(request)
-    if response is not None:
-        print(json.dumps(response, separators=(",", ":"), allow_nan=False))
+        if dispatcher is None:
+            dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
+        response = dispatcher.dispatch(request)
+    return "" if response is None else json.dumps(response, separators=(",", ":"), allow_nan=False)
 
 
 if __name__ == "__main__":

@@ -117,6 +117,23 @@ class EngineSettings(TestCase):
             self.assertEqual(status, 1)
             self.assertIn(f"action: unset {key}", output)
 
+    def test_daemon_preferences_name_the_repair(self):
+        assets = Path.home() / "daemon.yaml"
+        for key, values, repair in (
+            ("mode", ("true", "banana", "null"), "off, auto or on"),
+            ("idle_exit_seconds", ("-5", "abc", "true", "2147484"), "an integer from 1 to 2147483"),
+        ):
+            for value in values:
+                settings = {"runtime": {"engine": "hybrid"}, "daemon": {key: value}}
+                with patch.dict(os.environ, AO_ENGINE="", AO_NATIVE=""):
+                    selected = orch._check_module.runtime_settings(orch, {"preferences": settings})
+                    self.assertEqual(selected[:3], ("hybrid", True, None))
+                assets.write_text(f"preferences:\n  runtime:\n    engine: hybrid\n  daemon:\n    {key}: {value}\n",
+                                  encoding="utf-8")
+                status, output = self.run_check(["check", "--assets", str(assets)], {})
+                self.assertEqual(status, 1, output)
+                self.assertIn(f"set preferences.daemon.{key} to {repair}", output)
+
     def test_missing_runtime_warns_once_and_keeps_python(self):
         for settings, env in (("engine: hybrid", {}), ("", {"AO_ENGINE": "ts"})):
             with patch.object(orch._check_module, "source_available", return_value=False):

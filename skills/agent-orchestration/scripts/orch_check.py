@@ -12,6 +12,7 @@ ENGINE_CLI_SOURCES = (
     "encode-page.ts",
     "encoding.ts",
     "exit-status.ts",
+    "main.ts",
     "parity/regex.ts",
     "review-projection.ts",
     "reviews.ts",
@@ -123,6 +124,15 @@ def _check_runtime(core, assets):
     requested, _, error, pin, native = runtime_settings(core, assets)
     if error:
         return 1, error, None
+    errors = []
+    mode = core._preference(assets, "daemon.mode", "off")
+    idle = core._preference(assets, "daemon.idle_exit_seconds", 1800)
+    if mode not in ("off", "auto", "on"):
+        errors.append("set preferences.daemon.mode to off, auto or on")
+    if type(idle) is not int or not 1 <= idle <= 2147483:
+        errors.append("set preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483")
+    if errors:
+        return 1, "; ".join(errors) + " and rerun orch.py check", None
     override, native_override = os.environ.get("AO_ENGINE"), os.environ.get("AO_NATIVE")
     conflicts = []
     if pin and override and pin != override:

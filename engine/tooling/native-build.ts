@@ -113,7 +113,7 @@ function verifyHeader(path: string, target: Target): void {
 function compile(command: "coverage" | "build", args: string[], env: NodeJS.ProcessEnv): void {
   const result = spawnSync(
     "scriptc",
-    [command, "src/cli.ts", "--node-islands", "off", "--print", "diagnostics", ...args],
+    [command, "src/native.ts", "--node-islands", "off", "--print", "diagnostics", ...args],
     { encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 },
   );
   if (result.error) throw result.error;
@@ -147,7 +147,7 @@ function compile(command: "coverage" | "build", args: string[], env: NodeJS.Proc
       const label =
         (diagnostic.file ?? "") !== ""
           ? `${diagnostic.file}:${diagnostic.line}:${diagnostic.column}`
-          : "src/cli.ts";
+          : "src/native.ts";
       console.error(`${label}: ${diagnostic.code}: ${diagnostic.message}`);
       if ((diagnostic.hint ?? "") !== "") console.error(diagnostic.hint);
     }

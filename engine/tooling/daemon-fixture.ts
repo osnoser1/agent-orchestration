@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
+import { once } from "node:events";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import process from "node:process";
+import type { Readable } from "node:stream";
+import type { TestContext } from "node:test";
+
+function copyCheckout(dir: string) {
+  cpSync("src", dir + "/engine/src", {
+    recursive: true,
+    filter: (path) => !path.startsWith("src/regex-fixture-"),
+  });
+  cpSync("bridge.py", dir + "/engine/bridge.py");
+  cpSync("package.json", dir + "/engine/package.json");
+  const skill = "/skills/agent-orchestration/";
+  cpSync(".." + skill + "SKILL.md", dir + skill + "SKILL.md");
+  cpSync(".." + skill + "scripts", dir + skill + "scripts", {
+    recursive: true,
+    filter: (path) => !path.endsWith("__pycache__"),
+  });
+  return dir + "/engine/src/cli.ts";
+}
+
+export function isolate(t: TestContext): {
+  dir: string;
+  cli: string;
+  start: (idle?: string | null) => ChildProcessByStdio<null, Readable, null>;
+} {
+  const dir = mkdtempSync("/tmp/ao-test-");
+  const env = process.env;
+  process.env = {
+    ...env,
+    HOME: dir,
+    XDG_RUNTIME_DIR: dir,
+    AGENT_ORCHESTRATION_ASSETS: dir + "/assets.yaml",
+    AO_NO_DAEMON: "0",
+  };
+  const children: ChildProcess[] = [];
+  t.after(async () => {
+    for (const child of children) {
+      if (child.exitCode !== null || child.signalCode !== null) continue;
+      const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
+      child.kill();
+      await closed;
+    }
+    process.env = env;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const cli = copyCheckout(dir);
+  function start(idle: string | null = "60") {
+    const args = [cli, "daemon", "--foreground"];
+    if (idle !== null) args.push("--idle-seconds", idle);
+    const child = spawn(process.execPath, args, {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    children.push(child);
+    return child;
+  }
+  return { dir, cli, start };
+}
+
+export const query = (id: number): string =>
+  JSON.stringify({ id, jsonrpc: "2.0", method: "query", params: { command: "severity" } });
+export function direct(input: string): string {
+  const result = spawnSync("python3", ["-I", "bridge.py"], { input, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+export async function client(dir: string): Promise<typeof import("../src/daemon-client.ts")> {
+  return (await import(
+    dir + "/engine/src/daemon-client.ts"
+  )) as typeof import("../src/daemon-client.ts");
+}
