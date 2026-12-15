@@ -11,10 +11,10 @@ type Diagnostic = { filename: string; code: string };
 
 const engine = fileURLToPath(new URL("../", import.meta.url));
 
-function lint(paths: string[], status: number): Map<string, string[]> {
+function lint(paths: string[], status: number, config: string): Map<string, string[]> {
   const result = spawnSync(
     process.execPath,
-    ["node_modules/oxlint/bin/oxlint", "--deny-warnings", "-f", "json", ...paths],
+    ["node_modules/oxlint/bin/oxlint", "-c", config, "--deny-warnings", "-f", "json", ...paths],
     { cwd: engine, encoding: "utf8" },
   );
   if (result.error) throw result.error;
@@ -29,7 +29,7 @@ function lint(paths: string[], status: number): Map<string, string[]> {
   return byFile;
 }
 
-export function expectRuleCases(t: TestContext, rules: RuleCases): void {
+export function expectRuleCases(t: TestContext, rules: RuleCases, config = ".oxlintrc.json"): void {
   const root = mkdtempSync(join(engine, "src", "rule-probe-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const writeFixture = ({ files, reportedIn }: Fixture, dir: string) => {
@@ -47,18 +47,20 @@ export function expectRuleCases(t: TestContext, rules: RuleCases): void {
   const valid: string[] = [];
   const invalid: string[] = [];
   const expected: { code: string; file: string }[] = [];
-  for (const [index, [code, cases]] of Object.entries(rules).entries()) {
-    assert.ok(cases.valid.length && cases.invalid.length, code);
+  for (const [rule, cases] of Object.entries(rules)) {
+    assert.ok(cases.valid.length && cases.invalid.length, rule);
+    const [plugin, name] = rule.split("/");
+    const code = `${plugin}(${name})`;
     for (const [n, fixture] of cases.valid.entries())
-      valid.push(...writeFixture(fixture, join(root, `valid-${index}-${n}`)).paths);
+      valid.push(...writeFixture(fixture, join(root, `valid-${name}-${n}`)).paths);
     for (const [n, fixture] of cases.invalid.entries()) {
-      const { paths, target } = writeFixture(fixture, join(root, `invalid-${index}-${n}`));
+      const { paths, target } = writeFixture(fixture, join(root, `invalid-${name}-${n}`));
       invalid.push(...paths);
       expected.push({ code, file: target });
     }
   }
-  assert.equal(lint(valid, 0).size, 0);
-  const findings = lint(invalid, 1);
+  assert.equal(lint(valid, 0, config).size, 0);
+  const findings = lint(invalid, 1, config);
   for (const { code, file } of expected) {
     const codes = findings.get(file) ?? [];
     assert.ok(codes.includes(code), `${file}: expected ${code}; got ${codes.join(", ")}`);

@@ -7,17 +7,6 @@ import { fileURLToPath } from "node:url";
 
 const engine = fileURLToPath(new URL("../../", import.meta.url));
 const oxlint = join(engine, "node_modules/oxlint/bin/oxlint");
-const cases: Record<string, string> = {
-  "no-real-time-sleeps": "setTimeout(() => {}, 10);",
-  "no-wall-clock-assertions": "assert.equal(Date.now(), 0);",
-  "no-file-handoff-by-existence": "while (existsSync('x')) {}",
-  "no-fixed-listen-ports": "server.listen(3000);",
-  "no-unit-child-processes": "import { spawn } from 'node:child_process';",
-  "no-short-runtime-timeouts": "test('x', {timeout: 1000}, () => {});",
-  "no-long-fixed-sleeps": "setTimeout(() => {}, 1000);",
-  "no-skipped-node-tests": "test.skip('x', () => {});",
-};
-
 void test("timing rules, aliases and the behaviour scenario", (t) => {
   const dir = mkdtempSync(join(engine, "timing-fixtures-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -27,8 +16,6 @@ void test("timing rules, aliases and the behaviour scenario", (t) => {
     writeFileSync(path, source);
     files.push(path);
   };
-  for (const [rule, source] of Object.entries(cases))
-    add(`${rule}.test.ts`, `import test from 'node:test';\n${source}\n`);
   add(
     "node-alias.test.ts",
     `import { test as check } from 'node:test';\ncheck('a', { timeout: 10 }, ctx => { ctx.skip(); });\n`,
@@ -88,7 +75,6 @@ function checkDiagnostics(diagnostics: Array<{ code: string; filename: string }>
     diagnostics.filter((item) => basename(item.filename) === file).map((item) => item.code);
   const contains = (file: string, rule: string) =>
     assert.ok(codes(file).includes(`test-timing(${rule})`), `${file}: ${rule}`);
-  for (const rule of Object.keys(cases)) contains(`${rule}.test.ts`, rule);
   for (const rule of ["no-short-runtime-timeouts", "no-skipped-node-tests"])
     contains("node-alias.test.ts", rule);
   for (const rule of [
