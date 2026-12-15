@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 _current = ContextVar("change_input", default=None)
 _ITEM = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.:-]*)")
 _SHORT = re.compile(r"(?:pr[-_ #]+|#)?([0-9]+)", re.I)
-_ROUTE = re.compile(r"/(.+)/(pull|issues|merge_requests)/([1-9][0-9]*)(?:/[^?#]*)?", re.I)
+_ROUTE = re.compile(r"/(.+)/(pulls?|pull-requests|issues|merge_requests)/([1-9][0-9]*)(?:/[^?#]*)?", re.I)
 _REPO = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+")
 
 
@@ -80,16 +80,18 @@ def _resolve_input(value, claim, namespace, remotes):
     name, kind, item = claim
     full = name if "://" in value else _qualified(name)
     candidates = set()
-    if not remotes and re.fullmatch(r"PR-[1-9][0-9]*", value, re.I):
+    if re.fullmatch(r"PR-[1-9][0-9]*", value, re.I):
         return dict(_local_identity(namespace, value), external="unverified")
+    if "/" not in name:
+        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item)
     for repo in remotes:
         if not (repo := _repository(repo)):
             continue
         path = repo.split("/", 1)[1]
         label = name.lower() if repo.startswith("github.com/") else name
-        if full == repo or (not full and label in (repo, path, path.split("/")[-1], "")):
+        if full == repo or (not full and label in (repo, path)):
             candidates.add(repo)
-    if kind != "unverified" and not value.isdecimal() and len(candidates) == 1:
+    if len(candidates) == 1:
         repo = candidates.pop()
         return _forge(repo, kind, item, {"fetch": repo})
     return _unverified(name if _REPO.fullmatch(name) else "", item)
@@ -128,18 +130,32 @@ def _decode(core, row):
     if len(value) == 64:
         return None
     if isinstance(namespace, str) and namespace:
-        return "local", namespace, value
+        return "legacy", namespace, value
     return None
 
 
-def classify_refs(core, left, right):
-    """Compare whole rows, independently of the checkout and of today's aliases."""
-    first, second = _decode(core, left), _decode(core, right)
+def classify_refs(core, left, right, *, aliases=None):
+    """Compare stored facts without resolving historical rows against current remotes."""
+    return _compare_refs(core, _decode(core, left), _decode(core, right), aliases)
+
+
+def _compare_refs(core, first, second, aliases):
     if first is None or second is None:
         return "unresolved"
-    if first != second and "claim" in (first[0], second[0]):
-        return "unresolved"
-    return "same" if first == second else "distinct"
+    if first == second:
+        return "same"
+    if first[0] in ("local", "legacy", "claim") and second[0] in ("local", "legacy", "claim"):
+        if aliases and aliases.get(first[1], first[1]) == aliases.get(second[1], second[1]):
+            second = second[0], first[1], second[2]
+        if first == second:
+            return "same"
+        if first[1] == second[1] and {first[0], second[0]} == {"local", "legacy"}:
+            legacy, local = (first, second) if first[0] == "legacy" else (second, first)
+            if legacy[2] == local[2]:
+                return "same"
+            if legacy[2] == core._clean_ref(local[2]):
+                return "unresolved"
+    return "unresolved" if "claim" in (first[0], second[0]) else "distinct"
 
 
 def inherited_ref(core, row):
@@ -158,14 +174,20 @@ class Change:
     def __init__(self, core, args):
         self.core = core
         self.raw = (core._opt_str(args, "target") if args.cmd == "land-check" else None) or core._opt_str(args, "ref")
-        root = core._opt_str(args, "repo") if args.cmd in ("scope", "land-check", "failure") else None
-        self.root = os.path.expanduser(core._opt_str(args, "repo_dir") or root or ".")
+        repo = core._opt_str(args, "repo")
+        root = core._opt_str(args, "repo_dir")
+        if not root and repo and args.cmd in ("scope", "land-check", "failure"):
+            root = repo
+        self.root = os.path.expanduser(root) if root else (None if repo else ".")
         self.differences = []
+        self._target = None
         self.admission = args.cmd in ("review-round", "scope", "land-check", "dispatch-check", "select", "escalate", "launch")
         self.claim = _claim(core, self.raw.strip()) if self.raw else None
 
     @cached_property
     def remotes(self):
+        if not self.root:
+            return set()
         try:
             return {repo for _, repo in self.core._forge.fetch_repositories(self.core, self.root)}
         except (OSError, ValueError):
@@ -175,7 +197,19 @@ class Change:
     def fact(self):
         if not self.raw:
             return None
-        return _resolve_input(self.raw.strip(), self.claim, None, self.remotes if self.claim else ())
+        remotes = self.remotes if self.claim and "/" in self.claim[0] else ()
+        return _resolve_input(self.raw.strip(), self.claim, None, remotes)
+
+    def target(self, namespace):
+        if self._target is None:
+            if self.fact and self.fact["kind"] == "local" and not namespace:
+                return None, None
+            key = _decode(self.core, {"ref_identity": self.identity(namespace)})
+            self._target = key, self.claim[2] if self.claim else None
+        key, item = self._target
+        if key and key[0] in ("local", "claim") and key[1] != namespace:
+            return (key[0], namespace, key[2]), item
+        return self._target
 
     def identity(self, namespace):
         if self.fact and self.fact["kind"] == "local":
@@ -208,7 +242,7 @@ def change_input(core, args):
 def input_remote(core, root, repo):
     """Share the write-time snapshot only with the historical label formatter."""
     change = _current.get()
-    if change and root and os.path.abspath(root) == os.path.abspath(change.root):
+    if change and change.root and root and os.path.abspath(root) == os.path.abspath(change.root):
         return repo in change.remotes
     return core._checkout_has_forge_repo(root, repo)
 
@@ -218,26 +252,26 @@ def decorate(entry):
     return change.decorate(entry) if change and entry else entry
 
 
-def _possible_item(core, row, target):
+def _candidate_number(core, row):
     """Limit uncertain non-matches to candidates. Never use a label to repair a fact."""
-    def number(entry):
-        if "ref_identity" in entry:
-            fact = entry["ref_identity"]
-            if not isinstance(fact, dict):
-                return None
-            if fact.get("external") != "unverified":
-                return fact.get("item_id")
-            label = fact.get("local_id")
-        else:
-            label = entry.get("ref")
-        claim = _claim(core, label) if isinstance(label, str) else None
-        return claim[2] if claim else None
-
-    item = number(target)
-    return bool(item and item == number(row))
+    if "ref_identity" in row:
+        fact = row["ref_identity"]
+        if not isinstance(fact, dict):
+            return None
+        if fact.get("external") != "unverified":
+            return fact.get("item_id")
+        label = fact.get("local_id")
+    else:
+        label = row.get("ref")
+    claim = _claim(core, label) if isinstance(label, str) else None
+    return claim[2] if claim else None
 
 
-def shadow_match(row, admitted, reader, namespace, *, target=None):
+def comparison_target(core, row):
+    return _decode(core, row), _candidate_number(core, row)
+
+
+def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None):
     """Return exactly the original predicate, even for malformed or ambiguous history."""
     change = _current.get()
     if not change or not change.raw or not change.admission:
@@ -246,16 +280,19 @@ def shadow_match(row, admitted, reader, namespace, *, target=None):
         return admitted
     if row.get("component") == change.core._ledger.SKILL_COMPONENT:
         return admitted
-    target = target or {"ref_identity": change.identity(namespace)}
-    answer = classify_refs(change.core, row, target)
+    decoded, item = target or change.target(namespace)
+    answer = _compare_refs(change.core, _decode(change.core, row), decoded, aliases)
     old = "same" if admitted else "distinct"
-    if answer == "unresolved" and not admitted and not _possible_item(change.core, row, target):
-        return admitted
+    if answer == "unresolved" and not admitted:
+        if not item or item != _candidate_number(change.core, row):
+            return admitted
     if answer != old:
         diff = {"reader": reader, "current": old, "shadow": answer}
         if diff not in change.differences:
             if not change.differences:
-                label = change.core._clean_ref(change.raw)
+                label = change.raw.strip()
+                if not label.isprintable() or "@" in label or re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:[\\/])", label):
+                    label = "item"
                 if "://" in change.raw:
                     name, kind, item = change.claim
                     label = f"{name}#{item}" if name else kind

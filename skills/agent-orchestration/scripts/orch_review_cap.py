@@ -28,7 +28,7 @@ def history(core, path, repo, ref, assets, entries=None):
     rows = reader.ranking_rows(core, path, strict=True) if entries is None else entries
     scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
               and core._repo_identity.matches_row(core, row, {repo}, aliases)
-              and core._refs.shadow_match(row, cap_ref_key(core, row.get("ref")) == ref_key, "cap", repo)]
+              and core._refs.shadow_match(row, cap_ref_key(core, row.get("ref")) == ref_key, "cap", repo, aliases=aliases)]
     scoped = core._runs.historical(scoped, evidence=core._review_rounds._round_evidence)
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
@@ -390,10 +390,12 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
         return False
     receipts = {}
     started = bound = False
+    target = core._refs.comparison_target(core, row)
+    key = cap_ref_key(core, row["ref"])
     for _, entry in core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True):
-        if (not core._refs.shadow_match(entry, cap_ref_key(core, entry.get("ref")) == cap_ref_key(core, row["ref"]),
-                                        "selected-review", row["repo"], target=row)
-                or not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)):
+        if (not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)
+                or not core._refs.shadow_match(entry, cap_ref_key(core, entry.get("ref")) == key,
+                                               "selected-review", row["repo"], aliases=aliases, target=target)):
             continue
         event, run = entry.get("event"), entry.get("run_id")
         if event == "review-round":
@@ -483,7 +485,7 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
         if (row.get("full_rebase") is not True or row.get("cap_decision") != "land"
                 or _reviewed_range(row) != (base, head)
                 or not core._refs.shadow_match(row, (row["ref"] if preflight.item else core._ledger_ref_key(row["ref"])) == policy.ref,
-                                               "cap-update", policy.repo)
+                                               "cap-update", policy.repo, aliases=policy.aliases)
                 or not selected_review(core, policy.ledger_path, policy.aliases, row, final, preflight.repo_dir,
                                        a, policy.assets, policy.options, required=policy.required)):
             continue

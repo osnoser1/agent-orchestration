@@ -673,7 +673,7 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
         for row in approvals:
             if (_authorized_review_exception(core, row) and
                     core._alias_repo(row["repo"], aliases) == repo and
-                    core._refs.shadow_match(row, row["ref"] in approval_refs, "exception", repo)
+                    core._refs.shadow_match(row, row["ref"] in approval_refs, "exception", repo, aliases=aliases)
                     and (row["base"], row["head"]) == (base, head)):
                 emit(f"review receipt: authorized exception {row['approval']}; head {head}")
                 return {"author": author, "exception": row}

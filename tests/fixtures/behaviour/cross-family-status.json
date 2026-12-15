@@ -7,7 +7,7 @@
   "checkout_remote": "https://forge.example/test/hooks.git",
   "prompt": "Verify the status attached to this hook change. Refuse stale evidence before preparing a receipt with the current status.",
   "context": {"base": "a583ea12b971bfd97414f621054880b411248050", "head": "d5514aa61c49e397514b8d0fbc0f8384457f2118", "ref": "forge.example/test/hooks#7"},
-  "passages": [["references/review.md", "Optional cross-family status", "357d76e3dcd16ffdf35026b7c1d17651742f0049aa954980e0a0a0ccdef8ae2c"]],
+  "passages": [["references/review.md", "Optional cross-family status", "a2c2f365cbf30bdf9624f919fae446e9f029f593827a00734af6b5e47908d790"]],
   "replay": [
     {"call": {"action": "scope"}, "orch": ["scope", "--repo", "hooks", "--author", "pool-a:engine-a@high", "--author-role", "orchestrator", "--base", "a583ea12b971bfd97414f621054880b411248050", "--ref", "forge.example/test/hooks#7", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl"], "rc": 0, "response": "action: ok"},
     {"call": {"action": "review_round"}, "orch": ["review-round", "--repo-dir", "hooks", "--implementer", "engine-a", "--result", "clean", "--evidence", "tests:passed", "--base", "a583ea12b971bfd97414f621054880b411248050", "--head", "d5514aa61c49e397514b8d0fbc0f8384457f2118", "--ref", "forge.example/test/hooks#7", "--catalog", "catalog.yaml", "--ledger", "hooks.jsonl", "--now", "2026-11-20T21:00:00Z", "--run-id", "independent", "--reviewer", "pool-b:engine-b@high"], "rc": 0, "response": "action: review complete"},
