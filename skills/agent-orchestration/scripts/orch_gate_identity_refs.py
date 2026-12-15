@@ -183,6 +183,7 @@ class Change:
             root = repo
         self.explicit = bool(root)
         self.root = os.path.expanduser(root or ".")
+        self.checkout_names = set()
         self.differences = []
         self._target = None
         self.admission = args.cmd in ("review-round", "scope", "land-check", "dispatch-check", "select", "escalate", "launch")
@@ -244,6 +245,12 @@ def change_input(core, args):
         _current.reset(token)
 
 
+def checkout_names(names):
+    """Keep local project continuity established by policy history and commit evidence."""
+    if change := _current.get():
+        change.checkout_names.update(names)
+
+
 def input_remote(core, root, repo):
     """Share the write-time snapshot only with the historical label formatter."""
     change = _current.get()
@@ -286,7 +293,10 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if row.get("component") == change.core._ledger.SKILL_COMPONENT:
         return admitted
     decoded, item = target or change.target(namespace)
-    answer = _compare_refs(change.core, _decode(change.core, row), decoded, aliases)
+    prior = _decode(change.core, row)
+    if prior and decoded and prior[1] in change.checkout_names and decoded[1] in change.checkout_names:
+        aliases = {**(aliases or {}), prior[1]: decoded[1], decoded[1]: decoded[1]}
+    answer = _compare_refs(change.core, prior, decoded, aliases)
     old = "same" if admitted else "distinct"
     if answer == "unresolved" and not admitted:
         if not item or item != _candidate_number(change.core, row):

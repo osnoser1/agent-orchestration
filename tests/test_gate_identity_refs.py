@@ -247,6 +247,15 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertEqual(row["repo"], "example")
             self.assertNotIn("proof", row["ref_identity"])
 
+    def test_checkout_commit_keeps_local_identity_across_project_rename(self):
+        self.policy.write_text("- Repo-name: old-name\n")
+        self.record("blocker", self.head, "--finding-class", "security", result="findings")
+        self.policy.write_text("- Repo-name: new-name\n")
+        self.advance("new patch")
+        output = self.record("fresh", self.head)
+        self.assertEqual([row["repo"] for row in self.rows("review-round")], ["old-name", "new-name"])
+        self.assertNotIn("shadow=distinct", output)
+
     def test_alias_keeps_security_history_across_project_rename(self):
         self.policy.write_text("- Repo-name: old-name\n")
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
