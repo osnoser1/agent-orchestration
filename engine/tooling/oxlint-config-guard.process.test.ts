@@ -77,6 +77,13 @@ function fixture(t: import("node:test").TestContext): { root: string; config: Co
 
 void test("ratchet rejects root and override weakening for every retained rule", (t) => {
   const { root, config } = fixture(t);
+  const preset = JSON.parse(
+    readFileSync(join(engine, "node_modules/@swarm-ax/swarmready/presets/node-cli.json"), "utf8"),
+  ) as { rules: Record<string, unknown> };
+  for (const rule of Object.keys(preset.rules)) {
+    if (rule !== "swarmready/no-policy-suppression")
+      assert.ok(config.rules["swarmready/no-policy-suppression"][1].rules.includes(rule), rule);
+  }
   for (const rule of retained)
     assert.ok(config.rules["swarmready/no-policy-suppression"][1].rules.includes(rule), rule);
   const base = git(root, "rev-parse", "HEAD");
