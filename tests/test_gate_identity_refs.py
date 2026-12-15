@@ -72,9 +72,19 @@ class RefIdentity(unittest.TestCase):
             self.assertEqual(refs.classify_refs(orch, stored(label), stored(label)), "unresolved")
 
     def test_unverified_kind_survives_missing_remote(self):
-        for route, kind in (("issues", "issue"), ("pull", "pr"), ("-/merge_requests", "mr")):
+        for route, kind in (("issues", "issue"), ("pull", "pr"), ("-/merge_requests", "pr")):
             fact = stored(f"https://forge.test/team/example/{route}/7")["ref_identity"]
             self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", kind))
+
+    def test_unverified_kind_is_stored_only_when_the_input_states_it(self):
+        for label, kind in (("pr 7", "pr"), ("PR#7", "pr"), ("#7", "unknown"), ("7", "unknown"),
+                            ("example#7", "unknown"), ("team/example#7", "unknown"),
+                            ("gitlab.com/g/r#7", "unknown"), ("https://github.com/team/example/tree/main", "unknown"),
+                            ("https:-github.com-team-example-pull-7", "unknown")):
+            fact = stored(label)["ref_identity"]
+            self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", kind), label)
+        repo = "gitlab.com/g/r"
+        self.assertEqual(stored(f"https://{repo}/-/merge_requests/7", repo)["ref_identity"]["kind"], "pr")
 
     def test_legacy_local_spellings_are_candidates_only(self):
         for label in ("feature/login", "EX 7", "JIRA-12 fix", "ABC-1+2", "release/2.0"):

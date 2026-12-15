@@ -138,7 +138,7 @@
             "ref_identity": {
               "version": 1,
               "kind": "unverified",
-              "item_kind": "pr",
+              "item_kind": "unknown",
               "item_id": "7",
               "claim": "github.com/team/example"
             },

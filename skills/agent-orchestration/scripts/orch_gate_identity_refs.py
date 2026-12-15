@@ -25,7 +25,10 @@ def _repository(repo):
 
 
 def _claim(core, value):
-    """Return repository spelling, kind and item. Never clean a URL into a local ID."""
+    """Return repository spelling, kind and item. Never clean a URL into a local ID.
+
+    The kind is None unless the input states it (a URL route or a `pr N` spelling).
+    """
     if "://" in value:
         try:
             url = urlsplit(value)
@@ -34,18 +37,17 @@ def _claim(core, value):
                 path = route[1].removesuffix("/-")
                 repo = core._landing_remote_repo(f"{url.scheme}://{url.netloc}/{path}")
                 if repo := _repository(repo):
-                    kind = {"issues": "issue", "merge_requests": "mr"}.get(route[2].lower(), "pr")
-                    return repo, kind, route[3]
+                    return repo, "issue" if route[2].lower() == "issues" else "pr", route[3]
         except ValueError:
             pass
-        return "", "unverified", ""
+        return "", None, ""
     if short := _SHORT.fullmatch(value):
-        return "", "pr", short[1]
+        return "", "pr" if value[:2].lower() == "pr" else None, short[1]
     repo, sep, item = value.rpartition("#")
     if sep and repo and _ITEM.fullmatch(item):
-        return repo.removesuffix(".git"), "pr", item
+        return repo.removesuffix(".git"), None, item
     if "#" in value or re.match(r"https?:-", value, re.I):
-        return "", "unverified", ""
+        return "", None, ""
     return None
 
 
@@ -84,7 +86,7 @@ def _resolve_input(value, claim, namespace, remotes):
     if re.fullmatch(r"PR-[1-9][0-9]*", value, re.I):
         return dict(_local_identity(namespace, value), external="unverified")
     if "/" not in name:
-        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item, kind)
+        return _unverified(name if re.fullmatch(r"[A-Za-z0-9_.~-]+", name) else "", item, kind or "unknown")
     for repo in remotes:
         if not (repo := _repository(repo)):
             continue
@@ -94,8 +96,8 @@ def _resolve_input(value, claim, namespace, remotes):
             candidates.add(repo)
     if len(candidates) == 1:
         repo = candidates.pop()
-        return _forge(repo, "pr" if kind == "mr" else kind, item, {"fetch": repo})
-    return _unverified(name if _REPO.fullmatch(name) else "", item, kind)
+        return _forge(repo, kind or "pr", item, {"fetch": repo})
+    return _unverified(name if _REPO.fullmatch(name) else "", item, kind or "unknown")
 
 
 def _decode(core, row):
@@ -126,7 +128,7 @@ def _decode(core, row):
     if claim := _claim(core, value):
         name, kind, item = claim
         if repo := (name if "://" in value else _qualified(name)):
-            return "pr" if kind == "mr" else kind, repo, item
+            return kind or "pr", repo, item
         return None
     if len(value) == 64:
         return None
@@ -315,8 +317,8 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
                 if not label.isprintable() or "@" in label or re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:[\\/])", label):
                     label = "item"
                 if "://" in change.raw:
-                    name, kind, item = change.claim
-                    label = f"{name}#{item}" if name else kind
+                    name, _, item = change.claim
+                    label = f"{name}#{item}" if name else "unverified"
                 print(f"advisory: {change.core._shown(label, 160)} ({reader}) current={old} shadow={answer}")
             change.differences.append(diff)
     return admitted

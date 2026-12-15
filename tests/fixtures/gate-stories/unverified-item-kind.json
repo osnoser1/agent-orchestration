@@ -31,7 +31,7 @@
               "kind": "unverified",
               "item_id": "7",
               "claim": "example",
-              "item_kind": "pr"
+              "item_kind": "unknown"
             },
             "host_id": "gate-story-host"
           }
