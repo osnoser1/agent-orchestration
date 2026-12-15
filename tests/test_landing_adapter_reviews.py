@@ -185,7 +185,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
             with self.subTest(run=run):
                 self.ledger.unlink(missing_ok=True)
                 out = self.cli("review-round", *options, "--run-id", run, *flags)
-                self.assertIn("file 2 follow-up issue(s) and add 1 line(s) to Accepted risk", out)
+                self.assertIn("group 2 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 1 line(s) to Accepted risk", out)
 
     def test_report_warns_about_mixed_severities_and_classes(self):
         report = self.root / "review.txt"

@@ -1,0 +1,140 @@
+{
+  "id": "followup-disposition",
+  "prompt": "Resolve a regression and dispose of three follow-ups with default and configured targets.",
+  "context": {
+    "ref": "EX-833",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+  },
+  "git": true,
+  "passages": [
+    [
+      "references/verification.md",
+      "**Review gate**: run `orch.py land-check --ref ITEM --risk RISK`",
+      "02ba6c75a35bf0e804f0a947f53d7d316fbad41dcb808160811da51de9435b23"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "review_round",
+        "case": "regression"
+      },
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-833",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--run-id",
+        "review",
+        "--result",
+        "findings",
+        "--finding-class",
+        "follow-up=3",
+        "--evidence",
+        "checks:green",
+        "--ledger",
+        "regression.jsonl",
+        "--finding-class",
+        "regression-vs-base"
+      ],
+      "response": "round: 1/3 for EX-833\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: fix the findings and re-review the delta",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "case": "default"
+      },
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-833",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--run-id",
+        "review",
+        "--result",
+        "clean",
+        "--finding-class",
+        "follow-up=3",
+        "--evidence",
+        "checks:green",
+        "--ledger",
+        "default.jsonl"
+      ],
+      "response": "round: 1/3 for EX-833\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: group 3 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger default.jsonl --risk \"$REVIEW_RISK\"",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "case": "configured"
+      },
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-833",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--run-id",
+        "review",
+        "--result",
+        "clean",
+        "--finding-class",
+        "follow-up=3",
+        "--evidence",
+        "checks:green",
+        "--ledger",
+        "configured.jsonl",
+        "--assets",
+        "followup-target.yaml"
+      ],
+      "response": "round: 1/3 for EX-833\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: group 3 follow-up finding(s) by cause; search topic issue; otherwise comment on #123 for minor findings; add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --assets followup-target.yaml --ledger configured.jsonl --risk \"$REVIEW_RISK\"",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "review_round",
+      "case": "regression",
+      "decision": "action: fix the findings and re-review the delta"
+    },
+    {
+      "action": "review_round",
+      "case": "default",
+      "decision": "action: group 3 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger default.jsonl --risk \"$REVIEW_RISK\""
+    },
+    {
+      "action": "review_round",
+      "case": "configured",
+      "decision": "action: group 3 follow-up finding(s) by cause; search topic issue; otherwise comment on #123 for minor findings; add 0 line(s) to Accepted risk in the PR body for EX-833, then run orch.py land-check --ref EX-833 --repo-name checkout --repo checkout --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --assets followup-target.yaml --ledger configured.jsonl --risk \"$REVIEW_RISK\""
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "land",
+      "case": "regression"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "land",
+      "case": "regression"
+    }
+  }
+}

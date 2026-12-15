@@ -278,7 +278,7 @@ class OrchContract(unittest.TestCase):
             Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
                  1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, input_validation=True),
             Case([*cap_round, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"], 2, ORCH_FINAL,
-                 env=env, cwd=w.dir, shows=("action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk",)),
+                 env=env, cwd=w.dir, shows=("action: group 2 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 1 line(s) to Accepted risk",)),
             Case([*cap_round, "--self"], 2, ORCH_FINAL, env=env, cwd=w.dir,
                  shows=("action: stop self-review; request the cross-family review",)),
         ]

@@ -150,7 +150,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         if recorded.get("base"):
             args.extend(("--base", recorded["base"], "--head", recorded["head"]))
         command = core._orch_command(a, "land-check", *args, preserve=("assets", "catalog", "ledger"))
-        action = (f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk "
+        action = (_policy.followup_disposition(issues, accepted, options) + " "
                   f'in the PR body for {ref}, then run {command} --risk "$REVIEW_RISK"')
         core._action(with_ci_fixes(action))
         return 0

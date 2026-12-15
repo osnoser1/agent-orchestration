@@ -472,6 +472,7 @@ def _process_preference_errors(core, assets):
         ("review.stop_on_regression", core._preference(assets, "review.stop_on_regression"), core._BOOL, "boolean"),
         ("review.reviewer_runs_ci_suites", core._preference(assets, "review.reviewer_runs_ci_suites"), core._BOOL, "boolean"),
         ("review.warn_red_ci_on_clean", core._preference(assets, "review.warn_red_ci_on_clean"), core._BOOL, "boolean"),
+        ("review.followup_target", core._preference(assets, "review.followup_target"), core._sibling_module("orch_review_policy").valid_followup_target, "non-empty single-line target"),
         ("review.block_followups_before_cap", core._preference(assets, "review.block_followups_before_cap"), core._BOOL, "boolean"),
         ("review.after_cap_blocking", core._preference(assets, "review.after_cap_blocking"), core._review_blocking_classes,
          "list of distinct regression-vs-base, security, or data-loss classes"),

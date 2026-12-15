@@ -62,7 +62,7 @@ PREFERENCE_KEYS = (
     "landing.github_check_evidence",
     "landing.merge_queue",
     "review.round_counting", "review.chain_plan", "review.on_cap", "review.reviewer_runs_ci_suites", "review.warn_red_ci_on_clean",
-    "review.block_followups_before_cap", "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
+    "review.block_followups_before_cap", "review.followup_target", "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_remote", "prod_window_override", "report_acks",
     "backlog.signal_dedup_hours", "backlog.auto_signal_threshold", "backlog.blocking_window_days", "backlog.half_life_days", "backlog.weights",

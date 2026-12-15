@@ -262,6 +262,7 @@ def policy_bindings(core):
                            "round_counting": ("patch", "review").__contains__,
                            "on_cap": lambda value: value in ("final-review", "close-and-redesign", "ask"),
                            "block_followups_before_cap": _bool, "reviewer_runs_ci_suites": _bool,
+                           "followup_target": core._sibling_module("orch_review_policy").valid_followup_target,
                            "chain_automatic_merges": _bool,
                            "changelog_fragment_dir": _review_text_path,
                            "text_only_paths": lambda v: isinstance(v, list) and all(map(_review_text_path, v)),

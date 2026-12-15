@@ -75,7 +75,7 @@ NON_HOLD = {
     "prod-check": {0: r"apply the repository workflow for this target"},
     "defer": {5: r"(?:dispatch (?:reviewer )?|launch the orchestrator on )\S+ @ .+"},
     "review-round": {
-        0: r"review complete|diff-check the text and record the result in the PR|file \d+ follow-up issue\(s\).+"
+        0: r"review complete|diff-check the text and record the result in the PR|group \d+ follow-up finding\(s\).+"
            r"|stop self-review; request the cross-family review",
     },
     "item": {
