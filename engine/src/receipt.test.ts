@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import fc from "fast-check";
 
-import { parseReport, receiptStream, receiptSummary } from "./receipt.ts";
+import { parseReport, receiptStream } from "./receipt.ts";
 
 const fixture = {
   STATUS: "DONE",
@@ -38,10 +38,14 @@ void test("intake validates fenced receipts and optional sidecars", () => {
   );
   assert.deepEqual(parseReport("STATUS: DONE", JSON.stringify(fixture)), fixture);
   assert.equal(parseReport("STATUS: DONE"), null);
+  assert.deepEqual(
+    parseReport(JSON.stringify({ a: fenced(fixture), b: fenced(fixture) })),
+    fixture,
+  );
   for (const [name, text, sidecar] of [
     ["malformed", fenced({ ...fixture, OBSTACLES: "error" })],
     ["too long", fenced({ ...fixture, SUMMARY: "line\n".repeat(8) + "last" })],
-    ["duplicates", fenced(fixture) + fenced(fixture)],
+    ["conflicting blocks", fenced(fixture) + fenced({ ...fixture, CHECKS: "different" })],
     ["unclosed", "~~~orch-receipt\n{}"],
     ["different sidecar", fenced(fixture), JSON.stringify({ ...fixture, HEAD: "1".repeat(40) })],
     ["incomplete SHA", fenced({ ...fixture, HEAD: "1".repeat(7) })],
@@ -54,12 +58,14 @@ void test("intake validates fenced receipts and optional sidecars", () => {
   }
 });
 
-void test("summary is byte-budgeted with explicit omitted counts", () => {
-  fc.assert(
-    fc.property(
+void test("summary is byte-budgeted with explicit omitted counts", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "receipt-budget-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  await fc.assert(
+    fc.asyncProperty(
       fc.integer({ min: 256, max: 4096 }),
       fc.array(fc.string(), { maxLength: 15 }),
-      (budget, extra) => {
+      async (budget, extra) => {
         const r = {
           ...fixture,
           CHECKS: "😀".repeat(1200),
@@ -67,15 +73,16 @@ void test("summary is byte-budgeted with explicit omitted counts", () => {
           PR: "https://example.org/" + "a".repeat(1000) + "/pull/7",
           HEAD: "1".repeat(64),
         };
-        const pointer = {
-          path: "/" + "😀".repeat(100),
-          mode: "0600",
-          sha256: "f".repeat(64),
-        } as const;
-        const json = receiptSummary(
-          { receipt: r, check: "head-mismatch", pointer, sidecar: pointer },
+        const result = await run({
+          mode: "intake",
+          directory: join(dir, "archive"),
+          checkout: dir,
           budget,
-        );
+          raw: Buffer.from(fenced(r)).toString("base64"),
+          expectedRepo: "example.org/" + "a".repeat(1000),
+        });
+        assert.equal(typeof result.summary, "string");
+        const json = result.summary as string;
         assert.ok(Buffer.byteLength(json + "\n") <= budget);
         const view = JSON.parse(json) as {
           OBSTACLES?: string[];
@@ -85,6 +92,7 @@ void test("summary is byte-budgeted with explicit omitted counts", () => {
         assert.equal(view.omitted.CHECKS, 1);
       },
     ),
+    { numRuns: 30 },
   );
 });
 
@@ -130,14 +138,30 @@ void test("digest reads terminal assistant output and returns only receipt field
         content: [{ type: "output_text", text }],
       },
     });
-  writeFileSync(path, row("assistant", fenced(fixture)) + "\n" + row("user", "private") + "\n");
+  const event = (type: string) =>
+    JSON.stringify({ type: "event_msg", payload: { type, turn_id: "turn" } });
+  const answer = row("assistant", fenced(fixture));
+  const sequence = [event("task_started"), answer, row("user", "private")];
+  writeFileSync(path, sequence.join("\n") + "\n");
+  assert.deepEqual(await run({ mode: "digest", source: "codex", path }), { failure: true });
+  writeFileSync(path, [...sequence, event("task_complete")].join("\n") + "\n");
   assert.deepEqual(await run({ mode: "digest", source: "codex", path }), { receipt: fixture });
+  const resumed = [...sequence, event("task_complete"), answer];
+  writeFileSync(path, resumed.join("\n") + "\n");
+  assert.deepEqual(await run({ mode: "digest", source: "codex", path }), { failure: true });
 
   const dbPath = join(dir, "t3.sqlite");
   const db = new DatabaseSync(dbPath);
   db.exec(`
     CREATE TABLE orchestration_v2_projection_runs(run_id, thread_id, status, completed_at);
     CREATE TABLE orchestration_v2_projection_messages(run_id, thread_id, role, streaming, node_id, created_at, message_id, payload_json);
+    CREATE TABLE orchestration_v2_projection_nodes(node_id, parent_node_id, run_id, thread_id, kind);
+    INSERT INTO orchestration_v2_projection_nodes VALUES
+      ('root', NULL, 'run', 'thread', 'root_turn'),
+      ('message', 'root', 'run', 'thread', 'assistant_message'),
+      ('other', 'parallel', 'run', 'thread', 'assistant_message'),
+      ('item:thinking:final', 'root', 'run', 'thread', 'assistant_message'),
+      ('stream', 'root', 'run', 'thread', 'assistant_message');
     CREATE TABLE orchestration_v2_projection_run_attempts(run_id, attempt_ordinal, root_node_id);
     INSERT INTO orchestration_v2_projection_runs VALUES ('run', 'thread', 'completed', 'date');
     INSERT INTO orchestration_v2_projection_run_attempts VALUES ('run', 1, 'root');
@@ -148,12 +172,13 @@ void test("digest reads terminal assistant output and returns only receipt field
   insert.run(
     "assistant",
     0,
-    "root",
+    "message",
     "1",
     JSON.stringify({ text: "STATUS: BLOCKED\nprivate prose" }),
   );
-  insert.run("assistant", 0, "child", "2", JSON.stringify({ text: fenced(fixture) }));
-  insert.run("assistant", 1, "root", "3", JSON.stringify({ text: fenced(fixture) }));
+  insert.run("assistant", 0, "other", "2", JSON.stringify({ text: fenced(fixture) }));
+  insert.run("assistant", 0, "item:thinking:final", "3", JSON.stringify({ text: fenced(fixture) }));
+  insert.run("assistant", 1, "stream", "4", JSON.stringify({ text: fenced(fixture) }));
   db.close();
   const source = readFileSync(dbPath);
   assert.deepEqual(await run({ mode: "digest", source: "t3", path: dbPath, run: "run" }), {

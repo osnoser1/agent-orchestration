@@ -44,17 +44,19 @@ type CodexRecord = {
     phase?: string;
     content?: ({ type?: string; text?: string } | null)[];
     message?: string;
+    turn_id?: string;
   };
 };
 
-function terminalCodexLine(line: string): string | undefined {
-  let record: CodexRecord | null;
+function codexRecord(line: string): CodexRecord | null {
   try {
-    record = JSON.parse(line) as CodexRecord | null;
+    return JSON.parse(line) as CodexRecord | null;
   } catch {
-    return undefined;
+    return null;
   }
-  if (record === null) return undefined;
+}
+
+function assistantFinal(record: CodexRecord): string | undefined {
   const payload = record.payload;
   if (payload?.phase !== "final_answer") return undefined;
   if (
@@ -80,8 +82,31 @@ function terminalCodexLine(line: string): string | undefined {
 
 async function codex(path: string): Promise<string | undefined> {
   const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
+  let turn: string | undefined;
+  let candidate: string | undefined;
   let final: string | undefined;
-  for await (const line of lines) final = terminalCodexLine(line) ?? final;
+  for await (const line of lines) {
+    const record = codexRecord(line);
+    if (!record) continue;
+    const event = record.type === "event_msg" ? record.payload?.type : undefined;
+    const turnId = record.payload?.turn_id;
+    if (event === "task_started" || event === "turn_started") {
+      turn = turnId;
+      candidate = undefined;
+      final = undefined;
+    } else if (event === "task_complete" || event === "turn_aborted") {
+      if (turn !== undefined && turnId !== turn) continue;
+      final = event === "task_complete" ? candidate : undefined;
+      candidate = undefined;
+      turn = undefined;
+    } else {
+      const text = assistantFinal(record);
+      if (text !== undefined) {
+        candidate = text;
+        final = undefined;
+      }
+    }
+  }
   return final;
 }
 
@@ -94,10 +119,13 @@ function t3(path: string, run: string | undefined): string | undefined {
       FROM orchestration_v2_projection_messages AS message
       JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
         AND run.thread_id = message.thread_id
+      JOIN orchestration_v2_projection_nodes AS node ON node.node_id = message.node_id
+        AND node.run_id = message.run_id AND node.thread_id = message.thread_id
       WHERE run.run_id = ? AND run.completed_at IS NOT NULL
         AND run.status IN ('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')
         AND message.role = 'assistant' AND message.streaming = 0
-        AND message.node_id = (
+        AND node.kind = 'assistant_message' AND instr(node.node_id, ':thinking:') = 0
+        AND node.parent_node_id = (
           SELECT root_node_id FROM orchestration_v2_projection_run_attempts
           WHERE run_id = run.run_id ORDER BY attempt_ordinal DESC LIMIT 1
         )

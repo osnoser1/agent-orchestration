@@ -7,6 +7,7 @@ truncated by harnesses. Each command, run on a LARGE fixture, must:
 2. end with exactly one decision line (`action: …`, `ok: …`, or `error: N problem(s); action: …`);
 3. cap every list (10 items) with `… N more (rerun with --full)`, which `--full` removes.
 
+A new subcommand without a case below fails `test_every_subcommand_has_a_contract_case`.
 Structured output uses one budgeted schema-1 document with its decision in `decision`.
 """
 from contextlib import redirect_stdout
@@ -17,7 +18,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,73 +28,19 @@ from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
 from tests._output_contract import (  # noqa: E402
-    CHECK_FINAL, MORE, ORCH_FINAL, Case, assert_contract, assert_help, backlog_cases, comparison_cases, load_module as load_module, pause_cases, run,
+    CHECK_FINAL, MORE, ORCH_FINAL, Case, OrchWorld, assert_contract, assert_help, backlog_cases, comparison_cases, load_module as load_module, pause_cases, run,
 )
 
 setUpModule = isolate_module
 
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
-AGY_SAMPLE = os.path.join(HERE, "fixtures", "agy-usage-sample.json")
 PACE_FIXTURE = os.path.join(HERE, "fixtures", "golden", "input", "quota-pace.yaml")
 NOW = "2026-11-20T21:00:00Z"
 
-# ---------- large fixtures for orch.py ----------
-class OrchWorld:
-    """A temp dir with a 50-provider assets.yaml, a fake `agy`, and helpers that build cases."""
-
-    def __init__(self, tc):
-        tmp = tempfile.TemporaryDirectory()
-        tc.addCleanup(tmp.cleanup)
-        self.dir = tmp.name
-        self.assets = os.path.join(self.dir, "assets.yaml")
-        self.home = os.path.join(self.dir, "home")
-        os.makedirs(self.home)
-        self.env = {
-            "HOME": self.home,
-            "PATH": os.path.join(self.dir, "bin") + os.pathsep + os.environ.get("PATH", ""),
-            "AGENT_ORCHESTRATION_ASSETS": self.assets,
-            "NO_COLOR": "1",
-            "CLAUDE_CONFIG_DIR": os.path.join(self.home, ".claude"),  # never probe the real accounts
-            "CODEX_HOME": os.path.join(self.home, ".codex"),
-        }
-        os.makedirs(os.path.join(self.dir, "bin"))
-        agy = os.path.join(self.dir, "bin", "agy")
-        with open(agy, "w", encoding="utf-8") as fh:
-            fh.write("#!/bin/sh\ncat '%s'\n" % AGY_SAMPLE)
-        os.chmod(agy, 0o755)
-
-    def write(self, text, name="assets.yaml"):
-        path = os.path.join(self.dir, name)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return path
-
-    def select_assets(self, exhausted=40, followups=30):
-        """Write select-assets.yaml (one file per case: cases are built before any runs); return its path."""
-        lines = ["version: 1", "providers:", "  - id: claude", "    status: ok"]
-        for i in range(exhausted):
-            lines += ["  - id: ex%02d" % i, "    status: exhausted", "    exhausted_until: 2026-12-01T00:00:00+00:00"]
-        lines.append("followups:")
-        for i in range(followups):
-            lines += ["  - kind: ui-review", "    ref: item-%02d" % i, "    needs: any"]
-        return self.write("\n".join(lines) + "\n", "select-assets.yaml")
-
-    def probe_assets(self, exhausted=30, ok=20, name="probe-assets.yaml"):
-        lines = ["version: 1", "providers:"]
-        for i in range(exhausted):  # a group filter that is 100% used: the provider reads as exhausted
-            lines += ["  - id: ex%02d" % i, "    probe: {kind: antigravity, group: \"Claude and GPT models\"}"]
-        for i in range(ok):
-            lines += ["  - id: ok%02d" % i, "    probe: {kind: antigravity}"]
-        return self.write("\n".join(lines) + "\n", name)
-
-    def common(self, assets=None):
-        return ["--assets", assets or self.assets, "--now", NOW]
-
-
 class OrchContract(unittest.TestCase):
     def cases(self):
-        w = OrchWorld(self)
+        w = OrchWorld(self, NOW)
         pairs = ["claude:claude-opus-5-5", "ex00:gpt-6-2-sol"]
         pairs += ["ex%02d:model-%d" % (i, i) for i in range(1, 40)] + ["un%02d:mystery-%d" % (i, i) for i in range(9)]
         avail = ",".join(pairs)  # 50 models
@@ -778,7 +724,7 @@ class OrchContract(unittest.TestCase):
                 for recorded, actual in behaviour.replay_rows(case_named(name), SKILL, INPUTS, run_cli):
                     if args := recorded.get("orch"):
                         check_gate(args[0], actual["rc"], actual["response"])
-        w = OrchWorld(self)
+        w = OrchWorld(self, NOW)
         checkout = Path(w.dir, "removable")
         checkout.mkdir()
         arguments = parser.parse_args(["prod-check", "--target", "prod.example", "--repo-dir", str(checkout),

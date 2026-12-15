@@ -22,7 +22,11 @@ Add `--candidates` with the pairs from selection to populate the escalation comm
 
 When you confirm that a design decision blocked a `STATUS: BLOCKED` turn, add `--design-block` when recording the report. This records `blocked-design`.
 
-Follow the final `action:` for routing. When `receipt action:` asks for a receipt, request the block and rerun handback. The legacy STATUS decision still applies while it is missing. A verified head confirms the revision. Verify the reported checks and scope before applying completion. An unavailable receipt engine prints a note and routes using legacy STATUS. Ask the child for delivery when `DONE` lacks evidence for an expected PR. For a blocked report, use the receipt obstacles or the indicated legacy report line to decide whether to continue or run the printed escalation command. Use the continuation's distinct run ID on the next report. Set `preferences.handback.auto_classify: false` to print the recording command for manual execution (default `true` records incomplete and blocked reports automatically when the receipt is unambiguous).
+Follow the final `action:`. A verified head identifies the revision. Verify the self-reported checks and scope before applying completion. For blocked work, use the receipt obstacles or the legacy report line to decide whether to continue or escalate. Use the continuation's distinct run ID on the next report.
+
+When `receipt action:` asks for a block, request it and rerun handback. The legacy STATUS action still routes the report. An absent engine prints a note and uses that same route. For `DONE` without delivery evidence for an expected PR, request the delivery.
+
+Set `preferences.handback.auto_classify: false` to print the recording command for manual execution. By default, the command records unambiguously attributed incomplete and blocked reports.
 
 *Done when*: delivery evidence has gone to verification, a missing delivery has been requested, the completed result has been reviewed, or the handback is recorded and its continuation, escalation, or design decision is routed.
 
@@ -33,24 +37,24 @@ End the report with one fenced `orch-receipt` block containing a JSON object wit
 | Field | Value |
 | --- | --- |
 | `STATUS` | `DONE`, `BLOCKED`, `INCOMPLETE`, or `ESCALATE`, matching the first line |
-| `PR` | Full PR URL or `null` |
+| `PR` | Full PR URL, which requires a commit SHA in `HEAD`, or `null` |
 | `HEAD` | Full lowercase commit SHA or `null` when there is no commit to verify |
 | `CHECKS` | Check state as a string |
 | `OBSTACLES` | Array of strings |
 | `VERIFICATION` | Array of objects with `command` (string) and `exit_code` (integer) |
 | `SUMMARY` | String of up to eight lines |
 
-Paste the block into the report. In a shared checkout, optionally save the same object to the path printed by `git rev-parse --git-path orch-receipt.json`; the coordinator passes that path with `--receipt`. Keep secrets out of receipt fields.
+Paste the block into the report. In a shared checkout, optionally save the same object to the path printed by `git rev-parse --git-path orch-receipt.json`; handback looks there in the selected checkout. Use `--receipt FILE` for an explicit path. The report and sidecar each have a 16 MiB limit. Keep secrets out of receipt fields.
 
-`handback` checks the current GitHub PR head when a matching GitHub PR URL is provided. For other forges or commit-only work, pass the worker checkout with `--repo-dir` to verify its current `HEAD`.
+`handback` binds the receipt to the PR named by the ref or recorded for the item, when available. For GitHub delivery it checks the current PR head and requires an open PR for `DONE`. For other forges or commit-only work, pass the worker checkout with `--repo-dir` to verify its current `HEAD`.
 
 ### Archived reports and fallback
 
-Run `orch.py handback --ref ITEM --query summary` or `--query errors` with the same repo and ledger. Add `--run-id` to select a specific turn. The errors query returns obstacles and verification commands with nonzero exit codes. Both modes verify the archived bytes and print one UTF-8 JSON line. The budget defaults to 1280 bytes including the newline. Override `preferences.handback.summary_bytes` with an integer of at least 256. `omitted` counts entries dropped to fit.
+Run `orch.py handback --ref ITEM --query summary` or `--query errors` with the same repo and ledger. Add `--run-id` to select a specific turn. The errors query returns obstacles and verification commands with nonzero exit codes. Both modes verify the archived bytes and print one UTF-8 JSON line. The budget defaults to 1280 bytes including the newline. Override `preferences.handback.summary_bytes` with an integer from 256 through 65536. `omitted` counts entries dropped to fit.
 
 The ledger's `handback-receipt` row retains the report pointer and any sidecar pointer for each submitted receipt. Each full-stream pointer has `path` (absolute file path), `mode` (octal string, `"0600"`), and `sha256` (64 lowercase hex digits of SHA-256 over the original bytes). The sibling `<ledger>.receipts` directory uses mode `0700`.
 
-When the block is missing, `orch.py digest --from codex --input ROLLOUT.jsonl` reads the last assistant `final_answer` event. `orch.py digest --from t3 --run-id ID [--state-db FILE]` reads the terminal run's last completed root assistant message in the read-only state database (default `~/.t3/userdata/statev2.sqlite`). Both print just the receipt JSON. An older report yields only its explicit leading status and delivery fields, with empty narrative fields. Pass the JSON to `handback --receipt FILE` with the original report for head verification. If the source lacks a terminal report, request a receipt from the worker.
+When the block is missing, `orch.py digest --from codex --input ROLLOUT.jsonl` reads the final answer from a turn ending in `task_complete`. `orch.py digest --from t3 --run-id ID [--state-db FILE]` reads the terminal run's last completed assistant message directly under its root turn in the read-only state database (default `~/.t3/userdata/statev2.sqlite`). Both print just the receipt JSON. An older report yields only its explicit leading status and delivery fields, with empty narrative fields. Pass the JSON to `handback --receipt FILE` with the original report for head verification. If the source lacks a terminal report, request a receipt from the worker.
 
 *Done when*: the handback action routes the result or asks for corrected evidence.
 

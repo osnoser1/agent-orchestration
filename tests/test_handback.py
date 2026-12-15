@@ -5,7 +5,6 @@ import shlex
 
 from tests._isolation import isolate_module, run_cli
 from tests.test_retro_stack import NOW, ORCH, RetroWorkspace
-from tools.behaviour import workflow_available
 
 setUpModule = isolate_module
 
@@ -82,10 +81,7 @@ class HandbackTests(RetroWorkspace):
                          capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 3)
-        notice = ("receipt action: ask the child for its orch-receipt block"
-                  if workflow_available(ORCH.parents[3], {"requires_pinned_engine": True})
-                  else "note: receipt engine unavailable")
-        self.assertIn(notice, result.stdout)
+        self.assertIn("receipt action: ask the child for its orch-receipt block", result.stdout)
         self.assertIn("declared status: missing", result.stdout)
         self.assertIn(f'pull requests: ["{first}", "{second}"]', result.stdout)
         self.assertIn('head SHAs: ["abc1234"]', result.stdout)

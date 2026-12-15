@@ -35,7 +35,7 @@ Fill the common line and your role's line. Use `FIELD: value` on its own line. S
 
 Use `orch.py launch --check-brief FILE --brief-role ROLE` when the engine is available. The role defaults to a `ROLE:` block or is inferred from reviewer fields. Existing briefs can keep `REPORT (short, required):` with the landing directions in `CONSTRAINTS:` and the four `REVIEWER ONLY:` blocks.
 
-In `REPORT`, require the [handback receipt](escalation.md#receipt-format) with `STATUS`, `PR`, `HEAD`, `CHECKS`, `OBSTACLES`, `VERIFICATION`, and `SUMMARY`.
+In implementer and orchestrator `REPORT` fields, require the [handback receipt](escalation.md#receipt-format). Reviewers start their report with `VERDICT`.
 
 *Done when*: each applicable field has a value and the brief preserves scope, policy, and independent review.
 

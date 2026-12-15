@@ -27,7 +27,8 @@ CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestratio
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] [--component project|skill:NAME] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
   orch.py handback --ref ITEM (--report FILE [--receipt FILE] [--expect-pr] [--design-block] | --query errors|summary)
-  orch.py digest   --from codex --input FILE | --from t3 --run-id ID [--state-db FILE] | orch.py export-sessions --from t3 --out FILE
+  orch.py digest   --from codex --input FILE | --from t3 --run-id ID [--state-db FILE]
+  orch.py export-sessions --from t3 --out FILE [--state-db FILE]
   orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
   orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
@@ -46,8 +47,7 @@ CLI_DESCRIPTION = """Optional, dependency-free helper for the agent-orchestratio
   orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--repair] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py backlog --repo NAME [--plan PLAN] | orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
-  orch.py snapshot  --from t3|codex <input>... [--out F]
-  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
+  orch.py snapshot  --from t3|codex <input>... [--out F] | orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--revision SHA] [--remote NAME] [--observation-until ISO]

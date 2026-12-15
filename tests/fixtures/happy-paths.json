@@ -19,7 +19,7 @@
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
       "steps": {
         "verified-handback": [
-          {"orch": ["handback", "--ref", "receipt-case", "--repo-dir", "checkout", "--report", "handback/valid.md", "--ledger", "handback.jsonl"], "response": "action: review the result (head matches checkout)", "line_counts": {"handback.jsonl": 1}},
+          {"orch": ["handback", "--ref", "receipt-case", "--repo-dir", "checkout", "--report", "handback/valid.md", "--ledger", "handback.jsonl"], "response": "action: review the result (head matches checkout) and verify self-reported CHECKS before completion", "line_counts": {"handback.jsonl": 1}},
           {"orch": ["handback", "--ref", "receipt-case", "--repo-dir", "checkout", "--report", "handback/invalid.md", "--ledger", "handback.jsonl"], "rc": 1, "response": "action: ask the child to correct its orch-receipt fields and rerun handback"},
           {"orch": ["handback", "--ref", "receipt-case", "--repo-dir", "checkout", "--report", "handback/missing.md", "--ledger", "handback.jsonl"], "response": "action: review the result for receipt-case"},
           {"orch": ["handback", "--ref", "receipt-case", "--repo-dir", "checkout", "--report", "handback/mismatch.md", "--ledger", "handback.jsonl"], "rc": 1, "response": "action: ask the child for a receipt matching the current PR or checkout head, then rerun handback"}

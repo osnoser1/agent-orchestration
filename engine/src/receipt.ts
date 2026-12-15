@@ -1,26 +1,23 @@
 import { Buffer } from "node:buffer";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { pythonRegex } from "./parity/regex.ts";
 import { readReport, storeReport, type Pointer } from "./receipt-archive.ts";
+import { prPattern, shaPattern, verifyHead } from "./receipt-head.ts";
 
 const statuses = ["DONE", "BLOCKED", "INCOMPLETE", "ESCALATE"];
 const headChecks = [
   "invalid",
   "no-head",
   "wrong-repo",
+  "wrong-pr",
+  "closed-pr",
   "unavailable",
   "head-mismatch",
   "forge",
   "checkout",
 ];
 
-const shaPattern = pythonRegex(String.raw`^(?:[a-f0-9]{40}|[a-f0-9]{64})\Z`);
-const prPattern = pythonRegex(
-  String.raw`^https?://([a-z0-9.-]+(?::[0-9]+)?/[a-z0-9_.~/-]+?)/(?:-/)?(?:pull|pulls|merge_requests|pull-requests|pullrequest)/([1-9][0-9]{0,18})/?\Z`,
-  "i",
-);
 const lineBreak = pythonRegex(String.raw`\r\n|[\r\n\u2028\u2029]`);
 const bom = pythonRegex(String.raw`^\uFEFF`);
 const fencePattern = pythonRegex(String.raw`^ {0,3}(` + "`{3,}" + String.raw`|~{3,})(.*)\Z`);
@@ -55,6 +52,7 @@ type Intake = {
   directory: string;
   checkout: string;
   expectedRepo?: string;
+  expectedPr?: string;
   declared?: string;
   expectPr: boolean;
   designBlock: boolean;
@@ -66,6 +64,7 @@ type Query = {
   directory: string;
   sidecar?: Pointer;
   check: string;
+  observed?: string;
   budget?: unknown;
 };
 
@@ -152,12 +151,13 @@ export function parseReport(text: string, sidecar?: string): Receipt | null {
   } catch {
     // Plain text reports share the same fenced format as adapter JSON string values.
   }
-  const blocks: string[] = [];
+  const blocks = new Set<string>();
   for (const value of textValues(report)) {
-    for (const block of reportBlocks(value)) blocks.push(block);
+    for (const block of reportBlocks(value)) blocks.add(block.trim());
   }
-  if (blocks.length > 1) throw new Error("multiple receipt blocks");
-  const inline = blocks[0] === undefined ? null : parseReceipt(blocks[0]);
+  if (blocks.size > 1) throw new Error("multiple receipt blocks");
+  const [block] = blocks;
+  const inline = block === undefined ? null : parseReceipt(block);
   if (sidecar === undefined) return inline;
   const saved = parseReceipt(sidecar);
   if (inline && JSON.stringify(inline) !== JSON.stringify(saved)) {
@@ -166,52 +166,12 @@ export function parseReport(text: string, sidecar?: string): Receipt | null {
   return saved;
 }
 
-function observe(command: string, args: string[], cwd: string): string {
-  try {
-    return execFileSync(command, args, {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5000,
-      maxBuffer: 4096,
-    })
-      .trim()
-      .toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-function verifyHead(receipt: Receipt, request: Intake): string {
-  if (receipt.HEAD === null) return "no-head";
-  const [, repo = "", number = ""] = receipt.PR?.match(prPattern) ?? [];
-  if (repo) {
-    const expected = request.expectedRepo?.toLowerCase();
-    const actual = repo.toLowerCase();
-    if (
-      expected?.includes("/") !== true ||
-      (actual !== expected && actual.slice(actual.indexOf("/") + 1) !== expected)
-    )
-      return "wrong-repo";
-  }
-  const forge = repo.toLowerCase().startsWith("github.com/") && repo.split("/").length === 3;
-  const actual = forge
-    ? observe(
-        "gh",
-        ["pr", "view", number, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
-        request.checkout,
-      )
-    : observe("git", ["rev-parse", "--verify", "HEAD^{commit}"], request.checkout);
-  if (!shaPattern.test(actual)) return "unavailable";
-  if (actual !== receipt.HEAD) return "head-mismatch";
-  return forge ? "forge" : "checkout";
-}
-
 type SummaryInput = {
   receipt: Receipt | null;
   check: string;
   pointer?: Pointer;
   sidecar?: Pointer | undefined;
+  observed?: string | undefined;
 };
 
 function reportFields(r: Receipt | null, errorsOnly: boolean) {
@@ -244,9 +204,11 @@ function appendField(
   }
 }
 
-export function receiptSummary(input: SummaryInput, budget: unknown, errorsOnly = false): string {
+function receiptSummary(input: SummaryInput, budget: unknown, errorsOnly = false): string {
   const limit =
-    typeof budget === "number" && Number.isSafeInteger(budget) && budget >= 256 ? budget : 1280;
+    typeof budget === "number" && Number.isSafeInteger(budget) && budget >= 256 && budget <= 65_536
+      ? budget
+      : 1280;
   const r = input.receipt;
   const fields = reportFields(r, errorsOnly);
   const omitted = Object.fromEntries(
@@ -264,6 +226,7 @@ export function receiptSummary(input: SummaryInput, budget: unknown, errorsOnly 
     delete output[key];
     return false;
   };
+  if (input.observed !== undefined) add("observed", input.observed);
   if (r) {
     add("STATUS", r.STATUS);
     add("HEAD", r.HEAD);
@@ -287,6 +250,7 @@ function intake(request: Intake): object {
     request.sidecar === undefined ? undefined : Buffer.from(request.sidecar, "base64");
   let receipt: Receipt | null = null;
   let check = "missing";
+  let observed: string | undefined;
   try {
     receipt = parseReport(
       report.toString("utf8"),
@@ -297,7 +261,7 @@ function intake(request: Intake): object {
         throw new Error();
       if (request.designBlock && receipt.STATUS !== "BLOCKED") throw new Error();
       if (request.expectPr && receipt.STATUS === "DONE" && receipt.PR === null) throw new Error();
-      check = verifyHead(receipt, request);
+      ({ check, observed } = verifyHead(receipt, request));
     }
   } catch {
     receipt = null;
@@ -306,7 +270,7 @@ function intake(request: Intake): object {
   if (check === "missing") return { check };
   const pointer = storeReport(request.directory, report);
   const saved = sidecar === undefined ? undefined : storeReport(request.directory, sidecar);
-  const input = { receipt, check, pointer, sidecar: saved };
+  const input = { receipt, check, pointer, sidecar: saved, observed };
   return {
     check,
     pointer,
@@ -314,6 +278,7 @@ function intake(request: Intake): object {
     status: receipt?.STATUS,
     pr: receipt?.PR,
     head: receipt?.HEAD,
+    observed,
     summary: receiptSummary(input, request.budget),
   };
 }
@@ -329,9 +294,9 @@ function query(request: Query): object {
   };
 }
 
-export async function receiptStream(input = readFileSync(0, "utf8")): Promise<object> {
+export async function receiptStream(input?: string): Promise<object> {
   try {
-    const request = JSON.parse(input) as
+    const request = JSON.parse(input ?? readFileSync(0, "utf8")) as
       | Intake
       | Query
       | Parameters<typeof import("./receipt-digest.ts").digest>[0];
