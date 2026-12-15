@@ -145,6 +145,38 @@ dispatcher with those privileges. A five-second timeout or invalid reply
 can follow a committed write. Check history or reuse the idempotency key
 before retrying.
 
+### Reading committed events
+
+Send a standalone JSON-RPC request on either transport, for example
+`{"jsonrpc":"2.0","id":1,"method":"daemon.events","params":{"since_seq":0,"kinds":["log"],"wait_ms":2000}}`.
+The result contains `epoch`, `events`, `next_seq`, `oldest_seq` and `truncated`.
+Save the random startup `epoch` and send it with `since_seq` set to the previous
+`next_seq`. This cursor advances across filtered events too. Start a new cursor
+when changing filters. If the epoch changed, the cursor is ahead, or the next
+event predates `oldest_seq`, the daemon returns the retained matches with
+`truncated: true`. Re-read authoritative state before continuing.
+
+The daemon keeps the last `preferences.daemon.event_capacity` events in memory
+(default 4096, range 1–65536). Each event contains a sequence number `seq`
+starting at 1, UTC timestamp `at`, command name `kind`, `repo` (null if
+unknown) and optional `ref`. Only the routing flags `--repo` and `--ref`
+supply labels, up to 256 characters each. Keep secrets out of these labels.
+Use optional `repo` (a string or null) and `kinds` (an array of strings)
+for exact matches. Invalid cursors return -32602.
+
+Each successful `mutate` step (status 0), alone or in a JSON-RPC batch,
+invalidates state. A replayed success can invalidate it again. Queries,
+notifications without a worker reply, failures and expired requests produce
+no events. Local writes, including sandbox fallbacks and `AO_NO_DAEMON=1`,
+bypass the bus. Reconcile periodically even when a cursor remains current.
+
+`wait_ms` defaults to zero. With no matches or gaps, a positive integer waits
+up to 4000 ms within the five-second request budget. Idle exit and shutdown
+answer pending reads with the current snapshot. At most 64 readers can wait
+across both transports. Error -32002 means retry later with the same cursor.
+HTTP allows 256 concurrent connections and limits headers and bodies to five
+seconds. SIGHUP, SIGINT and SIGTERM remove the socket and HTTP discovery file.
+
 ## Private hybrid diagnostic
 
 All public commands entered through `orch.py` stay in Python. The

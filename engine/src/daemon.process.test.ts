@@ -17,7 +17,7 @@ import test from "node:test";
 
 import fc from "fast-check";
 
-import { client, direct, isolate, query } from "../tooling/daemon-fixture.ts";
+import { client, direct, isolate, mutation, query } from "../tooling/daemon-fixture.ts";
 import {
   remote as localRemote,
   socketPath,
@@ -174,35 +174,6 @@ await test("direct retry of a daemon mutation preserves the receipt and ledger b
   assert.equal(direct(raw), reply);
   assert.deepEqual(readFileSync(ledger), committed);
 });
-
-function mutation(ledger: string) {
-  return JSON.stringify({
-    jsonrpc: "2.0",
-    id: 2,
-    method: "mutate",
-    params: {
-      command: "log",
-      argv: [
-        "--ledger",
-        ledger,
-        "--ref",
-        "sample",
-        "--complexity",
-        "standard",
-        "--risk",
-        "low",
-        "--provider",
-        "codex",
-        "--model",
-        "gpt-6.2-sol",
-        "--effort",
-        "low",
-        "--idempotency-key",
-        "test-write",
-      ],
-    },
-  });
-}
 
 await test("the worker uses each caller’s state and creation permissions", async (t) => {
   const { dir, start, cli } = isolate(t);

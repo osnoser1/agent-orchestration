@@ -6,7 +6,7 @@ import { record } from "./contracts.ts";
 import { assets, socketPath } from "./daemon-path.ts";
 import { bridge } from "./dispatcher.ts";
 
-type Settings = { enabled: boolean; idle: number; port?: number };
+type Settings = { enabled: boolean; idle: number; capacity: number; port?: number };
 
 function portSetting(value: unknown) {
   if (value === undefined || value === null) return {};
@@ -17,7 +17,7 @@ function cacheKey(input: string) {
   const { dev, ino, size, mtimeNs, ctimeNs } = statSync(assets(), { bigint: true });
   // Bind the snapshot to the bytes read even if the path changed before stat.
   return [
-    "http-v1",
+    "events-v1",
     dev,
     ino,
     size,
@@ -34,9 +34,15 @@ function cached(key: string): Settings | undefined {
       record(data) &&
       data.key === key &&
       typeof data.enabled === "boolean" &&
+      typeof data.capacity === "number" &&
       typeof data.idle === "number"
     )
-      return { enabled: data.enabled, idle: data.idle, ...portSetting(data.port) };
+      return {
+        enabled: data.enabled,
+        capacity: data.capacity,
+        idle: data.idle,
+        ...portSetting(data.port),
+      };
   } catch {
     // A missing or unusable cache is a cold start.
   }
@@ -73,6 +79,7 @@ export function parsedSettings(input: string): Settings {
   const value = {
     enabled: mode === "auto" || mode === "on",
     ...portSetting(parsed[2]),
+    capacity: typeof parsed[3] === "number" ? parsed[3] : -1,
     idle: typeof idle === "number" ? idle : Number.NaN,
   };
   remember(key, value);

@@ -128,6 +128,9 @@ def _check_runtime(core, assets):
     mode = core._preference(assets, "daemon.mode", "off")
     idle = core._preference(assets, "daemon.idle_exit_seconds", 1800)
     port = core._preference(assets, "daemon.http_port")
+    capacity = core._preference(assets, "daemon.event_capacity", 4096)
+    if type(capacity) is not int or not 1 <= capacity <= 65536:
+        errors.append("set preferences.daemon.event_capacity to an integer from 1 to 65536")
     if port is not None and (type(port) is not int or not 0 <= port <= 65535):
         errors.append("set preferences.daemon.http_port to null or an integer from 0 to 65535")
     if mode not in ("off", "auto", "on"):

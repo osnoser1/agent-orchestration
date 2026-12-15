@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import fc from "fast-check";
+
+import { EventBus } from "./daemon-events.ts";
+
+await test("a gap or restart requires a refresh, even for an empty filter", async () => {
+  const bus = new EventBus(2);
+  for (const repo of ["a", "b", "c"]) bus.publish({ repo, kind: "log" });
+  const gap = await bus.read({ since_seq: 0 });
+  assert.ok(gap);
+  assert.deepEqual(
+    gap.events.map((event) => event.seq),
+    [2, 3],
+  );
+  assert.equal(gap.oldest_seq, 2);
+  assert.equal(gap.truncated, true);
+  const filtered = await bus.read({ since_seq: 1, repo: "b", kinds: ["log"] });
+  assert.ok(filtered);
+  assert.equal(filtered.truncated, false);
+  assert.equal(filtered.next_seq, 3);
+  assert.deepEqual(
+    filtered.events.map((event) => event.repo),
+    ["b"],
+  );
+  assert.deepEqual((await bus.read({ since_seq: 1, kinds: ["item"] }))?.events, []);
+  assert.equal((await bus.read({ epoch: "old", since_seq: 3, kinds: [] }))?.truncated, true);
+});
+
+await test("interleaved reads return exactly the retained suffix in sequence order", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: 8 }),
+      fc.array(fc.oneof(fc.constant(null), fc.nat(20)), { minLength: 1, maxLength: 100 }),
+      async (capacity, ops) => {
+        const bus = new EventBus(capacity);
+        const model: number[] = [];
+        for (const op of [...ops, 0]) {
+          if (op === null) {
+            model.push(model.length + 1);
+            bus.publish({ repo: null, kind: "item" });
+          } else {
+            const since = Math.min(model.length, op);
+            const result = await bus.read({ since_seq: since });
+            assert.ok(result);
+            assert.equal(result.truncated, since < model.length - capacity);
+            assert.deepEqual(
+              result.events.map((event) => event.seq),
+              model.slice(-capacity).filter((seq) => seq > since),
+            );
+          }
+        }
+      },
+    ),
+  );
+});
+
+await test("mixed batches publish only successful mutation replies without payloads", async () => {
+  const bus = new EventBus(10);
+  const request = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "mutate",
+    params: { command: "log", argv: ["--repo=a/b", "--ref", "topic", "--note", "private"] },
+  };
+  const success = { jsonrpc: "2.0", id: 1, result: { status: 0, stderr: "", stdout: "private" } };
+  const items = [
+    request,
+    { jsonrpc: "2.0", method: "query" },
+    { ...request, method: "query" },
+    request,
+    request,
+    { method: "mutate", id: 1 },
+  ];
+  bus.committed(
+    items,
+    JSON.stringify([
+      success,
+      success,
+      { ...success, result: { ...success.result, status: 1 } },
+      { id: 1, error: { code: -32602 } },
+      success,
+    ]),
+  );
+  const result = await bus.read({ since_seq: 0 });
+  assert.ok(result);
+  assert.deepEqual(
+    result.events.map(({ seq, kind, repo, ref }) => ({ seq, kind, repo, ref })),
+    [
+      { seq: 1, kind: "log", repo: "a/b", ref: "topic" },
+      { seq: 2, kind: "mutate", repo: null, ref: undefined },
+    ],
+  );
+  assert.ok(!JSON.stringify(result).includes("private"));
+});
+
+await test("bad cursors fail before consuming a waiter", async () => {
+  const bus = new EventBus(1);
+  for (const params of [
+    null,
+    {},
+    { since_seq: -1 },
+    { since_seq: 0, wait_ms: 1.5 },
+    { since_seq: 0, kinds: [1] },
+  ])
+    assert.deepEqual(await bus.reply(params), {
+      error: { code: -32602, message: "Invalid event cursor" },
+    });
+});
