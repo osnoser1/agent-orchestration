@@ -78,7 +78,7 @@ class RepoSelectorTests(unittest.TestCase):
     def test_all_checkout_commands_accept_repo_dir(self):
         parsers = orch.build_parser()._command_parsers
         expected = {
-            "board", "decide", "dispatch-check", "failure", "handback", "item", "land-check", "ledger-check", "log",
+            "board", "correct-identity", "decide", "dispatch-check", "failure", "handback", "item", "land-check", "ledger-check", "log",
             "plan", "policy", "prod-check", "rebalance", "report", "retro-check",
             "review-round", "schedule-codex", "scope", "select", "snapshot", "tick", "usage",
         }

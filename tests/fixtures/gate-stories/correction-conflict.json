@@ -1,0 +1,159 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "remotes": {
+      "origin": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "github.com/team/example#7",
+  "initial_rows": [
+    {
+      "event": "review-round",
+      "role": "reviewer",
+      "repo": "example",
+      "ref": "PR-7",
+      "run_id": "run0",
+      "result": "findings",
+      "note": "discarded during compaction"
+    },
+    {
+      "event": "identity-correction",
+      "repo": "example",
+      "row_digest": "1c2931f991b455f7a12d0638ef515b07cb87b807da8361fc44c0e4790dd45b0a",
+      "identity": {
+        "version": 1,
+        "kind": "pr",
+        "authority": "github.com",
+        "repo_path": "other/example",
+        "item_id": "7",
+        "proof": {
+          "fetch": "github.com/other/example"
+        }
+      }
+    },
+    {
+      "event": "identity-correction",
+      "repo": "example",
+      "row_digest": "1c2931f991b455f7a12d0638ef515b07cb87b807da8361fc44c0e4790dd45b0a",
+      "identity": {
+        "version": 1,
+        "kind": "pr",
+        "authority": "github.com",
+        "repo_path": "team/example",
+        "item_id": "7",
+        "proof": {
+          "fetch": "github.com/team/example"
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "event": "report",
+      "run": "run1",
+      "result": "findings",
+      "args": [
+        "--finding-class",
+        "security"
+      ],
+      "expect": {
+        "rc": 0,
+        "budget": "2/3",
+        "ledger_delta": [
+          {
+            "repo": "example",
+            "ref": "github.com/team/example#7",
+            "run_id": "run1",
+            "event": "review-round",
+            "role": "reviewer",
+            "head": "{H}",
+            "provider": "pool-b",
+            "model": "engine-b",
+            "effort": "high",
+            "implementer": "engine-a",
+            "family": "family-b",
+            "author_family": "family-a",
+            "relation": "cross-family",
+            "base": "{B}",
+            "dirty": false,
+            "evidence": [
+              "checks:green"
+            ],
+            "result": "findings",
+            "finding_classes": {
+              "security": 1
+            },
+            "checkout_head": "{H}",
+            "patch_id": "407648ae49b3f7209a29bd83c269d7685cd88d62:395b31b775e8d98ea56379720497892529ad9f9f76512057593c65d8909797ea",
+            "exact_run": true,
+            "ref_identity": {
+              "version": 1,
+              "authority": "github.com",
+              "repo_path": "team/example",
+              "kind": "pr",
+              "item_id": "7",
+              "proof": {
+                "fetch": "github.com/team/example"
+              }
+            },
+            "ref_shadow": [
+              {
+                "reader": "checkout",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "review-round",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "peers",
+                "current": "same",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "cap",
+                "current": "same",
+                "shadow": "unresolved"
+              }
+            ],
+            "host_id": "gate-story-host"
+          },
+          {
+            "event": "gate",
+            "gate": "review-round",
+            "ref": "example/github.com/team/example#7",
+            "reason": "continue",
+            "component": "skill:agent-orchestration",
+            "ref_shadow": [
+              {
+                "reader": "checkout",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "review-round",
+                "current": "distinct",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "peers",
+                "current": "same",
+                "shadow": "unresolved"
+              },
+              {
+                "reader": "cap",
+                "current": "same",
+                "shadow": "unresolved"
+              }
+            ],
+            "host_id": "gate-story-host"
+          }
+        ]
+      }
+    }
+  ]
+}

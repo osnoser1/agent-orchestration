@@ -105,6 +105,8 @@ class History:
             self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
         self.git("update-ref", topology["target"], self.base)
         self.target = topology["target"]
+        if rows := story.get("initial_rows"):
+            (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
         self.cycles = {}
 
