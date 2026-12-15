@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.95.3
+
+- Verify normalized T3 dispatch observations and show how to supply evidence for any missing settings.
+
 ## 0.95.2
 
 - Preserve percent-encoded harness turn IDs, bind final review selections and attempts together, and reject a reviewer turn recorded again with other evidence under another spelling of the same PR. Identical evidence under another spelling, and one turn reviewing several PRs, still record.
