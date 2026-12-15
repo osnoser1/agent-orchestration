@@ -321,7 +321,7 @@ class Corrections(ReceiptFixture, unittest.TestCase):
             return correction.retry(refs.Change(orch, args), project)
 
         self.git("remote", "add", "fork", f"https://{FORK}.git")
-        for label, expected in (("github.com-me-example#9", FORK + "#9"), ("other#9", "none")):
+        for label, expected in (("github.com-me-example#9", FORK + "#9;"), ("other#9", "none (")):
             self.assertIn("candidates: " + expected, advice(label, "example", ("review-round", "--ref", label)))
         self.git("remote", "remove", "fork")
         self.assertIn(f"candidates: {REMOTE}#9;", advice("PR-9", "example", ("review-round", "--ref", "PR-9")))

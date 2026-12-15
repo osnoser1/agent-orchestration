@@ -76,14 +76,13 @@ def proven(core, fact):
 
 
 def _same_repo(core, claim, repo, project):
-    """A stored repository claim names the bound host/path, or its owner/repo path."""
+    """Match the stored name against repository spellings and the literal project, without aliases."""
     fold = str.lower if repo.startswith("github.com/") else str
     if full := core._refs._qualified(claim):
         return fold(full) == fold(repo)
     path = repo.split("/", 1)[1]
     if "/" in claim:
         return fold(claim.removesuffix(".git")) == fold(path)
-    # Project aliases scope a listing, but cannot change a stored claim on replay.
     names = (repo.replace("/", "-"), path.replace("/", "-"), path.rsplit("/", 1)[1], project)
     return any(isinstance(name, str) and fold(claim.removesuffix("-")) == fold(name) for name in names)
 
