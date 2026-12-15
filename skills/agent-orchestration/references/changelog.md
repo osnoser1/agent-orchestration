@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.99.3
+
+- Record the merge-base for committed review evidence when the proposed base is an advanced target tip.
+- Accept a clean full-range review that verifies fixes after automatic target merges.
+
 ## 0.99.2
 
 - Identity correction advice now checks flattened repository names. Checkout comparisons skip rows without commit evidence.
