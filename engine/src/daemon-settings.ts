@@ -1,0 +1,68 @@
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+
+import { record } from "./contracts.ts";
+import { assets, socketPath } from "./daemon-path.ts";
+import { bridge } from "./dispatcher.ts";
+
+type Settings = { enabled: boolean; idle: number };
+
+function cacheKey(input: string) {
+  const { dev, ino, size, mtimeNs, ctimeNs } = statSync(assets(), { bigint: true });
+  // Bind the snapshot to the bytes read even if the path changed before stat.
+  return [dev, ino, size, mtimeNs, ctimeNs, createHash("sha256").update(input).digest("hex")].join(
+    ":",
+  );
+}
+
+function cached(key: string): Settings | undefined {
+  try {
+    const data: unknown = JSON.parse(readFileSync(socketPath() + ".settings", "utf8"));
+    if (
+      record(data) &&
+      data.key === key &&
+      typeof data.enabled === "boolean" &&
+      typeof data.idle === "number"
+    )
+      return { enabled: data.enabled, idle: data.idle };
+  } catch {
+    // A missing or unusable cache is a cold start.
+  }
+  return undefined;
+}
+
+function remember(key: string, value: Settings) {
+  try {
+    const path = socketPath() + ".settings";
+    const temp = path + "." + randomUUID();
+    writeFileSync(temp, JSON.stringify({ key, ...value }), { mode: 0o600, flag: "wx" });
+    try {
+      renameSync(temp, path);
+    } catch {
+      unlinkSync(temp);
+    }
+  } catch {
+    // Cache writes are optional on read-only runtime directories.
+  }
+}
+
+export function parsedSettings(input: string): Settings {
+  const key = cacheKey(input);
+  const hit = cached(key);
+  if (hit) return hit;
+  const { stdout } = spawnSync("python3", ["-I", "-B", bridge, "--settings"], {
+    input,
+    encoding: "utf8",
+  });
+  const parsed: unknown = JSON.parse(stdout);
+  if (!Array.isArray(parsed)) throw new Error("Invalid daemon settings");
+  const mode: unknown = parsed[0];
+  const idle: unknown = parsed[1];
+  const value = {
+    enabled: mode === "auto" || mode === "on",
+    idle: typeof idle === "number" ? idle : Number.NaN,
+  };
+  remember(key, value);
+  return value;
+}

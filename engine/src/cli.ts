@@ -13,6 +13,10 @@ async function nodeMain(): Promise<number | undefined> {
         args: process.argv.slice(3),
         options: { foreground: { type: "boolean" }, "idle-seconds": { type: "string" } },
       });
+      if (values.foreground !== true)
+        throw new Error(
+          "action: background mode arrives with automatic spawn; run daemon --foreground",
+        );
       return await daemon(values["idle-seconds"]);
     } catch (error) {
       const message = String(error instanceof Error ? error.message : error)
