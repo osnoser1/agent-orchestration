@@ -108,16 +108,20 @@ await test("a stale socket is reclaimed by exactly one contender until idle", as
       child.stdout.on("data", (chunk) => {
         data += String(chunk);
       });
-      const code: unknown = (await once(child, "exit"))[0];
+      const code: unknown = (await once(child, "close"))[0];
       assert.equal(code, 0);
       return data;
     }),
   );
   assert.equal(outputs.filter(Boolean).length, 1);
+  assert.equal(
+    contenders.filter((child) => child.errors.includes("daemon already running; action:")).length,
+    1,
+  );
 });
 
 await test("transport errors count once and never wait indefinitely", async (t) => {
-  isolate(t);
+  isolate(t, false);
   for (const code of ["EPERM", "EACCES", "ENOENT", "ECONNRESET", "ECONNREFUSED"]) {
     assert.equal(
       await localRemote(query(1), () => {
@@ -145,7 +149,7 @@ await test("transport errors count once and never wait indefinitely", async (t) 
 });
 
 await test("both endpoints refuse insecure paths", async (t) => {
-  const { dir } = isolate(t);
+  const { dir } = isolate(t, false);
   symlinkSync(dir, dir + "/ao");
   assert.throws(socketPath);
   assert.equal(await localRemote(query(2)), undefined);
@@ -199,9 +203,10 @@ function mutation(ledger: string) {
   });
 }
 
-await test("a different caller context uses local state and creation permissions", async (t) => {
+await test("the worker uses each caller’s state and creation permissions", async (t) => {
   const { dir, start, cli } = isolate(t);
-  const { remote } = await client(dir);
+  const copy = await client(dir);
+  const { remote } = copy;
   process.env.AO_HOST_ID = "daemon-host";
   const original = process.umask(0o022);
   t.after(() => {
@@ -215,11 +220,11 @@ await test("a different caller context uses local state and creation permissions
   for (const key of ["AO_HOST_ID", "T3CODE_THREAD_ID", "CODEX_THREAD_ID", "XDG_STATE_HOME"]) {
     const env = process.env;
     process.env = { ...env, [key]: dir + "/client" };
-    assert.equal(await remote(query(5)), undefined);
+    assert.equal(await remote(query(5)), direct(query(5)));
     process.env = env;
   }
   process.umask(0o077);
-  assert.equal(await remote(query(5)), undefined);
+  assert.equal(await remote(query(5)), direct(query(5)));
   process.env.AO_HOST_ID = "client-host";
   process.env.XDG_STATE_HOME = dir + "/state";
   const ledger = dir + "/client.jsonl";
@@ -227,13 +232,31 @@ await test("a different caller context uses local state and creation permissions
   const result = spawnSync(process.execPath, [cli, "--rpc"], { input, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, direct(input));
+  assert.equal(existsSync(socketPath() + ".fallbacks"), false);
   const row = JSON.parse(readFileSync(ledger, "utf8")) as { host_id: string };
   assert.equal(row.host_id, "client-host");
   assert.equal(lstatSync(ledger).mode & 0o077, 0);
+  const restored = dir + "/restored.jsonl";
+  const socket = createConnection(socketPath());
+  const request = JSON.parse(mutation(restored).replace("test-write", "restored-write")) as object;
+  socket.write(
+    JSON.stringify({
+      ...request,
+      engine_version: copy.engineVersion,
+      engine_id: copy.engineId,
+      scripts_id: copy.scriptsId,
+      engine_root: copy.engineRoot,
+    }) + "\n",
+  );
+  await once(socket, "data");
+  socket.destroy();
+  const restoredRow = JSON.parse(readFileSync(restored, "utf8")) as { host_id: string };
+  assert.equal(restoredRow.host_id, "daemon-host");
+  assert.equal(lstatSync(restored).mode & 0o077, 0o044);
 });
 
 await test("EOF during a reply retries the original keyed CLI request locally", async (t) => {
-  const { dir } = isolate(t);
+  const { dir } = isolate(t, false);
   writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
   const ledger = dir + "/ledger.jsonl";
   const input = mutation(ledger);
@@ -324,9 +347,18 @@ await test("oversize requests fail before dispatch and the counter saturates", a
 });
 
 await test("daemon startup errors give a single actionable line", (t) => {
-  const { dir, cli } = isolate(t);
+  const { dir, cli } = isolate(t, false);
   writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    idle_exit_seconds: abc\n");
-  const invalid = spawnSync(process.execPath, [cli, "daemon"], {
+  const background = spawnSync(process.execPath, [cli, "daemon"], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(background.status, 1);
+  assert.equal(
+    background.stderr,
+    "action: background mode arrives with automatic spawn; run daemon --foreground\n",
+  );
+  const invalid = spawnSync(process.execPath, [cli, "daemon", "--foreground"], {
     encoding: "utf8",
     timeout: 5000,
   });
@@ -341,11 +373,86 @@ await test("daemon startup errors give a single actionable line", (t) => {
     ["-1", "--idle-seconds"],
     ["42", "; action: chmod 700 " + dir + "/ao"],
   ] as const) {
-    const result = spawnSync(process.execPath, [cli, "daemon", "--idle-seconds", idle], {
-      encoding: "utf8",
-    });
+    const result = spawnSync(
+      process.execPath,
+      [cli, "daemon", "--foreground", "--idle-seconds", idle],
+      {
+        encoding: "utf8",
+      },
+    );
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim().split("\n").length, 1);
     assert.ok(result.stderr.includes("; action:") && result.stderr.includes(repair), result.stderr);
+  }
+});
+
+await test("source shutdown drains a keyed write despite SIGTERM", async (t) => {
+  const { dir, start, cli } = isolate(t);
+  const { remote } = await client(dir);
+  const gate = createServer();
+  gate.listen(dir + "/gate");
+  await once(gate, "listening");
+  t.after(() => {
+    gate.close();
+  });
+  const bridge = dir + "/engine/bridge.py";
+  writeFileSync(
+    bridge,
+    readFileSync(bridge, "utf8").replace(
+      "reply = dispatch(raw, script, dispatcher)",
+      `import socket
+                with socket.socket(socket.AF_UNIX) as gate:
+                    gate.settimeout(10)
+                    gate.connect("${dir}/gate")
+                    assert not sys.stdin.buffer.read()
+                    gate.sendall(b"draining")
+                    gate.recv(1)
+                reply = dispatch(raw, script, dispatcher)`,
+    ),
+  );
+  const child = start();
+  const signal = AbortSignal.timeout(15000);
+  await once(child.stdout, "data", { signal });
+  const health = await remote(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "daemon.health" }));
+  assert.ok(health !== undefined);
+  const { result } = JSON.parse(health) as { result: { worker_pid: number } };
+  const closed = once(child, "close", { signal });
+  const connected = once(gate, "connection", { signal });
+  const ledger = dir + "/drain.jsonl";
+  const pending = remote(mutation(ledger));
+  const socket = (await connected)[0] as import("node:net").Socket;
+  const draining = once(socket, "data", { signal });
+  writeFileSync(cli, "\n", { flag: "a" });
+  await draining;
+  child.kill("SIGTERM");
+  socket.end();
+  await closed;
+  await pending;
+  assert.equal(child.exitCode, 0, child.errors);
+  assert.throws(() => process.kill(result.worker_pid, 0), { code: "ESRCH" });
+  assert.ok(existsSync(ledger));
+  assert.ok(child.errors.includes("Source changed"));
+  assert.ok(!child.errors.includes("BrokenPipeError"));
+});
+
+await test("rejected hellos cannot keep the daemon alive", async (t) => {
+  const { start } = isolate(t);
+  const child = start("1");
+  const signal = AbortSignal.timeout(6000);
+  await once(child.stdout, "data", { signal });
+  const closed = once(child, "close", { signal });
+  const send = () => {
+    const socket = createConnection(socketPath());
+    socket.on("error", () => socket.destroy());
+    socket.resume();
+    socket.end('{"jsonrpc":"2.0","id":0,"method":"daemon.hello"}\n');
+  };
+  send();
+  const timer = setInterval(send, 100);
+  try {
+    await closed;
+    assert.equal(child.exitCode, 0);
+  } finally {
+    clearInterval(timer);
   }
 });

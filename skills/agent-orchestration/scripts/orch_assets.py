@@ -345,10 +345,37 @@ def _parse_assets(text, path, validation_errors=None, *, diagnostics=None):
     return {}
 
 
+_worker_cache = None
+
+
+def _copy_yaml(value):
+    if isinstance(value, dict):
+        return {k: _copy_yaml(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_yaml(v) for v in value]
+    return value
+
+
+def _read_mapping(fh, path, validation_errors, diagnostics):
+    if _worker_cache is None or diagnostics is not None or validation_errors is not None:
+        return _parse_assets(fh.read(), path, validation_errors, diagnostics=diagnostics)
+    import stat
+
+    info = os.fstat(fh.fileno())
+    if not stat.S_ISREG(info.st_mode):
+        return _parse_assets(fh.read(), path)
+    key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    if key not in _worker_cache:
+        parsed = _parse_assets(fh.read(), path)
+        _worker_cache.clear()
+        _worker_cache[key] = parsed
+    return _copy_yaml(_worker_cache[key])
+
+
 def _read_assets(path, *, validate=False, validation_errors=None, diagnostics=None):
     try:
         with open(path, encoding="utf-8") as fh:
-            assets = _parse_assets(fh.read(), path, validation_errors, diagnostics=diagnostics)
+            assets = _read_mapping(fh, path, validation_errors, diagnostics)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:

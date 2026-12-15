@@ -76,12 +76,22 @@ Python tests skip on hosts where the sandbox is unavailable.
 ## Local JSON-RPC daemon
 
 Run `node /path/to/engine/src/cli.ts daemon --foreground` in the caller's working directory.
+The flag is required until automatic startup is available.
 Source edits stop the server on local Linux filesystems. File watching is
 unverified on macOS, remote filesystems such as NFS, and container bind mounts.
 Restart the daemon after changing the checkout on those systems.
-The daemon serves callers with a matching environment and umask. PR 2 will forward context per request.
-The environment digest ignores shell bookkeeping (`_`, `SHLVL`, `OLDPWD`, `PWD`).
-A mismatch runs the request locally. The native executable uses direct
+Each CLI call sends its environment and umask over the private user socket.
+The worker applies them under the execution lock and restores its state after
+the request. The CLI runs locally when the working directory, assets path or
+engine identity differs, or when the context exceeds 128 KiB. Use the daemon
+only within one trusted execution environment. It cannot reproduce a caller's
+sandbox, mount namespace, groups or a different interpreter behind the same
+`PATH`. Use `AO_NO_DAEMON=1` across those boundaries.
+
+The CLI caches daemon settings in `d.sock.settings` beside the socket.
+The worker caches one parsed assets file in memory. Both check device,
+inode, size, mtime and ctime on the next call. Restart to change the running
+server's idle timeout. The native executable uses direct
 dispatch only. Set `preferences.daemon.mode` in assets to `auto`
 or `on` for `--rpc` to try that server. Both fall back locally without
 starting it. The default is `off`. `AO_NO_DAEMON=1` disables both endpoints.
@@ -90,6 +100,10 @@ Send one JSON-RPC document per line (up to 1 MiB), with `engine_version`,
 `engine_root` (the absolute, resolved engine directory), `engine_id`
 (the directory's decimal `dev:ino`) and `scripts_id` (the decimal `dev:ino` of
 `skills/agent-orchestration/scripts`) on the first request.
+For a forwarded context include `cwd`, the absolute `assets` path and
+`context` with a string-to-string `env` map and integer `umask` (0–511) on
+`daemon.hello`. Each subsequent request uses that context until the next
+hello. Raw clients omitting context use the server's environment and umask.
 Use `daemon.hello` before batches and `daemon.health` for daemon and
 worker PIDs, worker liveness and the approximate fallback count (capped at
 65535). The CLI keeps unkeyed mutations local so a lost reply

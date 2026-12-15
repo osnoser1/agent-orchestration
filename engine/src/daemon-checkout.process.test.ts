@@ -22,7 +22,7 @@ import {
   scriptsId,
   engineRoot,
   engineVersion,
-  remote,
+  remote as localRemote,
   socketPath,
 } from "./daemon-client.ts";
 import { settings } from "./daemon-rpc.ts";
@@ -72,7 +72,7 @@ await test("a matching version in another checkout still falls back locally", as
     method: "query",
     params: { command: "severity" },
   });
-  assert.equal(await remote(input), undefined);
+  assert.equal(await localRemote(input), undefined);
   const socket = createConnection(socketPath());
   t.after(() => {
     socket.destroy();
@@ -97,6 +97,10 @@ for (const file of ["/engine/src/cli.ts", "/skills/agent-orchestration/scripts/o
     const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
     appendFileSync(dir + file, "\n");
     await closed;
+    assert.ok(
+      child.errors.includes("Source changed at " + JSON.stringify(dir + file)),
+      child.errors,
+    );
     assert.equal(child.exitCode, 0);
     assert.equal(existsSync(socketPath()), false);
   });
@@ -165,21 +169,21 @@ for (const folder of ["engine", "skills"]) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.includes('"pid":' + String(child.pid)), false);
     assert.equal(existsSync(socketPath() + ".fallbacks"), true);
-    if (folder === "engine") await closed;
+    await closed;
   });
 }
 
-await test("off and kill switch never connect, auto and on fall back directly", (t) => {
-  const { dir } = isolate(t);
+await test("off and kill switch never connect, auto and on fall back directly", async (t) => {
+  const { dir } = isolate(t, false);
   const input = query(1);
   const expected = direct(input);
-  assert.equal(settings().enabled, false);
+  assert.equal((await settings()).enabled, false);
   for (const mode of ["off", "auto", "on"]) {
     writeFileSync(
       dir + "/assets.yaml",
       `preferences:\n  daemon:\n    mode: ${mode}\n    idle_exit_seconds: 42\n`,
     );
-    assert.deepEqual(settings(true), { enabled: mode !== "off", idle: 42 });
+    assert.deepEqual(await settings(true), { enabled: mode !== "off", idle: 42 });
     for (const disable of ["1", "0"]) {
       const result = spawnSync(process.execPath, ["src/cli.ts", "--rpc"], {
         env: { ...process.env, AO_NO_DAEMON: disable },
@@ -190,4 +194,166 @@ await test("off and kill switch never connect, auto and on fall back directly", 
     }
   }
   assert.equal(lstatSync(socketPath() + ".fallbacks").size, 2);
+});
+
+await test("Python creating __pycache__ during startup is harmless", async (t) => {
+  const { dir, start, cli } = isolate(t);
+  writeFileSync(
+    cli,
+    `import { mkdirSync } from "node:fs";
+    mkdirSync("${dir}/skills/agent-orchestration/scripts/__pycache__");
+  ` + readFileSync(cli, "utf8"),
+  );
+  const child = start();
+  await once(child.stdout, "data");
+  const { remote } = await client(dir);
+  assert.equal(await remote(query(1)), direct(query(1)), child.errors);
+});
+
+await test("watch exhaustion inside a recursive callback shuts down with one repair", async (t) => {
+  const { dir, start } = isolate(t);
+  const daemon = dir + "/engine/src/daemon.ts";
+  writeFileSync(
+    daemon,
+    readFileSync(daemon, "utf8").replace(
+      "if (file === null",
+      `if (file === "watch-limit") throw Object.assign(new Error("watch limit"), {code:"ENOSPC", syscall:"watch", path});
+      if (file === null`,
+    ),
+  );
+  const child = start();
+  await once(child.stdout, "data");
+  const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
+  writeFileSync(dir + "/engine/src/watch-limit", "");
+  await closed;
+  assert.equal(child.exitCode, 0, child.errors);
+  assert.equal(child.errors.trim().split("\n").length, 1);
+  assert.ok(child.errors.includes("action: raise fs.inotify.max_user_watches"), child.errors);
+  assert.equal(existsSync(socketPath()), false);
+});
+
+await test("settings survive CLI restarts and follow the next assets revision", (t) => {
+  const { dir } = isolate(t, false);
+  const path = dir + "/assets.yaml";
+  const marker = dir + "/starts";
+  writeFileSync(
+    dir + "/python3",
+    `#!/bin/sh
+printf x >> "${marker}"
+PATH="$ORIGINAL_PATH" exec python3 "$@"
+`,
+    { mode: 0o700 },
+  );
+  process.env.ORIGINAL_PATH = process.env.PATH;
+  process.env.PATH = dir + ":" + (process.env.PATH ?? "");
+  const run = () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'import {settings} from "./src/daemon-rpc.ts"; console.log(JSON.stringify(await settings()))',
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout) as unknown;
+  };
+  for (const [mode, idle] of [
+    ["on", 42],
+    ["auto", 43],
+    ["auto", 44],
+  ] as const) {
+    writeFileSync(
+      path,
+      `preferences:\n  daemon:\n    mode: ${mode}\n    idle_exit_seconds: ${idle}\n`,
+    );
+    utimesSync(path, 1, 1);
+    assert.deepEqual(run(), { enabled: true, idle });
+    assert.deepEqual(run(), { enabled: true, idle });
+  }
+  writeFileSync(path, "preferences:\n  daemon:\n    mode: off\n");
+  assert.deepEqual(run(), { enabled: false, idle: 1800 });
+  assert.equal(readFileSync(marker, "utf8"), "xxx");
+});
+
+await test("worker parses once, invalidates on edits and replacements and handles removal", async (t) => {
+  const { dir, start } = isolate(t);
+  const path = dir + "/assets.yaml";
+  const source = dir + "/skills/agent-orchestration/scripts/orch_assets.py";
+  const marker = dir + "/parses";
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8").replace(
+      "assets = load_yaml(text, diagnostics=diagnostics)",
+      `with open("${marker}", "a") as log:
+        log.write("x")
+    assets = load_yaml(text, diagnostics=diagnostics)`,
+    ),
+  );
+  const child = start();
+  await once(child.stdout, "data");
+  const { remote } = await client(dir);
+  for (const label of ["first", "other", "third"]) {
+    const target = label === "third" ? path + ".new" : path;
+    const levels = Array.from({ length: 5 }, (_, i) => `    P${i}: ${label} ${i}`).join("\n");
+    writeFileSync(target, "preferences:\n  severity_scale:\n" + levels + "\n");
+    utimesSync(target, 1, 1);
+    if (target !== path) renameSync(target, path);
+    const expected = direct(query(1));
+    assert.ok(expected.includes(label));
+    assert.equal(await remote(query(1)), expected);
+    assert.equal(await remote(query(1)), expected);
+  }
+  assert.equal(readFileSync(marker, "utf8"), "xxx");
+  rmSync(path);
+  assert.equal(await remote(query(1)), direct(query(1)));
+});
+
+await test("reject malformed or mismatched callers without exposing their environment", async (t) => {
+  const { dir, child } = await startCopy(t);
+  const copy = await client(dir);
+  const hello = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "daemon.hello",
+    engine_id: copy.engineId,
+    scripts_id: copy.scriptsId,
+    engine_root: copy.engineRoot,
+    engine_version: copy.engineVersion,
+    cwd: process.cwd(),
+    assets: dir + "/assets.yaml",
+  };
+  const env = { PRIVATE: "redaction-marker" };
+  for (const context of [
+    { env, umask: -1 },
+    { env, umask: 512 },
+    { env, umask: 1.1 },
+    { env, umask: "22" },
+    { env: { ...env, invalid: 1 }, umask: 0 },
+    { env: { ...env, "a=b": "c" }, umask: 0 },
+    { env: { ...env, key: "\0" }, umask: 0 },
+    { env: { ...env, key: "x".repeat(128 * 1024) }, umask: 0 },
+    { env: [], umask: 0 },
+    { env, umask: 0, extra: true },
+  ]) {
+    const socket = createConnection(socketPath());
+    socket.write(JSON.stringify({ ...hello, context }) + "\n");
+    const line: unknown = (await once(socket, "data"))[0];
+    socket.destroy();
+    assert.ok(String(line).includes('"code":-32001'));
+    assert.ok(!String(line).includes(env.PRIVATE));
+  }
+  process.env.AGENT_ORCHESTRATION_ASSETS = dir + "/other";
+  assert.equal(await copy.remote(query(1)), undefined);
+  process.env.AGENT_ORCHESTRATION_ASSETS = hello.assets;
+  const result = spawnSync(process.execPath, [dir + "/engine/src/cli.ts", "--rpc"], {
+    cwd: dir,
+    input: query(1),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(lstatSync(socketPath() + ".fallbacks").size, 2);
+  assert.equal(await copy.remote(query(1)), direct(query(1)));
+  assert.ok(!child.errors.includes(env.PRIVATE));
 });

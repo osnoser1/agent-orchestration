@@ -1,6 +1,8 @@
 import { Buffer } from "node:buffer";
 import type { Readable } from "node:stream";
 
+import { record } from "./contracts.ts";
+
 export const maxRequest = 1024 * 1024;
 export class FrameOverflow extends Error {}
 
@@ -24,4 +26,21 @@ export async function* frames(input: Readable, limit = Infinity): AsyncGenerator
       start = end + 1;
     }
   }
+}
+
+export function validContext(value: unknown): boolean {
+  if (!record(value) || Object.keys(value).length !== 2 || !record(value.env)) return false;
+  const mask = value.umask;
+  if (typeof mask !== "number" || !Number.isInteger(mask) || mask < 0 || mask > 0o777) return false;
+  if (Buffer.byteLength(JSON.stringify(value)) > 128 * 1024) return false;
+  return Object.entries(value.env).every(
+    ([key, entry]) =>
+      key !== "" &&
+      !key.includes("=") &&
+      !key.includes("\0") &&
+      key.isWellFormed() &&
+      typeof entry === "string" &&
+      !entry.includes("\0") &&
+      entry.isWellFormed(),
+  );
 }

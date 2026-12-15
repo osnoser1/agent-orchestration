@@ -1,20 +1,12 @@
 import { Buffer } from "node:buffer";
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import process from "node:process";
 
 import { record } from "./contracts.ts";
-import { bridge, dispatch, emitReply, lossy, lossyEnvironment } from "./dispatcher.ts";
+import { assets } from "./daemon-path.ts";
+import { dispatch, emitReply, lossy, lossyEnvironment } from "./dispatcher.ts";
 
-export const assets = (): string =>
-  resolve(
-    process.env.AGENT_ORCHESTRATION_ASSETS ??
-      join(homedir(), ".config/agent-orchestration/assets.yaml"),
-  );
-
-export function settings(server = false): { enabled: boolean; idle: number } {
+export async function settings(server = false): Promise<{ enabled: boolean; idle: number }> {
   const defaults = { enabled: false, idle: 1800 };
   if (process.env.AO_NO_DAEMON === "1") return defaults;
   try {
@@ -34,18 +26,8 @@ export function settings(server = false): { enabled: boolean; idle: number } {
         }))
     )
       return defaults;
-    const { stdout } = spawnSync("python3", ["-I", "-B", bridge, "--settings"], {
-      input,
-      encoding: "utf8",
-    });
-    const parsed: unknown = JSON.parse(stdout);
-    if (!Array.isArray(parsed)) return defaults;
-    const mode: unknown = parsed[0];
-    const idle: unknown = parsed[1];
-    return {
-      enabled: mode === "auto" || mode === "on",
-      idle: typeof idle === "number" ? idle : Number.NaN,
-    };
+    const { parsedSettings } = await import("./daemon-settings.ts");
+    return parsedSettings(input);
   } catch {
     return defaults;
   }
@@ -65,7 +47,7 @@ function retryable(request: unknown): boolean {
 }
 
 export async function rpcDispatch(): Promise<number | undefined> {
-  if (!settings().enabled || lossyEnvironment()) return dispatch(["--rpc"]);
+  if (!(await settings()).enabled || lossyEnvironment()) return dispatch(["--rpc"]);
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) if (Buffer.isBuffer(chunk)) chunks.push(chunk);
   const input = Buffer.concat(chunks);

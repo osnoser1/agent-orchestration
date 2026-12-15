@@ -6,7 +6,17 @@ import process from "node:process";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
-function copyCheckout(dir: string) {
+function copyCheckout(dir: string, retries = 3): string {
+  try {
+    return copySources(dir);
+  } catch (error) {
+    if (retries === 0 || !(error instanceof Error && "code" in error && error.code === "ENOENT"))
+      throw error;
+    return copyCheckout(dir, retries - 1);
+  }
+}
+
+function copySources(dir: string) {
   cpSync("src", dir + "/engine/src", {
     recursive: true,
     filter: (path) => !path.startsWith("src/regex-fixture-"),
@@ -22,10 +32,15 @@ function copyCheckout(dir: string) {
   return dir + "/engine/src/cli.ts";
 }
 
-export function isolate(t: TestContext): {
+export function isolate(
+  t: TestContext,
+  copy = true,
+): {
   dir: string;
   cli: string;
-  start: (idle?: string | null) => ChildProcessByStdio<null, Readable, null>;
+  start: (
+    idle?: string | null,
+  ) => ChildProcessByStdio<null, Readable, Readable> & { errors: string };
 } {
   const dir = mkdtempSync("/tmp/ao-test-");
   const env = process.env;
@@ -47,12 +62,21 @@ export function isolate(t: TestContext): {
     process.env = env;
     rmSync(dir, { recursive: true, force: true });
   });
-  const cli = copyCheckout(dir);
+  const cli = copy ? copyCheckout(dir) : "src/cli.ts";
   function start(idle: string | null = "60") {
     const args = [cli, "daemon", "--foreground"];
     if (idle !== null) args.push("--idle-seconds", idle);
-    const child = spawn(process.execPath, args, {
-      stdio: ["ignore", "pipe", "inherit"],
+    const child = Object.assign(
+      spawn(process.execPath, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+      { errors: "" },
+    );
+    child.stderr.on("data", (chunk) => {
+      child.errors += String(chunk);
+    });
+    t.after(() => {
+      assert.doesNotMatch(child.errors, /Traceback|BrokenPipeError/u);
     });
     children.push(child);
     return child;

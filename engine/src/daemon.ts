@@ -5,7 +5,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
 import {
-  contextDigest,
+  assets,
   directoryId,
   scriptsId,
   scriptsRoot,
@@ -14,8 +14,8 @@ import {
   engineVersion,
   socketPath,
 } from "./daemon-client.ts";
-import { frames, FrameOverflow, maxRequest } from "./daemon-frames.ts";
-import { assets, settings } from "./daemon-rpc.ts";
+import { frames, FrameOverflow, maxRequest, validContext } from "./daemon-frames.ts";
+import { settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
 import { sqliteCode } from "./projection/sqlite.ts";
 
@@ -41,13 +41,16 @@ function frame(line: string): Frame {
   return {};
 }
 
-function matchesCaller(request: Frame, context: string): boolean {
+function matchesCaller(request: Frame): boolean {
   return (
     request.engine_version === engineVersion &&
     request.engine_id === engineId &&
     request.scripts_id === scriptsId &&
     request.engine_root === engineRoot &&
-    (request.context === undefined || request.context === context) &&
+    (request.context === undefined ||
+      (request.cwd !== undefined &&
+        request.assets !== undefined &&
+        validContext(request.context))) &&
     (request.cwd === undefined || request.cwd === process.cwd()) &&
     (request.assets === undefined || request.assets === assets())
   );
@@ -61,22 +64,22 @@ async function serve(
   timer: NodeJS.Timeout,
   dispatch: (line: string) => Promise<string>,
 ) {
-  let first = true;
+  let context: string | undefined;
   let acknowledge = false;
   for await (const line of frames(socket, maxRequest)) {
     const request = frame(line);
     const header = { jsonrpc: "2.0", id: request.id ?? null };
-    if (first || request.method === "daemon.hello") {
+    if (context === undefined || request.method === "daemon.hello") {
       if (!currentEngine()) return;
-      if (!matchesCaller(request, worker.context)) {
+      if (!matchesCaller(request)) {
         socket.end(
           JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } }) + "\n",
         );
         return;
       }
+      context = JSON.stringify(request.context ?? null);
     }
     timer.refresh();
-    first = false;
     if (
       request.jsonrpc === "2.0" &&
       (request.method === "daemon.hello" || request.method === "daemon.health")
@@ -100,14 +103,14 @@ async function serve(
       };
       if ("id" in request) socket.write(JSON.stringify({ ...header, result }) + "\n");
     } else {
-      const reply = await dispatch(line);
+      const reply = await dispatch(context + "\t" + line);
       if (reply || acknowledge) socket.write(reply + "\n");
     }
   }
 }
 
 export async function daemon(seconds?: string): Promise<number> {
-  const idle = Number(seconds ?? settings(true).idle);
+  const idle = Number(seconds ?? (await settings(true)).idle);
   if (!Number.isSafeInteger(idle) || idle <= 0 || idle > 2147483)
     throw new Error(
       "Invalid idle seconds; action: set --idle-seconds or preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483",
@@ -141,7 +144,14 @@ export async function daemon(seconds?: string): Promise<number> {
 
 function changedDuringStartup(path: string): string | undefined {
   const stat = lstatSync(path);
-  if (stat.ctimeMs >= performance.timeOrigin) return path;
+  if (stat.ctimeMs >= performance.timeOrigin) {
+    // mkdir can timestamp the parent later than the child. Still scan every source below.
+    const cache =
+      path === scriptsRoot && stat.isDirectory()
+        ? lstatSync(path + "/__pycache__", { throwIfNoEntry: false })
+        : undefined;
+    if (cache?.isDirectory() !== true || cache.birthtimeMs < performance.timeOrigin) return path;
+  }
   if (!stat.isDirectory()) return undefined;
   for (const name of readdirSync(path)) {
     if (name === "__pycache__") continue;
@@ -199,11 +209,19 @@ async function listen(path: string, idle: number) {
     server.close();
     for (const client of clients) client.destroy();
   };
+  // Node can throw synchronously while adding a recursive watch inside its callback.
+  function watchException(error: NodeJS.ErrnoException) {
+    if (error.code !== "ENOSPC" || error.syscall !== "watch") throw error;
+    if (!sources.signal.aborted)
+      console.error(watchFailure(error.path ?? engineRoot, error).message);
+    stop();
+  }
+  process.on("uncaughtException", watchException);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   try {
     watchSources(sources.signal, stop);
-    const dispatcher = workerProcess(stop, contextDigest(path));
+    const dispatcher = workerProcess(stop);
     try {
       await runServer(server, path, idle, dispatcher, clients, stop, sources.signal);
     } finally {
@@ -212,6 +230,7 @@ async function listen(path: string, idle: number) {
     }
   } finally {
     stop();
+    process.off("uncaughtException", watchException);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
   }
@@ -240,7 +259,8 @@ async function runServer(
   }
   function currentEngine() {
     try {
-      if (directoryId(engineRoot) === engineId) return true;
+      if (directoryId(engineRoot) === engineId && directoryId(scriptsRoot) === scriptsId)
+        return true;
     } catch {
       // A missing checkout is stale too.
     }

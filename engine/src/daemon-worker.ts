@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { frames } from "./daemon-frames.ts";
 import { bridge } from "./dispatcher.ts";
 
-export function workerProcess(stop: () => void, context: string): Worker {
+export function workerProcess(stop: () => void): Worker {
   const child = spawn("python3", ["-I", bridge, "--serve"], { stdio: ["pipe", "pipe", "inherit"] });
   const lines = frames(child.stdout);
   child.stdin.on("error", () => child.kill());
@@ -11,7 +11,6 @@ export function workerProcess(stop: () => void, context: string): Worker {
   child.once("error", stop);
   return {
     child,
-    context,
     alive() {
       return child.pid !== undefined && child.exitCode === null && child.signalCode === null;
     },
@@ -28,7 +27,6 @@ export function workerProcess(stop: () => void, context: string): Worker {
 }
 type Worker = {
   child: import("node:child_process").ChildProcess;
-  context: string;
   alive: () => boolean;
   dispatch: (line: string) => Promise<string>;
   close: () => void;
