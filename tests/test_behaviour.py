@@ -31,6 +31,32 @@ def case_named(name):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_pinned_engine_workflows_are_skipped_only_when_engine_is_missing(self):
+        row = {"orch": ["check"], "response": "ok: checked"}
+        workflows = [{"steps": {"ordinary": [row]}},
+                     {"requires_pinned_engine": True, "steps": {"compiled": [row]}}]
+
+        def cli(*args, **kwargs):
+            return subprocess.CompletedProcess(args, 0, stdout="ok: checked\n")
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            behaviour, "load_happy_paths", return_value=workflows
+        ), patch.object(behaviour, "load_budgets", return_value={"ordinary": 1, "compiled": 1}):
+            root = Path(directory)
+            (root / behaviour.FIXTURES / "inputs").mkdir(parents=True)
+            skipped = []
+            results = behaviour.replay_happy_paths(root, cli, skipped=skipped.append)
+            self.assertEqual([result[0] for result in results], ["ordinary"])
+            self.assertEqual(len(skipped), 1)
+            self.assertIn("skipped compiled", skipped[0])
+            node = root / "engine/node_modules/.bin/node"
+            node.parent.mkdir(parents=True)
+            node.touch()
+            skipped.clear()
+            results = behaviour.replay_happy_paths(root, cli, skipped=skipped.append)
+            self.assertEqual([result[0] for result in results], ["ordinary", "compiled"])
+            self.assertEqual(skipped, [])
+
     def test_selection_receipt_removes_one_call_without_requiring_new_flags(self):
         workflows = behaviour.load_happy_paths(ROOT)
         counts = behaviour.happy_counts(workflows)

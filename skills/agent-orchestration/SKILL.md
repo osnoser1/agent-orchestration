@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.10+ (stdlib only).
 metadata:
-  version: "0.94.2"
+  version: "0.95.1"
 ---
 
 # Agent orchestration
@@ -34,7 +34,7 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) with `
 ## 4. Brief
 Orchestrators: [route implementation before editing](references/orchestrator.md#route-implementation).
 
-Send one outcome per worker using `references/brief-template.md` and the selected provider instance, model, effort, and service tier. [Verify dispatch](references/harnesses.md#verify-dispatch) from the harness response and follow the action. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Completion notices](references/supervision.md#completion-notices): act in the same turn.
+Give each worker one outcome. [Compile the brief](references/brief-template.md#compile-and-dispatch) when the engine is available, or use the [hand-written fields](references/brief-template.md#hand-written-briefs). Dispatch with the selected instance, model, effort, and service tier. [Verify dispatch](references/harnesses.md#verify-dispatch) from the harness response and follow the action. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Completion notices](references/supervision.md#completion-notices): act in the same turn.
 
 *Done when*: all applicable brief fields are filled, the dispatch decision is applied and any missing evidence is recorded, staged and multi-item state persists locally, and every non-notifying child has active supervision.
 

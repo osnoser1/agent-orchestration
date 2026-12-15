@@ -94,7 +94,8 @@ class RepoContract(unittest.TestCase):
             with patch.object(behaviour, "load_happy_paths", return_value=[workflow]), \
                  patch.object(behaviour, "load_budgets", return_value=budgets):
                 actual = {row[0]: row for row in behaviour.replay_happy_paths(root, run_cli)}
-            self.assertEqual(set(actual), set(workflow["steps"]))
+            expected = set(workflow["steps"]) if behaviour.workflow_available(root, workflow) else set()
+            self.assertEqual(set(actual), expected)
             outcomes = [actual.get(row[0], row) for row in outcomes]
 
         lines = []
@@ -215,6 +216,10 @@ class RepoContract(unittest.TestCase):
             Case(["conformance", "--harness-version", "0.0.0"], 1, CHECK_FINAL, rc=1,
                  shows=("pair --harness-version with --harness",)),
         )
+
+    def test_gate_diff_contract(self):
+        self.assert_command_contract(Case(["gate-diff", "--base", "no-such-ref"], 2, CHECK_FINAL, rc=1,
+                                          shows=("git fetch origin && python3 tools/repo.py gate-diff --base no-such-ref --full",)))
 
     def test_golden_diff_contract(self):
         self.assert_command_contract(self.golden_diff_case(), self.golden_diff_case(err=True))

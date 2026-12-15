@@ -1,5 +1,14 @@
 # Orchestrator changelog
 
+## 0.95.1
+
+- Preserve engine lint policies while upgrading Swarmready, check Oxlint configuration changes against the target branch, and use its CI recovery adapter.
+
+## 0.95.0
+
+- Compile complete worker briefs from `launch` and lint hand-written briefs.
+- Record compiled brief digests and declared paths with selection receipts.
+
 ## 0.94.2
 
 - Keep retro filing open when the fix dispatch cap is full and exempt P0/P1 dispatches by default.

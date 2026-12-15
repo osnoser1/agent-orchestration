@@ -1,0 +1,19 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main"
+  },
+  "ref": "EX-7",
+  "max_rounds": 3,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
+    {"event": "report", "run": "finding", "result": "findings", "args": ["--finding-class", "security"], "expect": {"rc": 0, "action": "fix the findings and re-review the delta"}},
+    {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "report", "run": "predecessor", "result": "clean", "args": ["--merge-from", "{B}..{H}"], "expect": {"rc": 0, "action": "review complete"}},
+    {"event": "empty", "head": "H2", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "report", "run": "empty", "result": "clean", "args": ["--delta-from", "{H1}", "--resolves", "finding"], "expect": {"rc": 1, "action": "hold review", "pending": ["finding"]}},
+    {"event": "follow", "command": "review-round", "run": "full-review", "expect": {"rc": 0, "action": "review complete", "resolves": ["finding"], "mode": "full", "evidence": ["checks:green"], "range": "{B1}..{H2}"}},
+    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "full-review"}}
+  ]
+}

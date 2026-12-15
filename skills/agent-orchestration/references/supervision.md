@@ -132,7 +132,7 @@ Before relaying a child's environment or "cannot" blocker to the user (a device 
 
 ## Supervision loop
 
-Use supervision for orchestrator quota recovery and children without automatic wakeups (top-level conversations, detached CLI runs, or harnesses without completion notices). Ask children to report milestones as their harness allows (`references/brief-template.md`).
+Use supervision for orchestrator quota recovery and children without automatic wakeups (top-level conversations, detached CLI runs, or harnesses without completion notices). Ask children to report milestones as their harness allows ([milestone routing](brief-template.md#milestones-and-handback)).
 
 **All plans**. Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` and follow the `action:` lines. A routine can collect the [conversation snapshot](conversation-snapshot.md) and route each block.
 

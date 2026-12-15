@@ -1,6 +1,8 @@
 {
   "default": 1,
   "overrides": {
+    "compiled-brief-default": 2,
+    "compiled-brief-override": 2,
     "merge-after-resolved-delta": 5,
     "merge-after-follow-up-delta": 5,
     "count-conflict-fix": 4,

@@ -1,0 +1,436 @@
+"""Compare observable gate decisions from two archived CLIs on shared Git histories."""
+
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+from . import behaviour
+
+STORIES = Path("tests/fixtures/gate-stories")
+SKILL = Path(behaviour.SKILL_PATH)
+REVIEWER = "pool-b:engine-b@high"
+AVAILABLE = "pool-a:engine-a,pool-b:engine-b"
+
+
+def git(root, *args):
+    env = dict(os.environ, GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1")
+    return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, timeout=30).stdout
+
+
+def archive(root, ref, destination):
+    revision = git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+    data = git(root, "archive", "--format=zip", revision, "--", str(SKILL))
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(destination)
+    return revision
+
+
+def overlay_worktree(root, destination):
+    tracked = git(root, "diff", "--no-renames", "--name-only", "-z", "HEAD", "--", str(SKILL))
+    untracked = git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", str(SKILL))
+    paths = {Path(os.fsdecode(p)) for p in (tracked + untracked).split(b"\0") if p}
+    for path in sorted(paths):
+        source, target = root / path, destination / path
+        if source.is_symlink() or not source.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"replace the symlink at {path} with a regular file")
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        else:
+            target.unlink(missing_ok=True)
+    return paths
+
+
+class History:
+    def __init__(self, root, cwd, story):
+        self.cwd = cwd
+        self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
+        inputs = root / behaviour.FIXTURES / "inputs"
+        for name in ("catalog.yaml", "pools.yaml"):
+            shutil.copy(inputs / name, cwd)
+        if "max_rounds" in story:
+            with (cwd / "pools.yaml").open("a") as stream:
+                stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
+        self.repo = cwd / "checkout"
+        shutil.copytree(inputs / "checkout", self.repo)
+        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
+        behaviour.fixture_target(self.repo, self.env, self.base)
+        topology = story["topology"]
+        self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
+        self.ref = story["ref"]
+        self.risk = story.get("risk", "low")
+        for remote, url in topology.get("remotes", {}).items():
+            self.git("remote", "add", remote, url)
+            self.git("update-ref", f"refs/remotes/{remote}/main", self.base)
+            self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
+        self.git("update-ref", topology["target"], self.base)
+        self.target = topology["target"]
+        self.actions = {}
+
+    def git(self, *args):
+        return behaviour.fixture_git(self.repo, self.env, *args)
+
+    def advance(self, event):
+        kind = event["event"]
+        if kind == "merge":
+            self.base, self.head = behaviour.fixture_merge(self.repo, self.env, self.base, self.head)
+        elif kind == "rebase":
+            self.git("checkout", "--detach", self.base)
+            path = self.repo / event["base"]
+            if path.parent != self.repo:
+                raise ValueError("use a simple base name")
+            path.write_text("upstream\n")
+            self.git("add", "--", path.name)
+            self.git("commit", "-m", "upstream")
+            previous = self.base
+            self.base = self.git("rev-parse", "HEAD")
+            self.git("cherry-pick", f"{previous}..{self.head}")
+        elif kind == "commit":
+            (self.repo / "index.txt").write_text(event["head"] + "\n")
+            self.git("commit", "-am", event["head"])
+        elif kind == "empty":
+            self.git("commit", "--allow-empty", "-m", "empty")
+        if kind in ("merge", "rebase"):
+            self.names[event["base"]] = self.base
+            self.git("update-ref", self.target, self.base)
+        self.head = self.git("rev-parse", "HEAD")
+        self.names[event["head"]] = self.head
+
+    def expand(self, value):
+        return re.sub(r"\{(\w+)\}", lambda match: self.names[match[1]], value)
+
+    def arguments(self, event):
+        kind = event["event"]
+        if "checkout" in event:
+            self.git("checkout", "--detach", self.names[event["checkout"]])
+        if kind in ("merge", "rebase", "commit", "empty"):
+            self.advance(event)
+            kind = "scope"
+        self.ref = event.get("ref", self.ref)
+        base = self.names[event["review_base"]] if "review_base" in event else self.base
+        span = ["--base", base, "--head", self.head]
+        common = ["--ref", self.ref, "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"]
+        repo = ["--repo-dir", "checkout"]
+        if kind == "follow":
+            return self.follow(event)
+        if kind == "scope":
+            args = ["scope", "--repo", "checkout", "--author", "pool-a:engine-a@high",
+                    "--author-role", "orchestrator", *span]
+        elif kind == "report":
+            args = ["review-round", *repo, *span, "--run-id", event["run"], "--result", event["result"],
+                    "--reviewer", REVIEWER, "--implementer", "engine-a", "--evidence", "checks:green"]
+        elif kind == "cap":
+            args = ["review-round", "--cap", *repo, *span]
+        elif kind == "dispatch" and event.get("role") == "implementer":
+            args = ["dispatch-check", *repo, "--role", "implementer",
+                    "--expected", "pool-a:engine-a@high", "--worker-run", event["run"]]
+        elif kind == "dispatch":
+            args = ["dispatch-check", *repo, "--final-review", "--role", "reviewer",
+                    "--expected", REVIEWER, "--worker-run", event["run"]]
+        elif kind == "observe":
+            (self.cwd / "observed.json").write_text(json.dumps(event["observation"]))
+            args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
+                    "--observed", "observed.json"]
+        elif kind == "land-check":
+            args = ["land-check", "--repo", "checkout", "--risk", self.risk, *span, "--available", AVAILABLE]
+        else:
+            raise ValueError(f"unknown event {kind}")
+        return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
+
+    def follow(self, event):
+        """Supply synthetic harness results to the CLI's own next command."""
+        command = event["command"]
+        if command not in self.actions:
+            return None
+        values = {"$REVIEW_REPORT": "report.txt", "$REVIEW_REPORT_FILE": "report.txt", "$REVIEW_RUN_ID": event.get("run"),
+                  "$REVIEWER": REVIEWER, "$IMPLEMENTER": "engine-a", "$REVIEW_EVIDENCE": "checks:green",
+                  "$REVIEW_RISK": self.risk, "$AVAILABLE_MODELS": AVAILABLE, "$TASK_COMPLEXITY": "hard"}
+        args = [values.get(arg, arg) for arg in self.actions[command]]
+        if command == "select" and "--run-id" in args:
+            index = args.index("--run-id") + 1
+            if args[index] == "auto":
+                if not event.get("run"):
+                    raise ValueError("set run on the follow select event for --run-id auto")
+                args[index] = event["run"]
+        for flag in ("--observed", "--from-report"):
+            if flag in args:
+                path = (self.cwd / args[args.index(flag) + 1]).resolve()
+                if not path.is_relative_to(self.cwd.resolve()):
+                    raise ValueError(f"invalid adapter path for {flag}")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if flag == "--observed":
+                    path.write_text(json.dumps(dict(run=event["run"], provider="pool-b", model="engine-b",
+                                                    effort="high", service_tier="default")))
+                else:
+                    path.write_text(event.get("report", "VERDICT: clean\n"))
+        return args
+
+    def invoke(self, script, args):
+        return behaviour.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
+                                   text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
+
+    def base_arguments(self, script, args, required, existing):
+        command = args[:3] if args[0] == "--harness" else args[:1]
+        if existing:
+            help_result = self.invoke(script, [*command, "--help"])
+            if help_result.returncode:
+                raise ValueError(f"cannot read base help for {command[-1]}")
+            if required in re.findall(r"--[a-zA-Z0-9_-]+", help_result.stdout):
+                raise ValueError(f"base {command[-1]} already supports {required}; remove requires from this event")
+        return [arg for arg in args if arg != required]
+
+    def run(self, script, event, *, base=False, existing=False):
+        args = self.arguments(event)
+        if args is None:
+            return {"action": "missing " + event["command"]}
+        required = event.get("requires")
+        if required is not None:
+            if not re.fullmatch(r"--[a-z][a-z0-9-]*", required) or args.count(required) != 1:
+                raise ValueError("set requires to one boolean flag present once in this event's arguments")
+            if base:
+                args = self.base_arguments(script, args, required, existing)
+        ledger = self.cwd / "ledger.jsonl"
+        offset = ledger.stat().st_size if ledger.exists() else 0
+        result = self.invoke(script, args)
+        output = result.stdout + result.stderr
+        actions = re.findall(r"^action: (.+)$", output, re.M)
+        if not actions or result.returncode not in (0, 1, 3):
+            raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
+        if event["event"] != "follow":
+            self.actions.clear()
+        rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
+        decision = observe(result.returncode, output, actions[-1], rows)
+        self.actions.update(decision["next"])
+        encoded = json.dumps(decision).replace(str(self.cwd.resolve()), "<workspace>")
+        encoded = encoded.replace(str(script.parents[3]), "<tree>")
+        for name, sha in self.names.items():
+            encoded = encoded.replace(sha, "{" + name + "}")
+        return json.loads(encoded)
+
+
+def action_commands(action):
+    result = {}
+    for part in action.split("; "):
+        if "orch.py " in part:
+            text = part.split("orch.py ", 1)[1].split(" and follow its landing action")[0]
+            args = shlex.split(text)
+            if args[0] in ("review-round", "select", "dispatch-check", "land-check"):
+                result[args[0]] = args
+    return result
+
+
+def observe(rc, output, action, rows):
+    decision = {"rc": rc, "text": action, "output": output.splitlines(),
+                "action": action.split(";")[0], "next": action_commands(action)}
+    decision["commands"] = list(decision["next"])
+    select = decision["next"].get("select", [])
+    decision["selection"] = select[select.index("--run-id") + 1] if "--run-id" in select else None
+    if decision["next"] and (action.startswith("run orch.py ") or action.startswith("record that review")):
+        decision["action"] = next(iter(decision["next"]))
+    decision["close_and_redesign"] = "--close-and-redesign" in decision["next"].get("review-round", [])
+    if "--cap" in decision["next"].get("review-round", []):
+        decision["action"] = "close-and-redesign" if decision["close_and_redesign"] else "cap"
+    if match := re.search(r"call t3_thread_interrupt (\{.*?\})", output):
+        decision.update(action="interrupt", interrupt=json.loads(match[1]))
+    if match := re.search(r"^round: (\d+/\d+) for (\S+)", output, re.M):
+        decision.update(budget=match[1], identity=match[2])
+    if match := re.search(r"^review receipt: .*?; run ([^;]+)", output, re.M):
+        decision["used"] = match[1]
+    if match := re.search(r"^(?:evidence|review range): (\S+) \((.+)\)", output, re.M):
+        decision.update(range=match[1], mode=match[2])
+    observe_receipts(decision, rows)
+    if rc:
+        review = decision["next"].get("review-round", [])
+        decision["pending"] = [review[i + 1] for i, flag in enumerate(review) if flag == "--resolves"]
+        if not decision["pending"]:
+            decision["pending"] = decision["commands"] or [decision["action"]]
+        decision["reason"] = action.split("orch.py ")[0].rstrip()
+    return decision
+
+
+def observe_receipts(decision, rows):
+    for row in rows:
+        if row["event"] in ("review-round", "review-cap", "implementation", "select"):
+            decision["identity"] = row["ref"]
+            if "base" in row and "head" in row:
+                decision["range"] = row["base"] + ".." + row["head"]
+            for field in ("result", "decision", "cap_decision", "worker_run", "evidence", "resolves",
+                          "finding_classes", "relation", "delta_from", "merge_from", "run_id"):
+                if field in row:
+                    decision[field] = row[field]
+
+
+def replay_story(root, tree, story, *, existing=False):
+    with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
+        history = History(root, Path(folder).resolve(), story)
+        rows = []
+        for i, event in enumerate(story["events"], 1):
+            try:
+                rows.append(history.run(tree / SKILL / "scripts/orch.py", event,
+                                        base=tree.name == "base", existing=existing))
+            except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
+                raise ValueError(f"{tree.name} prefix {i}: {exc}") from exc
+        return rows
+
+
+MISSING = {"$missing": True}
+
+
+def mismatches(expected, actual, prefix=""):
+    for key, wanted in expected.items():
+        field = prefix + key
+        if isinstance(wanted, dict) and "$optional" in wanted:
+            if key not in actual:
+                continue
+            wanted = wanted["$optional"]
+        value = actual.get(key, MISSING)
+        if isinstance(wanted, dict) and key in actual and isinstance(value, dict):
+            yield from mismatches(wanted, value, field + ".")
+        elif key not in actual or wanted != value or type(wanted) is not type(value):
+            yield field, wanted, value
+
+
+def differences(expected, actual):
+    for key in sorted(expected.keys() | actual.keys()):
+        left, right = expected.get(key, MISSING), actual.get(key, MISSING)
+        if left != right or type(left) is not type(right):
+            yield f"{key}: {left!r} -> {right!r}"
+
+
+def expectation_errors(event, old, new, prefix):
+    expected = event["expect"]
+    if not isinstance(expected, dict) or not expected:
+        raise ValueError(f"{prefix} needs expectations")
+    pins = event.get("known_actual", {})
+    if not isinstance(pins, dict):
+        raise ValueError(f"{prefix} needs a known_actual object")
+    known, failures = [], []
+    recovered = set(pins)
+    for key, wanted, value in mismatches(expected, new):
+        recovered.discard(key)
+        msg = f"{prefix} {key}: {wanted!r} -> {value!r}"
+        if key in pins and type(pins[key]) is type(value) and pins[key] == value and old == new:
+            known.append(msg)
+        else:
+            failures.append(msg)
+    return known, failures, sorted(recovered)
+
+
+def compare_story(path, story, before, after, modules, *, advisory=False):
+    lines, failures, known, recovered = [], [], [], []
+    marker = story.get("known_failure")
+    if marker is not None and not re.fullmatch(r"#[1-9]\d*", marker):
+        raise ValueError("known_failure must name an issue")
+    if bool(marker) != any("known_actual" in event for event in story["events"]):
+        raise ValueError("pair known_failure with known_actual on each affected event")
+    first = None
+    file = STORIES / path.name
+    for i, (event, old, new) in enumerate(zip(story["events"], before, after, strict=True), 1):
+        prefix = f"{path.stem} prefix {i} ({event['event']})"
+        if delta := ", ".join(differences(old, new)):
+            first = first or i
+            lines.append(f"warning: {prefix}, first difference {first}, modules {modules}, base -> branch {delta}; "
+                         f"action: assert the intended change in {file} at prefix {i} or restore the base decision in {SKILL}/scripts")
+        pinned, unexpected, stale = expectation_errors(event, old, new, prefix)
+        if stale:
+            recovered.append(f"warning: {prefix} no longer fails {', '.join(stale)}; "
+                             f"action: drop those known_actual entries at prefix {i} in {file}")
+        known.extend(pinned)
+        if unexpected:
+            failures.append(" | ".join(unexpected))
+    if known or failures:
+        lines.extend(recovered)
+    if marker and not failures:
+        if not known:
+            lines.append(f"warning: {path.stem} now passes {marker}; action: drop known_failure and known_actual from {file}")
+        elif advisory and not recovered:
+            lines.append(marker)
+        else:
+            lines.append(f"warning: known failure {marker}: {' | '.join(known)}; "
+                         f"action: remove known_failure and known_actual from {file} once {marker} passes")
+    return lines, failures
+
+
+def evaluate(root, base, temp, advisory):
+    stories = sorted((root / STORIES).glob("*.json"))
+    if not stories:
+        raise ValueError(f"add a story under {STORIES}")
+    old, new = temp / "base", temp / "branch"
+    start = archive(root, base, old)
+    end = archive(root, "HEAD", new)
+    changed = overlay_worktree(root, new)
+    paths = git(root, "diff", "--name-only", start, end, "--", str(SKILL / "scripts")).decode().splitlines()
+    modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
+    warnings, errors, unchanged = [], [], []
+    names = git(root, "ls-tree", "-rz", "--name-only", start, "--", str(STORIES))
+    base_stories = {os.fsdecode(name): start for name in names.split(b"\0") if name}
+    compare = partial(evaluate_story, root, old, new, modules, advisory, base_stories=base_stories)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for lines, failures in pool.map(compare, stories):
+            for line in lines:
+                (unchanged if line.startswith("#") else warnings).append(line)
+            errors.extend(failures)
+    if unchanged:
+        warnings.append(f"note: gate-diff: {len(unchanged)} unchanged known failure(s) ({', '.join(unchanged)})")
+    return len(stories), warnings, errors
+
+
+def evaluate_story(root, old, new, modules, advisory, path, *, base_stories):
+    try:
+        story = json.loads(path.read_text())
+        if not story["events"]:
+            raise ValueError("empty history")
+        file = STORIES / path.name
+        revision = base_stories.get(str(file))
+        if revision and any(event.get("requires") for event in story["events"]):
+            base_events = json.loads(git(root, "show", f"{revision}:{file}"))["events"]
+            for i, event in enumerate(story["events"]):
+                flag = event.get("requires")
+                if flag and (i >= len(base_events) or flag != base_events[i].get("requires")):
+                    raise ValueError(f"prefix {i + 1}: declare {flag} in a new story and keep {file} comparable on both trees")
+        before = replay_story(root, old, story, existing=revision is not None)
+        after = replay_story(root, new, story)
+        lines, errors = compare_story(path, story, before, after, modules, advisory=advisory)
+        for i, event in enumerate(story["events"], 1):
+            if flag := event.get("requires"):
+                lines.append(f"warning: {path.stem} prefix {i}: replayed base without {flag}; "
+                             f"action: remove requires at prefix {i} in {file} once the base supports {flag}")
+        return lines, errors
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
+        return [], [f"{path.name}: {exc}"]
+
+
+def run(root, base, out=print, *, full=False, advisory=False):
+    location = [] if Path(root).resolve() == Path.cwd() else ["--root", str(root)]
+    retry = shlex.join(["python3", "tools/repo.py", "gate-diff", "--base", base, "--full", *location])
+    action = f"correct the reported gate or expectation in {STORIES}, then run {retry}"
+    try:
+        with tempfile.TemporaryDirectory(prefix="gate-diff-") as folder:
+            count, warnings, errors = evaluate(Path(root), base, Path(folder).resolve(), advisory)
+    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+        count, warnings, errors = 0, [], [str(exc)]
+        if isinstance(exc, subprocess.CalledProcessError) and "rev-parse" in exc.cmd:
+            errors = [f"cannot resolve revision {exc.cmd[-1].removesuffix('^{commit}')!r}"]
+            action = f"use an existing --base ref or run git fetch origin && {retry}"
+    lines = [f"{'warning' if advisory else 'error'}: gate-diff: {' '.join(msg.splitlines())}; action: {action}"
+             for msg in errors] + warnings
+    for line in lines if full else lines[:10]:
+        out(line)
+    if len(lines) > 10 and not full:
+        out(f"… {len(lines) - 10} more (rerun with --full); action: {retry}")
+    if advisory:
+        return 0
+    if errors:
+        out(f"error: {len(errors)} problem(s); action: {action}")
+        return 1
+    out(f"ok: {count} gate stories, {len(warnings)} warning(s)")
+    return 0

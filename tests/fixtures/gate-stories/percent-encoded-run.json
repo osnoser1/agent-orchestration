@@ -1,0 +1,12 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main"
+  },
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "events": [
+    {"event": "observe", "observation": {"threadId": "mcp:launch:abc", "projectId": "project-a", "runId": "run:thread:mcp%3Alaunch%3Aabc:ordinal:1", "modelSelection": {"instanceId": "pool-a", "model": "engine-a", "options": {"reasoningEffort": "extra-high", "serviceTier": "standard"}}}, "expect": {"rc": 3, "action": "interrupt", "interrupt": {"threadId": "mcp:launch:abc", "stop": true, "runId": {"$optional": "run:thread:mcp%3Alaunch%3Aabc:ordinal:1"}}}}
+  ]
+}

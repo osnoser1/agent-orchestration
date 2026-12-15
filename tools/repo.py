@@ -10,6 +10,7 @@ Commands:
   load                             estimate Markdown loaded by common workflows
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
+  gate-diff --base REF             compare review decisions against the working tree
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish] [--perf-runs N]  verify release preconditions; dry run unless --publish
 
@@ -158,10 +159,14 @@ def cmd_behaviour(args, out=print, *, cli=None):
         if not args.live:
             results = behaviour.replay(root, cli)
             results.append(("queue-safe-release", release_queue_scenario()))
-            results.append(("pr-recovery-once", pr_recovery_scenario()))
+            recovery = pr_recovery_scenario()
+            if recovery == "skip":
+                out("warning: CI recovery contract skipped; action: install Node.js 22.17+ and rerun python3 tools/repo.py behaviour")
+            else:
+                results.append(("pr-recovery-once", recovery))
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
-            outcomes = behaviour.replay_happy_paths(root, cli)
+            outcomes = behaviour.replay_happy_paths(root, cli, skipped=out)
             for name, count, budget, failure, _ in outcomes:
                 if failure:
                     failures.append(f"{name}: {failure}")
@@ -316,6 +321,8 @@ def build_parser():
                       help="warn above this number of unweighted discovered tests (default: 20)")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
+    gates = add("gate-diff", "compare gate stories against the working tree", "gate-diff --base origin/main")
+    gates.add_argument("--base", required=True, help="base Git ref")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
     e.add_argument("--live", action="store_true", help="opt into paired model runs (default: offline replay)")
     e.add_argument("--adapter", metavar="FILE", help="executable harness adapter")
@@ -369,6 +376,9 @@ def main(argv=None):
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":
         return cmd_perf(a)
+    if a.cmd == "gate-diff":
+        from . import gate_diff
+        return gate_diff.run(Path(a.root).resolve(), a.base, full=a.full)
     if a.cmd == "golden-diff":
         return cmd_golden_diff(os.path.abspath(a.root), a.base, full=a.full)
     if a.cmd == "behaviour":

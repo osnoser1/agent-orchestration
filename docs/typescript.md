@@ -10,6 +10,10 @@ pnpm reads its exact version from `engine/package.json#devEngines.packageManager
 
 To change the project pins, update `devEngines.packageManager.version` for pnpm. For Node, update `.nvmrc`, `devEngines.runtime.version`, the matching `allowBuilds` key in `pnpm-workspace.yaml`, and the minimum and next-major bound in `engines.node`. Keep `engineStrict: true` to enforce the range on install. Regenerate `pnpm-lock.yaml` with the pinned pnpm and run the checks above. Lint rules and formatter defaults live in `.oxlintrc.json` and `.oxfmtrc.json`. Source-mode compiler settings live in `tsconfig.json`.
 
+CI runs `swarmready-config-ratchet --base <target-ref> --config engine/.oxlintrc.json` on committed changes. A reviewer from a different model family than the implementer must review each new `.swarmready/config-ratchet/` exception fragment as a gate change. The job summary lists new ratchet and nested-config fragments; listing does not approve or reject them (provisional pending [swarmready#306](https://github.com/swarm-ax/swarmready/issues/306)).
+
+`pnpm -C engine check:oxlint-config` also requires `typeAware` and `typeCheck` to remain enabled and rejects nested Oxlint configs. An intentional nested config needs a reviewed `.swarmready/oxlint-nested/*.json` fragment containing its repo-relative `path`, exact lowercase SHA-256 `sha256`, and nonempty `reason`; changes to that config require a new digest and cross-family review. These checks are provisional pending [swarmready#304](https://github.com/swarm-ax/swarmready/issues/304) and [swarmready#305](https://github.com/swarm-ax/swarmready/issues/305).
+
 ## Project command guard
 
 The project settings register a PreToolUse hook for Bash and Monitor in Claude Code and Bash in Codex. Other harnesses can pipe the same JSON event to `sh engine/tooling/guard/run.sh` from the repository root. The launcher prefers the worktree Node and falls back to `node` on PATH. Use the pinned version. The compile cache lives under `$XDG_CACHE_HOME/agent-orchestration/node` (default cache root `~/.cache`).

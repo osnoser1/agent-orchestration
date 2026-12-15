@@ -1,4 +1,5 @@
 """Shared setup, command handlers and core compatibility exports."""
+from contextlib import redirect_stdout
 import argparse as argparse
 import sys as sys
 import hashlib as hashlib
@@ -559,6 +560,9 @@ def main(argv=None):
     try:
         parsed = _parse_command(args)
     except _EmptyPathOption as exc:
+        if exc.args[0] == "launch" and "--print-brief" in args:
+            with redirect_stdout(sys.stderr):
+                return _empty_path_error(exc)
         return _empty_path_error(exc)
     return command_dispatcher().cli(parsed)
 
@@ -581,6 +585,14 @@ def hook_cmd(a):
 
 
 def _run_command(a):
+    if a.cmd == "launch" and _opt_bool(a, "print_brief"):
+        a.brief_output = sys.stdout
+        with redirect_stdout(sys.stderr):
+            return _run_command_body(a)
+    return _run_command_body(a)
+
+
+def _run_command_body(a):
     global _CURRENT_HARNESS, _FULL
     _CURRENT_HARNESS, _FULL = None, False
     if not getattr(a, "json", False) and any(getattr(a, flag, None) for flag in ("fields", "limit", "cursor", "exceptions")):

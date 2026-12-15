@@ -1,0 +1,25 @@
+{
+  "topology": {"merge_base": "X", "head": "A", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "risk": "high",
+  "known_failure": "#909",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "clean", "expect": {"rc": 0, "budget": "1/1"}},
+    {"event": "cap", "expect": {"decision": "final-review"}},
+    {"event": "rebase", "base": "Y", "head": "B", "expect": {"range": "{Y}..{B}"}},
+    {"event": "land-check", "expect": {"action": "cap"}},
+    {"event": "follow", "command": "review-round", "expect": {"action": "select"}},
+    {"event": "follow", "command": "select", "run": "pinned", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "final", "expect": {"rc": 0, "worker_run": "final"}},
+    {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0}, "known_actual": {"rc": 1}},
+    {"event": "follow", "command": "review-round", "run": "final", "expect": {"rc": {"$optional": 0}}},
+    {"event": "land-check", "expect": {"action": "land now", "selection": null}, "known_actual": {"action": "hold landing", "selection": "review-{B}-1"}},
+    {"event": "follow", "command": "select", "run": "update-selection", "expect": {"rc": {"$optional": 0}}},
+    {"event": "follow", "command": "dispatch-check", "run": "final", "expect": {"rc": {"$optional": 0}}},
+    {"event": "follow", "command": "review-round", "expect": {"rc": {"$optional": 0}}, "known_actual": {"rc": 1}},
+    {"event": "land-check", "expect": {"action": "land now", "selection": null, "used": "final"}, "known_actual": {"action": "hold landing", "selection": "review-{B}-2", "used": {"$missing": true}}},
+    {"event": "report", "run": "final", "result": "findings", "expect": {"rc": 1}}
+  ]
+}
