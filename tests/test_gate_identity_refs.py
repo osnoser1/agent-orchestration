@@ -289,6 +289,44 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("proof", self.rows("select-receipt")[-1]["ref_identity"])
 
+    def test_escalate_binds_the_current_checkout_only_without_a_project_name(self):
+        repo = "github.com/me/unrelated"
+        self.git("remote", "add", "origin", f"https://{repo}.git")
+        for name, flags in (("named", ["--repo-name", "other"]), ("default", [])):
+            self.ledger = self.root / f"{name}.jsonl"
+            result = run_cli(SKILL / "scripts/orch.py", "escalate", "--role", "implementer", *flags,
+                             "--ref", "me/unrelated#7", "--current", "pool-a:engine-a@medium", "--cause", "rework",
+                             "--available", "pool-a:engine-a,pool-b:engine-b", "--complexity", "hard",
+                             "--risk", "high", "--run-id", "probe", "--catalog", str(self.catalog),
+                             "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
+                             capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for event in ("select-receipt", "escalate"):
+                fact = self.rows(event)[-1]["ref_identity"]
+                if flags:
+                    self.assertEqual((fact["kind"], fact["item_kind"]), ("unverified", "unknown"), event)
+                else:
+                    self.assertEqual(fact["proof"], {"fetch": repo}, event)
+
+    def test_land_check_name_keeps_its_checkout_default(self):
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.ref = "team/example#7"
+        self.scope()
+        self.record("r1", self.head)
+        for name, flags in (("example", []), ("example", ["--repo", "."]), ("other", [])):
+            size = self.ledger.stat().st_size
+            result = run_cli(SKILL / "scripts/orch.py", "land-check", "--repo-name", name, *flags, "--ref", self.ref,
+                             "--risk", "low", *self.range, "--catalog", str(self.catalog),
+                             "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
+                             capture_output=True, text=True)
+            self.assertNotIn("advisory:", result.stdout, flags)
+            rows = [json.loads(line) for line in self.ledger.read_bytes()[size:].splitlines()]
+            for row in rows:
+                self.assertNotIn("ref_shadow", row, flags)
+                if name == "other":
+                    self.assertNotIn("ref_identity", row)
+        self.assertIn("map other to example", result.stdout)
+
     def test_selection_cannot_borrow_an_unrelated_checkout(self):
         self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
         for index, label in enumerate(("PR-7", "me/unrelated#7")):

@@ -201,6 +201,8 @@ class _ArgumentParser(argparse.ArgumentParser):
         return matches
 
     def _normalize_checkout(self, parsed):
+        if self._has_checkout_alias:
+            parsed._checkout_option = True  # --repo is this command's checkout; omitted means cwd
         directory = getattr(parsed, "repo", None)
         if not self._has_checkout_alias or directory is None:
             return

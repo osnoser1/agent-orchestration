@@ -175,16 +175,25 @@ def inherited_ref(core, row):
     return _local_identity(row.get("repo"), value)
 
 
+def project_name(core, args):
+    """Return the project named by any CLI option: --repo-name, or --repo where it is not the checkout."""
+    names = [core._opt_str(args, "repo_name")]
+    if not getattr(args, "_checkout_option", False):
+        names.append(core._opt_str(args, "repo"))
+    return next((name for name in names if name), None)
+
+
 class Change:
     def __init__(self, core, args):
         self.core = core
         self.raw = (core._opt_str(args, "target") if args.cmd == "land-check" else None) or core._opt_str(args, "ref")
-        repo = core._opt_str(args, "repo")
-        # The parser keeps a spelling only for a --repo declared as a checkout (metavar DIR).
-        # Elsewhere --repo names the project, even when a directory of that name exists.
-        root = core._opt_str(args, "repo_dir") or (repo if hasattr(args, "_repo_spelling") else None)
-        # Without a project name, the current directory is the project's own checkout.
-        self.explicit = bool(root) or not repo
+        # The parser marks a command whose --repo is the checkout (metavar DIR). Elsewhere --repo
+        # names the project, even when a directory of that name exists.
+        checkout = getattr(args, "_checkout_option", False)
+        root = core._opt_str(args, "repo_dir") or (core._opt_str(args, "repo") if checkout else None)
+        # The current directory is the checkout when no project is named, and for a command whose
+        # checkout option defaults to it: such a command holds before writing when --repo-name differs.
+        self.explicit = bool(root) or checkout or not project_name(core, args)
         self.root = os.path.expanduser(root or ".")
         self.checkout_names = set()
         self.differences = []
