@@ -124,3 +124,21 @@ jobs:
             echo "::error::Repository rules: $AO_RULES_RESULT (expected success); unit suite: $AO_SUITE_RESULT and Python floor: $AO_PYTHON_FLOOR_RESULT (expected $expected)."
             exit 1
           fi
+
+  recovery:
+    needs: [unit, python_floor, repo_rules, validate]
+    if: >-
+      failure() && github.run_attempt == 1 &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.AO_PR_RECOVERY != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh workflow run pr-recovery.yml -f run_id="$RUN_ID"

@@ -2,135 +2,165 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
 from typing import NamedTuple
 
 FUNCTIONAL = "functional-defect"
-INFRASTRUCTURE = (
-    b"econnreset", b"etimedout", b"no space left", b"oomkilled", b"runner lost",
-    b"runner shutdown", b"runner was shut down", b"runner has received a shutdown",
-    b"lost communication with the server", b"connection reset",
-)
-INFRA_STATUS = re.compile(
-    rb"\b(?:http(?:/[\d.]+)?(?: error)?|status(?: ?code)?(?:[:=])?|returned error:)\s*(?:502|503|504)\b"
-    rb"|\b(?:exit(?:ed with)?(?: code)?|status)\s*[:=]?\s*137\b"
-    rb"|\b(?:502 bad gateway|503 service unavailable|504 gateway timeout)\b"
-)
-SETUP_ERROR = re.compile(
-    rb"setup-node.{0,150}(?:failed|error)|(?:failed|error).{0,150}setup-node|unable to find node version"
-    rb"|err_pnpm_(?:meta_fetch_fail|fetch_[45]\d\d)|"
-    rb"(?:pnpm|download).{0,150}(?:eai_again|enotfound|network error|err_socket_timeout)"
-)
 TIMESTAMP = rb"(?:\xef\xbb\xbf)?\d{4}-\d\d-\d\dT[\d:.]+Z "
 START = re.compile(TIMESTAMP + rb"Current runner version:")
 END = re.compile(TIMESTAMP + rb"Cleaning up orphan processes\r?\n\Z")
-TEST_CUES = (b"testtimeoutfailure", b"test timed out", b"err_test_timeout")
-RECORD = re.compile(
-    rb"^" + TIMESTAMP + rb"(?:\x1b\[[\d;]*m)*(?:"
-    rb"(?P<lane>Running (?:unit|process) tests \(\d+ files?\))"
-    rb"|(?P<node>\xe2\x9c\x94|\xe2\x9c\x96) (?P<node_id>[^\r\n]+?) \([\d.]+ms\)"
-    rb"|(?P<tap>not ok|ok) \d+ - (?P<tap_id>[^\r\n]+)"
-    rb"|(?P<py_id>[^\r\n]+?) \.\.\. (?P<py>ok|FAIL|ERROR)"
-    rb"|(?P<py_detail>FAIL|ERROR): (?P<py_detail_id>[^\r\n]+)"
-    rb"|(?P<timeout>[^\r\n]*(?:testTimeoutFailure|test timed out|ERR_TEST_TIMEOUT)[^\r\n]*)"
-    rb"|(?P<section>##\[(?:group|endgroup)\]))",
-    re.MULTILINE,
+HEADER = re.compile(TIMESTAMP + rb"##\[group\]Run (.+)")
+ERROR = re.compile(
+    rb"(?:##\[error\])?(?:The runner has received a shutdown signal|"
+    rb"(?:The )?runner lost communication with the server)|"
+    rb"##\[error\](?:Process completed with exit code 137\.|No space left on device|OOMKilled)",
+    re.I,
 )
-
-
-class TestOutcomes(NamedTuple):
-    failed: set[str]
-    passed: set[str]
-    process_timeouts: set[str]
+NETWORK = re.compile(
+    rb"\b(?:ECONNRESET|ETIMEDOUT|connection reset|HTTP(?:/[\d.]+)? (?:502|503|504)|"
+    rb"returned error: (?:502|503|504))\b", re.I,
+)
+INSTALL = re.compile(rb"(?:bash (?:\.\./)?scripts/worktree-setup\.sh|(?:npm|pnpm) (?:ci|install)\b.*)")
+PACKAGE_ERROR = re.compile(rb"(?:Error: |##\[error\])?(?:ERR_PNPM_\w+|npm (?:ERR!|error) code \w+)")
+FETCH = re.compile(rb"ERR_PNPM_(?:META_FETCH_FAIL|FETCH_5\d\d)\b|\b(?:EAI_AGAIN|ENOTFOUND|ERR_SOCKET_TIMEOUT)\b")
+FAILURE = re.compile(rb"(?:\xe2\x9c\x96 (.+) \([\d.]+ms\)|not ok \d+ - (.+))$")
+TIMEOUT = re.compile(
+    rb"\s*(?:failureType: ['\"]testTimeoutFailure['\"]|(?:error: )?['\"]?test timed out after \d+ms['\"]?"
+    rb"|code: ['\"]ERR_TEST_TIMEOUT['\"])\s*$"
+)
+PREFIX = re.compile(TIMESTAMP + rb"(?:\x1b\[[\d;]*m)*")
 
 
 class Classification(NamedTuple):
     cause: str
-    test_id: str | None = None
+    test_ids: tuple[str, ...] = ()
 
 
-def complete_log(log: bytes) -> bool:
-    tail = log[-256:]
-    if not (START.match(log) and END.search(tail) and b"\0" not in log
-            and b"##[error]Log output has been truncated" not in log
-            and log.count(b"\n") >= 3):
-        return False
-    try:
-        log.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return True
+def lines_with(log, marker):
+    cursor = 0
+    while (hit := log.find(marker, cursor)) != -1:
+        start = log.rfind(b"\n", cursor, hit) + 1
+        end = log.find(b"\n", hit)
+        if end == -1:
+            return
+        yield max(cursor, start), log[max(cursor, start):end].rstrip(b"\r")
+        cursor = end + 1
 
 
-def matching_lines(log: bytes, markers: tuple[bytes, ...]):
-    positions = set()
-    for marker in markers:
-        cursor = 0
-        while (hit := log.find(marker, cursor)) != -1:
-            positions.add(max(cursor, log.rfind(b"\n", cursor, hit) + 1))
-            cursor = log.find(b"\n", hit) + 1
-            if not cursor:
-                break
-    for start in sorted(positions):
-        end = log.find(b"\n", start)
-        yield log[start:] if end == -1 else log[start:end]
-
-
-def test_outcomes(log: bytes) -> TestOutcomes:
-    outcomes = TestOutcomes(set(), set(), set())
-    process_lane = False
-    failed_test = None
-    markers = (b"\xe2\x9c", b"ok ", b" ... ", b"FAIL:", b"ERROR:", b"Running ", b"##[",
-               b"testTimeoutFailure", b"test timed out", b"ERR_TEST_TIMEOUT")
-    for line in matching_lines(log, markers):
-        match = RECORD.match(line)
-        if match is None:
+def failed_steps(log, steps):
+    if (not START.match(log) or not END.search(log[-256:]) or b"\0" in log
+            or b"##[error]Log output has been truncated" in log):
+        raise ValueError("incomplete log")
+    log.decode("utf-8")
+    executed = [s for s in steps if s["conclusion"] != "skipped" and
+                not s["name"].startswith(("Post ", "Set up job", "Complete job"))]
+    headers = [(offset, match[1]) for offset, line in lines_with(log, b"##[group]Run ")
+               if (match := HEADER.fullmatch(line))]
+    if (len(headers) != len(executed) or not headers
+            or any(s["conclusion"] not in {"failure", "success"} for s in executed)
+            or sum(s["conclusion"] == "failure" for s in steps)
+            != sum(s["conclusion"] == "failure" for s in executed)):
+        raise ValueError("ambiguous step boundaries")
+    for index, step in enumerate(executed):
+        if step["conclusion"] != "failure":
             continue
-        lane = match["lane"]
-        if lane or match["section"]:
-            process_lane = bool(lane and lane.startswith(b"Running process"))
-            failed_test = None
-        elif match["timeout"]:
-            if failed_test and (process_lane or ".process.test." in failed_test):
-                outcomes.process_timeouts.add(failed_test)
-        else:
-            raw_id = match["node_id"] or match["tap_id"] or match["py_id"] or match["py_detail_id"]
-            test_id = raw_id.decode("utf-8", errors="replace").strip()
-            failed_test = None
-            if not (test_id and len(test_id) <= 200 and test_id.isprintable() and "\ufffd" not in test_id):
-                continue
-            if match["tap"] and re.search(r"\s+#\s*(?:SKIP|TODO)\b", test_id, re.I):
-                continue
-            if match["node"] == "✔".encode() or match["tap"] == b"ok" or match["py"] == b"ok":
-                outcomes.passed.add(test_id)
-            else:
-                outcomes.failed.add(test_id)
-                failed_test = test_id
-    return outcomes
+        start, command = headers[index]
+        if step["name"].startswith("Run ") and not step["name"].encode().startswith(b"Run " + command):
+            raise ValueError("step header mismatch")
+        end = headers[index + 1][0] if index + 1 < len(headers) else len(log)
+        group = log.find(b"##[endgroup]", start, end)
+        if group == -1:
+            raise ValueError("missing command boundary")
+        output = log[log.index(b"\n", group, end) + 1:end]
+        yield command, output.partition(b"Post job cleanup.")[0]
 
 
-def classify_logs(
-    logs: Mapping[str, bytes], known_passes: Mapping[str, Collection[str]] | None = None,
-) -> Classification:
-    if not logs or not all(map(complete_log, logs.values())):
+def process_timeouts(output):
+    records = []
+    for marker in (b"\xe2\x9c\x96 ", b"not ok "):
+        for offset, line in lines_with(output, marker):
+            prefix = PREFIX.match(line)
+            if prefix and (match := FAILURE.fullmatch(line[prefix.end():])):
+                records.append((offset, (match[1] or match[2]).decode().strip()))
+    if not records:
         return Classification(FUNCTIONAL)
-    normalized = {job: log.lower() for job, log in logs.items()}
-    for log in normalized.values():
-        if any(signal in log for signal in INFRASTRUCTURE):
-            return Classification("infrastructure")
-        if any(map(INFRA_STATUS.search, matching_lines(log, (b"502", b"503", b"504", b"137")))):
-            return Classification("infrastructure")
-    for log in normalized.values():
-        if any(map(SETUP_ERROR.search, matching_lines(log, (b"setup-node", b"pnpm", b"download", b"node version")))):
-            return Classification("environment")
-    flakes = set()
-    for job, log in logs.items():
-        if not (known_passes and job in known_passes) and not any(cue in normalized[job] for cue in TEST_CUES):
+    records.sort()
+    lanes = [(offset, b"Running process tests " in line)
+             for offset, line in lines_with(output, b"Running ")
+             if re.fullmatch(TIMESTAMP + rb"Running (?:process|unit) tests \(\d+ files?\)", line)]
+    ids = set()
+    pending = set()
+    for i, (offset, name) in enumerate(records):
+        end = records[i + 1][0] if i + 1 < len(records) else len(output)
+        block = output[offset:min(end, offset + 4096)].splitlines()[1:]
+        process = next((active for pos, active in reversed(lanes) if pos < offset), False)
+        if not name or not (process or name.endswith(".process.test.ts")):
+            return Classification(FUNCTIONAL)
+        if any(b"AssertionError" in line for line in block):
+            return Classification(FUNCTIONAL)
+        if not any(TIMEOUT.fullmatch(line[prefix.end():]) for line in block if (prefix := PREFIX.match(line))):
+            if name in pending:
+                return Classification(FUNCTIONAL)
+            pending.add(name)
             continue
-        outcomes = test_outcomes(log)
-        flakes.update(outcomes.process_timeouts)
-        if known_passes:
-            flakes.update((outcomes.failed - outcomes.passed).intersection(known_passes.get(job, ())))
-    if flakes:
-        return Classification("intermittent-test", min(flakes))
+        pending.discard(name)
+        previous = output[max(0, offset - 512):offset].splitlines()[-1:]
+        location = previous and re.fullmatch(TIMESTAMP + rb"test at (.+\.process\.test\.ts):\d+:\d+", previous[0])
+        ids.add(location[1].decode() if location else name)
+    if pending or not ids:
+        return Classification(FUNCTIONAL)
+    return Classification("intermittent-test", tuple(sorted(ids)))
+
+
+def classify_step(command, output):
+    if command == b"pnpm test":
+        return process_timeouts(output)
+    install = INSTALL.fullmatch(command)
+    if install and b"worktree-setup.sh" in command:
+        _, retry, output = output.rpartition(b"Offline install failed. Retrying with --prefer-offline.")
+        if not retry:
+            return Classification(FUNCTIONAL)
+    package_error = None
+    setup = command.startswith((b"actions/setup-", b"pnpm/action-setup", b"actions/checkout", b"git ", b"curl "))
+    markers = [b"##[error]", b"The runner has received a shutdown signal"]
+    if setup:
+        markers.extend((b"fatal:", b"curl:"))
+    if install:
+        markers.extend((b"ERR_PNPM_", b"npm ERR!", b"npm error"))
+    candidates = {offset: line for marker in markers for offset, line in lines_with(output, marker)}
+    for offset in sorted(candidates):
+        raw = candidates[offset]
+        prefix = PREFIX.match(raw)
+        if not prefix:
+            continue
+        line = raw[prefix.end():]
+        if ERROR.match(line):
+            return Classification("infrastructure")
+        if setup and line.startswith((b"##[error]", b"fatal:", b"curl:")):
+            if NETWORK.search(line):
+                return Classification("infrastructure")
+            if line.startswith(b"##[error]") and b"Unable to find Node version" in line:
+                return Classification("environment")
+        if install and PACKAGE_ERROR.match(line):
+            package_error = line
+    if package_error:
+        if NETWORK.search(package_error):
+            return Classification("infrastructure")
+        if FETCH.search(package_error):
+            return Classification("environment")
     return Classification(FUNCTIONAL)
+
+
+def classify_logs(samples):
+    results = []
+    try:
+        for log, steps in samples:
+            failed = list(failed_steps(log, steps))
+            if not failed:
+                return Classification(FUNCTIONAL)
+            results.extend(classify_step(*step) for step in failed)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return Classification(FUNCTIONAL)
+    causes = {result.cause for result in results}
+    if len(causes) != 1:
+        return Classification(FUNCTIONAL)
+    return Classification(causes.pop(), tuple(sorted({name for result in results for name in result.test_ids})))

@@ -5,21 +5,14 @@ import os
 import re
 import subprocess
 import sys
+import time
+import unittest
 from pathlib import Path
-from urllib.parse import urlencode
 
-from .failure_causes import (
-    FUNCTIONAL,
-    TIMESTAMP,
-    Classification,
-    classify_logs,
-    complete_log,
-    test_outcomes,
-)
+from .failure_causes import FUNCTIONAL, Classification, classify_logs
 
-CHECKOUT = re.compile(rb"--format=%H\r?\n" + TIMESTAMP + rb"([a-f0-9]{40})\r?\n")
+SAFE_ID = re.compile(r"[A-Za-z0-9_./:()\[\] -]{1,200}")
 SHA = re.compile(r"[a-f0-9]{40}")
-ALLOWED_EVENTS = {"pull_request", "merge_group", "push", "schedule", "workflow_dispatch"}
 FAILED_JOBS = {"failure", "timed_out", "startup_failure"}
 JOB_CONCLUSIONS = FAILED_JOBS | {"success", "skipped", "neutral", "cancelled", "action_required", "stale"}
 
@@ -66,75 +59,86 @@ def job_log(job):
     return gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
 
 
-def eligible(run):
-    return (positive_id(run["id"]) and positive_id(run["workflow_id"]) and SHA.fullmatch(run["head_sha"])
-            and run["event"] in ALLOWED_EVENTS and run["status"] == "completed"
-            and run["conclusion"] == "failure" and positive_id(run["run_attempt"]) and run["run_attempt"] == 1)
+def eligible(run, run_id):
+    return (positive_id(run["id"]) and run["id"] == run_id and positive_id(run["workflow_id"])
+            and SHA.fullmatch(run["head_sha"]) and run["event"] == "pull_request"
+            and run["head_repository"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+            and positive_id(run["run_attempt"]) and run["run_attempt"] == 1)
 
 
-def still_eligible(event_run, live):
-    return eligible(live) and all(
-        event_run[key] == live[key] for key in ("id", "workflow_id", "head_sha", "event")
-    )
+def completed_failure(run_id):
+    endpoint = f"actions/runs/{run_id}"
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        run = api(endpoint)
+        if not eligible(run, run_id):
+            return None
+        if run["status"] == "completed":
+            return run if run["conclusion"] == "failure" else None
+        if run["status"] != "in_progress":
+            return None
+        time.sleep(5)
+    return None
 
 
-def checked_out_sha(log):
-    match = CHECKOUT.search(log)
-    return match[1] if match else None
+def validation_summary(job):
+    return job["name"] == "validate" and [
+        step["name"] for step in job["steps"] if step["conclusion"] == "failure"
+    ] == ["Require the checks for this event"]
 
 
-def known_passes(run, logs):
-    failures = {name: test_outcomes(log).failed for name, log in logs.items()}
-    pending = {name for name in failures if failures[name]}
-    if not pending:
-        return {}
-    query = urlencode({"head_sha": run["head_sha"], "event": run["event"], "status": "completed", "per_page": 5})
-    prior_runs = api(f"actions/workflows/{run['workflow_id']}/runs?{query}")["workflow_runs"]
-    if not unique_ids(prior_runs):
-        return {}
-    passes = {}
-    for prior in prior_runs:
-        if (prior["id"] == run["id"] or prior["status"] != "completed"
-                or not positive_id(prior["run_attempt"])
-                or any(prior[key] != run[key] for key in ("head_sha", "event", "workflow_id"))):
-            continue
-        for job in jobs(prior):
-            name = job["name"]
-            if name not in pending or job["conclusion"] != "success":
-                continue
-            previous = job_log(job)
-            if not complete_log(previous):
-                continue
-            actual_sha = checked_out_sha(logs[name])
-            if not actual_sha or actual_sha != checked_out_sha(previous):
-                continue
-            outcomes = test_outcomes(previous)
-            matches = failures[name] & (outcomes.passed - outcomes.failed)
-            if matches:
-                passes[name] = matches
-                pending.remove(name)
-        if not pending:
-            break
-    return passes
-
-
-def decide_recovery(event_run):
-    if not eligible(event_run):
+def decide_recovery(run_id):
+    run = completed_failure(run_id)
+    if not run:
         return Classification(FUNCTIONAL)
-    endpoint = f"actions/runs/{event_run['id']}"
-    run = api(endpoint)
-    if not still_eligible(event_run, run):
-        return Classification(FUNCTIONAL)
-    logs = {job["name"]: job_log(job) for job in jobs(run) if job["conclusion"] in FAILED_JOBS}
-    result = classify_logs(logs)
-    if result.cause == FUNCTIONAL and logs and all(map(complete_log, logs.values())):
-        result = classify_logs(logs, known_passes(run, logs))
-    if result.cause != FUNCTIONAL and not still_eligible(event_run, api(endpoint)):
-        return Classification(FUNCTIONAL)
+    failed = [job for job in jobs(run) if job["conclusion"] in FAILED_JOBS]
+    result = classify_logs((job_log(job), job["steps"]) for job in failed if not validation_summary(job))
+    if result.cause != FUNCTIONAL:
+        live = api(f"actions/runs/{run_id}")
+        if (not eligible(live, run_id) or live["status"] != "completed" or live["conclusion"] != "failure"
+                or any(live[key] != run[key] for key in ("workflow_id", "head_sha"))):
+            return Classification(FUNCTIONAL)
     return result
 
 
-def report_flake(test_id, run_id):
+def discovered_ids(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from discovered_ids(test)
+        else:
+            yield test.id()
+
+
+def inventory(test_ids):
+    engine = Path("engine")
+    names = set()
+    for path in engine.rglob("*.test.ts"):
+        if "node_modules" not in path.parts and path.is_file():
+            names.update((path.name, str(path), str(path.relative_to(engine))))
+    if any(name.startswith("tests.") for name in test_ids):
+        loader = unittest.TestLoader()
+        suite = loader.discover("tests", top_level_dir=".")
+        if not loader.errors:
+            names.update(discovered_ids(suite))
+    return names
+
+
+def reports(test_ids, summary):
+    names = inventory(test_ids)
+    rows = []
+    for name in test_ids:
+        if not SAFE_ID.fullmatch(name) or "://" in name or name not in names:
+            summary.write("Skipped issue for an unsafe or unknown test ID.\n")
+        elif len(rows) == 3:
+            summary.write("Skipped issue beyond the three-test limit.\n")
+        else:
+            rows.append({"test_id": name, "test_key": hashlib.sha256(name.encode()).hexdigest()})
+    return rows
+
+
+def report_flake(test_id, run_id, summary):
+    if not reports([test_id], summary):
+        return
     title = f"Flaky test: {test_id}"
     pages = api("issues?state=open&per_page=100", "--paginate", "--slurp")
     rows = [row for page in pages for row in page]
@@ -152,23 +156,28 @@ def report_flake(test_id, run_id):
 
 
 def main():
-    if sys.argv[1:] == ["report"]:
-        report_flake(os.environ["TEST_ID"], int(os.environ["RUN_ID"]))
-        return
-    try:
-        run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["workflow_run"]
-        result = decide_recovery(run)
-    except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
-        result = Classification(FUNCTIONAL)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+        try:
+            raw = os.environ["RUN_ID"]
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", raw):
+                raise InvalidSample("invalid run ID")
+            run_id = int(raw)
+            if sys.argv[1:] == ["report"]:
+                test_id = os.environ["TEST_ID"]
+                report_flake(test_id, run_id, summary)
+                return
+            result = decide_recovery(run_id)
+        except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
+            if sys.argv[1:] == ["report"]:
+                raise
+            result = Classification(FUNCTIONAL)
         summary.write(f"CI recovery cause: `{result.cause}`.\n")
-    if result.cause == FUNCTIONAL:
-        return
-    gh("run", "rerun", str(run["id"]), "--failed", "--repo", os.environ["GITHUB_REPOSITORY"])
-    if result.test_id:
-        key = hashlib.sha256(result.test_id.encode()).hexdigest()
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-            output.write(f"test_key={key}\ntest_id={result.test_id}\n")
+        if result.cause == FUNCTIONAL:
+            return
+        gh("run", "rerun", raw, "--failed", "--repo", os.environ["GITHUB_REPOSITORY"])
+        if result.test_ids and (rows := reports(result.test_ids, summary)):
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                output.write(f"reports={json.dumps(rows)}\n")
 
 
 if __name__ == "__main__":

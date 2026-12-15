@@ -83,9 +83,11 @@ Keep older ledgers separate. Inspect one with `orch.py history --ledger old.json
 
 The required `validate` check runs repository rules on PRs. The merge queue runs the full Python suite and the Python compatibility job on the combined candidate. To run those jobs ahead of the queue or refresh suite weights, manually run the `validate` workflow on the candidate branch.
 
-The [PR recovery workflow](.github/workflows/pr-recovery.yml) defaults to on. Set the repository variable `AO_PR_RECOVERY` to `off` to disable it. For a completed first-attempt CI failure, it retries failed jobs once when complete logs identify infrastructure, environment, or intermittent-test failures. It uses that order of precedence and summarizes other failures as functional defects.
+The [PR recovery workflow](.github/workflows/pr-recovery.yml) defaults to on. Set the repository variable `AO_PR_RECOVERY=off` to disable dispatch and recovery. On the first failure of a same-repository pull request, CI dispatches recovery on the default branch. Recovery waits for completion and retries failed jobs once if the failed steps consistently indicate infrastructure trouble, a setup failure, or a process-test timeout. Ambiguous evidence counts as a functional defect. The merge queue handles merge groups.
 
-A timeout in a marked process test qualifies as intermittent. Recovery also accepts an explicit pass for the same test and checked-out commit in a previous successful job. It looks back at up to five completed runs for the same workflow, event, and head SHA. A retry for an intermittent test files or updates an open `Flaky test: <test id>` issue. Concurrent reports for the same test share a concurrency group.
+The automatic rerun counts as the one infrastructure retry. Agents must check `run_attempt` and skip further retries when `run_attempt >= 2`.
+
+For process-test timeouts, recovery files or updates an open `Flaky test: <test id>` issue for each of up to three distinct safe test IDs in the default-branch inventory. Reports for the same test share a concurrency group. The job summary records skipped reports.
 
 To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores per effort, `source`, retrieval date, `confidence`; `rating: unrated` when data is unavailable), run `python3 skills/agent-orchestration/scripts/orch.py check`, and open a PR. Keep personal quota data, emails, and private project names out of commits.
 

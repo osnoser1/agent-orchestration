@@ -1,16 +1,12 @@
 name: PR recovery
 
 on:
-  workflow_run:
-    workflows:
-      - validate
-      - Workflow lint
-      - Python concurrency contract
-      - TypeScript
-      - CLI performance
-      - Native engine
-      - maintenance
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Failed pull request run ID
+        required: true
+        type: string
 
 permissions: {}
 
@@ -18,19 +14,17 @@ jobs:
   recover:
     if: >-
       vars.AO_PR_RECOVERY != 'off' &&
-      github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.run_attempt == 1
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       actions: write
       contents: read
     concurrency:
-      group: pr-recovery-run-${{ github.event.workflow_run.id }}
+      group: pr-recovery-run-${{ inputs.run_id }}
       cancel-in-progress: false
     outputs:
-      test_key: ${{ steps.classify.outputs.test_key }}
-      test_id: ${{ steps.classify.outputs.test_id }}
+      reports: ${{ steps.classify.outputs.reports }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,18 +33,23 @@ jobs:
       - id: classify
         name: Classify and retry eligible failures
         env:
+          RUN_ID: ${{ inputs.run_id }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -Es -m tools.pr_recovery
   report:
     needs: recover
-    if: needs.recover.outputs.test_key
+    if: needs.recover.outputs.reports
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.recover.outputs.reports) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
     concurrency:
-      group: pr-recovery-test-${{ needs.recover.outputs.test_key }}
+      group: pr-recovery-test-${{ matrix.test_key }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,6 +59,6 @@ jobs:
       - name: File or update the flaky test issue
         env:
           GH_TOKEN: ${{ github.token }}
-          TEST_ID: ${{ needs.recover.outputs.test_id }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          TEST_ID: ${{ matrix.test_id }}
+          RUN_ID: ${{ inputs.run_id }}
         run: python3 -Es -m tools.pr_recovery report

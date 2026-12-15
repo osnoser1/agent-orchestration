@@ -92,20 +92,20 @@ def pr_recovery_scenario():
 
     from . import pr_recovery
 
-    run = {"id": 12, "workflow_id": 4, "head_sha": "a" * 40, "event": "pull_request",
+    run = {"id": 12, "head_repository": {"full_name": "example/project"}, "workflow_id": 4,
+           "head_sha": "a" * 40, "event": "pull_request",
            "status": "completed", "conclusion": "failure", "run_attempt": 1}
-    job = {"id": 13, "run_id": 12, "name": "unit", "head_sha": run["head_sha"],
+    job = {"steps": [{"name": "Run git fetch", "conclusion": "failure"}],
+           "id": 13, "run_id": 12, "name": "unit", "head_sha": run["head_sha"],
            "status": "completed", "conclusion": "failure"}
     timestamp = b"2026-12-14T21:44:27.1234567Z "
     log = b"".join(timestamp + line + b"\n" for line in (
-        b"Current runner version: '2.338.2'", b"AssertionError: expected ready",
-        b"Error: read ECONNRESET", b"Cleaning up orphan processes",
+        b"Current runner version: '2.338.2'", b"##[group]Run git fetch", b"##[endgroup]",
+        b"fatal: read ECONNRESET", b"Cleaning up orphan processes",
     ))
     with tempfile.TemporaryDirectory(prefix="ao-pr-recovery-") as folder:
         root = Path(folder)
-        event = root / "event.json"
-        event.write_text(json.dumps({"workflow_run": run}), encoding="utf-8")
-        env = {"GITHUB_EVENT_PATH": str(event), "GITHUB_STEP_SUMMARY": str(root / "summary"),
+        env = {"RUN_ID": "12", "GITHUB_STEP_SUMMARY": str(root / "summary"),
                "GITHUB_OUTPUT": str(root / "output"), "GITHUB_REPOSITORY": "example/project"}
         responses = [run, [{"jobs": [job], "total_count": 1}], run, dict(run, run_attempt=2)]
         with (patch.dict(os.environ, env), patch.object(pr_recovery.sys, "argv", ["pr_recovery"]),
