@@ -176,6 +176,11 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
             if policy.queue:
                 core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.target_policy)
                 action = "use the queue commands above" + action.removeprefix("land now")
+            if action.startswith("land now"):
+                retro = core._sibling_module("orch_retro").retro_advisory(
+                    core, a, assets, policy.parsed, policy.ledger_path, policy.repo, policy.now, "advise_on_land")
+                if retro:
+                    print("advisory: " + retro)
             core._action(action)
             return 0
         selected = qualifying or {"reviews": approval.ready}

@@ -499,6 +499,8 @@ def _process_preference_errors(core, assets):
         ("prod_remote", core._preference(assets, "prod_remote"), lambda value: isinstance(value, str) and bool(core.POOL_ID.fullmatch(value)), "Git remote name or null"),
         ("prod_changes", core._preference(assets, "prod_changes"), core._PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
         ("prod_window_override", core._preference(assets, "prod_window_override"), core._PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
+        ("retro.advise_on_land", core._preference(assets, "retro.advise_on_land", True), lambda value: isinstance(value, bool), "boolean"),
+        ("retro.advise_on_item_done", core._preference(assets, "retro.advise_on_item_done", True), lambda value: isinstance(value, bool), "boolean"),
         ("retro.default_lane", core._preference(assets, "retro.default_lane", core.RETRO_DEFAULT_LANE), core.RETRO_LANES.__contains__, ", ".join(core.RETRO_LANES)),
         ("retro.upstream_auto", core._preference(assets, "retro.upstream_auto", []),
          lambda value: core._sibling_module("orch_retro_upstream").approved_repos(core, value) is not None,

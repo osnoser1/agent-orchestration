@@ -140,6 +140,7 @@ def _apply_lifecycle(core, a, path, options, assets, policy, now):
     progress = _progress_mode(core, assets, policy)
     os.stat(path)
     reports, completed, conflicts = {}, set(), []
+    retro_transition = None
     with core._file_lock(path + ".items.lock"):
         plan = core._read_plan(path, strict=True)
         if not plan["span"]:
@@ -160,6 +161,9 @@ def _apply_lifecycle(core, a, path, options, assets, policy, now):
             if event["kind"] == "terminal":
                 transition = core.argparse.Namespace(thread=[event["worker"]], complete_event=event["run_id"])
                 plan, receipts = core._item_completion(transition, plan, row, event["state"], options, now, emit=False)
+                if (plan.get("items_written") and core._state_kind(event["state"], options) == "done"
+                        and core._state_kind(row["state"], options) != "done"):
+                    retro_transition = (row, {"state": event["state"]})
                 completed.add(event["item"])
                 report = True
             else:
@@ -175,6 +179,12 @@ def _apply_lifecycle(core, a, path, options, assets, policy, now):
                 plan = core._read_plan(path, strict=True)
             reports[key] = report
         plan["items_written"] = written
+    if retro_transition:
+        row, changes = retro_transition
+        retro = core._sibling_module("orch_item")._item_retro_advisory(
+            core, a, changes, options, row, assets, plan, policy, core._opt_str(a, "assets") or core.def_assets(), now, None)
+        if retro:
+            print("advisory: " + retro)
     for conflict in core._capped(conflicts):
         print("conflict: " + conflict)
     for key, report in reports.items():

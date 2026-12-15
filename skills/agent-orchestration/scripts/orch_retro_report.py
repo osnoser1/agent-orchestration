@@ -67,7 +67,7 @@ def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, r
     retro = core._sibling_module("orch_retro")
     events, _ = core._retro_filing_events(ledger_path, repo, now, entries=entries)
     name = core._shown(repo)
-    marker, since, rows, cutoff = core._retro_state(ledger_path, repo, routes, entries=entries)
+    marker, since, rows, cutoff = candidate_rows(core, a, ledger_path, repo, now, routes, entries, events, claim)
     gate_friction = core._report_gate_friction(ledger_path, repo, core._ts({"ts": since}), cfg, routes=routes, entries=entries)
     started = core._live_retro_start(marker, now)
     if claim and (not started or marker.get("claim") != claim):
@@ -79,8 +79,6 @@ def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, r
     drops = core._report_ledger_drops(ledger_path, repo, aliases, now, assets, policy, entries=entries)
     audit = core._ledger_audit_action(gaps, drops)
     tail = "; follow ledger-check for the reported audit findings" if audit else ""
-    occupied = core._retro_linked_rows(events, core._closed_issues(a), now)
-    rows = [r for r in rows if r["line"] not in occupied and (not claim or r["line"] < marker["line"])]
     backlog = (core._sibling_module("orch_backlog").retro_advice(core, a, assets, ap, now, repo, entries, rows)
                if rows or events else "")
     if _retro_print_friction(core, rows, name, since, backlog):
@@ -116,3 +114,11 @@ def _report_retro_progress(core, retro, events, now, started):
     if started:
         core._retro_running(started)
     return bool(started)
+
+
+def candidate_rows(core, a, ledger_path, repo, now, routes, entries, events, claim=None):
+    marker, since, rows, cutoff = core._retro_state(ledger_path, repo, routes, entries=entries)
+    occupied = core._retro_linked_rows(events, core._closed_issues(a), now)
+    rows = [row for row in rows if row["line"] not in occupied
+            and (not claim or not marker or row["line"] < marker["line"])]
+    return marker, since, rows, cutoff

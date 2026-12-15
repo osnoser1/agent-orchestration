@@ -36,8 +36,10 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
 Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions with `preferences.severity_scale`.
 
+`land-check` when landing is ready and `item` on a transition to done advise when the same repo has a retro due. Follow the advisory's `retro-check` command and its action. Both advisories default on; set `preferences.retro.advise_on_land` or `preferences.retro.advise_on_item_done` to `false` to disable either, or override either key in the repo's `Retro` policy. They never hold the command.
+
 1. **Log friction**: use `scripts/orch.py failure "<error>" --ref <item> --role <role> --repo <item checkout>` for tool and worker failures, including failed dispatches. Use `scripts/orch.py log --event friction --ref <item> --note "<one line>"` for each other obstacle or owner correction. Pass `--repo <name>` outside its checkout, `--category <slug>`, and `--severity P0|P1|P2|P3` when known. Use `--issue <ref>` for a known issue or `--unlinked` to keep a different cause separate from possible matches. Defaults are `preferences.ledger.friction_default_category: unknown` and `friction_default_severity: P3`, with same-repo `Ledger` overrides.
-2. **Check at batch close**: run `scripts/orch.py retro-check --repo <name>` and follow its `action:` line. Use the reported `unknown` share when grouping evidence for filing. Confirm a suggested issue match before linking new occurrences with `log --event friction --issue`. Pass `--repo-dir DIR` for policy in another checkout.
+2. **Check when advised**: follow the retro advisory from `land-check` or `item` and the `retro-check` action. Use the reported `unknown` share when grouping evidence for filing. Confirm a suggested issue match before linking new occurrences with `log --event friction --issue`. Pass `--repo-dir DIR` for policy in another checkout.
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.
 4. **Dispatch the issues**: follow the queue from `orch.py backlog --repo NAME`, then run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` with the repo-relative paths from the finding or a Markdown file containing its `Files` section (see `retro-check --help`). If the issue omits paths, identify the files the fix could touch. Use the same issue ref at filing and dispatch, follow the `action:` line, and include the publish lane in the brief. Apply owner decisions to the scope they authorize.
 
@@ -68,7 +70,7 @@ Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions w
 
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
-*Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the final-revision check and verifier for their lane. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
+*Done when*: friction is logged, retro advisories are followed, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the final-revision check and verifier for their lane. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
 
 ## Backlog evidence
 

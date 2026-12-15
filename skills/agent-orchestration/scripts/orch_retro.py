@@ -110,9 +110,15 @@ def _retro_due(core, rows, cfg):
     return len(rows) >= RETRO_MIN_ROWS or _urgent_rows(core, rows, cfg) > 0
 
 
+def _retro_gap_due(core, marker, since, rows, now, cfg):
+    started = core._ts({"ts": (marker or {}).get("ts") or since})
+    return bool(cfg["gap"] > 0 and started and now - started < timedelta(hours=cfg["gap"])
+                and not _urgent_rows(core, rows, cfg))
+
+
 def _retro_gap(core, marker, since, rows, now, cfg, tail=""):
     started = core._ts({"ts": (marker or {}).get("ts") or since})
-    if cfg["gap"] > 0 and started and now - started < timedelta(hours=cfg["gap"]) and not _urgent_rows(core, rows, cfg):
+    if _retro_gap_due(core, marker, since, rows, now, cfg):
         try:
             until = (started + timedelta(hours=cfg["gap"])).isoformat(timespec="minutes")
         except OverflowError:
@@ -723,3 +729,34 @@ def retro_check_cmd(core, a):
     report = core._sibling_module("orch_retro_report")
     return report.show(core, a, assets, ap, ledger_path, repo, now, cfg,
                        policy=policy, aliases=aliases, routes=routes, claim=claim)
+
+
+def retro_advisory(core, a, assets, policy, ledger_path, repo, now, preference):
+    """Return a non-blocking advisory using the report's candidate and eligibility rules."""
+    if not repo:
+        return None
+    try:
+        project = core._map(policy.get("Retro"))
+        defaults = {"advise_on_land": core._preference(assets, "retro.advise_on_land", True),
+                    "advise_on_item_done": core._preference(assets, "retro.advise_on_item_done", True)}
+        enabled = core._process_option(project, preference, defaults[preference], True, lambda value: isinstance(value, bool))
+        if not enabled:
+            return None
+        cfg = _retro_options(core, assets, policy)
+        aliases = core._repo_aliases(assets)
+        upstream = core._sibling_module("orch_retro_upstream")
+        routes = upstream.component_routes(core, upstream.configured_repos(core, assets), aliases)
+        report = core._sibling_module("orch_retro_report")
+        entries = list(report._report_entries(core, ledger_path, full=False))
+        events, _ = _retro_filing_events(core, ledger_path, repo, now, entries=entries)
+        marker, since, rows, _ = report.candidate_rows(core, a, ledger_path, repo, now, routes, entries, events)
+        if _live_retro_start(core, marker, now):
+            return None
+        if not _retro_due(core, rows, cfg) or _retro_gap_due(core, marker, since, rows, now, cfg):
+            return None
+        counts = ", ".join(f"{sum(row.get('severity') == level for row in rows)} {level}"
+                           for level in core.SEVERITIES if any(row.get('severity') == level for row in rows))
+        command = core._orch_command(a, "retro-check", "--repo", repo, preserve=("assets", "ledger"))
+        return f"retro due for {core._shown(repo)} ({len(rows)} new friction row(s){', ' + counts if counts else ''}); run {command}"
+    except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+        return None
