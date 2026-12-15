@@ -145,6 +145,44 @@ dispatcher with those privileges. A five-second timeout or invalid reply
 can follow a committed write. Check history or reuse the idempotency key
 before retrying.
 
+### Reading committed events
+
+Send a standalone JSON-RPC request on either transport, for example
+`{"jsonrpc":"2.0","id":1,"method":"daemon.events","params":{"since_seq":0,"kinds":["log"],"wait_ms":2000}}`.
+The result contains `epoch`, `events`, `next_seq`, `oldest_seq` and `truncated`.
+Save the random startup `epoch` and send it with `since_seq` set to the previous
+`next_seq`. This cursor advances across filtered events too. Start a new cursor
+when changing filters. If the epoch changed, the cursor is ahead, or the next
+event predates `oldest_seq`, the daemon returns the retained matches with
+`truncated: true`. Re-read authoritative state before continuing.
+
+The daemon keeps the last `preferences.daemon.event_capacity` events in memory
+(default 4096, range 1–65536). Each event contains a sequence number `seq`
+starting at 1, UTC timestamp `at`, command name `kind`, `repo` (null if
+unknown) and optional `ref`. Only the routing flags `--repo` and `--ref`
+supply labels, up to 256 characters each. From every URL in a label, such as
+each entry of a ref list, the daemon removes user information, query and
+fragment before storing the label. A repo label
+reflects the supplied flag and may differ from the ledger identity.
+Use optional `repo` (a string or null) and `kinds` (an array of strings)
+for exact matches. Invalid cursors return -32602.
+
+Each `mutate` item with a worker `result` invalidates state, alone or in a
+JSON-RPC batch. This includes nonzero statuses such as a recorded gate hold,
+late results and results after a client disconnect. An invalidation can also
+follow a replay or a command that wrote nothing. Queries, JSON-RPC errors,
+notifications without a reply and crashes before a reply produce no events.
+Local writes, including sandbox fallbacks and `AO_NO_DAEMON=1`, bypass the
+bus. Reconcile periodically even when a cursor remains current.
+
+`wait_ms` defaults to zero. With no matches or gaps, a positive integer waits
+up to 4000 ms within the five-second request budget. Idle exit and shutdown
+answer pending reads with the current snapshot. At most 64 readers can wait
+across both transports. Error -32002 means retry later with the same cursor.
+Disconnecting releases the waiting slot. HTTP limits headers, requests and
+idle sockets to five seconds. SIGHUP, SIGINT and SIGTERM remove the socket
+and HTTP discovery file.
+
 ## Private hybrid diagnostic
 
 All public commands entered through `orch.py` stay in Python. The

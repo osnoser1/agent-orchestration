@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { once } from "node:events";
-import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, renameSync, existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import process from "node:process";
 import test from "node:test";
 
-import { client, isolate, query } from "../tooling/daemon-fixture.ts";
+import { client, direct, isolate, mutation, query } from "../tooling/daemon-fixture.ts";
 import { engineVersion, runtimePath, socketPath } from "./daemon-client.ts";
 import { maxRequest } from "./daemon-frames.ts";
 
@@ -32,12 +33,12 @@ async function stop(child: ReturnType<Start>, signal: NodeJS.Signals = "SIGTERM"
   const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
   child.kill(signal);
   await closed;
-  if (signal === "SIGTERM") assert.equal(child.exitCode, 0, child.errors);
+  if (signal !== "SIGKILL") assert.equal(child.exitCode, 0, child.errors);
 }
 function send(
   data: Runtime,
   headers: Record<string, string | string[] | null> = {},
-  raw = query(7),
+  raw: string | Buffer = query(7),
   method = "POST",
   path = "/mcp",
 ) {
@@ -76,6 +77,9 @@ await test("only authenticated loopback POSTs reach the worker", async (t) => {
   const denied = { status: 403, body: "" };
   for (const headers of [
     { Authorization: null },
+    { Authorization: valid.slice(0, -1) },
+    { Authorization: valid + "0" },
+    { Authorization: "Bearer " },
     { Authorization: "Bearer " + "x".repeat(64) },
     { Authorization: "Basic " + data.token },
     { Authorization: [valid, valid] },
@@ -131,6 +135,34 @@ await test("HTTP and UDS share query, control, batch and notification replies", 
     assert.ok(reply !== undefined);
     assert.deepEqual(await send(data, {}, raw), { status: reply === "" ? 202 : 200, body: reply });
   }
+  for (const raw of [Buffer.from([255]), Buffer.from("\uFEFF" + query(7))]) {
+    const parseError = direct(raw);
+    assert.ok(parseError.includes("-32700"));
+    const { createConnection } = await import("node:net");
+    const socket = createConnection(socketPath());
+    try {
+      const { frames } = await import("./daemon-frames.ts");
+      const lines = frames(socket);
+      socket.write(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "daemon.hello",
+          engine_version: engineVersion,
+          engine_id: engineId,
+          engine_root: engineRoot,
+          scripts_id: scriptsId,
+        }) + "\n",
+      );
+      await lines.next();
+      socket.write(raw);
+      socket.write("\n");
+      assert.equal((await lines.next()).value, parseError.trim());
+    } finally {
+      socket.destroy();
+    }
+    assert.deepEqual(await send(data, {}, raw), { status: 400, body: parseError });
+  }
   const full = query(7).padEnd(maxRequest);
   assert.equal((await send(data, {}, full)).status, 200);
   assert.equal((await send(data, {}, full + " ")).status, 413);
@@ -178,6 +210,11 @@ await test("atomic private discovery records the actual listener and rotates aft
   assert.equal((await send(data)).status, 200);
   await stop(first, "SIGKILL");
   assert.ok(existsSync(file()));
+  writeFileSync(file() + ".tmp", "stale");
+  const plain = start();
+  await once(plain.stdout, "data");
+  assert.ok(!existsSync(file()) && !existsSync(file() + ".tmp"));
+  await stop(plain);
   const next = start("60", "0");
   const fresh = await ready(next);
 
@@ -255,4 +292,251 @@ await test("HTTP enforces the shared client deadline even during worker dispatch
   const data = await ready(child);
   await assert.rejects(send(data), { code: "ECONNRESET" });
   await stop(child);
+});
+
+await test("SIGHUP removes discovery and the socket", async (t) => {
+  const { start } = isolate(t);
+  const child = start("60", "0");
+  await ready(child);
+  await stop(child, "SIGHUP");
+  assert.ok(!existsSync(file()) && !existsSync(socketPath()));
+});
+
+await test("HTTP retires a replaced scripts checkout before dispatch", async (t) => {
+  const { dir, start } = isolate(t);
+  const child = start("60", "0");
+  const data = await ready(child);
+  const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
+  assert.equal((await send(data)).status, 200);
+  renameSync(dir + "/skills", dir + "/skills.old");
+  cpSync(dir + "/skills.old", dir + "/skills", { recursive: true });
+  await assert.rejects(send(data));
+  await closed;
+  assert.equal(child.exitCode, 0, child.errors);
+  assert.ok(!existsSync(file()));
+});
+
+await test("HTTP ignores caller context after a UDS overlay", async (t) => {
+  const { dir, start } = isolate(t);
+  const levels = Array.from({ length: 5 }, (_, i) => "        P" + i + ": overlay " + i).join("\n");
+  writeFileSync(
+    dir + "/assets.yaml",
+    "harnesses:\n  t3:\n    preferences:\n      severity_scale:\n" + levels + "\n",
+  );
+  const data = await ready(start("60", "0"));
+  const expected = direct(query(7));
+  process.env.T3CODE_THREAD_ID = "only-uds";
+  const { remote } = await client(dir);
+  const caller = direct(query(7));
+  assert.notEqual(caller, expected);
+  assert.equal(await remote(query(7)), caller);
+  const raw = JSON.stringify({
+    ...(JSON.parse(query(7)) as object),
+    context: { env: process.env, umask: 0 },
+  });
+  assert.equal((await send(data, {}, raw)).body, expected);
+});
+
+function events(params: object = {}) {
+  return JSON.stringify({
+    jsonrpc: "2.0",
+    id: 8,
+    method: "daemon.events",
+    params: { since_seq: 0, ...params },
+  });
+}
+
+function page(raw: string | undefined) {
+  assert.ok(raw !== undefined);
+  return (
+    JSON.parse(raw) as {
+      result: {
+        epoch: string;
+        next_seq: number;
+        truncated: boolean;
+        events: { seq: number; kind: string; ref?: string; at: string }[];
+      };
+    }
+  ).result;
+}
+
+// A registration barrier avoids races between transports and signal delivery.
+function observeWaiters(dir: string) {
+  const source = dir + "/engine/src/daemon-events.ts";
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8").replace(
+      "this.waiters.add(wake);",
+      'this.waiters.add(wake); console.log("waiting");',
+    ),
+  );
+}
+
+await test("UDS commits wake HTTP readers and restart invalidates the cursor", async (t) => {
+  const { dir, start } = isolate(t);
+  observeWaiters(dir);
+  const { remote } = await client(dir);
+  const child = start("60", "0");
+  const data = await ready(child);
+  const write = mutation(dir + "/log.jsonl");
+  assert.ok((await remote(write.replace("--risk", "--bad-flag")))?.includes('"error"') === true);
+  await remote(query(1));
+  const empty = page(await remote(events({ wait_ms: 10 })));
+  assert.equal(empty.next_seq, 0);
+  const registered = once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
+  const waiting = send(data, {}, events({ wait_ms: 60000, kinds: ["log"] })).then((response) => ({
+    response,
+    end: Date.now(),
+  }));
+  await registered;
+  assert.ok((await remote(write))?.includes('"status":0') === true);
+  const { response, end } = await waiting;
+  const result = page(response.body);
+  assert.equal(result.events.length, 1);
+  const first = result.events[0];
+  assert.ok(first);
+  assert.equal(first.ref, "sample");
+  t.diagnostic("commit to HTTP reader (ms) " + (end - Date.parse(first.at)));
+  assert.equal(response.body, await remote(events()));
+  await stop(child);
+  const next = start("60", "0");
+  await ready(next);
+  const reset = page(await remote(events({ epoch: empty.epoch })));
+  assert.notEqual(reset.epoch, empty.epoch);
+  assert.equal(reset.truncated, true);
+});
+
+for (const exit of ["SIGTERM", "idle", "crash"]) {
+  await test("waiting readers receive a final snapshot on " + exit, async (t) => {
+    const { dir, start } = isolate(t);
+    observeWaiters(dir);
+    const child = start(exit === "idle" ? "1" : "60", "0");
+    const data = await ready(child);
+    const { remote } = await client(dir);
+    const closed = once(child, "close", { signal: AbortSignal.timeout(10000) });
+    const registered = once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
+    const waiting = remote(events({ wait_ms: 4000 }));
+    await registered;
+    const second = once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
+    const http = send(data, {}, events({ wait_ms: 4000 }));
+    await second;
+    if (exit === "SIGTERM") child.kill();
+    if (exit === "crash") {
+      const health = await send(data, {}, '{"jsonrpc":"2.0","id":1,"method":"daemon.health"}');
+      const { result } = JSON.parse(health.body) as { result: { worker_pid: number } };
+      process.kill(result.worker_pid, "SIGKILL");
+    }
+    assert.equal(page(await waiting).next_seq, 0);
+    assert.equal(page((await http).body).next_seq, 0);
+    await closed;
+    assert.equal(child.exitCode, 0, child.errors);
+  });
+}
+
+await test("excess long polls receive an error while existing readers drain", async (t) => {
+  const { start } = isolate(t);
+  const child = start("60", "0");
+  const data = await ready(child);
+  const calls = Array.from({ length: 65 }, () => send(data, {}, events({ wait_ms: 4000 })));
+  assert.ok((await Promise.race(calls)).body.includes("-32002"));
+  await stop(child);
+  const replies = await Promise.all(calls);
+  assert.equal(replies.filter((reply) => reply.body.includes("-32002")).length, 1);
+});
+
+await test("invalid event capacity gives one repair", async (t) => {
+  const { dir, start } = isolate(t);
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    event_capacity: 0\n");
+  const child = start();
+  await once(child, "close", { signal: AbortSignal.timeout(10000) });
+  assert.equal(child.exitCode, 1);
+  assert.equal(child.errors.trim().split("\n").length, 1);
+  assert.ok(child.errors.includes("action: set preferences.daemon.event_capacity"));
+});
+
+await test("an active trickle cannot extend the HTTP response deadline", async (t) => {
+  const { dir, start } = isolate(t);
+  const source = dir + "/engine/src/daemon-http.ts";
+  // Shorten only the response timer so Node's independent header/body limits cannot mask it.
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8").replace("res.destroy(), deadlineMs", "res.destroy(), 250"),
+  );
+  const data = await ready(start("60", "0"));
+  const req = request(data.http_url, {
+    method: "POST",
+    agent: false,
+    headers: {
+      Authorization: "Bearer " + data.token,
+      "X-Orch-Client-Version": data.engine_version,
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  const response = once(req, "response");
+  req.write("{");
+  const drip = setInterval(() => req.write(" "), 50);
+
+  try {
+    await assert.rejects(response, { code: "ECONNRESET" });
+  } finally {
+    clearInterval(drip);
+    req.destroy();
+  }
+});
+
+await test("slow HTTP headers expire and the server still accepts requests", async (t) => {
+  const { dir, start } = isolate(t);
+  const source = dir + "/engine/src/daemon-http.ts";
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8").replace("headersTimeout: deadlineMs", "headersTimeout: 250"),
+  );
+  const data = await ready(start("60", "0"));
+  const { createConnection } = await import("node:net");
+  const socket = createConnection(Number(new URL(data.http_url).port), "127.0.0.1");
+  try {
+    socket.write("POST /mcp HTTP/1.1\r\nHost: ");
+    const raw: unknown = (await once(socket, "data", { signal: AbortSignal.timeout(10000) }))[0];
+    assert.ok(String(raw).includes("408"));
+  } finally {
+    socket.destroy();
+  }
+  assert.equal((await send(data)).status, 200);
+});
+
+await test("a worker reply after the HTTP deadline still publishes", async (t) => {
+  const { dir, start } = isolate(t);
+  const source = dir + "/engine/src/daemon-client.ts";
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8").replace("deadlineMs = 5000", "deadlineMs = 500"),
+  );
+  const { createServer } = await import("node:net");
+  const gate = createServer();
+  gate.listen(dir + "/gate");
+  t.after(() => {
+    gate.close();
+  });
+  await once(gate, "listening");
+  writeFileSync(
+    dir + "/engine/bridge.py",
+    `import socket, sys
+with socket.socket(socket.AF_UNIX) as s:
+    s.connect("${dir}/gate")
+    for line in sys.stdin:
+        s.recv(1)
+        print('{"jsonrpc":"2.0","id":2,"result":{"status":0,"stdout":"","stderr":""}}',flush=True)
+`,
+  );
+  const connected = once(gate, "connection", { signal: AbortSignal.timeout(10000) });
+  const data = await ready(start("60", "0"));
+  const socket = (await connected)[0] as import("node:net").Socket;
+  t.after(() => {
+    socket.destroy();
+  });
+  await assert.rejects(send(data, {}, mutation(dir + "/ledger")), { code: "ECONNRESET" });
+  socket.write("ab");
+  const { remote } = await client(dir);
+  assert.ok((await remote(query(2))) !== undefined);
+  assert.equal(page(await remote(events())).next_seq, 1);
 });

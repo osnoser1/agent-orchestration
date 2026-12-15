@@ -5,6 +5,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
 import {
+  deadlineMs,
   directoryId,
   scriptsId,
   scriptsRoot,
@@ -19,9 +20,11 @@ import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
 import { sqliteCode } from "./projection/sqlite.ts";
 
+type EventBus = import("./daemon-events.ts").EventBus;
 type Frame = {
   jsonrpc?: unknown;
   id?: unknown;
+  params?: unknown;
   method?: unknown;
   engine_version?: unknown;
   engine_id?: unknown;
@@ -72,17 +75,33 @@ function controlFrame(request: Frame) {
   );
 }
 
-type Respond = (line: string, context: string, skew?: boolean, request?: Frame) => Promise<string>;
+type Respond = (
+  line: string,
+  context: string,
+  skew?: boolean,
+  request?: Frame,
+  signal?: AbortSignal,
+  budget?: number,
+) => Promise<string>;
 function responder(
   path: string,
   worker: ReturnType<typeof workerProcess>,
   timer: NodeJS.Timeout,
+  events: EventBus,
   dispatch: (line: string) => Promise<string>,
 ): Respond {
-  return async (line, context, skew = false, request = frame(line)) => {
+  return async (line, context, skew = false, request = frame(line), signal, budget) => {
     const header = { jsonrpc: "2.0", id: request.id ?? null };
     if (skew)
       return JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } });
+    if (request.jsonrpc === "2.0" && request.method === "daemon.events") {
+      return "id" in request
+        ? JSON.stringify({
+            ...header,
+            ...(await events.reply(request.params, budget ?? deadlineMs, signal)),
+          })
+        : "";
+    }
     timer.refresh();
     if (controlFrame(request)) {
       const counter = path + ".fallbacks";
@@ -103,7 +122,9 @@ function responder(
       };
       return "id" in request ? JSON.stringify({ ...header, result }) : "";
     }
-    return dispatch(context + "\t" + line);
+    const reply = await dispatch(context + "\t" + line);
+    events.committed(request, reply);
+    return reply;
   };
 }
 
@@ -115,6 +136,8 @@ async function serve(
 ) {
   let context: string | undefined;
   let acknowledge = false;
+  const closed = new AbortController();
+  socket.once("close", () => closed.abort());
   for await (const line of frames(socket, maxRequest)) {
     const request = frame(line);
     if (context === undefined || request.method === "daemon.hello") {
@@ -127,7 +150,7 @@ async function serve(
     }
     const control = controlFrame(request);
     if (control) acknowledge = request.cwd !== undefined;
-    const reply = await respond(line, context, false, request);
+    const reply = await respond(line, context, false, request, closed.signal);
     if (reply || (acknowledge && !control)) socket.write(reply + "\n");
   }
 }
@@ -150,6 +173,8 @@ export async function daemon(seconds?: string, httpPort?: string): Promise<numbe
     throw new Error(
       "Invalid idle seconds; action: set --idle-seconds or preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483",
     );
+  const { EventBus } = await import("./daemon-events.ts");
+  const events = new EventBus(config.capacity);
   const path = socketPath();
   const lock = new DatabaseSync(path + ".lock.sqlite");
   try {
@@ -174,7 +199,7 @@ export async function daemon(seconds?: string, httpPort?: string): Promise<numbe
     // Only the socket lock holder may retire a crashed instance's discovery file.
     for (const file of [runtime, runtime + ".tmp"])
       if (lstatSync(file, { throwIfNoEntry: false })) unlinkSync(file);
-    return await listen(path, idle, runtime, port);
+    return await listen(path, idle, runtime, events, port);
   } finally {
     lock.close();
   }
@@ -237,15 +262,24 @@ function watchSources(signal: AbortSignal, stop: () => void) {
   }
 }
 
-async function listen(path: string, idle: number, runtime: string, port?: number): Promise<number> {
+async function listen(
+  path: string,
+  idle: number,
+  runtime: string,
+  events: EventBus,
+  port?: number,
+): Promise<number> {
   const clients = new Set<Socket>();
   const server = createServer();
   const sources = new AbortController();
   const stop = () => {
+    events.close();
     sources.abort();
     if (!server.listening) return;
     server.close();
-    for (const client of clients) client.destroy();
+    setImmediate(() => {
+      for (const client of clients) client.destroy();
+    });
   };
   let status = 0;
   // Node can throw synchronously while adding a recursive watch inside its callback.
@@ -264,13 +298,25 @@ async function listen(path: string, idle: number, runtime: string, port?: number
     stop();
   }
   process.on("uncaughtException", uncaught);
+  process.on("SIGHUP", stop);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   try {
     watchSources(sources.signal, stop);
     const dispatcher = workerProcess(stop);
     try {
-      await runServer(server, path, idle, dispatcher, clients, stop, sources.signal, runtime, port);
+      await runServer(
+        server,
+        path,
+        idle,
+        dispatcher,
+        clients,
+        stop,
+        sources.signal,
+        runtime,
+        events,
+        port,
+      );
     } finally {
       dispatcher.close();
       if (dispatcher.alive()) await once(dispatcher.child, "exit");
@@ -278,6 +324,7 @@ async function listen(path: string, idle: number, runtime: string, port?: number
   } finally {
     stop();
     process.off("uncaughtException", uncaught);
+    process.off("SIGHUP", stop);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
   }
@@ -293,6 +340,7 @@ async function runServer(
   stop: () => void,
   signal: AbortSignal,
   runtime: string,
+  events: EventBus,
   port?: number,
 ) {
   let pending = 0;
@@ -317,7 +365,7 @@ async function runServer(
     stop();
     return false;
   }
-  const respond = responder(path, dispatcher, timer, dispatch);
+  const respond = responder(path, dispatcher, timer, events, dispatch);
   server.on("connection", (socket) => {
     clients.add(socket);
     socket.once("close", () => clients.delete(socket));

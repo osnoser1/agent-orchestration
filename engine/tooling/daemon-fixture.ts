@@ -89,7 +89,7 @@ export function isolate(
 
 export const query = (id: number): string =>
   JSON.stringify({ id, jsonrpc: "2.0", method: "query", params: { command: "severity" } });
-export function direct(input: string): string {
+export function direct(input: string | Uint8Array): string {
   const result = spawnSync("python3", ["-I", "bridge.py"], { input, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
@@ -99,4 +99,33 @@ export async function client(dir: string): Promise<typeof import("../src/daemon-
   return (await import(
     dir + "/engine/src/daemon-client.ts"
   )) as typeof import("../src/daemon-client.ts");
+}
+
+export function mutation(ledger: string): string {
+  return JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "mutate",
+    params: {
+      command: "log",
+      argv: [
+        "--ledger",
+        ledger,
+        "--ref",
+        "sample",
+        "--complexity",
+        "standard",
+        "--risk",
+        "low",
+        "--provider",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--effort",
+        "low",
+        "--idempotency-key",
+        "test-write",
+      ],
+    },
+  });
 }

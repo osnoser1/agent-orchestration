@@ -8,7 +8,14 @@ import process from "node:process";
 import { deadlineMs, engineRoot, engineVersion, singleLine, validReply } from "./daemon-client.ts";
 import { maxRequest, oversizeReply } from "./daemon-frames.ts";
 
-type Handle = (line: string, context: string, skew: boolean) => Promise<string>;
+type Handle = (
+  line: string,
+  context: string,
+  skew: boolean,
+  request: undefined,
+  signal: AbortSignal,
+  budget: number,
+) => Promise<string>;
 
 function authorized(req: IncomingMessage, expected: Buffer): boolean {
   const fields = req.headersDistinct;
@@ -23,7 +30,7 @@ function authorized(req: IncomingMessage, expected: Buffer): boolean {
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
 
-async function body(req: IncomingMessage): Promise<string | undefined> {
+async function body(req: IncomingMessage): Promise<Buffer | undefined> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -32,7 +39,7 @@ async function body(req: IncomingMessage): Promise<string | undefined> {
     if (bytes > maxRequest) return undefined;
     chunks.push(chunk);
   }
-  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, bytes));
+  return Buffer.concat(chunks, bytes);
 }
 
 async function answer(
@@ -42,20 +49,23 @@ async function answer(
   current: () => boolean,
   respond: Handle,
 ) {
+  const deadline = performance.now() + deadlineMs;
   res.setHeader("Connection", "close");
   if (req.method !== "POST" || req.url !== "/mcp" || !authorized(req, expected)) {
     res.writeHead(403).end();
     return;
   }
-  const raw = await body(req);
-  if (raw === undefined) {
+  const bytes = await body(req);
+  if (bytes === undefined) {
     res.writeHead(413, { "Content-Type": "application/json" }).end(oversizeReply);
     return;
   }
   if (res.destroyed || !current()) return;
   const versions = req.headersDistinct["x-orch-client-version"];
   const skew = versions?.length !== 1 || versions[0] !== engineVersion;
+  let raw: string;
   try {
+    raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     JSON.parse(raw);
   } catch {
     res
@@ -63,7 +73,16 @@ async function answer(
       .end('{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}\n');
     return;
   }
-  const reply = await respond(singleLine(raw), "null", skew);
+  const closed = new AbortController();
+  res.once("close", () => closed.abort());
+  const reply = await respond(
+    singleLine(raw),
+    "null",
+    skew,
+    undefined,
+    closed.signal,
+    deadline - performance.now(),
+  );
   if (!skew && !validReply(raw, reply)) throw new Error("Invalid dispatcher reply");
   if (reply === "") res.writeHead(202).end();
   else res.writeHead(200, { "Content-Type": "application/json" }).end(reply + "\n");
@@ -79,13 +98,16 @@ export async function startHttp(
 ): Promise<void> {
   const token = randomBytes(32).toString("hex");
   const expected = Buffer.from("Bearer " + token);
-  const server = createServer((req, res) => {
-    const deadline = setTimeout(() => res.destroy(), deadlineMs);
-    res.once("close", () => clearTimeout(deadline));
-    void answer(req, res, expected, current, respond).catch(() => {
-      if (!res.destroyed) res.writeHead(502).end();
-    });
-  });
+  const server = createServer(
+    { headersTimeout: deadlineMs, requestTimeout: deadlineMs, connectionsCheckingInterval: 250 },
+    (req, res) => {
+      const deadline = setTimeout(() => res.destroy(), deadlineMs);
+      res.once("close", () => clearTimeout(deadline));
+      void answer(req, res, expected, current, respond).catch(() => {
+        if (!res.destroyed) res.writeHead(502).end();
+      });
+    },
+  );
   server.setTimeout(deadlineMs);
   server.listen(port, "127.0.0.1");
   try {
@@ -115,7 +137,7 @@ export async function startHttp(
       "abort",
       () => {
         server.close();
-        server.closeAllConnections();
+        setImmediate(() => server.closeAllConnections());
         rmSync(runtime, { force: true });
       },
       { once: true },

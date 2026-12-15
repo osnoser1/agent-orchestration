@@ -16,8 +16,8 @@ export const assets = (): string =>
 
 export async function settings(
   server = false,
-): Promise<{ enabled: boolean; idle: number; port?: number }> {
-  const defaults = { enabled: false, idle: 1800 };
+): Promise<{ enabled: boolean; idle: number; capacity: number; port?: number }> {
+  const defaults = { enabled: false, idle: 1800, capacity: 4096 };
   if (process.env.AO_NO_DAEMON === "1") return defaults;
   try {
     const input = readFileSync(assets(), "utf8");
