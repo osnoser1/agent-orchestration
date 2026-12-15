@@ -436,7 +436,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
             invalid_runs = core._sibling_module("orch_review_policy").disqualified_runs(core, rows, model_catalog)
-            classified = core._review_resolution_rows(rows, options, implementer_runs.union(invalid_runs))
+            classified = core._review_resolution_rows(rows, options, implementer_runs.union(invalid_runs), repo_dir)
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
                 _, rebase_errors = core._checked_range_diffs(classified, repo_dir, model_catalog, author_for, options,
@@ -454,7 +454,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
             ready = core._review_ranges.ready_reviews(rows, accepted)
             if inherited_findings or blocked:
-                return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery)
+                verified = [row for n, row in enumerate(classified, 1) if n not in rebase_errors]
+                return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery,
+                                             (core._opt_str(a, "base"), head), verified)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
@@ -472,7 +474,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     )
 
 
-def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited, cap_recovery=None):
+def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited, cap_recovery, current, verified):
     inherited_ids = {id(row) for row in inherited}
     lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
              f"on {row['base']}..{row['head']}" for row in inherited]
@@ -490,7 +492,7 @@ def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited
         if commands:
             action += "; record with " + "; then ".join(commands)
     else:
-        commands = recovery(core, a, repo_dir, repo, ref, inherited)
+        commands = recovery(core, a, repo_dir, repo, ref, inherited, current=current, verified=verified)
         action = ("hold landing; verify the listed fixes and record each review with " + "; then ".join(commands)
                   if commands else fallback)
     if commands and (core._opt_bool(a, "plan") or core._preference(gate.assets, "review.chain_plan") == "advisory"):

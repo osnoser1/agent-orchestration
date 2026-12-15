@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { cleanRef, ScannerRequired, type Snapshot } from "./fold.ts";
+import { refresh, type Snapshot } from "../../tooling/projection-queries.ts";
+import { points, ScannerRequired } from "./fold.ts";
 import { assemble, frames } from "./frames.ts";
-import { points, refresh } from "./queries.ts";
 import { count, digest, openProjection, sqliteCode } from "./sqlite.ts";
 
 function database(t: TestContext) {
@@ -141,19 +141,6 @@ void test("usage collisions and duplicates retain positions without telemetry pa
   assert.equal(db.prepare("SELECT count(*) AS n FROM usage_run_keys").get()?.n, 2);
   db.exec("UPDATE usage_run_keys SET byte_len=99999");
   assert.throws(() => index.usageKeys(["one"]), ScannerRequired);
-});
-
-void test("legacy keys retain Python whitespace, path and punctuation rules", () => {
-  assert.equal(cleanRef(" \u001c\u0085"), null);
-  assert.equal(cleanRef("\u001c./dir/name! /"), "name");
-  assert.equal(cleanRef("C:\\dir\\name"), "C:-dir-name");
-  assert.equal(cleanRef("~repo/!!!"), "item");
-  assert.equal(cleanRef("a".repeat(63) + " ! b"), "a".repeat(63) + "-");
-  assert.equal(cleanRef("a:#._---b"), "a:#._---b");
-  assert.equal(cleanRef("--a--b--"), "a--b");
-  assert.equal(cleanRef("PR #123 - fix"), "PR-#123---fix");
-  assert.equal(cleanRef("a".repeat(62) + "--b"), "a".repeat(62) + "--");
-  assert.equal(cleanRef("a".repeat(62) + "---"), "a".repeat(62));
 });
 
 void test("numeric errors, digest truncation and unsafe offsets", () => {

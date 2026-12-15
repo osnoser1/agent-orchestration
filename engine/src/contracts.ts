@@ -1,5 +1,3 @@
-import { Buffer } from "node:buffer";
-
 import { pythonRegex } from "./parity/regex.ts";
 
 export const envelopeByteBudget = 16_384;
@@ -38,14 +36,6 @@ export function isEnvelopeV1(value: unknown): value is EnvelopeV1 {
     typeof value.truncated === "boolean" &&
     (next === null || (value.truncated && typeof next === "string" && cursor.test(next)))
   );
-}
-
-export function decodeEnvelopeV1(stdout: string, budget = envelopeByteBudget): EnvelopeV1 {
-  if (Buffer.byteLength(stdout, "utf8") > budget)
-    throw new RangeError("Envelope exceeds its UTF-8 byte budget");
-  const value: unknown = JSON.parse(stdout);
-  if (!isEnvelopeV1(value)) throw new TypeError("Invalid schema-1 envelope");
-  return value;
 }
 
 type RpcId = string | number | null;

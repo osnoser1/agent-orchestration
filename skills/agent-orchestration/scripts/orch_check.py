@@ -5,6 +5,18 @@ from datetime import timedelta, timezone
 
 
 STALE_INSTALL_DAYS = 7
+ENGINE_CLI_SOURCES = (
+    "cli.ts",
+    "contracts.ts",
+    "dispatcher.ts",
+    "encode-page.ts",
+    "encoding.ts",
+    "exit-status.ts",
+    "main.ts",
+    "parity/regex.ts",
+    "review-projection.ts",
+    "reviews.ts",
+)
 
 
 def check_install_staleness(core, now, lockfile_override=None):
@@ -67,8 +79,9 @@ def source_available():
     modules = engine / "node_modules"
     node = modules / ".bin/node"
     package = modules / "node"
-    sources = ("cli.ts", "main.ts", "dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts")
-    if not node.is_file() or not os.access(node, os.X_OK) or not all((engine / "src" / name).is_file() for name in sources):
+    if not node.is_file() or not os.access(node, os.X_OK):
+        return False
+    if not all((engine / "src" / name).is_file() for name in ENGINE_CLI_SOURCES):
         return False
     try:
         if not node.samefile(package / "bin/node"):

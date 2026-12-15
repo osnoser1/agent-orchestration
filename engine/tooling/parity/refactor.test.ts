@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { pythonRegex } from "../../src/parity/regex.ts";
 import { parseTimestamp } from "./date.ts";
-import { pythonRegex } from "./regex.ts";
 
 void test("Python regex rewriting preserves escapes and named backreferences", () => {
   assert.equal(pythonRegex(String.raw`\A(?P<x>\w+)\s+(?P=x)\Z`).test("É_ É_"), true);

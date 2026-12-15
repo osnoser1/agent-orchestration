@@ -15,7 +15,7 @@ import orch_review_inputs
 setUpModule = isolate_module
 
 
-class MergeUpdate(ReceiptFixture, unittest.TestCase):
+class MergeFixture(ReceiptFixture):
     def setUp(self):
         super().setUp()
         self.review_limit(12)
@@ -47,6 +47,8 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                      "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         return old_head, new_base, head
 
+
+class MergeUpdate(MergeFixture, unittest.TestCase):
     def start_chain(self):
         self.scope()
         self.review("approved", "pool-b", "engine-b")

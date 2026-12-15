@@ -100,18 +100,19 @@ def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_head
         raise ValueError("repair the malformed review evidence on the previously reviewed range")
     source = old_reviews[0][1]
     record_delta = functools.partial(_delta_review_action, core, command_args, repo_dir, source["repo"],
-                                     source["ref"], earlier, options)
+                                     source["ref"], earlier, options, verified=earlier)
     evidence = core._review_deltas._DeltaEvidence(core, repo_dir, earlier, options, {}, qualify_fix)
     return core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {},
                                                       record_delta=record_delta, evidence=evidence)
 
 
-def _verified_merge_fixes(core, qualifying, earlier, qualify_fix):
+def _verified_merge_fixes(core, qualifying, earlier, qualify_fix, options):
     """Check full coverage against the original author when a different author fixed the findings."""
     full = {row["run_id"]: row for _, row in earlier
             if isinstance(row.get("run_id"), str) and row.get("result") == "findings" and not row.get("_implementer_run")
             and not row.get("delta_from") and not core._has_range_diff(row)}
-    return {id(fix) for fix in qualifying if fix.get("result") == "clean" and fix.get("delta_from")
+    return {id(fix) for n, fix in qualifying if fix.get("delta_from")
+            and core._review_rounds._resolution_source_ready(core, fix, n, options)
             for run in fix.get("resolves", ()) if (prior := full.get(run))
             and (prior.get("base"), prior.get("head")) == (fix["base"], fix["delta_from"])
             and qualify_fix(prior, [prior])}
@@ -158,8 +159,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
             ref=source["ref"], qualify_fix=qualify_fix, historical=True, chain=chain,
         )
         # Late findings inherited from older ranges still hold landing on the new head.
-        accepted, blocked = _review_decisions(core, reviews, options)
-        ready = [row for _, row in accepted]
+        ready, blocked = _review_decisions(core, reviews, options)
         if blocked:
             raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
     if not old_reviews and not ready:
@@ -170,11 +170,11 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
     if merge:
         unresolved = _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options,
                                            command_args, qualify_fix)
-        ready = [row for _, row in unresolved if (row["base"], row["head"]) == old]
-    qualifying = [prior for prior in ready if prior.get("run_id") not in implementer_runs]
+        ready = [(n, row) for n, row in unresolved if (row["base"], row["head"]) == old]
+    qualifying = [(n, prior) for n, prior in ready if prior.get("run_id") not in implementer_runs]
     same_family = allow_same_family is None or allow_same_family(old_family)
-    fixes = _verified_merge_fixes(core, qualifying, earlier, qualify_fix) if merge else ()
-    if not core._qualifying_review([prior for _, prior in earlier], qualifying, catalog, old_author, old_family,
+    fixes = _verified_merge_fixes(core, qualifying, earlier, qualify_fix, options) if merge else ()
+    if not core._qualifying_review([prior for _, prior in earlier], [row for _, row in qualifying], catalog, old_author, old_family,
                                    verified_fixes=fixes,
                                    same_family_range=reviewed if same_family else None, verified_transitions=True):
         accepted = "independent" if same_family else f"cross-family outside {old_family}"
@@ -435,11 +435,17 @@ def _matching_review_ranges(core, bound, target, rebase_errors, matches_range, t
     return matching, exact, equivalent_ranges, text_ranges, last_range, invalid_match
 
 
-def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, runs):
+def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, runs, *, verified):
     delta = row["delta_from"]
     if runs is None:
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
         return core._sibling_module("orch_review_plan").Advice(f"restore the review of {delta} or review the full range and record with {command}", command)
+    targets = [(m, prior) for m, prior in bound
+               if prior.get("run_id") in runs and core._review_rounds._resolution_target(core, prior)]
+    if advice := core._sibling_module("orch_review_receipts").empty_delta_resolution_action(
+        core, a, repo_dir, row, targets, options, [prior for _, prior in verified],
+    ):
+        return advice
     rebase = (row["old_base"], row["old_head"]) if row.get("scope") == "range-diff" else None
     command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
                                   delta=delta, rebase=rebase, resolves=runs)
@@ -478,8 +484,9 @@ def _landing_matched_review(
         for line in core._capped([f"review evidence: {'automatic merge' if merge_review._automatic_merge(core, repo_dir, (old_base, old_head), (base, head)) else 'equivalent patch'} {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound, options)
         evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
+        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound, options,
+                                         verified=evidence.verified)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
                                                covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head),
                                                full_review=functools.partial(core._review_fix_command, a, repo_dir, repo, ref, base, head))

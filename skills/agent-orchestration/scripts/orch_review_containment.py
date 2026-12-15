@@ -97,7 +97,15 @@ def inherited_findings(core, evidence, groups, findings, covers_range, full_revi
     return [findings[n] for n in sorted(findings)]
 
 
-def recovery_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
+def recovery_commands(core, a, repo_dir, repo, ref, rows, *, fix=False, current=None, verified=()):
+    commands = []
+    if current:
+        sources = core._sibling_module("orch_merge_review")._reviewed_merge_sources(core, repo_dir, current, verified)
+        fixes = {row["run_id"] for row in rows if (row["base"], row["head"]) in sources
+                 and core._review_rounds._resolution_target(core, row)}
+        if fixes:
+            commands.append(core._review_fix_command(a, repo_dir, repo, ref, *current, resolves=sorted(fixes)))
+            rows = [row for row in rows if row.get("run_id") not in fixes]
     affected = {}
     for row in rows:
         base, head = row.get("base"), row.get("head")
@@ -106,7 +114,7 @@ def recovery_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
             continue
         target = row.get("_landing_target")
         if target and (base != target[0] or head == target[1]):
-            return [core._review_fix_command(a, repo_dir, repo, ref, *target)]
+            return [*commands, core._review_fix_command(a, repo_dir, repo, ref, *target)]
         if fix:
             key = base, None, head
         elif target:
@@ -114,5 +122,6 @@ def recovery_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
         else:
             key = base, head, None
         affected.setdefault(key, set()).add(run)
-    return [core._review_fix_command(a, repo_dir, repo, ref, base, head, delta=delta, resolves=sorted(runs))
-            for (base, head, delta), runs in affected.items()]
+    commands.extend(core._review_fix_command(a, repo_dir, repo, ref, base, head, delta=delta, resolves=sorted(runs))
+                    for (base, head, delta), runs in affected.items())
+    return commands

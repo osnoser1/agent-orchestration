@@ -101,7 +101,26 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
         ))
     findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
                                               {n for n, _ in matching}, evidence))
-    return core._sibling_module("orch_review_containment").inherited_findings(core, evidence, delta_groups, findings, covers_range, full_review)
+    inherited = core._sibling_module("orch_review_containment").inherited_findings(
+        core, evidence, delta_groups, findings, covers_range, full_review,
+    )
+    if inherited and len(delta_groups) > 1:
+        return _unresolved_merge_findings(core, matching, evidence, inherited)
+    return inherited
+
+
+def _unresolved_merge_findings(core, matching, evidence, inherited):
+    merge = core._sibling_module("orch_merge_review")
+    pending = {row.get("run_id"): (row["base"], row["head"]) for row in inherited}
+    resolved = set()
+    for n, fix in matching:
+        runs = pending.keys() & set(fix.get("resolves", ()))
+        if not runs or fix.get("delta_from") or core._has_range_diff(fix):
+            continue
+        earlier = [row for m, row in evidence.verified if m < n]
+        sources = merge._reviewed_merge_sources(core, evidence.repo_dir, (fix["base"], fix["head"]), earlier)
+        resolved.update(run for run in runs if pending[run] in sources)
+    return [row for row in inherited if row.get("run_id") not in resolved]
 
 def _after_final_review(core, reviews, target):
     final = max((n for n, row in reviews if row.get("cap_decision") == "land"
@@ -283,10 +302,10 @@ def _report_text_only_ranges(core, text_ranges, base, head):
 
 def _review_decisions(core, reviews, options):
     ready, blocked = [], []
+    blocks_landing = core._sibling_module("orch_review_policy").blocks_landing
     for n, row in reviews:
-        if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-            if not row.get("_implementer_run"):
-                ready.append((n, row))
-        else:
+        if blocks_landing(core, row, n, options):
             blocked.append(row)
+        elif not row.get("_implementer_run"):
+            ready.append((n, row))
     return ready, blocked

@@ -3,9 +3,10 @@ import test from "node:test";
 
 import events from "../contracts/events-v1.json" with { type: "json" };
 import wire from "../contracts/wire-v1.json" with { type: "json" };
-import { decodeEnvelopeV1, envelopeByteBudget, isEventV1, isRpcResponse } from "./contracts.ts";
-import { encodePage } from "./encoding.ts";
-import { pythonJson, type Json } from "./parity/json.ts";
+import { decodeEnvelopeV1 } from "../tooling/decode-envelope.ts";
+import { pythonJson, type Json } from "../tooling/parity/json.ts";
+import { envelopeByteBudget, isEventV1, isRpcResponse } from "./contracts.ts";
+import { encodePage } from "./encode-page.ts";
 
 function isJson(value: unknown): value is Json {
   if (
