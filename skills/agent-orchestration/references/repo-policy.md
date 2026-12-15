@@ -31,7 +31,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Refusal` | JSON object with optional nonnegative integer `retries`, boolean `reword_first`, and positive integer `max_families` | Use [failure classification](supervision.md#failure-mode-retries). |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Pass changed paths at reviewer selection. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Verify the target is idle before moving it. |
-| `Publish-mode` | `draft+hold`, `ready+hold`, or `queue-on-publish` | Default: `ready+hold` when the item requires review before merge, otherwise `queue-on-publish`. `queue-on-publish` applies only when review before merge is not required. Run `orch.py policy --review-required yes` or `--review-required no` for the brief; apply the [review hold rule](review.md). |
+| `Publish-mode` | `draft+hold`, `ready+hold`, or `queue-on-publish` | Default: `ready+hold` when the item requires review before merge, otherwise `queue-on-publish`. `queue-on-publish` applies only when review before merge is not required. Pass the review requirement to [launch](brief-template.md#inputs-and-defaults). For a hand-written brief, resolve it with `orch.py policy --review-required yes|no`; apply the [review hold rule](review.md). |
 | `Worker-self-review` | `none`, `cheap`, or `full` | Set the pass depth in the worker brief. |
 | `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Defaults to `preferences.review.signal` (`none`). See [review attestation](review.md#review-attestation). |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | See [review attestation](review.md#review-attestation). |
@@ -60,6 +60,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Land` | Adapter or documented process that consumes the [landing receipt](#landing-adapter) to queue or merge. |
 | `Retro land` | Free-text directions for legacy verification, or a verification command when `Retro lanes` is declared. See [retro policy](#retro-policy). |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
+| `Verification` | Default command text for a compiled brief's `VERIFICATION` block. Omitted by default. A non-empty authored block overrides it. |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
 
@@ -242,7 +243,7 @@ and the active harness overlay. Use `orch.py check` to inspect every overlay. Re
 
 ## Applying policy in briefs
 
-Load repo policy via `python3 scripts/orch.py policy` during Step 1 (Discover). In Step 4 (Brief), name the active phase's skills, commands, evidence requirements, and checkpoint triggers explicitly in `CONSTRAINTS` and `VERIFICATION` (`references/brief-template.md`) in addition to the general `AGENTS.md` read.
+Load repo policy via `python3 scripts/orch.py policy` during Step 1 (Discover). In Step 4 (Brief), [compile the active phase](brief-template.md#compile-and-dispatch) from this policy. In hand-written briefs, forward the phase's skills, commands, evidence and checkpoints.
 
 ## Example
 

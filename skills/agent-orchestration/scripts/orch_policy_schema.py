@@ -19,6 +19,7 @@ POLICY_KEYS = (
     "Conversations",
     "Surface",
     "Evidence",
+    "Verification",
     "Checkpoints",
     "Known failures",
     "Retro land",

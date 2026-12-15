@@ -1,5 +1,18 @@
 {
   "workflows": [
+    {
+      "requires_pinned_engine": true,
+      "steps": {
+        "compiled-brief-default": [
+          {"orch": ["launch", "brief-dispatch/dispatch.launch.yaml", "--no-probe", "--ref", "EX-21", "--assets", "brief-dispatch/pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z", "--run-id", "brief-default"], "payload_contains": {"brief-dispatch/dispatch.payload.json": ["PUBLISH_MODE: ready+hold", "`t3_background_wait`", "LANDING: run the importer landing adapter"]}, "response": "action: call t3_thread_launch with the payload; then run orch.py dispatch-check --ref=EX-21 --selection=brief-default --assets brief-dispatch/pools.yaml --catalog catalog.yaml --harness t3 --observed \"$DISPATCH_OBSERVATION\""},
+          {"orch": ["dispatch-check", "--harness", "t3", "--ref", "EX-21", "--selection", "brief-default", "--observed", "dispatch-observation.json", "--assets", "brief-dispatch/pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:01:00Z"], "response": "action: none; dispatch verified"}
+        ],
+        "compiled-brief-override": [
+          {"orch": ["launch", "brief-dispatch/dispatch.launch.yaml", "--no-probe", "--ref", "EX-21", "--assets", "brief-dispatch/pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z", "--run-id", "brief-override", "--review-required", "no"], "payload_contains": {"brief-dispatch/dispatch.payload.json": ["PUBLISH_MODE: queue-on-publish", "`t3_background_wait`", "LANDING: run the importer landing adapter"]}, "response": "action: call t3_thread_launch with the payload; then run orch.py dispatch-check --ref=EX-21 --selection=brief-override --assets brief-dispatch/pools.yaml --catalog catalog.yaml --harness t3 --observed \"$DISPATCH_OBSERVATION\""},
+          {"orch": ["dispatch-check", "--harness", "t3", "--ref", "EX-21", "--selection", "brief-override", "--observed", "dispatch-observation.json", "--assets", "brief-dispatch/pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:01:00Z"], "response": "action: none; dispatch verified"}
+        ]
+      }
+    },
     {"steps": {"vouched-local-review": [
       {"orch": ["select", "--role", "reviewer", "--risk", "low", "--complexity", "standard", "--implementer", "engine-a", "--available", "pool-a:engine-x", "--assets", "vouching/assets.yaml", "--catalog", "catalog.yaml"], "response": "action: dispatch reviewer pool-a/engine-x @ high (service_tier=default) now; use a fresh review context"}
     ]}},
