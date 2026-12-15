@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -7,9 +7,6 @@ import {
   openSync,
   unlinkSync,
   writeSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -20,9 +17,10 @@ import process from "node:process";
 
 import { record, isRpcResponse } from "./contracts.ts";
 import { frames, maxRequest, FrameOverflow } from "./daemon-frames.ts";
-import { assets } from "./daemon-rpc.ts";
+import { assets, interpreter, socketPath } from "./daemon-path.ts";
 import { daemonReply } from "./dispatcher.ts";
 
+export { socketPath };
 export const engineRoot = realpathSync(new URL("../", import.meta.url));
 export function directoryId(path: string): string {
   const { dev, ino } = statSync(path, { bigint: true });
@@ -38,33 +36,6 @@ export const engineVersion = readFileSync(
   .split('version: "')[1]
   ?.split('"')[0];
 if (engineVersion === undefined || engineVersion === "") throw new Error("Missing engine version");
-export function socketPath(): string {
-  const uid = process.getuid?.();
-  if (uid === undefined) throw new Error("Unix user required");
-  const runtime = process.env.XDG_RUNTIME_DIR;
-  const dir = runtime !== undefined && runtime !== "" ? join(runtime, "ao") : `/tmp/ao-${uid}`;
-  const path = join(dir, "d.sock");
-  if (Buffer.byteLength(path) > 96)
-    throw new Error(
-      "Daemon socket path exceeds 96 bytes; action: set XDG_RUNTIME_DIR to a shorter private directory",
-    );
-  if (!existsSync(dir)) {
-    try {
-      mkdirSync(dir, { mode: 0o700 });
-    } catch (error) {
-      if (!existsSync(dir)) throw error;
-    }
-  }
-  const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== uid)
-    throw new Error(
-      `Unsafe daemon directory ${dir}; action: set XDG_RUNTIME_DIR to a private directory with a user-owned 0700 ao subdirectory`,
-    );
-  if ((stat.mode & 0o777) !== 0o700)
-    throw new Error(`Unsafe daemon directory ${dir}; action: chmod 700 ${dir}`);
-  return path;
-}
-
 // Observe creation permissions without changing the process-wide mask.
 function creationMode(path: string): number {
   if (process.platform === "linux") {
@@ -91,18 +62,8 @@ function countFallback(path: string): void {
   }
 }
 
-export function contextDigest(path: string): string {
-  const env = Object.keys(process.env)
-    .filter((key) => !["_", "SHLVL", "OLDPWD", "PWD"].includes(key))
-    .sort()
-    .map((key) => [key, process.env[key]]);
-  return createHash("sha256")
-    .update(JSON.stringify([env, creationMode(path)]))
-    .digest("hex");
-}
-
-function hello(path: string) {
-  return {
+function hello(path: string): string {
+  const greeting = JSON.stringify({
     jsonrpc: "2.0",
     id: 0,
     method: "daemon.hello",
@@ -111,9 +72,12 @@ function hello(path: string) {
     scripts_id: scriptsId,
     engine_root: engineRoot,
     cwd: process.cwd(),
-    context: contextDigest(path),
+    python: interpreter()?.id,
+    context: { env: process.env, umask: 0o777 ^ creationMode(path) },
     assets: assets(),
-  };
+  });
+  if (Buffer.byteLength(greeting) > maxRequest) throw new FrameOverflow();
+  return greeting;
 }
 
 function validReply(raw: string, line: string): boolean {
@@ -143,7 +107,7 @@ export async function remote(
   try {
     path = socketPath();
     if (Buffer.byteLength(raw) > maxRequest) throw new FrameOverflow();
-    const greeting = JSON.stringify(hello(path));
+    const greeting = hello(path);
     const client = connect(path);
     socket = client;
     timer = setTimeout(() => client.destroy(new Error("Timeout")), timeout);

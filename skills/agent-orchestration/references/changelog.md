@@ -1,5 +1,15 @@
 # Orchestrator changelog
 
+## 0.97.3
+
+- Forward each local RPC caller's environment and umask, run callers with another interpreter or startup locale locally, and refresh cached daemon settings and parsed assets after file changes.
+- Require an explicit foreground daemon and stop cleanly on source replacement or exhausted file watches.
+
+## 0.97.2
+
+- Remove URL userinfo and the allowlisted token and signing query parameters from `--ref` before writing output or ledger rows. Forge item links lose their navigation query and fragment. Other URLs retain item identifiers such as Jira's `key`.
+- An item already in review can restart its round count after upgrading if its historic ledger key included URL credentials or forge navigation data. Owner pauses continue to match those refs.
+
 ## 0.97.1
 
 - Record the item kind of an unverified reference when the input states it, and verify host-qualified references from named projects. Shadow comparisons now flag ambiguous claims and recognize checkout-backed project renames.

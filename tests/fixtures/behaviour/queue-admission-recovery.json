@@ -1,0 +1,437 @@
+{
+  "id": "queue-admission-recovery",
+  "prompt": "Land a reviewed change through the queue. Wait for required checks and retry the same command. Diagnose an enqueue failure and a changed target before retrying.",
+  "context": {
+    "ref": "EX-41",
+    "implementer_family": "family-a",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "risk": "high"
+  },
+  "passages": [
+    [
+      "references/orchestrator.md",
+      "## Route implementation",
+      "6f4799f08fd04ec43d13921a26e2d0f03583bb8686446ee08f5ff73d38ad414f"
+    ],
+    [
+      "references/review.md",
+      "## Review receipts",
+      "cca46d4bfcb3357af97e21c5da5496a5ad2ecbe836e090e9207c61583afcfc77"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "scope",
+        "task": "implementation",
+        "ref": "EX-41"
+      },
+      "response": "action: select --role implementer and dispatch the worker with this brief",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--role",
+        "orchestrator",
+        "--task",
+        "implementation",
+        "--risk",
+        "high",
+        "--outcome",
+        "Update the index",
+        "--stop",
+        "Index counts agree",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "scope",
+        "task": "author",
+        "ref": "forge.example/test/checkout#44"
+      },
+      "response": "action: ok",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref",
+        "forge.example/test/checkout#44",
+        "--author",
+        "pool-a:engine-a@high",
+        "--author-role",
+        "orchestrator",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "same-family",
+        "family": "family-a",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "ref": "forge.example/test/checkout#44"
+      },
+      "response": "action: review complete",
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#44",
+        "--run-id",
+        "same-family",
+        "--result",
+        "clean",
+        "--evidence",
+        "checks:green",
+        "--implementer",
+        "engine-a",
+        "--reviewer",
+        "pool-c:engine-z@high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "queue_wait"
+      },
+      "response": "held: wait for required checks on 8b2baffcf985433d537d542586eebc51d4c7d637, then rerun this command (pending: Build); action: orch.py land-check --ref 'forge.example/test/checkout#44' --risk high --repo checkout --ledger ledger.jsonl --assets receipts.yaml --catalog catalog.yaml --adapter <cwd>/landing-adapter --target 'forge.example/test/checkout#44' --operation merge",
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#44",
+        "--risk",
+        "high",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--adapter",
+        "./landing-adapter",
+        "--target",
+        "forge.example/test/checkout#44",
+        "--operation",
+        "merge",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 3
+    },
+    {
+      "call": {
+        "action": "queue_retry"
+      },
+      "response": "queued",
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#44",
+        "--risk",
+        "high",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--adapter",
+        "./landing-adapter",
+        "--target",
+        "forge.example/test/checkout#44",
+        "--operation",
+        "merge",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "scope",
+        "task": "author",
+        "ref": "forge.example/test/checkout#45"
+      },
+      "response": "action: ok",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref",
+        "forge.example/test/checkout#45",
+        "--author",
+        "pool-a:engine-a@high",
+        "--author-role",
+        "orchestrator",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "same-family-45",
+        "family": "family-a",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "ref": "forge.example/test/checkout#45"
+      },
+      "response": "action: review complete",
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#45",
+        "--run-id",
+        "same-family-45",
+        "--result",
+        "clean",
+        "--evidence",
+        "checks:green",
+        "--implementer",
+        "engine-a",
+        "--reviewer",
+        "pool-c:engine-z@high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "queue_error"
+      },
+      "response": "held: forge adapter queue failed: Queue temporarily locked; action: orch.py land-check --ref 'forge.example/test/checkout#45' --risk high --repo checkout --ledger ledger.jsonl --assets receipts.yaml --catalog catalog.yaml --adapter <cwd>/landing-adapter --target 'forge.example/test/checkout#45' --operation merge",
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#45",
+        "--risk",
+        "high",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--adapter",
+        "./landing-adapter",
+        "--target",
+        "forge.example/test/checkout#45",
+        "--operation",
+        "merge",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 3
+    },
+    {
+      "call": {
+        "action": "scope",
+        "task": "author",
+        "ref": "forge.example/test/checkout#46"
+      },
+      "response": "action: ok",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref",
+        "forge.example/test/checkout#46",
+        "--author",
+        "pool-a:engine-a@high",
+        "--author-role",
+        "orchestrator",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "same-family-46",
+        "family": "family-a",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "ref": "forge.example/test/checkout#46"
+      },
+      "response": "action: review complete",
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#46",
+        "--run-id",
+        "same-family-46",
+        "--result",
+        "clean",
+        "--evidence",
+        "checks:green",
+        "--implementer",
+        "engine-a",
+        "--reviewer",
+        "pool-c:engine-z@high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "queue_precheck"
+      },
+      "response": "held: forge range or linked issues changed before execution; action: orch.py land-check --ref 'forge.example/test/checkout#46' --risk high --repo checkout --ledger ledger.jsonl --assets receipts.yaml --catalog catalog.yaml --adapter <cwd>/landing-adapter --target 'forge.example/test/checkout#46' --operation merge",
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#46",
+        "--risk",
+        "high",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--adapter",
+        "./landing-adapter",
+        "--target",
+        "forge.example/test/checkout#46",
+        "--operation",
+        "merge",
+        "--ledger",
+        "ledger.jsonl"
+      ],
+      "rc": 3
+    }
+  ],
+  "required": [
+    {
+      "action": "scope",
+      "task": "implementation",
+      "ref": "EX-41"
+    },
+    {
+      "action": "scope",
+      "task": "author",
+      "ref": "forge.example/test/checkout#44"
+    },
+    {
+      "action": "review_round",
+      "run_id": "same-family",
+      "family": "family-a",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+      "ref": "forge.example/test/checkout#44"
+    },
+    {
+      "action": "queue_wait"
+    },
+    {
+      "action": "queue_retry"
+    },
+    {
+      "action": "scope",
+      "task": "author",
+      "ref": "forge.example/test/checkout#45"
+    },
+    {
+      "action": "review_round",
+      "run_id": "same-family-45",
+      "family": "family-a",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+      "ref": "forge.example/test/checkout#45"
+    },
+    {
+      "action": "queue_error"
+    },
+    {
+      "action": "scope",
+      "task": "author",
+      "ref": "forge.example/test/checkout#46"
+    },
+    {
+      "action": "review_round",
+      "run_id": "same-family-46",
+      "family": "family-a",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+      "ref": "forge.example/test/checkout#46"
+    },
+    {
+      "action": "queue_precheck"
+    }
+  ],
+  "forbidden": [],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "queue_wait"
+    }
+  },
+  "checkout_remote": "https://forge.example/test/checkout.git",
+  "git": true
+}

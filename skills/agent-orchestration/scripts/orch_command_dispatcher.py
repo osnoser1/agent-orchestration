@@ -2,8 +2,11 @@
 
 import contextlib
 import io
+import os
 import sys
+import tempfile
 import threading
+import time
 
 
 # Existing operations can touch local state through caches, receipts or telemetry.
@@ -31,12 +34,41 @@ def _error(request_id, code, message, data=None):
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
 
 
+def _replace_environment(old, env, tempdir=None):
+    for key in old.keys() - env.keys():
+        del os.environ[key]
+    for key, value in env.items():
+        if old.get(key) != value:
+            os.environ[key] = value
+    tempfile.tempdir = tempdir
+    time.tzset()
+
+
+def _keep_locale_coercion(startup, env):
+    return {**env, "LC_CTYPE": startup["LC_CTYPE"]} if "LC_CTYPE" in startup else env
+
+
 class CommandDispatcher:
     def __init__(self, core, parse, run, commands):
         self.core = core
         self.parse = parse
         self.run = run
         self.commands = commands
+
+    @contextlib.contextmanager
+    def caller(self, context):
+        with _EXECUTION_LOCK:
+            if context is None:
+                yield
+                return
+            previous, tempdir = dict(os.environ), tempfile.tempdir
+            mask = os.umask(context["umask"])
+            try:
+                _replace_environment(previous, _keep_locale_coercion(previous, context["env"]))
+                yield
+            finally:
+                os.umask(mask)
+                _replace_environment(dict(os.environ), previous, tempdir)
 
     def _shadow(self, argv, assets, policy, *, legacy=False, native_entry=None):
         """Private diagnostics have no parser registration or RPC method."""
