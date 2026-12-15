@@ -1,5 +1,14 @@
 # Orchestrator changelog
 
+## 0.93.0
+
+- Run `land-check --operation merge` with a live adapter to check review evidence and land in one call. It accepts equivalent PR refs and exact-range evidence for forge-linked issues, reports queue or merge status, and keeps the split receipt flow available.
+- Apply the pre-cap follow-up policy to clean reviews and explain resolution rejection reasons.
+- Require user confirmation with `review_distinct: true` for new plain local models to review within their family. Reject routed local entries and overlapping model IDs or aliases for same-family review, including during escalation.
+- Validate queued releases against their original cut and carry later fragments into the next release.
+- Enqueue, resume and publish release PRs with `repo.py release --publish` on branches with a GitHub merge queue.
+- Align and limit local reviewer vouching advice, preserve bundled coordinator status, and reject routed display names for same-family confirmation.
+
 ## 0.92.4
 
 - Exclude the implementer's model before counting gated reviewer offers, avoiding spending or threshold prompts that cannot unlock an independent review.
