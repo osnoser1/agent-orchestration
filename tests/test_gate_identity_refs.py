@@ -366,6 +366,22 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(self.rows(event)[-1]["ref_identity"]["proof"], {"fetch": repo})
 
+    def test_checkout_evidence_across_reviewer_directories(self):
+        from shutil import copytree
+
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.ref = "github.com/team/example#7"
+        self.cli("select", "--repo-dir", str(self.checkout), "--role", "reviewer", "--implementer", "engine-a",
+                 "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b",
+                 "--ref", self.ref, "--run-id", "reviewer")
+        selection, = self.rows("select-receipt")
+        self.checkout = copytree(self.checkout, self.root / "reviewer")
+        self.record("reviewer", self.head)
+        review, = self.rows("review-round")
+        self.assertEqual(selection["ref"], "github.com-team-example#7")
+        self.assertEqual(review["ref"], self.ref)
+        self.assertEqual(refs.classify_refs(orch, selection, review), "same")
+
     def test_default_checkout_writes_what_the_explicit_checkout_writes(self):
         repo = "github.com/team/example"
         self.git("remote", "add", "origin", f"https://{repo}.git")
