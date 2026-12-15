@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.94.1
+
+- Refresh CI suite weights opportunistically in release pull requests when predicted shard load changes materially.
+
 ## 0.94.0
 
 - Advise when a retro is due on landing and item completion.
