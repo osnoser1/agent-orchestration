@@ -14,17 +14,17 @@ def delta(core, root, source, base, head):
     if (rc or not commits or commits[-1][1:] != [source["head"], base]
             or any(len(commit) != 2 for commit in commits[:-1])):
         return None
-    rc, merged = core._git(root, "--no-replace-objects", "merge-tree", "--write-tree", "--name-only",
-                           source["head"], base)
+    merge_rc, merged = core._git(root, "--no-replace-objects", "merge-tree", "--write-tree", "--name-only",
+                                 source["head"], base)
     tree = merged.partition("\n")[0]
-    if rc not in (0, 1) or not core.COMMIT_SHA.fullmatch(tree):
+    if merge_rc not in (0, 1) or not core.COMMIT_SHA.fullmatch(tree):
         return None
     rc, files = core._git(root, "--no-replace-objects", "diff", "--no-renames", "--name-only",
                           "--ignore-submodules=none", tree, head, "--")
-    return (tree, files.splitlines()) if not rc and files else None
+    return (tree, files.splitlines(), merge_rc) if not rc and files else None
 
 
-def reserve(core, a, root, source, options, decision, authors, close):
+def reserve(core, a, root, source, options, decision, authors):
     if (not source or options["merge_repair"] != "once" or source.get("red_ci") or source.get("dirty") is not False
             or not source.get("base") or not source.get("head") or not source.get("implementer")
             or core._runs.key(source.get("run_id")) in authors
@@ -35,18 +35,24 @@ def reserve(core, a, root, source, options, decision, authors, close):
             or core._review_outcome(source, options["max_rounds"], options) not in ("clean", "nonblocking")
             or decision and (decision["decision"] != "final-review" or source.get("cap_decision") != "land")
             or not decision and options["on_cap"] != "final-review"):
-        raise ValueError(close)
+        return None
     patch = core._review_patch_id(root, source["base"], source["head"])
     if not patch or source.get("patch_id") != patch[0].decode("ascii") + ":" + patch[1].hex():
-        raise ValueError(close)
-    tip, _ = core._landing_preflight._local_landing_range(core, a, root, optional=True)
+        return None
+    try:
+        tip, _ = core._landing_preflight._local_landing_range(core, a, root, optional=True)
+    except ValueError:
+        return None
     if not tip or tip != a.base or tip == source["base"] or not (change := delta(core, root, source, tip, a.head)):
-        raise ValueError(close)
+        return None
     evidence = a.evidence
     if (len(evidence) != 2 or not re.fullmatch(r"(queue|merge-group|conflict):\S+", evidence[0])
             or not all(s.strip() and s.isprintable() for s in evidence)):
         raise ValueError('rerun review-round --cap --merge-repair with --evidence TRIGGER:RUN '
                          '(queue, merge-group or conflict) --evidence "reason for the changed files"')
+    if evidence[0].startswith("conflict:") and change[2] != 1:
+        raise ValueError("Git found no conflict. Rerun review-round --cap --merge-repair with "
+                         "--evidence queue:RUN or --evidence merge-group:RUN and --evidence REASON")
     return dict(source=source["run_id"], base=source["base"], head=source["head"],
                 tree=change[0], files=change[1], failure=evidence[0], reason=evidence[1])
 
@@ -60,12 +66,15 @@ def original(core, rounds, decision):
     raise ValueError("restore the original review from the ledger backup and run orch.py ledger-check")
 
 
-def brief(core, root, decision):
+def brief(core, decision):
     repair = decision["repair"]
     print(f"merge-repair: {repair['failure']} ({repair['reason']})")
     print("repair files: " + ", ".join(repair["files"]))
-    diff = core.shlex.join(("git", "-C", root, "--no-replace-objects", "diff", "--ignore-submodules=none",
-                            repair["tree"], decision["head"], "--"))
+    merge = core.shlex.join(("git", "--no-replace-objects", "merge-tree", "--write-tree", "--name-only",
+                             repair["head"], decision["base"]))
+    diff = (f'git --no-replace-objects diff --ignore-submodules=none "$({merge} | head -n 1)" '
+            f'{core.shlex.quote(decision["head"])} --')
+    print("Fetch the PR head and target history. Verify the failure was integration-only from the cited run.")
     print(f"Review only the mechanical repair with {diff}. Block changes unrelated to the cited failure.")
 
 

@@ -1,0 +1,9 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "pools_fixture": "repair-once.yaml",
+  "events": [
+    {"event": "report", "run": "final", "result": "clean", "expect": {"action": "review complete"}},
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "queue:123", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"action": "select", "decision": "final-review", "rc": 0, "range": "{B}..{H}"}}
+  ]
+}

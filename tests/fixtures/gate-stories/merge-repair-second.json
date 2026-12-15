@@ -14,7 +14,7 @@
     {"event": "follow", "command": "select", "expect": {"rc": 0}},
     {"event": "follow", "command": "dispatch-check", "run": "repair", "expect": {"worker_run": "repair"}},
     {"event": "land-check", "expect": {"rc": 3, "commands": ["review-round"]}},
-    {"event": "follow", "command": "review-round", "expect": {"cap_decision": "land"}},
+    {"event": "follow", "command": "review-round", "report": "VERDICT: findings\nFINDINGS: follow-up=1\n", "expect": {"result": "findings", "cap_decision": "land"}},
     {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "repair"}},
     {"event": "commit", "head": "H2", "expect": {"rc": 0}},
     {"event": "cap", "args": ["--merge-repair", "--evidence", "queue:123", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 3, "close_and_redesign": true}}

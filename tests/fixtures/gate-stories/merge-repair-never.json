@@ -4,11 +4,8 @@
   "pools_fixture": "repair-never.yaml",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "report", "run": "initial", "result": "findings", "expect": {"budget": "1/1"}},
-    {"event": "cap", "expect": {"decision": "final-review"}},
-    {"event": "dispatch", "run": "final", "expect": {"worker_run": "final"}},
-    {"event": "report", "run": "final", "result": "clean", "expect": {"cap_decision": "land"}},
+    {"event": "report", "run": "initial", "result": "findings", "args": ["--finding-class", "follow-up"], "expect": {"budget": "1/1"}},
     {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0}},
-    {"event": "cap", "args": ["--merge-repair", "--evidence", "queue:123", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 3, "close_and_redesign": true}}
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "queue:123", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 0, "decision": "final-review", "action": "select", "close_and_redesign": false}}
   ]
 }
