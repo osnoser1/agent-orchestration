@@ -1,0 +1,16 @@
+{
+  "change": [
+    "options",
+    "typescript/ban-ts-comment",
+    [],
+    [
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-expect-error": "allow-with-description",
+        "minimumDescriptionLength": 10
+      }
+    ]
+  ],
+  "reason": "Retain the 0.5.0 preset options when the upgraded preset no longer supplies this rule; the base is evaluated with the installed Swarmready preset."
+}

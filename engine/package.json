@@ -19,11 +19,12 @@
     "comments": "node tooling/added-comments.ts",
     "test:projection-native": "cd .. && PROJECTION_NATIVE=1 python3 -m unittest tests.test_projection_vectors tests.test_projection_recovery",
     "bench:projection": "node tooling/projection-benchmark.ts",
-    "bench:ledger": "node tooling/ledger-bench.ts"
+    "bench:ledger": "node tooling/ledger-bench.ts",
+    "check:oxlint-config": "node tooling/oxlint-config-guard.ts"
   },
   "devDependencies": {
     "@oxlint/plugins": "1.97.0",
-    "@swarm-ax/swarmready": "0.5.0",
+    "@swarm-ax/swarmready": "0.7.1",
     "@types/node": "^26.6.12",
     "fast-check": "4.11.0",
     "knip": "6.56.0",
