@@ -19,6 +19,8 @@ Remove it when the expectations pass. Invalid input and CLI crashes still fail.
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.
+  `review_base` pins a command to an earlier base while leaving the current
+  target and head intact. See [the capped rebase](capped-rebase-resolution.json).
 - `report`, `cap`, `dispatch`, `observe` and `land-check` call the corresponding
   CLI with synthetic pools. Extra `args` accepts commit names in braces.
   `follow` runs the named command from the current action chain with a fake
@@ -26,4 +28,4 @@ Remove it when the expectations pass. Invalid input and CLI crashes still fail.
 - Assert `rc`, `action`, ordered `commands`, structured `next` arguments, `pending` (requested finding IDs or recovery steps), `result`,
   `decision`, `cap_decision`, `budget` (used/limit), `identity`, `worker_run`,
   `range`, `mode`, `finding_classes`, `resolves`, `evidence`, `used` (receipt
-  run) or `interrupt` where emitted. Use symbolic ranges such as `{B}..{H}`.
+  run), `close_and_redesign` or `interrupt` where emitted. Use symbolic ranges such as `{B}..{H}`.
