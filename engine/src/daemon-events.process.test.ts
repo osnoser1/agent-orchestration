@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import test, { type TestContext } from "node:test";
 
@@ -56,10 +56,22 @@ await test("URL labels drop credentials and navigation on both transports", asyn
     "https://alice:ghp_SECRET123@github.com/o/r/pull/1?access_token=QSECRET#frag",
   );
   assert.ok((await remote(raw))?.includes('"status":0') === true);
+  mkdirSync(dir + "/plans");
+  writeFileSync(
+    dir + "/plans/q.md",
+    "# Q\n\n## Current state\n\n### Items\n| Item | What | State | PR / issue | Needs owner |\n" +
+      "|---|---|---|---|---|\n| A | sample | pending | | no |\n",
+  );
+  const refs = "https://github.com/o/r/pull/5, https://github.com/o/r/pull/6";
+  const secret = refs.replace("//github.com/o/r/pull/6", "//x:ghs_SECRET789@github.com/o/r/pull/6");
+  const argv = ["q", "A", "--plans-dir", dir + "/plans", "--ref", secret];
+  const item = { jsonrpc: "2.0", id: 3, method: "mutate", params: { command: "item", argv } };
+  assert.ok((await remote(JSON.stringify(item)))?.includes('"status":0') === true);
   const body = await post(events());
   assert.equal(body, await remote(events()));
   for (const marker of ["@", "?", "#", "SECRET"]) assert.ok(!body.includes(marker));
   assert.ok(body.includes('"ref":"https://github.com/o/r/pull/1"'));
+  assert.ok(body.includes(`"ref":"${refs}"`));
   assert.ok(body.includes('"repo":"https://github.com/o/r.git"'));
 });
 

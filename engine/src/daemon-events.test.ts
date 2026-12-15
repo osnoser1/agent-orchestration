@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import test from "node:test";
 
 import fc from "fast-check";
@@ -150,4 +151,56 @@ await test("4500 ms waits cap at 4000 ms and leave response budget", async (t) =
     assert.equal(answered, true);
     assert.ok("result" in (await pending));
   }
+});
+
+await test("URL labels drop userinfo, queries and fragments from every listed URL", async () => {
+  const token = "x-access-token:ghs_SECRET789@";
+  const shapes: [string, string][] = [
+    ["https://u:p@ss@h/x", "https://h/x"],
+    ["//u:p@h/x", "//h/x"],
+    [" //u:p@h/x ", "//h/x"],
+    ["https://u:p@h?x#y", "https://h"],
+    ["https://h/x?a=1;access_token=SECRET", "https://h/x"],
+    ["o/r?next=https://u:p@h/x", "o/r"],
+    ["o/r#12", "o/r#12"],
+    [`https://github.com/o/r/pull/5, https://${token}github.com/o/r/pull/6`, "two"],
+    [`https://${token}github.com/o/r/pull/5?t=SECRET#a, https://github.com/o/r/pull/6`, "two"],
+    ["[a](https://u:SECRET@h/x?t=1), [b](https://v:q@h/y#f)", "[a](https://h/x), [b](https://h/y)"],
+  ];
+  const bus = new EventBus(shapes.length);
+  for (const [id, [ref]] of shapes.entries())
+    bus.committed(
+      { method: "mutate", id, params: { command: "item", argv: ["--ref", ref] } },
+      JSON.stringify({ jsonrpc: "2.0", id, result: { status: 0, stdout: "", stderr: "" } }),
+    );
+  const two = "https://github.com/o/r/pull/5, https://github.com/o/r/pull/6";
+  assert.deepEqual(
+    (await bus.read({ since_seq: 0 }))?.events.map((event) => event.ref),
+    shapes.map(([, label]) => (label === "two" ? two : label)),
+  );
+});
+
+await test("reads drop their abort listener and answer an aborted signal at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const bus = new EventBus(4);
+  const { signal } = new AbortController();
+  for (const [seq, timer] of [
+    [0, true],
+    [0, false],
+    [1, true],
+    [1, false],
+  ] as const) {
+    const reading = bus.read({ since_seq: seq, wait_ms: 4000 }, signal);
+    if (timer) t.mock.timers.tick(4000);
+    else bus.publish({ repo: null, kind: "item" });
+    assert.equal((await reading)?.next_seq, timer ? seq : seq + 1);
+  }
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  let answered = false;
+  const aborted = bus.read({ since_seq: 2, wait_ms: 4000 }, AbortSignal.abort()).then(() => {
+    answered = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(answered, true);
+  await aborted;
 });

@@ -28,20 +28,13 @@ function valid(value: unknown): value is Cursor {
   );
 }
 
-// As in strip_url_credentials, split userinfo at the last @ in the authority.
-// Event routing never needs a URL query or fragment, even outside forge routes.
+// As strip_ref_list_credentials does, clean every URL in a ref list. Split each userinfo at
+// the last @ in its authority. Event routing never needs a query or fragment, even outside
+// forge routes: drop each one up to the whitespace, or the `,` `;` `)` before it, that ends it.
 function publicLabel(value: string) {
   const url = value.trim();
-  const start = url.indexOf("://");
-  if (start < 0 && !url.startsWith("//")) return value;
-  const offset = start < 0 ? 2 : start + 3;
-  const route = url.split("?", 1)[0]?.split("#", 1)[0] ?? "";
-  const slash = route.indexOf("/", offset);
-  const end = slash < 0 ? route.length : slash;
-  const authority = route.slice(offset, end);
-  return (
-    route.slice(0, offset) + authority.slice(authority.lastIndexOf("@") + 1) + route.slice(end)
-  );
+  if (!url.includes("://") && !url.startsWith("//")) return value;
+  return url.replace(/[?#]\S*?(?=[),;]*(?:\s|$))/g, "").replace(/\/\/[^/?#\s]*@/g, "//");
 }
 
 // Keep only the command and bounded routing labels. Never retain the request or result.

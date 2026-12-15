@@ -160,8 +160,9 @@ The daemon keeps the last `preferences.daemon.event_capacity` events in memory
 (default 4096, range 1–65536). Each event contains a sequence number `seq`
 starting at 1, UTC timestamp `at`, command name `kind`, `repo` (null if
 unknown) and optional `ref`. Only the routing flags `--repo` and `--ref`
-supply labels, up to 256 characters each. For URLs, the daemon removes user
-information, query and fragment before storing the label. A repo label
+supply labels, up to 256 characters each. From every URL in a label, such as
+each entry of a ref list, the daemon removes user information, query and
+fragment before storing the label. A repo label
 reflects the supplied flag and may differ from the ledger identity.
 Use optional `repo` (a string or null) and `kinds` (an array of strings)
 for exact matches. Invalid cursors return -32602.
