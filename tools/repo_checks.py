@@ -1,6 +1,8 @@
 """Repository-wide validation and check output."""
 
 import ast
+import io
+import tokenize
 import json
 import subprocess
 import sys
@@ -96,23 +98,29 @@ def _run_bypass(node, aliases):
 _RUN_EXEMPT = re.compile(r"#\s*run-identity-exempt:\s*\S")
 
 
-def _run_exempt(lines, lineno):
-    """Exempt one comparison whose reason is on its first line or on a comment line directly above."""
-    above = lines[lineno - 2].strip() if lineno > 1 else ""
-    return bool(_RUN_EXEMPT.search(lines[lineno - 1]) or above.startswith("#") and _RUN_EXEMPT.match(above))
+def _run_exemptions(source):
+    """An inline or preceding comment can explain one comparison."""
+    if "run-identity-exempt:" not in source:
+        return set()
+    return {token.start[0] + int(not token.line[:token.start[1]].strip())
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT and _RUN_EXEMPT.match(token.string)}
 
 
 def check_run_comparisons(tree, path, report, source):
     if path == ORCH_SCRIPTS + "orch_gate_identity_runs.py":
         return
-    lines = source.splitlines()
+    exemptions = _run_exemptions(source)
     for scope in ast.walk(tree):
         if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             continue
         nodes = list(_local_nodes(scope))
         aliases = _run_aliases(nodes)
         for node in nodes:
-            if _run_bypass(node, aliases) and not _run_exempt(lines, node.lineno):
+            if _run_bypass(node, aliases):
+                if node.lineno in exemptions and (not isinstance(node, ast.Compare) or len(node.ops) == 1):
+                    exemptions.remove(node.lineno)
+                    continue
                 report.error("run-identity", f"{path}:{node.lineno}: use core._runs.same or core._runs.key for turn comparisons, "
                              "or state why the comparison is not about turn identity in a "
                              "'# run-identity-exempt: <reason>' comment")

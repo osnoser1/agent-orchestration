@@ -74,19 +74,28 @@ except ModuleNotFoundError:
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
                  validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None,
-                 recording_run=None, peers=None):
-    """`peers` collects the rows of `recording_run` outside this repo and ref."""
+                 candidate=None, peers=None):
+    """Collect equivalent reviews before projecting the incoming turn onto the local history."""
     rounds = {}
     if entries is None:
         entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
     matched = []
+    if candidate:
+        cap_key = core._sibling_module("orch_review_cap").cap_ref_key
+        target = cap_key(core, ref)
     for pos, row in entries:
+        if row.get("event") != event or (row_filter is not None and not row_filter(row)):
+            continue
+        if not core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}):
+            continue
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
-        if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
+        if ref is None or row_ref == ref:
             matched.append(((pos, row_ref), row))
-        elif recording_run and row.get("event") == event and core._runs.same(row.get("run_id"), recording_run):
-            peers.append(row)
-    for (pos, row_ref), row in core._runs.historical(matched) if ref is not None else matched:
+        if candidate and cap_key(core, row_ref) == target:
+            peers[(row_ref, core._runs.key(row.get("run_id")))] = row
+    if ref is not None:
+        matched = core._runs.historical(matched, evidence=_round_evidence, candidate=candidate)
+    for (pos, row_ref), row in matched:
         remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
     return list(rounds.values())
 
@@ -201,19 +210,21 @@ def _merge_request(core, repo_dir, record, command_args):
 _EVIDENCE = ("base", "head", "delta_from", "scope", "old_base", "old_head", "result", "finding_classes")
 
 
-def _evidence(row):
+def _round_evidence(row):
     return [(row.get(field) or DEFAULT_REVIEW_RESULT) if field == "result" else (row.get(field) or None) for field in _EVIDENCE]
 
 
-def _moved_review(core, peers, record, names, aliases):
-    """Return this turn's row under an equivalent ref of the same PR with other evidence (#818).
-
-    Identical evidence is a replay under another spelling. Other PRs keep their own rows, as stack reviews need.
-    """
-    cap_key = core._sibling_module("orch_review_cap").cap_ref_key
-    target = cap_key(core, record["ref"])
-    return next((row for row in peers if core._repo_identity.matches_row(core, row, names, aliases)
-                 and cap_key(core, row.get("ref")) == target and _evidence(row) != _evidence(record)), None)
+def _moved_review(core, peers, record):
+    """Check the incoming spelling against the latest evidence for each equivalent ref and run."""
+    projected = core._runs.historical(list(peers.items()), candidate=record["run_id"])
+    for (ref, original), row in projected:
+        if not core._runs.same(row.get("run_id"), record["run_id"]):
+            continue
+        if ref == record["ref"] and core._runs.same(original, record["run_id"]):
+            continue
+        if _round_evidence(row) != _round_evidence(record):
+            return row
+    return None
 
 
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
@@ -225,9 +236,9 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
-        peers = []
+        peers = {}
         rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names,
-                            recording_run=run_id if event == "review-round" else None, peers=peers)
+                            candidate=run_id if event == "review-round" else None, peers=peers)
         n = next((i for i, row in enumerate(rows, 1) if core._runs.same(row.get("run_id"), run_id)), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []
@@ -247,7 +258,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             record["scope"] = scope
             if merge_from is not None and options.get("chain_automatic_merges"):
                 requested = _merge_request(core, repo_dir, record, command_args)
-        if not previous and (moved := _moved_review(core, peers, record, names, aliases)):
+        if peers and (moved := _moved_review(core, peers, record)):
             raise ValueError(f"review turn {run_id} is already recorded for {moved.get('repo')} {moved.get('ref')} "
                              f"at head {moved.get('head') or '(none)'} with other evidence; replay it only with that "
                              f"record's range and result, or dispatch a fresh reviewer turn and record it with {retry(record, ())}")
@@ -593,7 +604,7 @@ def _finding_total(core, path, repo, ref, implementer, aliases):
     start = max((i for i, (_, row) in enumerate(scoped, 1)
                  if row.get("event") == "escalate" and core._entry_role(row) == "implementer"), default=0)
     current = [(pos, row) for pos, row in scoped[start:] if row.get("event") == "review-round"]
-    for pos, row in core._runs.historical(current):
+    for pos, row in core._runs.historical(current, evidence=_round_evidence):
         rounds[core._runs.key(row.get("run_id")) or pos] = row
     return sum(value for row in rounds.values() if row.get("implementer") == implementer
                for kind, value in (row.get("finding_classes") or {}).items()

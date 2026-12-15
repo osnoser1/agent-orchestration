@@ -29,7 +29,7 @@ def history(core, path, repo, ref, assets, entries=None):
     scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
               and core._repo_identity.matches_row(core, row, {repo}, aliases)
               and cap_ref_key(core, row.get("ref")) == ref_key]
-    scoped = core._runs.historical(scoped)
+    scoped = core._runs.historical(scoped, evidence=core._review_rounds._round_evidence)
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
@@ -139,7 +139,8 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 return None
         if final_flag:
             if (role == "reviewer" and decision.get("decision") == "final-review" and not final
-                    and (not decision.get("worker_run") or verifying or (now is not None and core._runs.same(decision["worker_run"], run)))):
+                    and (not decision.get("worker_run") or verifying or (now is not None and core._runs.replays(
+                        decision, "worker_run", run, core._ledger.backend(path).iter_decisions())))):
                 if now is not None:
                     if not isinstance(run, str) or not core._runs.key(run):
                         retry = core._orch_command(a, "dispatch-check", "--final-review", "--ref", ref,
@@ -147,7 +148,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                         return f'run {retry} --worker-run "$REVIEW_RUN_ID"'
                     if any(core._runs.same(row.get("run_id"), run) for row in rounds):
                         return "dispatch a fresh reviewer turn and rerun dispatch-check --final-review with its --worker-run"
-                    bind(core._runs.claim(decision, core._opt_str(a, "selection"), run,
+                    bind(core._runs.claim(decision, core._opt_str(a, "selection"), decision.get("worker_run") or run,
                                          core._opt_str(a, "base"), core._opt_str(a, "head"), now.isoformat(timespec="seconds")))
                 return None
         elif not decision and ordinary_rounds(rounds, options) < options["max_rounds"]:

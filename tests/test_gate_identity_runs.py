@@ -162,6 +162,23 @@ class ReviewAttempts(ReceiptFixture, unittest.TestCase):
         self.cli(*args, "one", "--worker-run", "another", rc=1)
         self.assertEqual(self.claims(), claimed)
 
+    def test_pinned_legacy_binding_replays_encoded_observation(self):
+        self.cli("select", "--final-review", "--role", "reviewer", *self.args, "--run-id", "one",
+                 "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b")
+        args = ("dispatch-check", "--final-review", *self.args, "--observed", str(self.obs), "--selection", "one")
+        self.cli(*args)
+        decoded = self.run_id.replace("%3A", ":")
+        entries = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for row in entries:
+            row.pop("exact_run", None)
+            if row.get("worker_run"):
+                row["worker_run"] = decoded
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in entries))
+        before = self.claims()
+        for hint in ((), ("--worker-run", decoded), ("--worker-run", self.run_id)):
+            self.cli(*args, *hint)
+        self.assertEqual(self.claims(), before)
+
     def test_recorded_turn_cannot_claim_the_final_review(self):
         out = self.cli("dispatch-check", "--final-review", *self.args, "--role", "reviewer",
                        "--expected", "pool-b:engine-b@high", "--worker-run", "initial", rc=3)
@@ -259,8 +276,9 @@ class ReviewAttempts(ReceiptFixture, unittest.TestCase):
                  "--expected", "pool-b:engine-b@high", "--observed", str(self.obs))
         self.assertEqual(self.claims()[0]["worker_run"], self.run_id)
 
+
 class HistoricalReviews(ReceiptFixture, unittest.TestCase):
-    def test_only_legacy_decoded_rounds_fold_into_an_encoded_turn(self):
+    def test_contradictory_aliases_keep_the_legacy_finding_visible(self):
         self.scope()
         self.record("a:b", self.head, "--finding-class", "security", result="findings")
         self.record("a%3Ab", self.head)
@@ -271,6 +289,65 @@ class HistoricalReviews(ReceiptFixture, unittest.TestCase):
         rounds[0].pop("exact_run")
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in entries))
         before = self.ledger.read_bytes()
-        self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 1)
-        self.assertIn("land now", self.land())
+        self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 2)
+        self.assertIn("action: hold landing", self.land(rc=3))
         self.assertTrue(self.ledger.read_bytes().startswith(before))
+
+    def mark_legacy(self):
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for row in rows:
+            row.pop("exact_run", None)
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def legacy_finding(self):
+        self.scope()
+        self.record("a:b", self.head, "--finding-class", "security", result="findings")
+        self.mark_legacy()
+
+    def reject_alias(self):
+        before = self.ledger.read_bytes()
+        out = self.record("a%3Ab", self.head, rc=1)
+        self.assertIn("dispatch a fresh reviewer turn", out)
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_same_head_alias_cannot_hide_finding(self):
+        self.legacy_finding()
+        self.reject_alias()
+        self.assertIn("action: hold landing", self.land(rc=3))
+        self.record("other", self.head)
+        self.assertIn("action: hold landing", self.land(rc=3))
+
+    def test_equivalent_ref_alias_cannot_hide_finding(self):
+        self.ref = "PR-7"
+        self.legacy_finding()
+        self.ref = "example#7"
+        self.reject_alias()
+
+    def test_alias_cannot_free_a_round_before_the_cap(self):
+        self.legacy_finding()
+        self.record("middle", self.advance("middle"), "--finding-class", "security", result="findings")
+        self.advance("third")
+        self.reject_alias()
+        self.assertIn("3/3", self.record("third", self.head))
+        self.assertIn("review-round --cap", self.record("fourth", self.advance("fourth"), rc=1))
+        self.assertIn("action: hold landing", self.land(rc=3))
+
+    def test_legacy_alias_replays_only_unchanged_evidence(self):
+        self.legacy_finding()
+        before = self.ledger.read_bytes()
+        for finding in ("data-loss", "follow-up"):
+            out = self.record("a%3Ab", self.head, "--finding-class", finding, result="findings", rc=1)
+            self.assertIn("dispatch a fresh reviewer turn", out)
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.record("a%3Ab", self.head, "--finding-class", "security", result="findings")
+        self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 1)
+        self.assertIn("action: hold landing", self.land(rc=3))
+
+    def test_ambiguous_candidate_does_not_replace_a_legacy_round(self):
+        self.scope()
+        self.record("a:b", self.head, "--finding-class", "security", result="findings")
+        self.record("a%3Ab", self.head)
+        self.mark_legacy()
+        self.record("a%253Ab", self.head)
+        self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 3)
+        self.assertIn("action: hold landing", self.land(rc=3))

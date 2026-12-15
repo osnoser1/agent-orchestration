@@ -1,5 +1,6 @@
 """Opaque turn identities. Decoding is only for validation and historical aliases."""
 
+from itertools import chain
 import re
 from typing import NamedTuple
 
@@ -90,9 +91,14 @@ def legacy_keys(rows):
             if len(values) == 1 and alias not in exact}
 
 
-def historical(rows):
+def historical(rows, *, evidence=None, candidate=None):
     """Project legacy run references onto exact keys in a read-only view."""
-    aliases = legacy_keys(row for _, row in rows)
+    incoming = ({"run_id": candidate, "exact_run": True},) if candidate else ()
+    aliases = legacy_keys(chain((row for _, row in rows), incoming))
+    if aliases and evidence:
+        latest = {key(row.get("run_id")): row for _, row in rows if row.get("event") == "review-round"}
+        aliases = {old: new for old, new in aliases.items()
+                   if old not in latest or new not in latest or evidence(latest[old]) == evidence(latest[new])}
     if not aliases:
         return rows
     result = []
