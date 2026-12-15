@@ -19,6 +19,7 @@ setUpModule = isolate_module
 ROOT = Path(__file__).resolve().parents[1]
 HISTORY = orch._sibling_module("orch_selection_history")
 CALIBRATION = orch._sibling_module("orch_calibration")
+CORRECTIONS = orch._sibling_module("orch_identity_corrections")
 
 
 def _count_rows(counts, reader, *args, **kwargs):
@@ -30,7 +31,7 @@ def _count_rows(counts, reader, *args, **kwargs):
 def _measure(invoke):
     counts = Counter()
     with ExitStack() as stack:
-        for module, symbol in ((HISTORY, "_parsed_rows"), (orch._ledger, "_ledger_lines")):
+        for module, symbol in ((HISTORY, "_parsed_rows"), (orch._ledger, "_ledger_lines"), (CORRECTIONS, "_decoded")):
             original = getattr(module, symbol)
             stack.enter_context(patch.object(module, symbol, side_effect=lambda *args, reader=original, **kw:
                                              _count_rows(counts, reader, *args, **kw)))
@@ -117,6 +118,39 @@ class HotPathCost(unittest.TestCase):
                             self.assertLessEqual(large["decoded"], 259)
                         else:
                             self.assertEqual(small["decoded"] + large["decoded"], 0)
+
+    def test_warm_correction_lookup_reads_only_appended_rows(self):
+        proven = {"version": 1, "kind": "pr", "authority": "github.com", "repo_path": "team/example", "item_id": "7",
+                  "proof": {"fetch": "github.com/team/example"}}
+        runs = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for size in (20, 40):
+                work = Path(tmp) / str(size)
+                write_a5(work, True, "active", closures=size, usage_per_closure=3)
+                claims = [{"event": "review-round", "repo": "example", "ref": "example#7", "ts": performance.NOW,
+                           "run_id": f"claim-{i}", "implementer": "gpt-6.2-sol", "result": "findings"} for i in range(2)]
+                with (work / "ledger.jsonl.archive-0000000000000001").open("a", encoding="utf-8") as stream:
+                    stream.writelines(json.dumps(row) + "\n" for row in claims)
+                correction = {"event": CORRECTIONS.EVENT, "repo": "example", "row_digest": CORRECTIONS.digest(claims[0]),
+                              "identity": proven}
+                with (work / "ledger.jsonl").open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(correction) + "\n")
+                argv = [*_commands(work)["select reviewer"], "--ref", "example#7", "--repo", "example"]
+
+                def invoke(argv=argv, work=work):
+                    return run_orch(orch, ORCH, argv, work, {**os.environ, "AO_LEDGER_CACHE": "1", "PATH": ""})
+
+                rc, output = invoke()
+                self.assertEqual(rc, 0, output)
+                self.assertTrue((work / "ledger.jsonl.identity-cache.json").exists())
+                counts, (rc, output) = _measure(invoke)
+                self.assertEqual(rc, 0, output)
+                runs.append(counts)
+        small, large = runs
+        # The index resumes after the rows that the previous command appended; history size does not matter.
+        self.assertLessEqual(max(small["passes"], large["passes"]), 2)
+        self.assertEqual(small["decoded"], large["decoded"])
+        self.assertLessEqual(large["decoded"], 4)
 
     def test_fixture_covers_reader_filters_and_payloads(self):
         with tempfile.TemporaryDirectory() as tmp:

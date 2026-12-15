@@ -516,9 +516,6 @@ class JsonlStore(StorageBackend):
         for path in ((self.path,) if decisions_only else (self.path, self.usage)):
             yield from self.ledger._tail_rows(path, 16384)
 
-    def event_candidates(self, event):
-        return self._candidates({"event": event}, ("event",), True)
-
     def _candidates(self, row, keys, decisions_only):
         """An exact string match must occur literally or use JSON escapes."""
         needle = max((row[k] for k in keys if isinstance(row[k], str)), key=len, default="")

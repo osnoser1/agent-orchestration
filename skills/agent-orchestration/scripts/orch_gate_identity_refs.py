@@ -139,8 +139,7 @@ def _decode(core, row):
 
 def _corrected(core, row, key, corrections):
     if corrections and (not key or key[0] == "claim"):
-        digest = core._sibling_module("orch_identity_corrections").digest(row)
-        return corrections.get(digest, key)
+        return core._sibling_module("orch_identity_corrections").corrected(row, key, corrections)
     return key
 
 
@@ -270,12 +269,14 @@ class Change:
         telemetry = entry.get("event") == "gate" or entry.get("component") == self.core._ledger.SKILL_COMPONENT
         if not telemetry and repo and "ref_identity" not in row:
             row["ref_identity"] = self.identity(repo) or resolve_ref(self.core, label, repo, ())
-        if not telemetry and self.raw and not self.input_hold:
+        # Advisory until A1b-3: compute the retry only when --full prints it.
+        if (not telemetry and self.raw and self.input_hold is None and getattr(self.args, "full", False)
+                and (self.admission or entry.get("event") in ("complete", "select"))):
             key, _ = self.target(repo)
+            self.input_hold = ""
             if not key or key[0] == "claim":
-                self.input_hold = self.core._sibling_module("orch_identity_corrections").retry(self)
-                if getattr(self.args, "full", False) and (self.admission or entry.get("event") in ("complete", "select")):
-                    print("advisory: unresolved input; " + self.input_hold)
+                self.input_hold = self.core._sibling_module("orch_identity_corrections").retry(self, repo)
+                print("advisory: unresolved input; " + self.input_hold)
         if self.differences:
             row["ref_shadow"] = list(self.differences)
         return row

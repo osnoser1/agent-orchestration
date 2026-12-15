@@ -80,8 +80,10 @@ def _compact(core, row):
             or event == "stalled-tick" and row.get("classification") != "stalled"):
         return None
     compact = {key: row[key] for key in (*_COMMON_FIELDS, *fields) if key in row}
-    if row.get("ref"):
-        compact["_source_digest"] = core._sibling_module("orch_identity_corrections").digest(row)
+    corrections = core._sibling_module("orch_identity_corrections")
+    if row.get("ref") and corrections.uncertain(core, row):
+        # Only an uncertain row can be bound, so only it keeps the full-row digest.
+        compact["_source_digest"] = corrections.digest(row)
     return compact
 
 
@@ -89,9 +91,9 @@ def _restore_projection(core, row):
     # Only trust metadata produced by the field whitelist above, never raw payloads.
     if ("_source_digest" in row and _FIELDS.get(row["event"]) is not None
             and not (row["event"] == "select" and row.get("base") and row.get("role") == "reviewer")):
-        data = dict(row)
-        digest = data.pop("_source_digest")
-        return core._sibling_module("orch_identity_corrections").RowProjection(data, digest)
+        projection = core._sibling_module("orch_identity_corrections").RowProjection(row, row["_source_digest"])
+        del projection["_source_digest"]
+        return projection
     return row
 
 
@@ -368,7 +370,7 @@ def _ledger_read_result(core, rows, summary, since, usage, *, legacy=False):
                     yield pos, _restore_projection(core, compact)
         rows = _within_window(core, compact_rows(), since)
     else:
-        rows = ((pos, _restore_projection(core, row)) for pos, row in rows)
+        rows = ((pos, _restore_projection(core, row) if "_source_digest" in row else row) for pos, row in rows)
         rows = _RankingRows(rows, summary) if since is None and usage is None else _within_window(core, rows, since)
     if usage is not None:
         usage.update(summary.usage)

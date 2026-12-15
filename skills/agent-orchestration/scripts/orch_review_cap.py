@@ -319,7 +319,10 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
 
 def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, options, snapshot):
     rounds, decision, _ = snapshot
-    if not any(core._runs.same(row.get("run_id"), recorded["run_id"]) for row in rounds):
+    # An amendment can add evidence such as --report to a round in the pre-write snapshot.
+    if any(core._runs.same(row.get("run_id"), recorded["run_id"]) for row in rounds):
+        rounds = [recorded if core._runs.same(row.get("run_id"), recorded["run_id"]) else row for row in rounds]
+    else:
         rounds = [*rounds, recorded]
     number = next((count for count, row in numbered_rounds(rounds, options)
                    if core._runs.same(row.get("run_id"), recorded["run_id"])), n)

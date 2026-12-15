@@ -20,6 +20,7 @@
     },
     {
       "event": "identity-correction",
+      "repo": "example",
       "row_digest": "1c2931f991b455f7a12d0638ef515b07cb87b807da8361fc44c0e4790dd45b0a",
       "identity": {
         "version": 1,
@@ -34,6 +35,7 @@
     },
     {
       "event": "identity-correction",
+      "repo": "example",
       "row_digest": "1c2931f991b455f7a12d0638ef515b07cb87b807da8361fc44c0e4790dd45b0a",
       "identity": {
         "version": 1,
