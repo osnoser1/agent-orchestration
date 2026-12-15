@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.98.1
+
+- Check forge admission before retrying an uncertain enqueue, redact secrets in adapter errors, and reject GitHub check rollups from a different commit.
+
 ## 0.98.0
 
 - Serve local JSON-RPC over authenticated loopback HTTP with `daemon --foreground --http-port 0` or `preferences.daemon.http_port`. HTTP stays disabled by default.
