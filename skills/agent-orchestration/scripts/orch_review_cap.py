@@ -28,7 +28,7 @@ def history(core, path, repo, ref, assets, entries=None):
     rows = reader.ranking_rows(core, path, strict=True) if entries is None else entries
     scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
               and core._repo_identity.matches_row(core, row, {repo}, aliases)
-              and cap_ref_key(core, row.get("ref")) == ref_key]
+              and core._refs.shadow_match(row, cap_ref_key(core, row.get("ref")) == ref_key, "cap", repo, aliases=aliases)]
     scoped = core._runs.historical(scoped, evidence=core._review_rounds._round_evidence)
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
@@ -148,6 +148,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                         return f'run {retry} --worker-run "$REVIEW_RUN_ID"'
                     if any(core._runs.same(row.get("run_id"), run) for row in rounds):
                         return "dispatch a fresh reviewer turn and rerun dispatch-check --final-review with its --worker-run"
+                    decision = dict(decision, ref_identity=core._refs.inherited_ref(core, decision))
                     bind(core._runs.claim(decision, core._opt_str(a, "selection"), decision.get("worker_run") or run,
                                          core._opt_str(a, "base"), core._opt_str(a, "head"), now.isoformat(timespec="seconds")))
                 return None
@@ -239,7 +240,8 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             return 3
         if (a.close_and_redesign and decision.get("decision") != "close-and-redesign"
                 and (decision or options["on_cap"] != "ask")):
-            decision = {"event": "review-cap", "repo": repo, "ref": ref, "decision": "close-and-redesign",
+            inherited = {"ref_identity": core._refs.inherited_ref(core, decision)} if decision else {}
+            decision = {**inherited, "event": "review-cap", "repo": repo, "ref": ref, "decision": "close-and-redesign",
                         "ts": now.isoformat(timespec="seconds")}
             core._append_ledger(path, decision)
         if not decision:
@@ -388,9 +390,12 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
         return False
     receipts = {}
     started = bound = False
+    target = core._refs.comparison_target(core, row)
+    key = cap_ref_key(core, row["ref"])
     for _, entry in core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True):
-        if (cap_ref_key(core, entry.get("ref")) != cap_ref_key(core, row["ref"])
-                or not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)):
+        if (not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)
+                or not core._refs.shadow_match(entry, cap_ref_key(core, entry.get("ref")) == key,
+                                               "selected-review", row["repo"], aliases=aliases, target=target)):
             continue
         event, run = entry.get("event"), entry.get("run_id")
         if event == "review-round":
@@ -479,7 +484,8 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
     for row in reversed(rounds):
         if (row.get("full_rebase") is not True or row.get("cap_decision") != "land"
                 or _reviewed_range(row) != (base, head)
-                or (row["ref"] if preflight.item else core._ledger_ref_key(row["ref"])) != policy.ref
+                or not core._refs.shadow_match(row, (row["ref"] if preflight.item else core._ledger_ref_key(row["ref"])) == policy.ref,
+                                               "cap-update", policy.repo, aliases=policy.aliases)
                 or not selected_review(core, policy.ledger_path, policy.aliases, row, final, preflight.repo_dir,
                                        a, policy.assets, policy.options, required=policy.required)):
             continue

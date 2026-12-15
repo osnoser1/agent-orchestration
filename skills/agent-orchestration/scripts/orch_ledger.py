@@ -153,7 +153,7 @@ OPTIMISTIC_ATTEMPTS = 2
 WRITES_ENABLED = False
 _Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days index",
                        defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90, None))
-_store_factory = None
+_refs = _store_factory = None
 _repair = None
 _options = ContextVar("ledger_options", default=_Settings)
 
@@ -220,8 +220,9 @@ def backend(path):
 
 
 def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedup_events=None, companion=None):
-    return backend(ledger_path).append_decision(entry, dedup_keys=dedup_keys, latest_field=latest_field,
-                                                dedup_events=dedup_events, companion=companion)
+    return backend(ledger_path).append_decision(_refs.decorate(entry) if _refs else entry, dedup_keys=dedup_keys,
+                                                latest_field=latest_field, dedup_events=dedup_events,
+                                                companion=_refs.decorate(companion) if _refs else companion)
 
 
 _QUOTA_SAMPLE_TAIL_BYTES = 256 * 1024
@@ -681,8 +682,10 @@ def _repo_alias_map(value):
 def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     current = {}
     for _, row in backend(path).attempt_rows(ref, role, strict=strict):
-        if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
-                or _alias_repo(row.get("repo"), aliases) != repo):
+        if row.get("event") not in ("select", "complete") or _entry_role(row) != role or _alias_repo(row.get("repo"), aliases) != repo:
+            continue
+        match = row.get("ref") == ref
+        if not (_refs.shadow_match(row, match, "attempt", repo, aliases=aliases) if _refs else match):
             continue
         if row["event"] == "select":
             current.clear()

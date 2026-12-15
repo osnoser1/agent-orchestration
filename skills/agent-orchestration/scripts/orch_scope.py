@@ -65,12 +65,15 @@ def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implemen
             continue
         label = row.get("ref")
         actual = ref_key(core, label) if ref_key else (core._ledger_ref_key(label) if legacy else label)
-        if actual == expected:
+        if core._refs.shadow_match(row, actual == expected, "scope", repo, aliases=aliases):
             yield {**row, "ref": ref} if legacy or ref_key else row
 
 
 def _unique_scope_receipt(rows):
-    if rows and any(row != rows[0] for row in rows):
+    def evidence(row):
+        return {key: value for key, value in row.items() if key not in ("ref_identity", "ref_shadow")}
+
+    if rows and any(evidence(row) != evidence(rows[0]) for row in rows):
         raise ValueError("reconcile conflicting scope author receipts for the current range")
     return rows[0] if rows else {}
 
