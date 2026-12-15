@@ -18,8 +18,7 @@ CPU_BUDGET = 90
 ALL = [f"{index}/{COUNT}" for index in range(1, COUNT + 1)]
 SHARED = {
     ".github/workflows/validate.yml",
-    "skills/agent-orchestration/scripts/orch.py",
-    "skills/agent-orchestration/scripts/orch_cli.py",
+    "tools/ci_weights.py",
     "tools/performance.py",
     "tools/repo.py",
     "tools/repo_common.py",
@@ -118,13 +117,27 @@ def discover_ids(root):
     return ids
 
 
+def documentation_path(path):
+    """Recognize prose locations while keeping unknown Markdown and release data in scope."""
+    relative = Path(path)
+    if relative.suffix.lower() != ".md":
+        return False
+    if path == "README.md" or path.startswith("docs/"):
+        return True
+    return (path.startswith("skills/") and relative.parts[2:3] == ("references",)
+            and not relative.name.lower().startswith("changelog"))
+
+
+def shared_unit_path(path):
+    """Include CLI modules even when only some of their callers appear in static imports."""
+    return (path in SHARED or
+            (path.startswith("skills/") and "scripts" in Path(path).parts[:-1]) or
+            not (test_file(path) or source_module(path) or documentation_path(path)))
+
+
 def select_shards(root, changed):
     """Keep broad coverage for data and code with no statically mapped tests."""
-    if changed & SHARED or any(
-        path.startswith("tests/fixtures/") or
-        (not path.lower().endswith(".md") and not (test_file(path) or source_module(path)))
-        for path in changed
-    ):
+    if any(map(shared_unit_path, changed)):
         return ALL
     code = {path for path in changed if test_file(path) or source_module(path)}
     if not code:

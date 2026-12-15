@@ -4,13 +4,14 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module
-from tools import performance, unit_shards
+from tools import performance, repo_release_weights, unit_shards
 
 setUpModule = isolate_module
 
@@ -60,6 +61,29 @@ class UnitShards(unittest.TestCase):
 
     def test_docs_only_runs_no_shards(self):
         self.assertEqual(self.selected("README.md", "skills/example/references/design.md"), [])
+
+    def test_policy_and_data_markdown_run_all_shards(self):
+        for path in (".agents/orchestration.md", "AGENTS.md",
+                     "skills/agent-orchestration/references/changelog-archive-1.md"):
+            with self.subTest(path=path):
+                self.assertEqual(self.selected(path), unit_shards.ALL)
+
+    def test_dynamically_loaded_script_covers_cli_tests_with_a_static_importer(self):
+        script = "skills/example/scripts/orch_mod.py"
+        self.write(script, "")
+        self.write("skills/example/scripts/orch.py",
+                   "from importlib.util import spec_from_file_location\n"
+                   "spec_from_file_location('orch_mod', 'orch_mod.py')\n")
+        self.write("tests/test_alpha.py", "import orch_mod\n")
+        self.write("tests/test_beta.py", "import subprocess\nsubprocess.run(['python3', 'orch.py'])\n")
+        self.sources.update({script, "skills/example/scripts/orch.py"})
+        self.assertEqual(self.selected(script), unit_shards.ALL)
+
+    def test_count_and_cpu_budget_match_validate_workflow(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/validate.yml"
+        text = workflow.read_text(encoding="utf-8")
+        self.assertEqual(repo_release_weights.release_shards({}, text), unit_shards.COUNT)
+        self.assertEqual(re.findall(r"--suite-seconds (\d+)", text), [str(unit_shards.CPU_BUDGET)])
 
     def test_failed_git_diff_runs_all_shards(self):
         out, err = io.StringIO(), io.StringIO()
