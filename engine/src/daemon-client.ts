@@ -1,12 +1,25 @@
 import { Buffer } from "node:buffer";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  unlinkSync,
+  writeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+} from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline";
 
-import { record } from "./contracts.ts";
-import { assets } from "./dispatcher.ts";
+import { record, isRpcResponse } from "./contracts.ts";
+import { frames, maxRequest, FrameOverflow } from "./daemon-frames.ts";
+import { assets } from "./daemon-rpc.ts";
+import { daemonReply } from "./dispatcher.ts";
 
 export const engineVersion = readFileSync(
   new URL("../../skills/agent-orchestration/SKILL.md", import.meta.url),
@@ -21,7 +34,10 @@ export function socketPath(): string {
   const runtime = process.env.XDG_RUNTIME_DIR;
   const dir = runtime !== undefined && runtime !== "" ? join(runtime, "ao") : `/tmp/ao-${uid}`;
   const path = join(dir, "d.sock");
-  if (Buffer.byteLength(path) > 96) throw new Error("Daemon socket path exceeds 96 bytes");
+  if (Buffer.byteLength(path) > 96)
+    throw new Error(
+      "Daemon socket path exceeds 96 bytes action: set XDG_RUNTIME_DIR to a shorter private directory",
+    );
   if (!existsSync(dir)) {
     try {
       mkdirSync(dir, { mode: 0o700 });
@@ -31,19 +47,73 @@ export function socketPath(): string {
   }
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700)
-    throw new Error("Unsafe daemon directory");
+    throw new Error(
+      `Unsafe daemon directory ${dir} action: set XDG_RUNTIME_DIR to a private directory with a user-owned 0700 ao subdirectory`,
+    );
   return path;
 }
 
-function hello() {
+// Observe creation permissions without changing the process-wide mask.
+function creationMode(path: string): number {
+  if (process.platform === "linux") {
+    const mask = readFileSync("/proc/self/status", "utf8").split("Umask:")[1]?.split("\n")[0];
+    if (mask !== undefined) return 0o777 & ~Number.parseInt(mask.trim(), 8);
+  }
+  const probe = path + "." + randomUUID();
+  const fd = openSync(probe, "wx", 0o777);
+  try {
+    unlinkSync(probe);
+    return fstatSync(fd).mode & 0o777;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function countFallback(path: string): void {
+  const fd = openSync(path + ".fallbacks", constants.O_CREAT | constants.O_WRONLY, 0o600);
+  try {
+    const offset = fstatSync(fd).size;
+    if (offset < 65535) writeSync(fd, "1", offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function contextDigest(path: string): string {
+  const env = Object.keys(process.env)
+    .sort()
+    .map((key) => [key, process.env[key]]);
+  return createHash("sha256")
+    .update(JSON.stringify([env, creationMode(path)]))
+    .digest("hex");
+}
+
+function hello(path: string) {
   return {
     jsonrpc: "2.0",
     id: 0,
     method: "daemon.hello",
     engine_version: engineVersion,
     cwd: process.cwd(),
+    context: contextDigest(path),
     assets: assets(),
   };
+}
+
+function validReply(raw: string, line: string): boolean {
+  const request: unknown = JSON.parse(raw);
+  if (line === "")
+    return Array.isArray(request)
+      ? request.length > 0 && request.every((item: unknown) => record(item) && !("id" in item))
+      : record(request) && !("id" in request);
+  const reply: unknown = JSON.parse(line);
+  if (Array.isArray(request) && request.length > 0)
+    return Array.isArray(reply) && reply.length > 0 && reply.every(isRpcResponse);
+  return (
+    record(reply) &&
+    (isRpcResponse(reply) || daemonReply(reply)) &&
+    reply.id === (record(request) ? (request.id ?? null) : null)
+  );
 }
 
 export async function remote(
@@ -56,13 +126,13 @@ export async function remote(
   let path: string | undefined;
   try {
     path = socketPath();
+    if (Buffer.byteLength(raw) > maxRequest) throw new FrameOverflow();
+    const greeting = JSON.stringify(hello(path));
     const client = connect(path);
     socket = client;
     timer = setTimeout(() => client.destroy(new Error("Timeout")), timeout);
-    const lines = createInterface({ input: client, crlfDelay: Infinity })[Symbol.asyncIterator]();
-    client.write(
-      JSON.stringify(hello()) + "\n" + raw.replaceAll("\n", " ").replaceAll("\r", " ") + "\n",
-    );
+    const lines = frames(client);
+    client.write(greeting + "\n" + raw.replaceAll("\n", " ").replaceAll("\r", " ") + "\n");
     const handshake: unknown = JSON.parse((await lines.next()).value ?? "");
     if (
       !record(handshake) ||
@@ -74,7 +144,8 @@ export async function remote(
       throw new Error("Handshake failed");
 
     const reply = await lines.next();
-    if (reply.done !== true) return reply.value === "" ? "" : reply.value + "\n";
+    if (reply.done !== true && validReply(raw, reply.value))
+      return reply.value === "" ? "" : reply.value + "\n";
   } catch {
     // Transport failures share the same direct dispatch path.
   } finally {
@@ -83,7 +154,7 @@ export async function remote(
   }
   if (path !== undefined) {
     try {
-      appendFileSync(path + ".fallbacks", "1", { mode: 0o600 });
+      countFallback(path);
     } catch {
       /* A read-only runtime directory must not prevent local dispatch. */
     }

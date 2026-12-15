@@ -1,32 +1,14 @@
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, lstatSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import process from "node:process";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 
-import { engineVersion, socketPath } from "./daemon-client.ts";
-import { assets, bridge, settings } from "./dispatcher.ts";
+import { contextDigest, engineVersion, socketPath } from "./daemon-client.ts";
+import { frames, FrameOverflow, maxRequest } from "./daemon-frames.ts";
+import { assets, settings } from "./daemon-rpc.ts";
+import { workerProcess } from "./daemon-worker.ts";
 import { sqliteCode } from "./projection/sqlite.ts";
-
-function worker() {
-  const child = spawn("python3", ["-I", bridge, "--serve"], { stdio: ["pipe", "pipe", "inherit"] });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  child.stdin.on("error", () => child.kill());
-  child.on("error", () => child.stdout.destroy());
-  return {
-    async dispatch(this: void, line: string) {
-      child.stdin.write(line + "\n");
-      const reply = await lines.next();
-      if (reply.done === true) throw new Error("Dispatcher stopped");
-      return reply.value;
-    },
-    close() {
-      child.stdin.end();
-    },
-  };
-}
 
 type Frame = {
   jsonrpc?: unknown;
@@ -35,6 +17,7 @@ type Frame = {
   engine_version?: unknown;
   cwd?: unknown;
   assets?: unknown;
+  context?: unknown;
 };
 function frame(line: string): Frame {
   try {
@@ -46,15 +29,21 @@ function frame(line: string): Frame {
   return {};
 }
 
-async function serve(socket: Socket, path: string, dispatch: (line: string) => Promise<string>) {
+async function serve(
+  socket: Socket,
+  path: string,
+  worker: ReturnType<typeof workerProcess>,
+  dispatch: (line: string) => Promise<string>,
+) {
   let first = true;
   let acknowledge = false;
-  for await (const line of createInterface({ input: socket, crlfDelay: Infinity })) {
+  for await (const line of frames(socket, maxRequest)) {
     const request = frame(line);
     const header = { jsonrpc: "2.0", id: request.id ?? null };
     if (
       first &&
       (request.engine_version !== engineVersion ||
+        (request.context !== undefined && request.context !== worker.context) ||
         (request.cwd !== undefined && request.cwd !== process.cwd()) ||
         (request.assets !== undefined && request.assets !== assets()))
     ) {
@@ -73,6 +62,8 @@ async function serve(socket: Socket, path: string, dispatch: (line: string) => P
       const result = {
         engine_version: engineVersion,
         pid: process.pid,
+        worker_pid: worker.child.pid,
+        worker_alive: worker.alive(),
         fallbacks:
           request.method === "daemon.health"
             ? existsSync(counter)
@@ -91,7 +82,9 @@ async function serve(socket: Socket, path: string, dispatch: (line: string) => P
 export async function daemon(seconds?: string): Promise<number> {
   const idle = Number(seconds ?? settings(true).idle);
   if (!Number.isSafeInteger(idle) || idle <= 0 || idle > 2147483)
-    throw new Error("Invalid idle seconds");
+    throw new Error(
+      "Invalid idle seconds action: set --idle-seconds or preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483",
+    );
   const path = socketPath();
   const lock = new DatabaseSync(path + ".lock.sqlite");
   try {
@@ -103,7 +96,8 @@ export async function daemon(seconds?: string): Promise<number> {
   }
   try {
     if (existsSync(path)) {
-      if (!lstatSync(path).isSocket()) throw new Error("Expected a socket");
+      if (!lstatSync(path).isSocket())
+        throw new Error(`Expected a socket action: move the non-socket file at ${path} and retry`);
       unlinkSync(path);
     }
     await listen(path, idle);
@@ -114,12 +108,13 @@ export async function daemon(seconds?: string): Promise<number> {
 }
 
 async function listen(path: string, idle: number) {
-  const dispatcher = worker();
   const clients = new Set<Socket>();
   const stop = () => {
+    if (!server.listening) return;
     server.close();
     for (const client of clients) client.destroy();
   };
+  const dispatcher = workerProcess(stop, contextDigest(path));
   let pending = 0;
   const timer = setTimeout(() => {
     if (pending === 0) stop();
@@ -137,9 +132,20 @@ async function listen(path: string, idle: number) {
     clients.add(socket);
     socket.once("close", () => clients.delete(socket));
     socket.on("data", () => timer.refresh());
-    void serve(socket, path, dispatch).catch(() => socket.destroy());
+    void serve(socket, path, dispatcher, dispatch).catch((error: unknown) => {
+      if (error instanceof FrameOverflow) {
+        socket.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32600, message: "Request exceeds 1 MiB" },
+          }) + "\n",
+        );
+      } else socket.destroy();
+    });
   });
   try {
+    await once(dispatcher.child, "spawn");
     server.listen(path);
     await once(server, "listening");
     chmodSync(path, 0o600);
@@ -148,6 +154,7 @@ async function listen(path: string, idle: number) {
     console.log("listening", path);
     await once(server, "close");
   } finally {
+    stop();
     clearTimeout(timer);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);

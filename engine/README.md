@@ -76,13 +76,17 @@ Python tests skip on hosts where the sandbox is unavailable.
 ## Local JSON-RPC daemon
 
 Run `node src/cli.ts daemon --foreground` in the caller's working directory
-with the same environment. Set `preferences.daemon.mode` in assets to `auto`
+with the same environment and umask. The Node client compares a digest of
+the caller's environment and creation permissions during the handshake.
+A mismatch runs the request locally. The native executable uses direct
+dispatch only. Set `preferences.daemon.mode` in assets to `auto`
 or `on` for `--rpc` to try that server. Both fall back locally without
 starting it. The default is `off`. `AO_NO_DAEMON=1` disables both endpoints.
 `--idle-seconds N` overrides `preferences.daemon.idle_exit_seconds` (1800).
-Send one JSON-RPC document per line, with `engine_version` on the first
-request. Use `daemon.hello` before batches and `daemon.health` for the PID
-and fallback count. The CLI keeps unkeyed mutations local so a lost reply
+Send one JSON-RPC document per line (up to 1 MiB), with `engine_version` on the first
+request. Use `daemon.hello` before batches and `daemon.health` for daemon and
+worker PIDs, worker liveness and the approximate fallback count (capped at
+65535). The CLI keeps unkeyed mutations local so a lost reply
 cannot cause a second write.
 
 ## Private hybrid diagnostic

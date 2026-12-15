@@ -115,6 +115,18 @@ class EngineSettings(TestCase):
             self.assertEqual(status, 1)
             self.assertIn(f"action: unset {key}", output)
 
+    def test_daemon_preferences_name_the_repair(self):
+        assets = Path.home() / "daemon.yaml"
+        for key, values, repair in (
+            ("mode", ("true", "banana", "null"), "off, auto or on"),
+            ("idle_exit_seconds", ("-5", "abc", "true", "2147484"), "an integer from 1 to 2147483"),
+        ):
+            for value in values:
+                assets.write_text(f"preferences:\n  daemon:\n    {key}: {value}\n", encoding="utf-8")
+                status, output = self.run_check(["check", "--assets", str(assets)], {})
+                self.assertEqual(status, 1, output)
+                self.assertIn(f"set preferences.daemon.{key} to {repair}", output)
+
     def test_missing_runtime_warns_once_and_keeps_python(self):
         for settings, env in (("engine: hybrid", {}), ("", {"AO_ENGINE": "ts"})):
             with patch.object(orch._check_module, "source_available", return_value=False):
@@ -152,7 +164,7 @@ class EngineSettings(TestCase):
             source.parent.mkdir(parents=True, exist_ok=True)
             source.touch()
             (root / ".nvmrc").write_text("26.15.0")
-            for name in ("dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts"):
+            for name in ("main.ts", "dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts"):
                 dependency = source.parent / name
                 dependency.parent.mkdir(exist_ok=True)
                 dependency.touch()

@@ -67,7 +67,7 @@ def source_available():
     modules = engine / "node_modules"
     node = modules / ".bin/node"
     package = modules / "node"
-    sources = ("cli.ts", "dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts")
+    sources = ("cli.ts", "main.ts", "dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts")
     if not node.is_file() or not os.access(node, os.X_OK) or not all((engine / "src" / name).is_file() for name in sources):
         return False
     try:
@@ -93,6 +93,12 @@ def runtime_settings(core, assets):
         errors.append("set preferences.runtime.engine to python, hybrid or ts")
     if native is not absent and not isinstance(native, bool):
         errors.append("set preferences.runtime.native to true or false")
+    mode = core._preference(assets, "daemon.mode", "off")
+    idle = core._preference(assets, "daemon.idle_exit_seconds", 1800)
+    if mode not in ("off", "auto", "on"):
+        errors.append("set preferences.daemon.mode to off, auto or on")
+    if type(idle) is not int or not 1 <= idle <= 2147483:
+        errors.append("set preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483")
     override = os.environ.get("AO_ENGINE")
     if override and override not in engines:
         errors.append("unset AO_ENGINE or use python, hybrid or ts")

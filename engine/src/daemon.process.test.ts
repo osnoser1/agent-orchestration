@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
@@ -17,7 +18,7 @@ import test, { type TestContext } from "node:test";
 import fc from "fast-check";
 
 import { remote, socketPath, engineVersion } from "./daemon-client.ts";
-import { settings } from "./dispatcher.ts";
+import { settings } from "./daemon-rpc.ts";
 
 function isolate(t: TestContext) {
   const dir = mkdtempSync("/tmp/ao-test-");
@@ -209,7 +210,15 @@ await test("direct retry of a daemon mutation preserves the receipt and ledger b
   const child = start(t);
   await once(child.stdout, "data");
   const ledger = dir + "/ledger.jsonl";
-  const raw = JSON.stringify({
+  const raw = mutation(ledger);
+  const reply = await remote(raw);
+  const committed = readFileSync(ledger);
+  assert.equal(direct(raw), reply);
+  assert.deepEqual(readFileSync(ledger), committed);
+});
+
+function mutation(ledger: string) {
+  return JSON.stringify({
     jsonrpc: "2.0",
     id: 2,
     method: "mutate",
@@ -235,8 +244,140 @@ await test("direct retry of a daemon mutation preserves the receipt and ledger b
       ],
     },
   });
-  const reply = await remote(raw);
+}
+
+await test("a different caller context uses local state and creation permissions", async (t) => {
+  const dir = isolate(t);
+  process.env.AO_HOST_ID = "daemon-host";
+  const original = process.umask(0o022);
+  t.after(() => {
+    process.umask(original);
+  });
+  const child = start(t);
+  await once(child.stdout, "data");
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
+  for (const key of ["AO_HOST_ID", "T3CODE_THREAD_ID", "CODEX_THREAD_ID", "XDG_STATE_HOME"]) {
+    const env = process.env;
+    process.env = { ...env, [key]: dir + "/client" };
+    assert.equal(await remote(query(5)), undefined);
+    process.env = env;
+  }
+  process.umask(0o077);
+  assert.equal(await remote(query(5)), undefined);
+  process.env.AO_HOST_ID = "client-host";
+  process.env.XDG_STATE_HOME = dir + "/state";
+  const ledger = dir + "/client.jsonl";
+  const input = mutation(ledger);
+  const result = spawnSync(process.execPath, ["src/cli.ts", "--rpc"], { input, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, direct(input));
+  const row = JSON.parse(readFileSync(ledger, "utf8")) as { host_id: string };
+  assert.equal(row.host_id, "client-host");
+  assert.equal(lstatSync(ledger).mode & 0o077, 0);
+});
+
+await test("EOF during a reply retries the original keyed CLI request locally", async (t) => {
+  const dir = isolate(t);
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
+  const ledger = dir + "/ledger.jsonl";
+  const input = mutation(ledger);
+  const expected = direct(input);
   const committed = readFileSync(ledger);
-  assert.equal(direct(raw), reply);
+  const server = createServer((socket) => {
+    socket.once("data", () => {
+      const hello = { jsonrpc: "2.0", id: 0, result: { engine_version: engineVersion } };
+      socket.end(JSON.stringify(hello) + "\n" + expected.slice(0, -5));
+    });
+  });
+  server.listen(socketPath());
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+  });
+  const child = spawn(process.execPath, ["src/cli.ts", "--rpc"]);
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += String(chunk);
+  });
+  child.stdin.end(input);
+  await once(child, "close");
+  assert.equal(child.exitCode, 0, output);
+  assert.equal(output, expected);
   assert.deepEqual(readFileSync(ledger), committed);
+  assert.equal(lstatSync(socketPath() + ".fallbacks").size, 1);
+});
+
+await test("health identifies the worker and its death removes the socket", async (t) => {
+  isolate(t);
+  const child = start(t);
+  await once(child.stdout, "data");
+  const health = await remote(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "daemon.health" }));
+  assert.ok(health !== undefined);
+  const { result } = JSON.parse(health) as {
+    result: { worker_alive: boolean; worker_pid: number; pid: number };
+  };
+  assert.equal(result.pid, child.pid);
+  assert.equal(result.worker_alive, true);
+  const closed = once(child, "close");
+  process.kill(result.worker_pid, "SIGKILL");
+  await closed;
+  assert.equal(existsSync(socketPath()), false);
+  assert.equal(await remote(query(3)), undefined);
+});
+
+await test("a worker exiting mid-frame cannot turn its tail into a reply", async (t) => {
+  const dir = isolate(t);
+  writeFileSync(dir + "/python3", "#!/bin/sh\nread -r line\nprintf '{\"jsonrpc\":'\n", {
+    mode: 0o700,
+  });
+  process.env.PATH = dir + ":" + (process.env.PATH ?? "");
+  const child = start(t);
+  await once(child.stdout, "data");
+  const closed = once(child, "close");
+  assert.equal(await remote(query(5)), undefined);
+  await closed;
+  assert.equal(existsSync(socketPath()), false);
+});
+
+await test("oversize requests fail before dispatch and the counter saturates", async (t) => {
+  isolate(t);
+  const path = socketPath();
+  writeFileSync(path + ".fallbacks", "1".repeat(65535));
+  assert.equal(await remote(query(1)), undefined);
+  assert.equal(lstatSync(path + ".fallbacks").size, 65535);
+  const child = start(t);
+  await once(child.stdout, "data");
+  const socket = createConnection(path);
+  socket.write("x".repeat(1024 * 1024 + 1));
+  const reply: unknown = (await once(socket, "data"))[0];
+  assert.ok(String(reply).includes('"code":-32600'));
+  socket.destroy();
+  assert.equal(await remote(query(1)), direct(query(1)));
+});
+
+await test("daemon startup errors give a single actionable line", (t) => {
+  const dir = isolate(t);
+  writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    idle_exit_seconds: abc\n");
+  const invalid = spawnSync(process.execPath, ["src/cli.ts", "daemon"], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stderr.trim().split("\n").length, 1);
+  assert.ok(
+    invalid.stderr.includes("action: set --idle-seconds or preferences.daemon.idle_exit_seconds"),
+  );
+  socketPath();
+  chmodSync(dir + "/ao", 0o755);
+  for (const [idle, repair] of [
+    ["-1", "--idle-seconds"],
+    ["42", dir + "/ao"],
+  ] as const) {
+    const result = spawnSync(process.execPath, ["src/cli.ts", "daemon", "--idle-seconds", idle], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim().split("\n").length, 1);
+    assert.ok(result.stderr.includes("action:") && result.stderr.includes(repair), result.stderr);
+  }
 });
