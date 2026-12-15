@@ -21,6 +21,7 @@ function copySources(dir: string) {
     recursive: true,
     filter: (path) => !path.startsWith("src/regex-fixture-"),
   });
+  cpSync("contracts/wire-v1.json", dir + "/engine/contracts/wire-v1.json");
   cpSync("bridge.py", dir + "/engine/bridge.py");
   cpSync("package.json", dir + "/engine/package.json");
   const skill = "/skills/agent-orchestration/";
@@ -40,6 +41,7 @@ export function isolate(
   cli: string;
   start: (
     idle?: string | null,
+    port?: string,
   ) => ChildProcessByStdio<null, Readable, Readable> & { errors: string };
 } {
   const dir = mkdtempSync("/tmp/ao-test-");
@@ -63,9 +65,10 @@ export function isolate(
     rmSync(dir, { recursive: true, force: true });
   });
   const cli = copy ? copyCheckout(dir) : "src/cli.ts";
-  function start(idle: string | null = "60") {
+  function start(idle: string | null = "60", port?: string) {
     const args = [cli, "daemon", "--foreground"];
     if (idle !== null) args.push("--idle-seconds", idle);
+    if (port !== undefined) args.push("--http-port", port);
     const child = Object.assign(
       spawn(process.execPath, args, {
         stdio: ["ignore", "pipe", "pipe"],

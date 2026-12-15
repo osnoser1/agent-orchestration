@@ -12,8 +12,9 @@ import {
   engineRoot,
   engineVersion,
   socketPath,
+  runtimePath,
 } from "./daemon-client.ts";
-import { frames, FrameOverflow, maxRequest, validContext } from "./daemon-frames.ts";
+import { frames, FrameOverflow, maxRequest, oversizeReply, validContext } from "./daemon-frames.ts";
 import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
 import { sqliteCode } from "./projection/sqlite.ts";
@@ -64,35 +65,26 @@ function matchesCaller(request: Frame, python: string | undefined): boolean {
   );
 }
 
-async function serve(
-  socket: Socket,
+function controlFrame(request: Frame) {
+  return (
+    request.jsonrpc === "2.0" &&
+    (request.method === "daemon.hello" || request.method === "daemon.health")
+  );
+}
+
+type Respond = (line: string, context: string, skew?: boolean, request?: Frame) => Promise<string>;
+function responder(
   path: string,
   worker: ReturnType<typeof workerProcess>,
-  currentEngine: () => boolean,
   timer: NodeJS.Timeout,
   dispatch: (line: string) => Promise<string>,
-) {
-  let context: string | undefined;
-  let acknowledge = false;
-  for await (const line of frames(socket, maxRequest)) {
-    const request = frame(line);
+): Respond {
+  return async (line, context, skew = false, request = frame(line)) => {
     const header = { jsonrpc: "2.0", id: request.id ?? null };
-    if (context === undefined || request.method === "daemon.hello") {
-      if (!currentEngine()) return;
-      if (!matchesCaller(request, worker.python)) {
-        socket.end(
-          JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } }) + "\n",
-        );
-        return;
-      }
-      context = JSON.stringify(request.context ?? null);
-    }
+    if (skew)
+      return JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } });
     timer.refresh();
-    if (
-      request.jsonrpc === "2.0" &&
-      (request.method === "daemon.hello" || request.method === "daemon.health")
-    ) {
-      acknowledge = request.cwd !== undefined;
+    if (controlFrame(request)) {
       const counter = path + ".fallbacks";
       const result = {
         engine_version: engineVersion,
@@ -109,16 +101,51 @@ async function serve(
               : 0
             : undefined,
       };
-      if ("id" in request) socket.write(JSON.stringify({ ...header, result }) + "\n");
-    } else {
-      const reply = await dispatch(context + "\t" + line);
-      if (reply || acknowledge) socket.write(reply + "\n");
+      return "id" in request ? JSON.stringify({ ...header, result }) : "";
     }
+    return dispatch(context + "\t" + line);
+  };
+}
+
+async function serve(
+  socket: Socket,
+  python: string | undefined,
+  currentEngine: () => boolean,
+  respond: Respond,
+) {
+  let context: string | undefined;
+  let acknowledge = false;
+  for await (const line of frames(socket, maxRequest)) {
+    const request = frame(line);
+    if (context === undefined || request.method === "daemon.hello") {
+      if (!currentEngine()) return;
+      if (!matchesCaller(request, python)) {
+        socket.end((await respond(line, "null", true, request)) + "\n");
+        return;
+      }
+      context = JSON.stringify(request.context ?? null);
+    }
+    const control = controlFrame(request);
+    if (control) acknowledge = request.cwd !== undefined;
+    const reply = await respond(line, context, false, request);
+    if (reply || (acknowledge && !control)) socket.write(reply + "\n");
   }
 }
 
-export async function daemon(seconds?: string): Promise<number> {
-  const idle = Number(seconds ?? (await settings(true)).idle);
+export async function daemon(seconds?: string, httpPort?: string): Promise<number> {
+  const config = await settings(true);
+  const idle = Number(seconds ?? config.idle);
+  const port = httpPort === undefined ? config.port : Number(httpPort);
+  if (
+    port !== undefined &&
+    (!Number.isInteger(port) ||
+      port < 0 ||
+      port > 65535 ||
+      (httpPort !== undefined && String(port) !== httpPort))
+  )
+    throw new Error(
+      "Invalid HTTP port; action: set --http-port or preferences.daemon.http_port to an integer from 0 to 65535",
+    );
   if (!Number.isSafeInteger(idle) || idle <= 0 || idle > 2147483)
     throw new Error(
       "Invalid idle seconds; action: set --idle-seconds or preferences.daemon.idle_exit_seconds to an integer from 1 to 2147483",
@@ -143,7 +170,11 @@ export async function daemon(seconds?: string): Promise<number> {
         throw new Error(`Expected a socket; action: move the non-socket file at ${path} and retry`);
       unlinkSync(path);
     }
-    return await listen(path, idle);
+    const runtime = runtimePath(path);
+    // Only the socket lock holder may retire a crashed instance's discovery file.
+    for (const file of [runtime, runtime + ".tmp"])
+      if (lstatSync(file, { throwIfNoEntry: false })) unlinkSync(file);
+    return await listen(path, idle, runtime, port);
   } finally {
     lock.close();
   }
@@ -206,7 +237,7 @@ function watchSources(signal: AbortSignal, stop: () => void) {
   }
 }
 
-async function listen(path: string, idle: number): Promise<number> {
+async function listen(path: string, idle: number, runtime: string, port?: number): Promise<number> {
   const clients = new Set<Socket>();
   const server = createServer();
   const sources = new AbortController();
@@ -239,7 +270,7 @@ async function listen(path: string, idle: number): Promise<number> {
     watchSources(sources.signal, stop);
     const dispatcher = workerProcess(stop);
     try {
-      await runServer(server, path, idle, dispatcher, clients, stop, sources.signal);
+      await runServer(server, path, idle, dispatcher, clients, stop, sources.signal, runtime, port);
     } finally {
       dispatcher.close();
       if (dispatcher.alive()) await once(dispatcher.child, "exit");
@@ -261,6 +292,8 @@ async function runServer(
   clients: Set<Socket>,
   stop: () => void,
   signal: AbortSignal,
+  runtime: string,
+  port?: number,
 ) {
   let pending = 0;
   const timer = setTimeout(() => {
@@ -284,19 +317,14 @@ async function runServer(
     stop();
     return false;
   }
+  const respond = responder(path, dispatcher, timer, dispatch);
   server.on("connection", (socket) => {
     clients.add(socket);
     socket.once("close", () => clients.delete(socket));
 
-    void serve(socket, path, dispatcher, currentEngine, timer, dispatch).catch((error: unknown) => {
+    void serve(socket, dispatcher.python, currentEngine, respond).catch((error: unknown) => {
       if (error instanceof FrameOverflow) {
-        socket.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: null,
-            error: { code: -32600, message: "Request exceeds 1 MiB" },
-          }) + "\n",
-        );
+        socket.end(oversizeReply);
       } else socket.destroy();
     });
   });
@@ -305,8 +333,12 @@ async function runServer(
     server.listen(path);
     await once(server, "listening");
     chmodSync(path, 0o600);
-    console.log("listening", path);
     const closed = once(server, "close");
+    if (port !== undefined) {
+      const { startHttp } = await import("./daemon-http.ts");
+      if (!signal.aborted) await startHttp(port, path, runtime, signal, currentEngine, respond);
+    }
+    console.log("listening", path);
     if (signal.aborted) stop();
     await closed;
   } finally {

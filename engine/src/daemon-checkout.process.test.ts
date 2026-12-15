@@ -205,7 +205,7 @@ await test("off mode loads no daemon-only module", (t) => {
     `import { registerHooks } from "node:module";
 const seen = new Set();
 registerHooks({ resolve(specifier, context, next) { const result = next(specifier, context); seen.add(result.url); return result; } });
-process.on("exit", () => process.stderr.write(JSON.stringify([...seen].filter((url) => url.split("/").pop().startsWith("daemon-")))));
+process.on("exit", () => process.stderr.write(JSON.stringify([...seen].filter((url) => url === "node:http" || url.split("/").pop().startsWith("daemon-")))));
 `,
   );
   const result = spawnSync(
@@ -366,6 +366,7 @@ await test("worker parses once, invalidates on edits and replacements and handle
 
 await test("reject malformed or mismatched callers without exposing their environment", async (t) => {
   const { dir, child } = await startCopy(t);
+  const { interpreter } = await import("./daemon-path.ts");
   const copy = await client(dir);
   const hello = {
     jsonrpc: "2.0",
@@ -375,10 +376,17 @@ await test("reject malformed or mismatched callers without exposing their enviro
     scripts_id: copy.scriptsId,
     engine_root: copy.engineRoot,
     engine_version: copy.engineVersion,
+    python: interpreter()?.id,
     cwd: process.cwd(),
     assets: dir + "/assets.yaml",
   };
-  const env = { PRIVATE: "redaction-marker" };
+
+  const env = { ...process.env, PRIVATE: "redaction-marker" };
+  const valid = createConnection(socketPath());
+  valid.write(JSON.stringify({ ...hello, context: { env, umask: 0 } }) + "\n");
+  const reply: unknown = (await once(valid, "data"))[0];
+  valid.destroy();
+  assert.ok(String(reply).includes('"result":'));
   for (const context of [
     { env, umask: -1 },
     { env, umask: 512 },

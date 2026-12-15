@@ -115,6 +115,36 @@ worker PIDs, worker liveness and the approximate fallback count (capped at
 65535). The CLI keeps unkeyed mutations local so a lost reply
 cannot cause a second write.
 
+### Optional loopback HTTP
+
+Run `node src/cli.ts daemon --foreground --http-port 0` from `engine/` for
+an ephemeral port. Use 1–65535 for a fixed port. The flag overrides
+`preferences.daemon.http_port` (default `null`, disabled). Restart to change
+the binding. The foreground command is explicit even with CLI routing set
+to `off`. `AO_NO_DAEMON=1` prevents startup.
+
+After `listening`, read `orchd.runtime.json` beside `d.sock`. The daemon state
+directory is `$XDG_RUNTIME_DIR/ao` or `/tmp/ao-$UID` when unset. The daemon
+publishes the file atomically with mode 0600 in that user-owned 0700 directory.
+Check the directory, file ownership and permissions and verify the live
+`pid` against UDS health before using the file. Ignore stale records after a
+crash. Each start generates a fresh token and normal shutdown removes the file.
+The record includes `started_at` (UTC), `uds_path`, `http_url`, `token`,
+`engine_version`, `skill_version` (the same release), and `schema_hash`
+(SHA-256 of `contracts/wire-v1.json`).
+
+Send one JSON-RPC document (up to 1 MiB) per POST to
+`http://127.0.0.1:<port>/mcp`. Set `Authorization: Bearer <token>` and
+`X-Orch-Client-Version: <engine_version>` on each request. Keep the token
+out of logs and command lines. Use `127.0.0.1` or `localhost` with the bound
+port for Host. If present, Origin must equal `http://<Host>`. A missing or
+different version returns `VERSION_SKEW` (-32001). Notifications receive
+an empty 202. HTTP uses the daemon's working directory, environment and
+umask for every request. Only grant access to clients trusted to run the
+dispatcher with those privileges. A five-second timeout or invalid reply
+can follow a committed write. Check history or reuse the idempotency key
+before retrying.
+
 ## Private hybrid diagnostic
 
 All public commands entered through `orch.py` stay in Python. The
