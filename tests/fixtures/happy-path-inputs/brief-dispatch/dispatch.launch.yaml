@@ -1,0 +1,6 @@
+role: implementer
+title: Compile importer brief
+repo: .
+brief_inputs: inputs.md
+rubric: {size: 2, uncertainty: 2, deps: 1, consequences: 1, verification: 1, coordination: 0}
+available: [pool-b:engine-b]

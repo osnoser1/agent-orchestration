@@ -320,7 +320,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                 fixture_target(checkout_dir, env, tip)
             result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
-            response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))
+            output = result.stderr if row.get("stderr_decision") else result.stdout
+            response = normalize_skill_update(output.rstrip().replace(str(cwd), "<cwd>"))
             observed_counts = {}
             for relative in row.get("line_counts", {}):
                 path = (cwd / relative).resolve()
@@ -328,7 +329,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                     raise ValueError("keep replay line-count inputs inside the fixture")
                 observed_counts[relative] = len(path.read_bytes().splitlines()) if path.is_file() else 0
             yield row, {**row, "response": response, "rc": result.returncode,
-                        "stdout_bytes": len(result.stdout.encode("utf-8")), "line_counts": observed_counts}
+                        "stdout_bytes": len(result.stdout.encode("utf-8")), "line_counts": observed_counts,
+                        "missing_output": [fragment for fragment in row.get("stdout_contains", []) if fragment not in result.stdout]}
 
 
 def decision(response):
@@ -453,6 +455,8 @@ def replay_happy_paths(root, cli=None):
     budgets = load_budgets(root, counts.keys())
     results = []
     for workflow in workflows:
+        if workflow.get("requires_pinned_engine") and not (root / "engine/node_modules/.bin/node").is_file():
+            continue
         tagged = [
             {**row, "step": name}
             for name, rows in workflow["steps"].items() for row in rows
@@ -471,6 +475,8 @@ def replay_happy_paths(root, cli=None):
             if number := recorded.get("round"):
                 if f"round: {number}/" not in actual["response"]:
                     failures.setdefault(name, f"expected round {number}, got {actual['response']!r}")
+            if missing := actual["missing_output"]:
+                failures.setdefault(name, f"expected stdout to include {', '.join(missing)}")
             if actual["rc"] != 0 or observed != expected:
                 failures.setdefault(name, f"expected {expected!r}, got {observed!r} (exit {actual['rc']})")
             for path, count in recorded.get("line_counts", {}).items():

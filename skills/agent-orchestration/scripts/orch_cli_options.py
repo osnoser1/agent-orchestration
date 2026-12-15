@@ -90,13 +90,25 @@ def _selection_options(core, n, p):
 def _launch_and_defer_options(core, n, p):
     if n == "launch":
         p.add_argument("--plans-dir", metavar="DIR", help="board root for a managed plan")
-        p.add_argument("spec", help="path to <name>.launch.yaml")
+        p.add_argument("spec", nargs="?", help="path to <name>.launch.yaml")
+        modes = p.add_mutually_exclusive_group()
+        modes.add_argument("--print-brief", action="store_true", help="compile text on stdout (see references/brief-template.md for overrides)")
+        modes.add_argument("--check-brief", metavar="FILE", help="check mandatory fields in a hand-written brief")
+        p.add_argument("--brief-role", choices=core.VALID_ROLES, help=argparse.SUPPRESS)
+        p.add_argument("--ref", help=argparse.SUPPRESS)
+        p.add_argument("--run-id", help=argparse.SUPPRESS)
+        p.add_argument("--head", metavar="SHA", help=argparse.SUPPRESS)
+        p.add_argument("--phase", choices=("prepare", "implement"), help=argparse.SUPPRESS)
+        p.add_argument("--doc-review", action=argparse.BooleanOptionalAction, default=None,
+                       help=argparse.SUPPRESS)
+        p.add_argument("--review-required", choices=("yes", "no"), default="yes",
+                       help=argparse.SUPPRESS)
         p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
         p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
         p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
-        p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
+        p.add_argument("--out", metavar="FILE", help="output path (default: <spec without .launch.yaml>.payload.json or .payload.txt)")
         p.add_argument("--conversation-language", metavar="TAG", help="owner language when assets omit it")
-        p.add_argument("--harness", choices=("codex", "t3"), default="t3", help="payload format (default: t3)")
+        p.add_argument("--harness", default="t3", help="child harness and payload format (default: t3; other than t3/codex uses text)")
         p.add_argument("--resume", metavar="UUID", help="continue an idle Codex session")
         p.add_argument("--codex-profile", metavar="PROFILE", help="Codex profile for the selected provider instance")
         p.add_argument("--run-resume", metavar="PROMPT", help=argparse.SUPPRESS)

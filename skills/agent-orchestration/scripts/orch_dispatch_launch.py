@@ -5,12 +5,13 @@ import hashlib
 import json
 import os
 import shlex
-from contextlib import contextmanager
+import sys
+from contextlib import contextmanager, redirect_stdout
 from datetime import timezone
 from typing import NamedTuple
 
 
-LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item")
+LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "brief_inputs", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item")
 
 
 EFFORT_KEY_PREFIXES = (("claudeAgent", "effort"), ("codex", "reasoningEffort"), ("antigravity", "thought_level"))
@@ -161,7 +162,10 @@ def _validate_launch_spec(core, spec_path, cli_available, catalog):
             errs.append(f"{k}: must be a non-empty string")
     title = spec["title"].strip() if _is_str(spec.get("title")) else os.path.basename(spec_path)
 
-    raw_brief, brief_text = spec.get("brief"), None
+    compiled = "brief_inputs" in spec
+    if compiled and "brief" in spec:
+        errs.append("use brief_inputs or brief, not both")
+    raw_brief, brief_text = spec.get("brief_inputs" if compiled else "brief"), None
     if not _is_str(raw_brief):
         errs.append("brief: required relative path to a non-empty brief file")
     else:
@@ -203,7 +207,7 @@ def _validate_launch_spec(core, spec_path, cli_available, catalog):
     return [], {
         "plan": plan, "multi_item": multi_item,
         "role": role, "title": title, "repo": spec["repo"].strip() if _is_str(spec.get("repo")) else None,
-        "brief_text": brief_text, "rubric": rubric, "ladder": ladder,
+        "brief_text": brief_text, "compiled": compiled, "rubric": rubric, "ladder": ladder,
         "implementer": raw_impl.strip() if _is_str(raw_impl) else None,
         "available": avail, "workspace": ws, "caps": caps,
     }
@@ -248,7 +252,7 @@ def _cleanup_stale_payload(out_path):
 
 
 def _cleanup_launch_assets_error(core, a):
-    if a.cmd == "launch" and core._opt_str(a, "run_resume") is None:
+    if a.cmd == "launch" and a.spec and not core._opt_bool(a, "print_brief") and core._opt_str(a, "run_resume") is None:
         _cleanup_stale_payload(core._opt_str(a, "out") or _default_payload_path(a.spec))
 
 
@@ -418,12 +422,12 @@ def _report_launch_dispatch(
 
 def _finish_launch_dispatch(
     core, a, ap, now, catalog, assets, policy, parsed, role, repo_dir, plan_path, out_path, gate,
-    is_codex, run_resume, resume, conversation, floors, pre_notes, complexity, risk, rubric_str, offer,
+    is_codex, run_resume, resume, conversation, floors, pre_notes, complexity, risk, rubric_str, offer, brief_output,
 ):
     cand = offer.candidate
     prov = cand["provider"]
     effort_key = "model_reasoning_effort" if is_codex else _effort_option_key(core, assets, prov)
-    if not effort_key:
+    if not effort_key and core._opt_str(a, "harness", "t3") == "t3" and not brief_output:
         print(f"error: no effort option key for {prov}: set effort_key on it in assets.yaml")
         _cleanup_stale_payload(out_path)
         print(f"error: 1 problem(s); action: set effort_key on {prov} in assets.yaml and rerun launch")
@@ -441,14 +445,8 @@ def _finish_launch_dispatch(
     options = _t3_selection_options(
         core=core, catalog=catalog, assets=assets, provider=prov, effort_key=effort_key, effort=cand["effort"],
         tier=cand["service_tier"],
-    )
+    ) if effort_key else []
     ws = parsed["workspace"]
-    if ws["strategy"] == "worktree":
-        ws_strat = {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"], **({"branch": ws["branch"]} if ws.get("branch") else {})}
-    elif ws["strategy"] == "existing_worktree":
-        ws_strat = {"type": "existing_worktree", "worktreePath": ws["worktree_path"]}
-    else:
-        ws_strat = {"type": "root"}
 
     header_lines = _build_launch_header(
         core=core, role=role, cand=cand, same_rungs=offer.same_rungs, switch_rung=offer.switch_rung,
@@ -456,7 +454,7 @@ def _finish_launch_dispatch(
         risk=risk, deg_line=deg_header,
         thresholds=(core._escalation_prefs(assets)["findings"], core._orchestrator_prefs(assets)[0]["unflagged_findings"]),
     )
-    if role == "implementer":
+    if role == "implementer" and not parsed["compiled"]:
         mode = core._worker_self_review(core._map(assets), policy)
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
     if plan_path:
@@ -471,11 +469,11 @@ def _finish_launch_dispatch(
     ts_tag = now.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
     request_id = f"launch-{slug}-{prov}-{h_mid}-{cand['effort']}-{ts_tag}"
     repo_base = os.path.basename((repo_dir or os.getcwd()).rstrip("/\\")) or "unknown"
-    if core._sibling_module("orch_instance_limits").configured_caps(core, assets):
+    if parsed["compiled"] or core._sibling_module("orch_instance_limits").configured_caps(core, assets):
         repo_base = core._log_repo(None, core._repo_aliases(assets), repo_dir) or repo_base
     phase_ref = None
     if role == "orchestrator":
-        phase_ref = "orch-" + hashlib.sha256(request_id.encode()).hexdigest()[:24]
+        phase_ref = (core._opt_str(a, "ref") if parsed["compiled"] else None) or "orch-" + hashlib.sha256(request_id.encode()).hexdigest()[:24]
         log_args = ["--role", role, "--ref", phase_ref, "--repo", repo_base]
         if os.path.realpath(ap) != os.path.realpath(core.def_assets()):
             log_args.extend(("--assets", os.path.abspath(os.path.expanduser(ap))))
@@ -487,14 +485,27 @@ def _finish_launch_dispatch(
         header_lines.append(f"ready work: run {ready} and follow its action")
         header_lines.append("completion: commit the verified result with item --complete-event <run-id> --thread <child-id> --state <state>; follow its action")
         header_lines.append("fallback: use tick --managed with the plan's thread snapshot; see references/supervision.md")
+    message = "\n".join(header_lines) + "\n\n" + parsed["brief_text"]
+    selection_id = None
+    if parsed["compiled"] and run_resume is None:
+        bridge = core._sibling_module("orch_brief_bridge")
+        ref = core._opt_str(a, "ref") or phase_ref or slug
+        try:
+            meta, repo = bridge.compile_payload(core, a, gate, policy, parsed, repo_dir or os.getcwd(),
+                                                ref, f"{prov}:{h_mid}@{cand['effort']}", header_lines)
+            message = meta["brief"]
+        except (OSError, UnicodeError, ValueError) as exc:
+            _cleanup_stale_payload(out_path)
+            core._action(str(exc))
+            return 1
     payload = {
         "title": parsed["title"],
-        "message": "\n".join(header_lines) + "\n\n" + parsed["brief_text"],
+        "message": message,
         "modelSelection": {"instanceId": prov, "model": h_mid, "options": options},
-        "workspaceStrategy": ws_strat,
+        "workspaceStrategy": _t3_workspace_strategy(ws),
         "clientRequestId": request_id,
     }
-    if is_codex:
+    if is_codex and not brief_output:
         try:
             _codex_launch(core=core, a=a, payload=payload, cand=cand, assets=assets, now=now, repo_dir=repo_dir, workspace=ws)
         except ValueError as exc:
@@ -504,12 +515,41 @@ def _finish_launch_dispatch(
         if run_resume is not None:
             gate.passed()
             return core._run_scheduled_codex_resume(resume, payload)
+    plain = core._opt_str(a, "harness", "t3") not in ("codex", "t3")
+    if _write_launch_payload(core, out_path, payload, plain):
+        return 1
+    if parsed["compiled"]:
+        try:
+            selection_id = bridge.record_brief_selection(core, a, gate, meta, repo, ref, role, complexity, risk, parsed["rubric"], offer)
+        except (OSError, ValueError) as exc:
+            _cleanup_stale_payload(out_path)
+            core._action(str(exc) if isinstance(exc, ValueError) else "restore selection ledger access and rerun launch")
+            return 1
+    if not (brief_output or plain or selection_id):
+        return _report_launch_dispatch(
+            core=core, ap=ap, role=role, out_path=out_path, gate=gate, is_codex=is_codex, floors=floors,
+            pre_notes=pre_notes, complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer, prov=prov,
+            h_mid=h_mid, slug=slug, phase_ref=phase_ref, repo_base=repo_base,
+        )
+    return _report_compiled_dispatch(core, a, gate, payload, out_path, plain, is_codex, brief_output,
+                                     f"{prov}:{h_mid}@{cand['effort']} (service_tier={cand['service_tier']})",
+                                     core._opt_str(a, "ref") or phase_ref or slug, selection_id, pre_notes, offer)
+
+
+def _t3_workspace_strategy(ws):
+    if ws["strategy"] == "worktree":
+        return {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"], **({"branch": ws["branch"]} if ws.get("branch") else {})}
+    if ws["strategy"] == "existing_worktree":
+        return {"type": "existing_worktree", "worktreePath": ws["worktree_path"]}
+    return {"type": "root"}
+
+
+def _write_launch_payload(core, out_path, payload, plain):
     try:
-        if os.path.dirname(os.path.abspath(out_path)):
+        if out_path:
             os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-            fh.write("\n")
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write(payload["message"] if plain else json.dumps(payload, indent=2) + "\n")
     except OSError as exc:
         reason = exc.strerror or str(exc)
         print(f"error: cannot write payload to {out_path}: {reason}")
@@ -517,11 +557,33 @@ def _finish_launch_dispatch(
         print("error: 1 problem(s); action: pass a writable file path to --out and rerun launch")
         return 1
 
-    return _report_launch_dispatch(
-        core=core, ap=ap, role=role, out_path=out_path, gate=gate, is_codex=is_codex, floors=floors,
-        pre_notes=pre_notes, complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer, prov=prov,
-        h_mid=h_mid, slug=slug, phase_ref=phase_ref, repo_base=repo_base,
-    )
+    return 0
+
+
+def _report_compiled_dispatch(core, a, gate, payload, out_path, plain, is_codex, brief_output,
+                              requested, ref, selection_id, pre_notes, offer):
+    if brief_output:
+        brief_output.write(payload["message"])
+    print(f"requested: {requested}")
+    if out_path:
+        print(f"payload: {out_path}")
+    for note in pre_notes:
+        print(note)
+    core._print_notes(offer.notes)
+    verify = "dispatch-check with the requested selection"
+    if selection_id:
+        print(f"selection: {selection_id}")
+        verify = core._orch_command(a, "dispatch-check", "--ref=" + ref, "--selection=" + selection_id,
+                                    preserve=("assets", "ledger", "catalog"))
+        verify += " --harness " + shlex.quote(core._opt_str(a, "harness", "t3"))
+        verify += ' --observed "$DISPATCH_OBSERVATION"'
+    invocation = "send the compiled brief using the selected harness"
+    if not brief_output:
+        invocation = ("send the text payload using the selected harness" if plain else
+                      "run command from the payload" if is_codex else "call t3_thread_launch with the payload")
+    gate.passed()
+    core._action(f"{invocation}; then run {verify}" + ("" if selection_id else " with the launch observation"))
+    return 0
 
 
 def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out_path, gate, floors, pre_notes, rubric, complexity, risk, orch_tier, avail_arg, history):
@@ -618,12 +680,31 @@ def _launch_probe_notes(core, a, ap, cat_path, avail):
 
 def launch_cmd(core, a):
     core._begin(a)
+    if core._opt_str(a, "check_brief") is not None:
+        return core._sibling_module("orch_brief_bridge").check_brief_file(core, a)
+    if not a.spec:
+        core._action("pass SPEC to launch or use launch --check-brief FILE")
+        return 1
+    if core._opt_bool(a, "print_brief"):
+        if a.out or a.run_resume or a.resume or a.codex_profile:
+            core._action("use --print-brief without --out or Codex execution options")
+            return 1
+        output = sys.stdout
+        with redirect_stdout(sys.stderr):
+            return _launch(core, a, output)
+    return _launch(core, a, None)
+
+
+def _launch(core, a, brief_output):
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
     cat_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
     run_resume = core._opt_str(a, "run_resume")
     resume = core._opt_str(a, "resume")
-    out_path = None if run_resume is not None else core._opt_str(a, "out") or _default_payload_path(a.spec)
+    default_out = _default_payload_path(a.spec)
+    if core._opt_str(a, "harness", "t3") not in ("t3", "codex"):
+        default_out = default_out.removesuffix(".json") + ".txt"
+    out_path = None if run_resume is not None or brief_output else core._opt_str(a, "out") or default_out
     conversation = core._opt_str(a, "conversation_language")
     is_codex = core._opt_str(a, "harness") == "codex"
     if run_resume is not None and (not is_codex or resume is None):
@@ -653,11 +734,14 @@ def launch_cmd(core, a):
         _report_launch_spec_errors(core, errs, a.spec, "launch", stale_payload=out_path)
         return 1
 
+    if (brief_output or core._opt_str(a, "run_id")) and not parsed["compiled"]:
+        core._action("use brief_inputs to point to the three authored blocks before running launch --print-brief")
+        return 1
     role = parsed["role"]
     plan_path = None
     if parsed["plan"]:
         plan_path = _launch_plan_path(a.spec, parsed["plan"])
-    if hold := core.work_hold(a, ap, path=plan_path, ref=core.norm(parsed["title"])[:48].strip("-"), thread=resume):
+    if hold := core.work_hold(a, ap, path=plan_path, ref=core._opt_str(a, "ref") or core.norm(parsed["title"])[:48].strip("-"), thread=resume):
         _cleanup_stale_payload(out_path)
         core._action(hold)
         return 0
@@ -710,5 +794,5 @@ def launch_cmd(core, a):
         core=core, a=a, ap=ap, now=now, catalog=catalog, assets=assets, policy=policy, parsed=parsed, role=role,
         repo_dir=repo_dir, plan_path=plan_path, out_path=out_path, gate=gate, is_codex=is_codex,
         run_resume=run_resume, resume=resume, conversation=conversation, floors=floors, pre_notes=pre_notes,
-        complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer,
+        complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer, brief_output=brief_output,
     )

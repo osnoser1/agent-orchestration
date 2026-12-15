@@ -10,7 +10,7 @@ Use [Step 3](../SKILL.md#3-choose-model--effort) to select for the item and foll
 
 Use [Step 3](../SKILL.md#3-choose-model--effort) to select for the item and follow the `action:` line for stage, hold, or dispatch. Treat the final decision as authoritative for pre-flight and policy stops.
 
-- **Phase 1** runs now on the best usable below-tier model and covers low-risk preparation only: read the code, plan the approach, write the failing tests, confirm red. Put the boundary in the brief's `PHASE` line (`references/brief-template.md`) and in durable state (`references/supervision.md`).
+- **Phase 1** runs now on the best usable below-tier model and covers low-risk preparation only: read the code, plan the approach, write the failing tests, confirm red. Set [the brief's phase](brief-template.md#inputs-and-defaults) with `launch --phase prepare` or a hand-written `PHASE:` block. Record the boundary in [durable state](supervision.md).
 - **Phase-boundary switch**: when Phase 1 ends, switch the **same** child in place to the target model at once, even while its pool is still exhausted, for **Phase 2**: the risky change, destructive steps, and review. Then:
   - Send one continue message now only for a (harness, provider) pair whose own-provider quota stops resume automatically, verified or observed (`references/harnesses.md`, Scheduled resume column); the run stops on quota and resumes at renewal.
   - For an unverified pair, send nothing now and let the scheduled resume start Phase 2.
