@@ -26,11 +26,17 @@ def git(root, *args):
     return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, timeout=30).stdout
 
 
-def archive(root, ref, destination):
+def archive(root, ref, destination, *, paths=(SKILL,)):
     revision = git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
-    data = git(root, "archive", "--format=zip", revision, "--", str(SKILL))
+    data = git(root, "archive", "--format=zip", revision, "--", *map(str, paths))
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         archive.extractall(destination)
+        for member in archive.infolist():
+            executable = (member.external_attr >> 16) & 0o111
+            if executable and not member.is_dir():
+                path = destination / member.filename
+                if path.is_file() and path.resolve().is_relative_to(destination.resolve()):
+                    path.chmod((path.stat().st_mode & 0o777) | executable)
     return revision
 
 
@@ -51,8 +57,9 @@ def overlay_worktree(root, destination):
 
 
 class History:
-    def __init__(self, root, cwd, story):
+    def __init__(self, root, cwd, story, *, invoke=None):
         self.cwd = cwd
+        self.call_orch = invoke or behaviour.call_orch
         self.env = dict(behaviour.fixture_env(cwd), GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
         inputs = root / behaviour.FIXTURES / "inputs"
         for name in ("catalog.yaml", "pools.yaml"):
@@ -128,6 +135,8 @@ class History:
         elif kind == "report":
             args = ["review-round", *repo, *span, "--run-id", event["run"], "--result", event["result"],
                     "--reviewer", REVIEWER, "--implementer", "engine-a", "--evidence", "checks:green"]
+        elif kind == "self-review":
+            args = ["review-round", "--self", *repo, "--run-id", event["run"]]
         elif kind == "cap":
             args = ["review-round", "--cap", *repo, *span]
         elif kind == "dispatch" and event.get("role") == "implementer":
@@ -175,8 +184,8 @@ class History:
         return args
 
     def invoke(self, script, args):
-        return behaviour.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
-                                   text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
+        return self.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
+                              text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
 
     def base_arguments(self, script, args, required, existing):
         command = args[:3] if args[0] == "--harness" else args[:1]
@@ -269,16 +278,23 @@ def observe_receipts(decision, rows):
                     decision[field] = row[field]
 
 
-def replay_story(root, tree, story, *, existing=False):
+class ReplayError(ValueError):
+    def __init__(self, tree, prefix, cause):
+        super().__init__(f"{tree.name} prefix {prefix}: {cause}")
+        self.prefix = prefix
+
+
+def replay_story(root, tree, story, *, existing=False, invoke=None, baseline=None):
+    baseline = tree.name == "base" if baseline is None else baseline
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
-        history = History(root, Path(folder).resolve(), story)
+        history = History(root, Path(folder).resolve(), story, invoke=invoke)
         rows = []
         for i, event in enumerate(story["events"], 1):
             try:
                 rows.append(history.run(tree / SKILL / "scripts/orch.py", event,
-                                        base=tree.name == "base", existing=existing))
+                                        base=baseline, existing=existing))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
-                raise ValueError(f"{tree.name} prefix {i}: {exc}") from exc
+                raise ReplayError(tree, i, exc) from exc
         return rows
 
 
