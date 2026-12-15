@@ -12,6 +12,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  statSync,
 } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -23,6 +24,8 @@ import { assets } from "./daemon-rpc.ts";
 import { daemonReply } from "./dispatcher.ts";
 
 export const engineRoot = realpathSync(new URL("../", import.meta.url));
+const { dev, ino } = statSync(engineRoot, { bigint: true });
+export const engineId = `${dev}:${ino}`;
 export const engineVersion = readFileSync(
   new URL("../../skills/agent-orchestration/SKILL.md", import.meta.url),
   "utf8",
@@ -99,6 +102,7 @@ function hello(path: string) {
     id: 0,
     method: "daemon.hello",
     engine_version: engineVersion,
+    engine_id: engineId,
     engine_root: engineRoot,
     cwd: process.cwd(),
     context: contextDigest(path),
@@ -146,6 +150,7 @@ export async function remote(
       handshake.jsonrpc !== "2.0" ||
       !record(handshake.result) ||
       handshake.result.engine_version !== engineVersion ||
+      handshake.result.engine_id !== engineId ||
       handshake.result.engine_root !== engineRoot
     )
       throw new Error("Handshake failed");

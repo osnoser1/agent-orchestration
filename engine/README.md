@@ -76,7 +76,9 @@ Python tests skip on hosts where the sandbox is unavailable.
 ## Local JSON-RPC daemon
 
 Run `node /path/to/engine/src/cli.ts daemon --foreground` in the caller's working directory.
-Restart the daemon after changing the checkout. Source edits stop the server.
+Source edits stop the server on local Linux filesystems. File watching is
+unverified on macOS, remote filesystems such as NFS, and container bind mounts.
+Restart the daemon after changing the checkout on those systems.
 The daemon serves callers with a matching environment and umask. PR 2 will forward context per request.
 The environment digest ignores shell bookkeeping (`_`, `SHLVL`, `OLDPWD`, `PWD`).
 A mismatch runs the request locally. The native executable uses direct
@@ -84,8 +86,9 @@ dispatch only. Set `preferences.daemon.mode` in assets to `auto`
 or `on` for `--rpc` to try that server. Both fall back locally without
 starting it. The default is `off`. `AO_NO_DAEMON=1` disables both endpoints.
 `--idle-seconds N` overrides `preferences.daemon.idle_exit_seconds` (1800).
-Send one JSON-RPC document per line (up to 1 MiB), with `engine_version` and
-`engine_root` (the absolute, resolved engine directory) on the first request.
+Send one JSON-RPC document per line (up to 1 MiB), with `engine_version`,
+`engine_root` (the absolute, resolved engine directory) and `engine_id`
+(the directory's decimal `dev:ino`) on the first request.
 Use `daemon.hello` before batches and `daemon.health` for daemon and
 worker PIDs, worker liveness and the approximate fallback count (capped at
 65535). The CLI keeps unkeyed mutations local so a lost reply

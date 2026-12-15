@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  renameSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createConnection } from "node:net";
 import process from "node:process";
 import test, { type TestContext } from "node:test";
 
-import { engineRoot, engineVersion, remote, socketPath } from "./daemon-client.ts";
+import { direct, isolate, query } from "../tooling/daemon-fixture.ts";
+import { engineId, engineRoot, engineVersion, remote, socketPath } from "./daemon-client.ts";
+import { settings } from "./daemon-rpc.ts";
 
 function copyCheckout(dir: string) {
   cpSync("src", dir + "/engine/src", { recursive: true });
@@ -21,34 +31,29 @@ function copyCheckout(dir: string) {
   return dir + "/engine/src/cli.ts";
 }
 
-async function startCopy(t: TestContext) {
-  const dir = mkdtempSync("/tmp/ao-test-");
-  const env = process.env;
-  process.env = {
-    ...env,
-    HOME: dir,
-    XDG_RUNTIME_DIR: dir,
-    AGENT_ORCHESTRATION_ASSETS: dir + "/assets.yaml",
-    AO_NO_DAEMON: "0",
-  };
-  t.after(() => {
-    process.env = env;
-    rmSync(dir, { recursive: true, force: true });
-  });
+async function launchCopy(t: TestContext, future = false) {
+  const { dir, start } = isolate(t);
   const cli = copyCheckout(dir);
   writeFileSync(dir + "/assets.yaml", "preferences:\n  daemon:\n    mode: on\n");
-  const child = spawn(process.execPath, [cli, "daemon", "--idle-seconds", "60"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  t.after(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
-  });
-  await once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
+  if (future) {
+    const time = new Date(Date.now() + 60000);
+    utimesSync(dir + "/engine/src/daemon.ts", time, time);
+  }
+  const child = start("60", cli);
+  const message: unknown = (
+    await once(child.stdout, "data", { signal: AbortSignal.timeout(10000) })
+  )[0];
+  assert.ok(String(message).startsWith("listening "));
+  return { dir, cli, child };
+}
+
+async function startCopy(t: TestContext) {
+  const { dir, cli, child } = await launchCopy(t);
   const input = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "daemon.health" });
   const result = spawnSync(process.execPath, [cli, "--rpc"], { input, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stdout.includes('"pid":' + String(child.pid)), result.stdout);
-  return { dir, child };
+  return { dir, child, cli, input };
 }
 
 await test("a matching version in another checkout still falls back locally", async (t) => {
@@ -68,6 +73,7 @@ await test("a matching version in another checkout still falls back locally", as
     jsonrpc: "2.0",
     id: 0,
     method: "daemon.hello",
+    engine_id: engineId,
     engine_root: engineRoot,
     engine_version: engineVersion,
   };
@@ -86,3 +92,43 @@ for (const file of ["/engine/src/cli.ts", "/skills/agent-orchestration/scripts/o
     assert.equal(existsSync(socketPath()), false);
   });
 }
+
+await test("a source modified during startup stops the listener", async (t) => {
+  const { child } = await launchCopy(t, true);
+  await once(child, "close", { signal: AbortSignal.timeout(3000) });
+  assert.equal(child.exitCode, 0);
+  assert.equal(existsSync(socketPath()), false);
+});
+
+await test("replacing the engine at the same path forces local dispatch", async (t) => {
+  const { dir, cli, input, child } = await startCopy(t);
+  renameSync(dir + "/engine", dir + "/previous");
+  cpSync(dir + "/previous", dir + "/engine", { recursive: true });
+  const result = spawnSync(process.execPath, [cli, "--rpc"], { input, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.includes('"pid":' + String(child.pid)), false);
+  assert.equal(existsSync(socketPath() + ".fallbacks"), true);
+});
+
+await test("off and kill switch never connect, auto and on fall back directly", (t) => {
+  const { dir } = isolate(t);
+  const input = query(1);
+  const expected = direct(input);
+  assert.equal(settings().enabled, false);
+  for (const mode of ["off", "auto", "on"]) {
+    writeFileSync(
+      dir + "/assets.yaml",
+      `preferences:\n  daemon:\n    mode: ${mode}\n    idle_exit_seconds: 42\n`,
+    );
+    assert.deepEqual(settings(true), { enabled: mode !== "off", idle: 42 });
+    for (const disable of ["1", "0"]) {
+      const result = spawnSync(process.execPath, ["src/cli.ts", "--rpc"], {
+        env: { ...process.env, AO_NO_DAEMON: disable },
+        input,
+        encoding: "utf8",
+      });
+      assert.equal(result.stdout, expected, result.stderr);
+    }
+  }
+  assert.equal(lstatSync(socketPath() + ".fallbacks").size, 2);
+});

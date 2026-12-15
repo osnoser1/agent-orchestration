@@ -1,10 +1,10 @@
 import { once } from "node:events";
-import { chmodSync, existsSync, lstatSync, unlinkSync, watch } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, unlinkSync, watch } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
-import { contextDigest, engineRoot, engineVersion, socketPath } from "./daemon-client.ts";
+import { contextDigest, engineId, engineRoot, engineVersion, socketPath } from "./daemon-client.ts";
 import { frames, FrameOverflow, maxRequest } from "./daemon-frames.ts";
 import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
@@ -15,6 +15,7 @@ type Frame = {
   id?: unknown;
   method?: unknown;
   engine_version?: unknown;
+  engine_id?: unknown;
   engine_root?: unknown;
   cwd?: unknown;
   assets?: unknown;
@@ -30,6 +31,17 @@ function frame(line: string): Frame {
   return {};
 }
 
+function matchesCaller(request: Frame, context: string): boolean {
+  return (
+    request.engine_version === engineVersion &&
+    request.engine_id === engineId &&
+    request.engine_root === engineRoot &&
+    (request.context === undefined || request.context === context) &&
+    (request.cwd === undefined || request.cwd === process.cwd()) &&
+    (request.assets === undefined || request.assets === assets())
+  );
+}
+
 async function serve(
   socket: Socket,
   path: string,
@@ -41,14 +53,7 @@ async function serve(
   for await (const line of frames(socket, maxRequest)) {
     const request = frame(line);
     const header = { jsonrpc: "2.0", id: request.id ?? null };
-    if (
-      first &&
-      (request.engine_version !== engineVersion ||
-        request.engine_root !== engineRoot ||
-        (request.context !== undefined && request.context !== worker.context) ||
-        (request.cwd !== undefined && request.cwd !== process.cwd()) ||
-        (request.assets !== undefined && request.assets !== assets()))
-    ) {
+    if (first && !matchesCaller(request, worker.context)) {
       socket.end(
         JSON.stringify({ ...header, error: { code: -32001, message: "VERSION_SKEW" } }) + "\n",
       );
@@ -63,6 +68,7 @@ async function serve(
       const counter = path + ".fallbacks";
       const result = {
         engine_version: engineVersion,
+        engine_id: engineId,
         engine_root: engineRoot,
         pid: process.pid,
         worker_pid: worker.child.pid,
@@ -110,21 +116,52 @@ export async function daemon(seconds?: string): Promise<number> {
   return 0;
 }
 
+function changedDuringStartup(path: string): boolean {
+  const stat = lstatSync(path);
+  if (stat.mtimeMs >= performance.timeOrigin) return true;
+  return (
+    stat.isDirectory() &&
+    readdirSync(path).some(
+      (name) => name !== "__pycache__" && changedDuringStartup(path + "/" + name),
+    )
+  );
+}
+
+function watchFailure(error: unknown) {
+  if (error instanceof Error && "code" in error && error.code === "ENOSPC")
+    return new Error(
+      "Source watch limit reached; action: raise fs.inotify.max_user_watches or set preferences.daemon.mode to off",
+      { cause: error },
+    );
+  return error;
+}
+
 function watchSources(signal: AbortSignal, stop: () => void) {
-  for (const path of [".", "../../skills/agent-orchestration/scripts", "../bridge.py"]) {
-    watch(
-      new URL(path, import.meta.url),
-      { recursive: path !== "../bridge.py", signal },
-      (_, file) => {
+  const paths = [
+    engineRoot + "/src",
+    engineRoot + "/../skills/agent-orchestration/scripts",
+    engineRoot + "/bridge.py",
+  ];
+  try {
+    for (const path of paths) {
+      watch(path, { recursive: !path.endsWith("/bridge.py"), signal }, (_, file) => {
         if (file === null || !file.split("/").includes("__pycache__")) stop();
-      },
-    ).on("error", stop);
+      }).on("error", (error) => {
+        stop();
+        console.error(String(watchFailure(error)));
+      });
+    }
+  } catch (error) {
+    throw watchFailure(error);
   }
+  if (paths.some(changedDuringStartup)) stop();
 }
 
 async function listen(path: string, idle: number) {
   const clients = new Set<Socket>();
+  const state = { stopRequested: false };
   const stop = () => {
+    state.stopRequested = true;
     if (!server.listening) return;
     server.close();
     for (const client of clients) client.destroy();
@@ -169,7 +206,9 @@ async function listen(path: string, idle: number) {
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     console.log("listening", path);
-    await once(server, "close");
+    const closed = once(server, "close");
+    if (state.stopRequested) stop();
+    await closed;
   } finally {
     stop();
     sources.abort();
