@@ -12,10 +12,11 @@ def commit(revision):
 
 
 request = json.load(sys.stdin)
-assert request["target"] in ("forge.example/test/checkout#41", "forge.example/test/checkout#42", "forge.example/test/checkout#43")
+repo, number = request["target"].split("#")
+assert repo == "forge.example/test/checkout" and number in ("41", "42", "43", "44", "45", "46")
 legacy = request["target"].endswith("#43")
 checkout = "legacy/checkout" if legacy else "checkout"
-queue = request["target"].endswith("#42")
+queue = number in ("42", "44", "45", "46")
 state = dict(repo="forge.example/test/checkout", target=request["target"], merge_queue=queue, base_ref="main",
              base=commit("HEAD^"), head=commit("HEAD"))
 if legacy:
@@ -23,10 +24,21 @@ if legacy:
 if queue:
     state["linked_issues"] = ["forge.example/test/checkout#17"]
 if request["operation"] == "read":
+    if number in ("44", "46"):
+        marker = Path(f"reads-{number}")
+        reads = int(marker.read_text()) if marker.exists() else 0
+        marker.write_text(str(reads + 1))
+        if number == "44" and reads < 2:
+            state["checks"] = [{"name": "Build", "status": "pending", "required": True}]
+        if number == "46" and reads == 1:
+            state["base_ref"] = "changed"
     print(json.dumps(state))
 elif request["operation"] == "status":
     print(json.dumps({"status": "not admitted"}))
 else:
+    if number == "45":
+        print("Queue temporarily locked", file=sys.stderr)
+        sys.exit(1)
     expected = "queue" if queue else "merge"
     if legacy:
         marker = Path("admitted")

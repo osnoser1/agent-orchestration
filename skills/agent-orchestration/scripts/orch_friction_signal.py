@@ -75,7 +75,7 @@ def gate_kind(gate, reason):
         return {"redesign": "stop-and-redesign", "dirty-range": "rejection"}.get(reason)
     if gate == "land-check" or gate.startswith("land-check-"):
         if reason not in ("review-required", "review-findings", "review-followup-ready", "review-followup-reset",
-                          "stale-base", "target-tip-unknown"):
+                          "checks-pending", "stale-base", "target-tip-unknown"):
             return "hold"
 
 
