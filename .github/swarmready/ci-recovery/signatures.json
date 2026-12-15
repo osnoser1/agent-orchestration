@@ -2,22 +2,27 @@
   {
     "id": "pnpm-network",
     "classification": "infrastructure",
-    "pattern": "^\\s*ERR_PNPM_[A-Z0-9_]+\\b[^\\r\\n]{0,2048}\\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ERR_SOCKET_TIMEOUT|50[234])\\b"
+    "pattern": "^(?:Error: )?\\s*ERR_PNPM_[A-Z0-9_]+\\b[^\\r\\n]{0,2048}\\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ERR_SOCKET_TIMEOUT|50[234])\\b"
   },
   {
     "id": "pnpm-registry-5xx",
     "classification": "infrastructure",
-    "pattern": "^\\s*ERR_PNPM_FETCH_5\\d\\d\\b"
+    "pattern": "^(?:Error: )?\\s*ERR_PNPM_FETCH_5\\d\\d\\b"
+  },
+  {
+    "id": "pnpm-resolver-network",
+    "classification": "infrastructure",
+    "pattern": "^(?:Error: )?\\s*ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR\\b"
   },
   {
     "id": "git-network",
     "classification": "infrastructure",
-    "pattern": "^(?:Error: )?fatal: [^\\r\\n]{0,2048}(?:returned error: 50[234]\\b|\\b(?:ECONNRESET|ETIMEDOUT)\\b|[Cc]ould not resolve host:|[Ff]ailed to connect|HTTP(?:/\\d(?:\\.\\d)?)? 50[234]\\b)"
+    "pattern": "^(?:Error: )?fatal: [^\\r\\n]{0,2048}(?:[Cc]onnection reset by peer|returned error: 50[234]\\b|\\b(?:ECONNRESET|ETIMEDOUT)\\b|[Cc]ould not resolve host:|[Ff]ailed to connect|HTTP(?:/\\d(?:\\.\\d)?)? 50[234]\\b)"
   },
   {
     "id": "curl-network",
     "classification": "infrastructure",
-    "pattern": "^curl: \\((?:6|7|22|28)\\) [^\\r\\n]{0,2048}(?:[Cc]ould not resolve host|[Ff]ailed to connect|timed out|returned error: 50[234]\\b)"
+    "pattern": "^curl: \\((?:6|7|22|28|56)\\) [^\\r\\n]{0,2048}(?:[Cc]onnection reset by peer|[Cc]ould not resolve host|[Ff]ailed to connect|timed out|returned error: 50[234]\\b)"
   },
   {
     "id": "runner-shutdown",

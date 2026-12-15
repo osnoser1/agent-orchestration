@@ -61,21 +61,31 @@ assert.equal((await simulate({ moved: true })).writes, 0, "a moved PR head does 
 assert.equal((await simulate({ newer: true })).writes, 0, "a superseded run does not retry");
 const mixedSteps = [step("Run setup", 1, "success", 0, 2), step("Run test", 2, "failure", 2, 4)];
 assert.equal((await simulate({ log: mixed, steps: mixedSteps })).writes, 0, "a successful-step network error does not mask an assertion failure");
-const mixedPnpm = mixed.replace("npm error code ECONNRESET", "ERR_PNPM_META_FETCH_FAIL GET https://registry.example/x: ECONNRESET");
+const mixedPnpm = mixed.replace("npm error code ECONNRESET", "Error: ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR");
 assert.equal((await simulate({ log: mixedPnpm, steps: mixedSteps })).writes, 0, "a successful-step pnpm error does not mask an assertion failure");
 
 function failureLog(message) {
-  return [stamp(0) + "##[group]Run setup", stamp(0) + "##[endgroup]", stamp(1) + message,
+  return [stamp(0) + "##[group]Run setup", stamp(0) + "##[endgroup]", ...message.split("\n").map((line) => stamp(1) + line),
     stamp(2) + "##[error]Process completed with exit code 1.", stamp(5) + "Cleaning up orphan processes"].join("\n") + "\n";
 }
+const offlineAttempt = [
+  "✗ Lockfile failed supply-chain policy check (2/145 entries in 9ms)",
+  "Error: ERR_PNPM_META_FETCH_FAIL",
+  "  × installing dependencies",
+  "  ╰─▶ ERR_PNPM_NO_OFFLINE_META: Failed to resolve @oxc-resolver/binding-linux-arm64-musl in package mirror /home/runner/.cache/pnpm/v12/metadata-full/https%3A+registry.npmjs.org/",
+  "Offline install failed. Retrying with --prefer-offline.",
+].join("\n");
 const transientCases = [
-  ["ERR_PNPM_META_FETCH_FAIL GET https://registry.example/x: ECONNRESET", "infrastructure"],
-  ["ERR_PNPM_META_FETCH_FAIL GET https://registry.example/x: EAI_AGAIN", "infrastructure"],
-  ["ERR_PNPM_FETCH_FAIL GET https://registry.example/x: ETIMEDOUT", "infrastructure"],
-  ["ERR_PNPM_FETCH_503 GET https://registry.example/x", "infrastructure"],
+  [offlineAttempt + "\nError: ERR_PNPM_FETCH_503\n  ╰─▶ Failed to resolve dependency tree: GET https://registry.example/left-pad: Service Unavailable - 503", "infrastructure"],
+  [offlineAttempt + "\nError: ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR\n  ├─▶ error sending request: client error (Connect): dns error: failed to lookup address information", "infrastructure"],
+  [offlineAttempt + "\nError: ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR\n  ├─▶ tcp connect error: Connection refused (os error 111)", "infrastructure"],
+  ["ERR_PNPM_FETCH_503", "infrastructure"],
+  ["ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR", "infrastructure"],
   ["fatal: unable to access 'https://example.invalid/repo': The requested URL returned error: 502", "infrastructure"],
-  ["fatal: read ECONNRESET", "infrastructure"],
+  ["fatal: unable to access 'https://example.invalid/repo': Recv failure: Connection reset by peer", "infrastructure"],
+  ["fatal: unable to access 'https://example.invalid/repo': OpenSSL SSL_read: Connection reset by peer, errno 104", "infrastructure"],
   ["curl: (22) The requested URL returned error: 503", "infrastructure"],
+  ["curl: (56) Recv failure: Connection reset by peer", "infrastructure"],
   ["##[error]The runner has received a shutdown signal.", "infrastructure"],
   ["##[error]Process completed with exit code 137.", "environment"],
   ["##[error]Unable to find Node version '26'", "environment"],
@@ -86,7 +96,7 @@ for (const [line, expected] of transientCases) {
   assert.equal(result.classification, expected, line);
   assert.equal((await simulate({ log })).writes, 1, line);
 }
-for (const line of ["ERR_PNPM_NO_MATCHING_VERSION package", "ERR_PNPM_META_FETCH_FAIL GET https://registry.example/x: 404", "fatal: repository not found", "fatal: returned error: 403"]) {
+for (const line of [offlineAttempt, offlineAttempt + "\nError: ERR_PNPM_OUTDATED_LOCKFILE", "ERR_PNPM_NO_MATCHING_VERSION package", "ERR_PNPM_META_FETCH_FAIL GET https://registry.example/x: 404", "fatal: repository not found", "fatal: returned error: 403"]) {
   const log = failureLog(line);
   assert.equal(classifyFailure({ complete: true, logs: [log], jobSteps: [[step("Run setup", 1, "failure", 0, 4)]] }, signatures).classification, "functional-defect", line);
   assert.equal((await simulate({ log })).writes, 0, line);
