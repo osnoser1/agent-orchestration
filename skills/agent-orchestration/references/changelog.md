@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.99.1
+
+- Route classified blocking findings to a fix round before the review cap and prevent them from allowing landing at the cap or in a final review. Hold conflicting clean verdicts and unclassified blocking severity with a command to retry the corrected report.
+
 ## 0.99.0
 
 - Review reports now count the pending round from the history read before the write. Admission decisions still use existing labels.
