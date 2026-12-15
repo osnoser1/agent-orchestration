@@ -47,6 +47,64 @@ class Corrections(ReceiptFixture, unittest.TestCase):
             stream.write(json.dumps(dict(event=correction.EVENT, repo="example", row_digest=correction.digest(row),
                                          identity=fact, ts="2026-11-20T21:00:00+00:00")) + "\n")
 
+    def test_hash_labels_must_name_the_bound_repository(self):
+        team = ("pr", REMOTE, "8")
+        for ref in ("github.com-me-example#8", "gitlab.com-team-example#8", "me-example#8", "other#8"):
+            row = dict(event="review-round", role="reviewer", repo="example", run_id="old", result="clean", ref=ref)
+            with self.subTest(ref=ref):
+                self.assertFalse(correction.compatible(orch, row, team, ("example", {})))
+                event = dict(event=correction.EVENT, row_digest=correction.digest(row),
+                             identity=refs.resolve_ref(orch, REMOTE + "#8", "example", [REMOTE]))
+                self.assertIsNone(correction.bindings(orch, [(0, row), (1, event)])[correction.digest(row)])
+        row = dict(event="review-round", repo="example", ref="github.com-me-example#8",
+                   ref_identity=unverified("github.com-me-example", item="8"))
+        self.assertFalse(correction.compatible(orch, row, team, ("example", {})))
+        for ref in ("github.com-team-example#8", "github.com-Team-Example#8", "team-example#8", "example#8", "PR-8", "#8"):
+            row = dict(event="review-round", repo="example", ref=ref)
+            with self.subTest(ref=ref):
+                self.assertTrue(correction.compatible(orch, row, team, ("example", {})))
+
+    def test_fork_listing_offers_only_the_named_repository(self):
+        self.git("remote", "add", "fork", f"https://{FORK}.git")
+        row = dict(event="review-round", role="reviewer", repo="example", run_id="old", result="clean",
+                   ref="github.com-me-example#8")
+        self.ledger.write_text(json.dumps(row) + "\n")
+        listing = self.correct("--dry-run")
+        self.assertIn(f"--ref '{FORK}#8'", listing)
+        self.assertNotIn(f"--ref '{REMOTE}#8'", listing)
+        self.correct("--digest", correction.digest(row), "--ref", REMOTE + "#8", "--dry-run", rc=1)
+
+    def test_one_segment_repository_path_keeps_the_name_rule(self):
+        for repo in ("git.example.com/example", "localhost/example", "host.example:8443/example"):
+            key = ("pr", repo, "8")
+            flat = repo.replace("/", "-")
+            for ref, expected in (("example#8", True), (flat + "#8", True), ("example-#8", True),
+                                  ("other#8", False), ("other-example#8", False), ("PR-8", True)):
+                row = dict(event="review-round", repo="example", ref=ref)
+                with self.subTest(repo=repo, ref=ref):
+                    self.assertIs(correction.compatible(orch, row, key, ("example", {})), expected)
+
+    def test_one_segment_remote_records_lists_and_validates(self):
+        remote = "git.example.com/example"
+        self.git("remote", "set-url", "origin", "git@git.example.com:example.git")
+        self.ref = "example#5"
+        output = self.record("run0", self.head, "--full")
+        self.assertIn("round: 1/3", output)
+        self.assertIn(f"candidates: {remote}#5;", output)
+        (_, row), = self.rows()
+        self.assertEqual(row["ref_identity"], unverified("example", item="5"))
+        other = dict(row, ref="other#5", run_id="other", ref_identity=unverified("other", item="5"))
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(other) + "\n")
+        listing = self.correct("--dry-run")
+        self.assertIn(f"--digest {correction.digest(row)} --ref '{remote}#5'", listing)
+        self.assertIn("skipped: review-round", listing)
+        self.assertNotIn(correction.digest(other), listing)
+        old = self.ledger.read_bytes()
+        self.assertIn("binding valid", self.correct("--digest", correction.digest(row), "--ref", remote + "#5", "--dry-run"))
+        self.correct("--digest", correction.digest(other), "--ref", remote + "#5", "--dry-run", rc=1)
+        self.assertEqual(old, self.ledger.read_bytes())
+
     def test_first_write_and_exact_retry(self):
         output = self.record("run0", self.head, "--full", "--finding-class", "security",
                              "--finding-class", "follow-up", result="findings")
@@ -293,6 +351,10 @@ class Corrections(ReceiptFixture, unittest.TestCase):
             args = Namespace(cmd="review-round", ref=ref, repo_dir=str(self.checkout), _identity_argv=argv)
             return correction.retry(refs.Change(orch, args), project)
 
+        self.git("remote", "add", "fork", f"https://{FORK}.git")
+        for label, expected in (("github.com-me-example#9", FORK + "#9;"), ("other#9", "none (")):
+            self.assertIn("candidates: " + expected, advice(label, "example", ("review-round", "--ref", label)))
+        self.git("remote", "remove", "fork")
         self.assertIn(f"candidates: {REMOTE}#9;", advice("PR-9", "example", ("review-round", "--ref", "PR-9")))
         self.assertIn("candidates: none", advice("PR-9", "other", ("review-round", "--ref", "PR-9")))
         url = "https://user:secret@github.com/other/example/pull/7"
