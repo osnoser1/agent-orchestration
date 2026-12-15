@@ -262,7 +262,10 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
                 capture_output=True, encoding="utf-8", check=True,
             )
             current = json.loads(result.stdout) if operation in ("read", "status") else None
-        except (OSError, ValueError, subprocess.CalledProcessError):
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            if operation in ("queue", "merge"):
+                module = core._sibling_module("orch_landing")
+                raise module.LandingRetry(f"forge adapter {operation} failed: {module._command_error(exc)}") from None
             raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
     if operation != "read":
         return current
@@ -310,9 +313,13 @@ def _read_landing_range(core, a, repo_dir, one_call):
             live_head, live_branch, a._linked_issues = once._github_landing_state(core, a)
     try:
         current: ForgeRange = _landing_forge_call(core, a, "read")
-    except ValueError:
+    except ValueError as exc:
+        retry = _landing_retry(core, a, exc)
         if one_call and a.adapter == "github":
+            a._landing_recovery = retry
             once._github_landing_state(core, a)
+        elif retry:
+            raise ValueError(f"{exc}; retry with {retry}") from None
         raise
     item = core.ForgeItem.parse(current["target"])
     if not item or item.repo != current["repo"]:
@@ -379,8 +386,17 @@ def _prepare_landing(core, a, repo_dir):
            ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):
         command = core._land_check_command(a, "--base", base, "--head", current["head"], omit=("base", "head"))
         raise ValueError(f"live review range is {base}..{current['head']}; rerun with {command}")
+    removal = vars(a).get("retry_removed")
+    a._landing_retry_command = core._land_check_command(a, *(("--retry-removed", removal) if removal else ()))
     a.base, a.head = base, current["head"]
     return core.LandingPreflight(item, current, coordinates, saved)
+
+
+def _landing_retry(core, a, exc):
+    module = core._sibling_module("orch_landing")
+    if isinstance(exc, module.LandingRetry):
+        return vars(a).get("_landing_retry_command") or core._land_check_command(a)
+    return None
 
 
 def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation, gate):
@@ -426,6 +442,7 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
                 return 0
             operation = "queue" if use_queue else a.operation
             if use_queue:
+                core._sibling_module("orch_landing").check_adapter_pending(live)
                 print("status: " + _status_command(core, a))
             result = _landing_forge_call(core, a, operation, current, attestation=adapter_attestation)
             if use_queue:
@@ -444,7 +461,8 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
         return gate.hold("receipt-unwritable", "hold landing; make the landing receipt path writable")
     except ValueError as exc:
         gate.inputs = None
-        return gate.hold("receipt-or-forge", f"hold landing; {exc}")
+        retry = _landing_retry(core, a, exc)
+        return gate.hold("receipt-or-forge", f"hold landing; {exc}" + (f"; retry with {retry}" if retry else ""))
     gate.passed()
     core._action(final_action)
     return 0
@@ -731,8 +749,14 @@ def queue_status(core, a):
             command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
             core._action(f"merged at {sha}; {command}")
         elif status == "not admitted":
-            retry = core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
-            core._action("not admitted; verify the PR and rerun " + retry)
+            module = core._sibling_module("orch_landing")
+            reason = module._forge_message(result.get("reason")) if isinstance(result.get("reason"), str) else ""
+            if a.adapter == "github" and (pending := result.get("pending_checks")):
+                reason = f"required checks pending on {state['head']} ({', '.join(pending)})"
+            retry = core._land_check_command(a, "--operation", "merge", omit=("head", "base"))
+            if result.get("range_changed") is True and a.adapter == "github":
+                retry = core._land_check_command(a, "--write-receipt", a.receipt, omit=("receipt", "head", "base"))
+            core._action(f"not admitted; {reason or 'the adapter reports no queue entry'}; run {retry}")
         elif status == "pending":
             core._action("pending; recheck with " + _status_command(core, a))
         elif status == "removed" and isinstance(result.get("reason"), str) and result["reason"].strip():

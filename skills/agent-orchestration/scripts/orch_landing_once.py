@@ -124,25 +124,29 @@ def confirm_reviewed_status(core, a, preflight, policy, approval):
 
 
 def _execute_one_call(core, a, current, use_queue, attestation, gate):
+    module = core._sibling_module("orch_landing")
     attempted = False
     try:
         is_status = attestation and attestation.get("signal", "").startswith("status:review/cross-family/")
         if a.adapter == "github":
             head, branch, issues = _github_landing_state(core, a, reviewed=current)
             if (head, branch, issues) != (current["head"], current["base_ref"], a._linked_issues):
-                raise ValueError("forge range or linked issues changed before execution")
+                raise module.LandingRetry("forge range or linked issues changed before execution")
         live = core._landing_preflight._landing_forge_call(core, a, "read", attestation=None if is_status else attestation)
         if (not core._landing_preflight._same_forge_range(live, current)
                 or any(live.get(key) != current.get(key) for key in ("merge_queue", "linked_issues"))):
-            raise ValueError("forge range or linked issues changed before execution")
+            raise module.LandingRetry("forge range or linked issues changed before execution")
         if a.adapter != "github":
             _adapter_admission(core, a, live, reviewed=current)
         operation = "queue" if use_queue else "merge"
+        if use_queue:
+            module.check_adapter_pending(live)
         attempted = True
         core._landing_preflight._landing_forge_call(core, a, operation, current, attestation=attestation)
     except ValueError as exc:
         detail = str(exc)
-        if attempted:
+        pending = isinstance(exc, module.PendingRequiredChecks)
+        if attempted and not pending:
             try:
                 if a.adapter == "github":
                     _github_landing_state(core, a, reviewed=current)
@@ -150,7 +154,9 @@ def _execute_one_call(core, a, current, use_queue, attestation, gate):
                     _adapter_admission(core, a, current, reviewed=current)
             except ValueError as status_error:
                 if vars(a).get("_landing_recovery"):
-                    detail = str(status_error)
+                    detail += f"; status check: {status_error}"
+        if not vars(a).get("_landing_recovery"):
+            a._landing_recovery = core._landing_preflight._landing_retry(core, a, exc)
         gate.inputs = None
         return gate.hold("receipt-or-forge", f"hold landing; {detail}")
     _save_admission(core, a, current)
