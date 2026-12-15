@@ -304,7 +304,10 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if answer != old:
         diff = {"reader": reader, "current": old, "shadow": answer}
         if diff not in change.differences:
-            if not change.differences:
+            # A repeated short claim (including the just-written round) adds no actionable
+            # information to compact output. Keep the disagreement in the ledger.
+            repeated = prior and prior[0] == "claim" and prior == decoded
+            if not change.differences and not repeated:
                 label = change.raw.strip()
                 if not label.isprintable() or "@" in label or re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:[\\/])", label):
                     label = "item"
