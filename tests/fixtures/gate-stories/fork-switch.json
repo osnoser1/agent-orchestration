@@ -1,0 +1,20 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/upstream/main",
+    "remotes": {
+      "origin": "https://github.com/me/example.git",
+      "upstream": "https://github.com/team/example.git"
+    }
+  },
+  "ref": "example#7",
+  "max_rounds": 1,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings"}, "args": ["--finding-class", "security"]},
+    {"event": "commit", "head": "H1", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "report", "ref": "github.com/team/example#7", "run": "fresh", "result": "clean", "expect": {"rc": 1, "action": "cap"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "cap", "pending": ["review-round"]}}
+  ]
+}

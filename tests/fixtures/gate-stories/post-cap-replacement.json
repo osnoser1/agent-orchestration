@@ -1,0 +1,16 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "known_failure": "#800",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"action": "cap", "budget": "1/1"}},
+    {"event": "cap", "expect": {"decision": "final-review"}},
+    {"event": "commit", "head": "H1", "expect": {"range": "{B}..{H1}"}},
+    {"event": "land-check", "expect": {"rc": 3}},
+    {"event": "follow", "command": "select", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "w1", "expect": {"worker_run": "w1"}},
+    {"event": "land-check", "expect": {"rc": 3, "commands": ["review-round", "land-check"]}}
+  ]
+}

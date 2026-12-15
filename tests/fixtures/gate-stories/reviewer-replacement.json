@@ -1,0 +1,18 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main"
+  },
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings"}},
+    {"event": "cap", "expect": {"rc": 0, "action": "select", "decision": "final-review"}},
+    {"event": "dispatch", "run": "final", "expect": {"rc": 0, "action": "record the unverified settings in the report", "worker_run": "final"}},
+    {"event": "dispatch", "run": "replacement", "expect": {"rc": 3, "action": "cap"}},
+    {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0, "action": "land-check", "cap_decision": "land", "range": "{B}..{H}"}},
+    {"event": "follow", "expect": {"rc": 0, "action": "land now", "used": "final"}, "command": "land-check"}
+  ]
+}

@@ -109,7 +109,7 @@ The performance guard measures selection on 200,000-row ledgers with warmed cach
 
 Run `repo.py lint` for Ruff and repository lint rules. Add `--base origin/main` to reject relaxed lint settings and report new duplicate top-level names. Run `repo.py lint --update-baseline` after shrinking an oversized file. When deleting an excepted file, remove its entries from `tools/lint-limits.json` and `ruff.toml`.
 
-Use `repo.py behaviour` for offline behavior probes and `repo.py conformance` for harness evidence. Run `repo.py golden-diff` when snapshots change. Update the [route map](tools/workflow-load.json) when a reading route changes and compare it with `repo.py load --full`.
+Use `repo.py behaviour` for offline behavior probes and `repo.py conformance` for harness evidence. Compare review decisions at committed HEAD with `python3 tools/repo.py gate-diff --base origin/main` using [gate stories](tests/fixtures/gate-stories/README.md). Run `repo.py golden-diff` when snapshots change. Update the [route map](tools/workflow-load.json) when a reading route changes and compare it with `repo.py load --full`.
 
 ### TypeScript development
 
