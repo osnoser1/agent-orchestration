@@ -103,6 +103,33 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, hi
     _validate_resolution_ranges(core, repo_dir, row, resolutions, options, history, retry)
 
 
+def _full_review_after_target_merges(core, repo_dir, source, examined):
+    """Verify that a full target-range review includes the fix after automatic merges."""
+    if source[0] == examined[0]:
+        return False
+    merge = core._sibling_module("orch_merge_review")
+    try:
+        merges, trailing, _ = merge._merge_chain(core, repo_dir, source, examined)
+    except ValueError:
+        return False
+    if not merges or not trailing or merges[-1][0] != examined[0]:
+        return False
+    previous = source
+    for step in merges:
+        if not merge._automatic_merge(core, repo_dir, previous, step):
+            return False
+        previous = step
+
+    def changed_paths(start, end):
+        rc, out = core._git(repo_dir, "--no-replace-objects", "diff", "--name-only", "-z", "--no-renames",
+                            "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", start, end, "--")
+        return set(out.split("\0")) - {""} if rc == 0 else set()
+
+    # An unrelated addition or a fix absent from the reviewed patch is insufficient.
+    fixes = changed_paths(previous[1], examined[1]) & changed_paths(*source)
+    return bool(fixes & changed_paths(*examined))
+
+
 def _validate_resolution_ranges(core, repo_dir, row, resolutions, options, history, retry):
     examined = row["base"], row["head"]
     delta = row.get("delta_from")
@@ -125,7 +152,8 @@ def _validate_resolution_ranges(core, repo_dir, row, resolutions, options, histo
                 continue
             if merge_sources is None:
                 merge_sources = core._sibling_module("orch_merge_review")._reviewed_merge_sources(core, repo_dir, examined, history)
-            if source in merge_sources:
+            if source in merge_sources or (row.get("result") == "clean"
+                                           and _full_review_after_target_merges(core, repo_dir, source, examined)):
                 continue
         run = prior["run_id"]
         command = retry(prior, [run], fix=True)

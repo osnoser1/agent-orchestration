@@ -1,0 +1,16 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B1", "head": "H1", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "risk": "high",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "r1", "result": "regression", "expect": {"rc": 0}},
+    {"event": "automatic-merge", "base": "B2", "head": "H3", "count": 2, "expect": {"rc": 0}},
+    {"event": "commit", "head": "before", "expect": {"rc": 0}},
+    {"event": "report", "run": "r2", "result": "clean", "args": ["--resolves", "r1"], "expect": {"rc": 1, "ledger_delta": []}},
+    {"event": "commit", "head": "H4", "expect": {"rc": 0}},
+    {"event": "report", "run": "r2", "result": "clean", "args": ["--resolves", "r1"], "expect": {"rc": 0, "range": "{B2}..{H4}", "resolves": ["r1"], "mode": "full"}},
+    {"event": "land-check", "expect": {"rc": 0, "action": "land now", "used": "r2"}}
+  ]
+}

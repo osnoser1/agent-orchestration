@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from orch_core import ForgeRange, LandingDecision, LandingPreflight
@@ -204,6 +204,30 @@ def _fetched_default_tips(core, root, item):
     return remotes, tips
 
 
+class ReviewBase(NamedTuple):
+    base: str | None
+    merge_base: str | None
+    target_tip: str | None
+    on_target: bool
+
+
+def resolve_review_base(core, root, head, *, supplied=None, target_tip=None, discover_ref=None):
+    """Resolve a review base and verify ancestry before substituting a supplied base."""
+    start = supplied or target_tip
+    merge_base = _landing_merge_base(core, root, start, head) if start and head else None
+    if target_tip is None and discover_ref is not None and merge_base == supplied:
+        return ReviewBase(merge_base, merge_base, None, False)
+    if target_tip is None and discover_ref is not None:
+        _, tips = _fetched_default_tips(core, root, core.ForgeItem.parse(discover_ref))
+        if len(tips) == 1:
+            target_tip = next(iter(tips))
+    on_target = bool(target_tip and (not supplied or supplied == target_tip or not core._git(
+        root, "--no-replace-objects", "merge-base", "--is-ancestor", supplied, target_tip,
+    )[0]))
+    base = merge_base if on_target or merge_base == supplied else None
+    return ReviewBase(base, merge_base, target_tip, on_target)
+
+
 def _local_landing_range(core, a, root, *, optional=False):
     """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
     item = core.ForgeItem.parse(a.ref)
@@ -223,15 +247,14 @@ def _local_landing_range(core, a, root, *, optional=False):
         base = core._opt_str(a, "base")
         # _landing_review rejects HEAD and unresolved bases with their own recovery instructions.
         if base not in (tip, "HEAD") and (commit := core._review_commit(root, base)):
-            rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip)
-            if rc:
+            if not resolve_review_base(core, root, None, supplied=commit, target_tip=tip).on_target:
                 fetch = core.shlex.join(("git", "-C", root, "fetch", remote))
                 mode = ("--plan",) if core._opt_bool(a, "plan") else ()
                 retry = core._land_check_command(a, *mode, omit=("base",))
                 raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {fetch}, then run {retry}")
         return tip, remote
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-    base = _landing_merge_base(core, root, tip, head) if head else None
+    base = resolve_review_base(core, root, head, target_tip=tip).base
     if not base:
         raise ValueError("pass --base and a checkout containing the head and a unique merge base")
     a.base, a.head = base, head
@@ -383,7 +406,7 @@ def _prepare_landing(core, a, repo_dir):
     if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()
                                  if key != "base_tip" or saved.get("queue") is not True):
         raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
-    base = _landing_merge_base(core, repo_dir, current["base"], current["head"])
+    base = resolve_review_base(core, repo_dir, current["head"], target_tip=current["base"]).base
     if not base:
         if one_call:
             remote = next(core._checkout_forge_remotes(repo_dir, item.repo), "origin")

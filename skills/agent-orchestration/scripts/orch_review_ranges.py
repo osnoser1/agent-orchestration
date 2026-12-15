@@ -292,7 +292,7 @@ def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options, *,
 
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
-                    rebase_errors, repo, fixed_repo, ref, rebase_author, chain=None, qualify_fix=None):
+                    rebase_errors, repo, fixed_repo, ref, rebase_author, chain=None, qualify_fix=None, target_tip=None):
     for row in rows:
         _check_review_range_keys(core, row)
     base_arg = core._opt_str(a, "base")
@@ -317,7 +317,9 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         return [], head, []
     # Keep the declared base for merge-chain diagnostics unless the merge-base has a receipt for this head.
     if local_remote and any(row.get("head") == head and row.get("base") != base for row in rows):
-        reviewed_base = core._landing_preflight._landing_merge_base(core, repo_dir, base, head)
+        reviewed_base = core._landing_preflight.resolve_review_base(
+            core, repo_dir, head, supplied=base, target_tip=target_tip,
+        ).base
         if reviewed_base and any((row.get("base"), row.get("head")) == (reviewed_base, head) for row in rows):
             base = reviewed_base
     if any("candidate_sha256" in row for row in rows):

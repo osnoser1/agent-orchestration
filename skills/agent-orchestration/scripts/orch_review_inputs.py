@@ -180,7 +180,7 @@ def _review_base_retry(core, a, root, base, head, *, delta=None):
 
 def _unverified_review_base(core, a, root, base, head, resolved, tip):
     landing = core._landing_preflight
-    target_base = landing._landing_merge_base(core, root, tip, head) if tip else None
+    target_base = landing.resolve_review_base(core, root, head, target_tip=tip).base
     if not resolved:
         reason = f"no unique merge-base for {base}..{head}"
     elif not tip:
@@ -204,18 +204,13 @@ def _unverified_review_base(core, a, root, base, head, resolved, tip):
 
 
 def review_merge_base(core, a, root, base, head, *, required=True):
-    landing = core._landing_preflight
-    resolved = landing._landing_merge_base(core, root, base, head)
-    if resolved == base:
-        return base
-    item = core.ForgeItem.parse(core._opt_str(a, "ref") or "")
-    _, tips = landing._fetched_default_tips(core, root, item)
-    tip = next(iter(tips)) if len(tips) == 1 else None
-    if resolved and tip and (base == tip or not core._git(
-            root, "--no-replace-objects", "merge-base", "--is-ancestor", base, tip)[0]):
-        return resolved
+    result = core._landing_preflight.resolve_review_base(
+        core, root, head, supplied=base, discover_ref=core._opt_str(a, "ref") or "",
+    )
+    if result.base:
+        return result.base
     if required:
-        raise ValueError(_unverified_review_base(core, a, root, base, head, resolved, tip))
+        raise ValueError(_unverified_review_base(core, a, root, base, head, result.merge_base, result.target_tip))
     return base
 
 

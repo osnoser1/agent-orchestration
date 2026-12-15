@@ -112,6 +112,9 @@ class History:
         kind = event["event"]
         if kind == "merge":
             self.base, self.head = behaviour.fixture_merge(self.repo, self.env, self.base, self.head)
+        elif kind == "automatic-merge":
+            updates = behaviour.fixture_automatic_merges(self.repo, self.env, self.base, self.head, event.get("count", 1))
+            self.base, self.head = updates[-1]
         elif kind == "rebase":
             self.git("checkout", "--detach", self.base)
             path = self.repo / event["base"]
@@ -131,7 +134,7 @@ class History:
             self.git("commit", "-am", event["head"])
         elif kind == "empty":
             self.git("commit", "--allow-empty", "-m", "empty")
-        if kind in ("merge", "rebase"):
+        if kind in ("merge", "automatic-merge", "rebase"):
             self.names[event["base"]] = self.base
             self.git("update-ref", self.target, self.base)
         self.head = self.git("rev-parse", "HEAD")
@@ -154,7 +157,7 @@ class History:
         kind = event["event"]
         if "checkout" in event:
             self.git("checkout", "--detach", self.names[event["checkout"]])
-        if kind in ("merge", "rebase", "commit", "empty", "amend"):
+        if kind in ("merge", "automatic-merge", "rebase", "commit", "empty", "amend"):
             self.advance(event)
             kind = "scope"
         self.ref = event.get("ref", self.ref)
