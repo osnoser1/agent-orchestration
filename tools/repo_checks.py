@@ -38,16 +38,16 @@ _CI_WEIGHT_REFRESH = ("after a full validate run, refresh weights with python3 -
                       "--record-weights-from-ci <run-id of a green full validate run for this commit>")
 
 
-_RUN_FIELDS = {"run_id", "worker_run", "author_run_id", "runId", "childRunId", "complete_event", "run"}
+_RUN_FIELDS = {"run_id", "worker_run", "author_run_id", "runId", "childRunId", "complete_event", "run", "implementer_run", "resolves"}
 
 
-def _raw_run(node):
+def _raw_run(node, aliases):
     if isinstance(node, ast.Name):
-        return node.id in _RUN_FIELDS
+        return node.id in _RUN_FIELDS or node.id in aliases
     if isinstance(node, ast.Attribute):
         return node.attr in _RUN_FIELDS
     if isinstance(node, (ast.Tuple, ast.List)):
-        return any(_raw_run(item) for item in node.elts)
+        return any(_raw_run(item, aliases) for item in node.elts)
     if isinstance(node, ast.Subscript):
         field = node.slice
     elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
@@ -57,19 +57,53 @@ def _raw_run(node):
     return isinstance(field, ast.Constant) and field.value in _RUN_FIELDS
 
 
+def _local_nodes(scope):
+    for node in ast.iter_child_nodes(scope):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            yield node
+            yield from _local_nodes(node)
+
+
+def _run_aliases(nodes):
+    assignments = [(node.targets if isinstance(node, ast.Assign) else [node.target], node.value)
+                   for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value]
+    aliases = set()
+    while True:
+        found = {target.id for targets, value in assignments if _raw_run(value, aliases)
+                 for target in targets if isinstance(target, ast.Name)}
+        if found <= aliases:
+            return aliases
+        aliases.update(found)
+
+
+def _run_bypass(node, aliases):
+    if isinstance(node, ast.Compare):
+        for left, op, right in zip([node.left, *node.comparators], node.ops, node.comparators):
+            if isinstance(op, (ast.Is, ast.IsNot)) and any(isinstance(v, ast.Constant) and v.value is None for v in (left, right)):
+                continue
+            if isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot, ast.In, ast.NotIn)) and (
+                    _raw_run(left, aliases) or _raw_run(right, aliases)):
+                return True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        owner, method = node.func.value, node.func.attr
+        if method == "fullmatch" and getattr(owner, "attr", getattr(owner, "id", "")) == "RUN_ID":
+            return any(_raw_run(arg, aliases) for arg in node.args)
+        if method in ("eq", "ne", "__eq__", "__ne__"):
+            return any(_raw_run(arg, aliases) for arg in (owner, *node.args))
+    return False
+
+
 def check_run_comparisons(tree, path, report):
     if path == ORCH_SCRIPTS + "orch_gate_identity_runs.py":
         return
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Compare):
+    for scope in ast.walk(tree):
+        if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             continue
-        left = node.left
-        for op, right in zip(node.ops, node.comparators):
-            direct = isinstance(op, (ast.Eq, ast.NotEq)) and (_raw_run(left) or _raw_run(right))
-            membership = isinstance(op, (ast.In, ast.NotIn)) and _raw_run(left)
-            if direct or membership:
+        nodes = list(_local_nodes(scope))
+        aliases = _run_aliases(nodes)
+        for node in nodes:
+            if _run_bypass(node, aliases):
                 report.error("run-identity", f"{path}:{node.lineno}: use core._runs.same or core._runs.key for turn comparisons")
-            left = right
 
 
 def check_python_floor_declarations(root, texts, cli_description, report):

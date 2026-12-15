@@ -73,7 +73,7 @@ except ModuleNotFoundError:
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
-                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None):
+                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None, recording_run=None):
     rounds = {}
     if entries is None:
         entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
@@ -82,6 +82,8 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
         if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
             matched.append(((pos, row_ref), row))
+        elif recording_run and row.get("event") == "review-round" and core._runs.same(row.get("run_id"), recording_run):
+            raise ValueError("dispatch a fresh reviewer turn and rerun review-round with --run-id $REVIEW_RUN_ID")
     for (pos, row_ref), row in core._runs.historical(matched) if ref is not None else matched:
         remember_round(core, rounds, row_ref, pos, row, validate, defer_range_diff_validation)
     return list(rounds.values())
@@ -100,7 +102,8 @@ def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("impl
     ref_key = key(ref)
     return {
         run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
-        if (run := core._runs.key(row.get("worker_run", row.get("run_id"))))
+        for field in ("run_id", "worker_run")
+        if (run := core._runs.key(row.get(field)))
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
@@ -193,27 +196,6 @@ def _merge_request(core, repo_dir, record, command_args):
     return requested
 
 
-def _recording_history(core, path, record, names, aliases):
-    if record["event"] == "self-review":
-        return _review_rows(core, path, record["repo"], record["ref"], event="self-review", aliases=aliases, strict=True, names=names)
-    cap = core._sibling_module("orch_review_cap")
-
-    if core.ForgeItem.parse(record["ref"]):
-        key = core._sibling_module("orch_forge").landing_ref_key(core, record["ref"])
-    else:
-        def key(ref):
-            return cap.cap_ref_key(core, ref)
-
-    scoped = _review_rows(core, path, record["repo"], key(record["ref"]), aliases=aliases,
-                          strict=True, names=names, ref_key=key)
-    prior = next((r for r in scoped if core._runs.same(r.get("run_id"), record["run_id"])), None)
-    if prior and prior["ref"] != record["ref"]:
-        if any(record.get(k) != prior.get(k) for k in ("base", "head", "delta_from")):
-            raise ValueError("dispatch a fresh reviewer turn and rerun review-round with its own --run-id")
-        record["ref"] = prior["ref"]
-    return [row for row in scoped if row["ref"] == record["ref"]]
-
-
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -223,7 +205,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))
-        rows = _recording_history(core, path, record, names, aliases)
+        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names,
+                            recording_run=run_id if event == "review-round" else None)
         n = next((i for i, row in enumerate(rows, 1) if core._runs.same(row.get("run_id"), run_id)), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []

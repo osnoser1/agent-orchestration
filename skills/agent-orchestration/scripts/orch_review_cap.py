@@ -88,13 +88,12 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     return None
 
 
-def _update_conflict(core, path, repo, ref, assets, decision, selection, run, base, head):
+def _update_conflict(core, path, repo, assets, decision, selection, run, base, head):
     aliases = core._repo_aliases(assets)
     entries = core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
     for _, row in entries:
         if (row.get("event") != "select" or row.get("role") != "reviewer"
                 or not core._repo_identity.matches_row(core, row, {repo}, aliases)
-                or cap_ref_key(core, row.get("ref")) != cap_ref_key(core, ref)
                 or row.get("cycle") != decision.get("cycle")):
             continue
         if _reviewed_range(row) == (base, head):
@@ -132,7 +131,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                     a.run_id = core._opt_str(a, "run_id") or "auto"
                     return _filter_authors(core, a, assets, root, repo, ref, authors)
                 if bind:
-                    conflict = _update_conflict(core, path, repo, ref, assets, decision, a.selection, run, base, head)
+                    conflict = _update_conflict(core, path, repo, assets, decision, a.selection, run, base, head)
                     if conflict:
                         return conflict
                     bind(None)
@@ -401,11 +400,14 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
             continue
         if event == "select-receipt":
             receipts[run] = entry.get("rung")
+        if event == "select" and entry.get("worker_run") and not core._runs.same(entry["worker_run"], row["run_id"]):
+            return False
         if (event == "select" and core._runs.same(entry.get("worker_run"), row["run_id"])
                 and receipts.get(run) and receipts[run] == entry.get("requested")
                 and all(entry.get(k) == row.get(k) for k in ("provider", "effort"))
                 and isinstance(model := entry.get("model"), str) and resolve(model)[0] == reviewer):
             bound = entry
+            break
     if not bound:
         return False
     if required is None:

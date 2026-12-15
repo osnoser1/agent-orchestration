@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests._isolation import isolate_module, run_cli
+from tests._isolation import isolate_module, run_cli, run_orch
 from tests._orch_test_support import orch
 from tests.test_land_receipts import ReceiptFixture, SKILL
 
@@ -77,6 +77,19 @@ class RunIdentity(unittest.TestCase):
                 match = lookup({"run_key": usage._run_key("t3", value)}, None)
                 self.assertEqual(match["worker_run"], value)
 
+    def test_worker_and_selection_are_both_excluded_from_review(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "ledger.jsonl"
+            row = dict(event="select", role="implementer", repo="app", ref="PR-7", run_id="pick", worker_run="turn%3A1")
+            path.write_text(json.dumps(row) + "\n")
+            authors = orch._review_author_runs(str(path), "PR-7", {"app"}, {}, strict=True)
+            self.assertEqual(authors, {"turn%3A1", "pick"})
+
+    def test_exact_run_marker_does_not_change_attestation_digest(self):
+        policy = orch._sibling_module("orch_landing_policy")
+        row = {"run_id": "turn", "result": "clean"}
+        self.assertEqual(policy.status_digest(orch, row), policy.status_digest(orch, dict(row, exact_run=True)))
+
     def test_failed_paired_write_does_not_claim_cap(self):
         receipts = orch._sibling_module("orch_selection_receipts")
         receipt = {"run_id": "pick", "rung": "pool-b:engine-b@high"}
@@ -122,9 +135,37 @@ class ReviewAttempts(ReceiptFixture, unittest.TestCase):
                          (self.base, self.head, "one", self.run_id))
         self.assertTrue(decision["cycle"])
         self.cli(*args, "one")
-        self.cli(*args, "two", rc=1)
+        conflict = self.cli(*args, "two", rc=1)
+        self.assertIn("--selection=one", conflict)
+        self.assertIn("--worker-run=" + self.run_id, conflict)
         self.cli(*args, "one", "--worker-run", "another", rc=1)
         self.assertEqual(self.claims(), claimed)
+
+    def test_recorded_turn_cannot_claim_the_final_review(self):
+        out = self.cli("dispatch-check", "--final-review", *self.args, "--role", "reviewer",
+                       "--expected", "pool-b:engine-b@high", "--worker-run", "initial", rc=3)
+        self.assertIn("fresh reviewer", out)
+        self.assertFalse(self.claims())
+
+    def test_dispatch_failure_leaves_neither_half_of_the_binding(self):
+        self.cli("select", "--final-review", "--role", "reviewer", *self.args, "--run-id", "pick",
+                 "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b")
+        append = orch._append_ledger
+        writes = []
+
+        def fail_claim(path, row, *args, **kwargs):
+            if row["event"] == "review-cap" or kwargs.get("companion"):
+                writes.append((row["event"], (kwargs.get("companion") or {}).get("event")))
+                raise OSError("claim write failed")
+            return append(path, row, *args, **kwargs)
+
+        args = ["dispatch-check", "--final-review", *self.args, "--observed", str(self.obs), "--selection", "pick",
+                "--catalog", str(self.catalog)]
+        with patch.object(orch, "_append_ledger", side_effect=fail_claim):
+            rc, out = run_orch(orch, str(SKILL / "scripts/orch.py"), args, self.root, self.env)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(writes, [("select", "review-cap")])
+        self.assertFalse(self.claims())
 
     def test_racing_dispatches_leave_one_consistent_pair(self):
         def dispatch(pick):
@@ -158,3 +199,19 @@ class ReviewAttempts(ReceiptFixture, unittest.TestCase):
         self.cli("dispatch-check", "--final-review", *self.args, "--role", "reviewer",
                  "--expected", "pool-b:engine-b@high", "--observed", str(self.obs))
         self.assertEqual(self.claims()[0]["worker_run"], self.run_id)
+
+class HistoricalReviews(ReceiptFixture, unittest.TestCase):
+    def test_only_legacy_decoded_rounds_fold_into_an_encoded_turn(self):
+        self.scope()
+        self.record("a:b", self.head, "--finding-class", "security", result="findings")
+        self.record("a%3Ab", self.head)
+        entries = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        rounds = [row for row in entries if row["event"] == "review-round"]
+        self.assertTrue(all(row.get("exact_run") for row in rounds))
+        self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 2)
+        rounds[0].pop("exact_run")
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in entries))
+        before = self.ledger.read_bytes()
+        self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 1)
+        self.assertIn("land now", self.land())
+        self.assertTrue(self.ledger.read_bytes().startswith(before))

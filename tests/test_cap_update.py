@@ -59,19 +59,19 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.git("commit", "-am", "Feature")
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
-        self.pin_review()
+        self.pin_review("setup-")
 
-    def pin_review(self):
+    def pin_review(self, prefix=""):
         self.scope()
         self.review_limit(1)
-        self.record("initial", self.head, result="findings")
+        self.record(prefix + "initial", self.head, result="findings")
         args = ["--repo-dir", str(self.checkout), "--ref", self.ref]
         self.cli("review-round", "--cap", *args, *self.range)
         self.cli("dispatch-check", "--final-review", *args, "--role", "reviewer",
-                 "--expected", "pool-b:engine-b@high", "--worker-run", "final")
-        self.record("final", self.head)
+                 "--expected", "pool-b:engine-b@high", "--worker-run", prefix + "final")
+        self.record(prefix + "final", self.head)
 
-    def bind_update(self, *, retry=False, run="run-api", model="engine-b"):
+    def prepare_update(self, run, model="engine-b"):
         action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]
         commands = [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")
                     if part.startswith("run orch.py ")]
@@ -83,6 +83,10 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("dispatch reviewer pool-b", self.cli(*select))
         observation = dict(run=run, provider="pool-b", model=model, effort="high", service_tier="default")
         (self.root / dispatch[dispatch.index("--observed") + 1]).write_text(json.dumps(observation))
+        return dispatch, review, land
+
+    def bind_update(self, *, retry=False, run="run-api", model="engine-b"):
+        dispatch, review, land = self.prepare_update(run, model)
         if retry:
             wrong = dispatch.copy()
             wrong[wrong.index("--base") + 1] = self.base
@@ -100,6 +104,42 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             wrong[wrong.index("--base") + 1] = self.base
             self.assertIn("then run orch.py review-round", self.cli(*wrong, rc=1))
         return review, land
+
+    def test_return_to_bound_range_cannot_replace_pending_findings(self):
+        original = self.head
+        _, base, head = self.merge_update(False, scope=False)
+        first, review, _ = self.prepare_update("w1")
+        self.cli(*first)
+        (self.root / review[review.index("--from-report") + 1]).write_text(
+            "VERDICT: findings\nFINDINGS: regression-vs-base=1\n")
+        self.merge_update(False, scope=False, old_head=original, upstream="b-main-2")
+        self.bind_update(run="w2")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.git("checkout", "-q", "--detach", head)
+        self.range = ["--base", base, "--head", head]
+        dispatch, review3, land = self.prepare_update("w3")
+        for args in (dispatch, [arg for arg in dispatch if arg != "--final-review"]):
+            with self.subTest(args=args):
+                out = self.cli(*args, rc=3)
+                self.assertIn("--worker-run=w1", out)
+                self.assertIn("--selection=" + first[first.index("--selection") + 1], out)
+        (self.root / review3[review3.index("--from-report") + 1]).write_text("VERDICT: clean\n")
+        self.assertIn("dispatch-check", self.cli(*review3, rc=1))
+        self.assertNotIn("action: land now", self.cli(*land, rc=3))
+
+    def test_legacy_duplicate_binding_cannot_replace_first_turn(self):
+        self.merge_update(False, scope=False)
+        self.bind_update(run="w1")
+        dispatch, review, land = self.prepare_update("w2")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        first = next(row for row in rows if row.get("worker_run") == "w1" and row["event"] == "select")
+        second = dict(first, worker_run="w2", run_id=dispatch[dispatch.index("--selection") + 1])
+        second.pop("idempotency_key", None)
+        with self.ledger.open("a") as stream:
+            stream.write(json.dumps(second) + "\n")
+        (self.root / review[review.index("--from-report") + 1]).write_text("VERDICT: clean\n")
+        self.assertIn("select --role reviewer", self.cli(*review, rc=1))
+        self.assertNotIn("action: land now", self.cli(*land, rc=3))
 
     def route(self, *, retry=False, model="engine-b"):
         review, land = self.bind_update(retry=retry, model=model)

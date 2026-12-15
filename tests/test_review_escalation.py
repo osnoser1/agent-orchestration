@@ -44,7 +44,7 @@ class ReviewEscalationTests(RetroWorkspace):
                                 "--reviewer", "pool-a:gpt-6-1-terra@high", "--implementer", "gpt-6-2-sol")
             self.assertEqual(rc, 0, out)
             self.assertEqual("--findings 2" in out, n == 2)
-        rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-72", "--run-id", "r1",
+        rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-72", "--run-id", "r3",
                             "--result", "design-gap")
         self.assertEqual(rc, 0, out)
         self.assertIn("stop-and-redesign", out)
@@ -136,7 +136,7 @@ class ReviewEscalationTests(RetroWorkspace):
 
     def test_redesign_below_threshold_uses_rework(self):
         for result in ('design-gap', 'regression'):
-            rc, out = self.orch('review-round', '--repo', 'app', '--ref', result, '--run-id', 'r1',
+            rc, out = self.orch('review-round', '--repo', 'app', '--ref', result, '--run-id', f'r-{result}',
                                 '--result', result)
             self.assertEqual(rc, 0, out)
             self.assertIn('--cause rework', out)

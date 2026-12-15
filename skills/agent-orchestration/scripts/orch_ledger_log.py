@@ -189,7 +189,7 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
         entry["run_id"] = run_id
     elif run_id is not None:
         if not core._runs.key(run_id):
-            print(f"error: invalid --run-id {run_id!r}; expected a turn ID matching {core.RUN_ID.pattern}")
+            print(f"error: invalid --run-id {run_id!r}; expected {core._runs.EXPECTED}")
         core._action("use a valid --run-id on an implementer select or a handback")
         return 1
     if raw_tier is None and event == "complete" and "quota_multiplier" in core._map(prior_select):

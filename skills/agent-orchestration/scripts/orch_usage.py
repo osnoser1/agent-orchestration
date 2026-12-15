@@ -117,7 +117,7 @@ def _field(value, provenance="observed", **metadata):
 
 def _run_key(source, run_id):
     if source not in SOURCES or not _runs.key(run_id):
-        raise UsageError("pass a harness run or turn ID of 1–200 letters, digits, dots, underscores, colons or dashes")
+        raise UsageError(f"pass --run-id with {_runs.EXPECTED}")
     return sha256(json.dumps([source, run_id]).encode()).hexdigest()
 
 
@@ -490,19 +490,19 @@ def _claude_requests(data, record=None, *, damaged=False):
         kind, request = "request", row.get("requestId")
         if request is None:
             kind, request = "message", message.get("id")
-        run = None
+        request_digest = None
         if isinstance(request, str) and RUN_ID.fullmatch(request):
-            run = sha256(json.dumps([kind, request]).encode()).hexdigest()
-            if _runs.key(run) in seen:
+            request_digest = sha256(json.dumps([kind, request]).encode()).hexdigest()
+            if request_digest in seen:
                 continue
-            seen.add(run)
+            seen.add(request_digest)
         total = _metric(fresh + cache_read + cache_write) if None not in (fresh, cache_read, cache_write) else None
         metrics = {"input_tokens": total, "cached_input_tokens": cache_read, "cache_write_input_tokens": cache_write,
                    "output_tokens": output, "context_input_tokens": total, "context_cached_input_tokens": cache_read}
         thread = row.get("agentId") if sidechain else session
         if not isinstance(model, str) or "/" in model:
             model = None
-        yield Observation(run, thread, row.get("timestamp"), metrics, model, None, sidechain=sidechain,
+        yield Observation(request_digest, thread, row.get("timestamp"), metrics, model, None, sidechain=sidechain,
                           service_tier=usage.get("speed"))
 
 

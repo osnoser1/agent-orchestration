@@ -142,9 +142,16 @@ def _binding_inputs(core, a, receipt, raw, worker, run, executed):
 
 def _checked_observation(core, a, catalog, assets, harness, worker, run, *, expected_tier=None):
     raw = _dispatch_observed(core, a, catalog, assets, harness, expected_tier=expected_tier)
-    if ((worker and raw.get("worker") and worker != raw["worker"])
-            or (run and raw.get("run") and not core._runs.same(run, raw["run"]))):
+    if worker and raw.get("worker") and worker != raw["worker"]:
         raise ValueError("use an observation for the recorded worker and run")
+    observed = raw.get("run")
+    if run and observed and not core._runs.same(run, observed):
+        path = core._opt_str(a, "ledger") or core.def_ledger(core._opt_str(a, "assets") or core.def_assets())
+        if not core._runs.observed_hint(run, observed, core._ledger.backend(path).iter_decisions()):
+            if not core._runs.key(observed):
+                core._sibling_module("orch_selection_receipts").require_worker_run(core, observed)
+            raise ValueError(f"use an observation for the recorded worker and run or pass --worker-run={observed}")
+        a.worker_run = observed
     return raw
 
 
@@ -313,7 +320,7 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         binding = gate_inputs.get("binding")
         run = binding["run"] if binding else core._opt_str(a, "worker_run")
         if core._runs.key(run):
-            row.update(run_id=run, effective="{provider}:{model}@{effort}".format(**gate_inputs["reported"]))
+            row.update(run_id=run, exact_run=True, effective="{provider}:{model}@{effort}".format(**gate_inputs["reported"]))
         if binding and binding["executed"] is not None:
             row["executed_model"] = binding["executed"]
     retry = "restore ledger access and rerun the same check"
@@ -357,15 +364,17 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
     run = core._opt_str(a, "worker_run")
     if run is not None:
         receipts.require_worker_run(core, run)
-    if ((run and bound and not core._runs.same(bound.get("worker_run"), run))
-            or (worker and bound.get("worker") not in (None, worker))):
+    if worker and bound.get("worker") not in (None, worker):
         raise ValueError("use the worker and turn already bound to this selection receipt")
     check = _check_dispatch(
         core=core, a=a, ap=ap, assets=assets, now=now, harness=harness,
         receipt=receipt, run=run or bound.get("worker_run"), worker=worker or bound.get("worker"),
     )
+    turn = check[-1]["binding"]["run"]
     if check[0] != "mismatch":
-        receipts.require_worker_run(core, check[-1]["binding"]["run"])
+        receipts.require_worker_run(core, turn)
+    if bound and not core._runs.same(bound.get("worker_run"), turn):
+        raise ValueError(f"use an observation for the recorded worker and run with --worker-run={bound['worker_run']}")
     return check, receipt
 
 
@@ -387,6 +396,8 @@ def dispatch_check_cmd(core, a):
         repo = loaded[0]["repo"] if loaded else None
         if loaded and (loaded[0].get("base"), loaded[0].get("head")) != (a.base, a.head):
             raise ValueError("run " + receipts.retry_dispatch(core, a, loaded[0]))
+        if loaded and loaded[0].get("base") and loaded[0].get("head"):
+            a.final_review = True
         cap = core._sibling_module("orch_review_cap")
         if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo, verifying=a.final_review):
             core._action(hold)
