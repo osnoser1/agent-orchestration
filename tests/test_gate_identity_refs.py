@@ -19,6 +19,29 @@ def stored(value, *remotes, namespace="example"):
 
 
 class RefIdentity(unittest.TestCase):
+    def test_non_forge_urls_keep_identity_and_filter_credentials(self):
+        bug = "https://bugzilla.example/show_bug.cgi"
+        pairs = (
+            (bug + "?id=101&private_token=FAKE-TOKEN&next=a%2Fb#details", bug + "?id=101&next=a%2Fb#details"),
+            (bug + "?%41PI_KEY=FAKE-TOKEN&id=202", bug + "?id=202"),
+            (bug + "?id=101;CUSTOM_TOKEN=FAKE-TOKEN;format=xml", bug + "?id=101;format=xml"),
+            (bug + "?id=101&token=FAKE-TOKEN;FAKE-SUFFIX", bug + "?id=101"),
+            (bug + "?id=101#access_token=FAKE-TOKEN", bug + "?id=101"),
+            (bug + "?id=101#discussion?access_token=FAKE-TOKEN", bug + "?id=101#discussion"),
+            ("https://review.example.org/#/c/101/?sig=FAKE-TOKEN&tab=diff", "https://review.example.org/#/c/101/?tab=diff"),
+            ("ssh://git:FAKE-TOKEN@[2001:db8::1]:22/team/example?rev=1#stable",
+             "ssh://[2001:db8::1]:22/team/example?rev=1#stable"),
+            ("git@forge.test:team/example", "git@forge.test:team/example"),
+        )
+        for raw, clean in pairs:
+            with self.subTest(ref=raw):
+                self.assertEqual(refs.strip_url_credentials(raw), clean)
+        for key in ("token", "private_token", "access_token", "auth", "password", "passwd", "secret",
+                    "key", "api_key", "sig", "signature", "session", "custom_token"):
+            with self.subTest(key=key):
+                self.assertEqual(refs.strip_url_credentials(f"{bug}?id=101&{key.upper()}=FAKE-TOKEN"),
+                                 f"{bug}?id=101")
+
     def test_versioned_rows_ignore_labels_and_invalid_proofs(self):
         repo = "forge.test/group/sub/example"
         target = stored(repo + "#7", repo)
@@ -125,6 +148,26 @@ class RefIdentity(unittest.TestCase):
 class ChangeLedger(ReceiptFixture, unittest.TestCase):
     def rows(self, event):
         return [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row["event"] == event]
+
+    def test_query_and_fragment_changes_do_not_inherit_landing_or_review_evidence(self):
+        for index, template in enumerate((
+            "https://bugzilla.example/show_bug.cgi?id={}",
+            "https://review.example.org/#/c/{}/",
+        )):
+            with self.subTest(template=template):
+                self.ledger = self.root / f"items-{index}.jsonl"
+                self.env["AGENT_ORCHESTRATION_ASSETS"] = str(self.root / f"assets-{index}.yaml")
+                self.ref = template.format(101)
+                self.scope()
+                self.assertIn("round: 1/3", self.record("a1", self.head))
+                self.assertIn("action: land now", self.land())
+                self.ref = template.format(202)
+                self.assertIn("action: hold landing", self.land(rc=3))
+                self.advance(f"change {index}")
+                self.ref = template.format(101)
+                self.assertIn("round: 2/3", self.record("a2", self.head))
+                self.ref = template.format(202)
+                self.assertIn("round: 1/3", self.record("b1", self.head))
 
     def test_ref_credentials_are_removed_before_recording_or_output(self):
         self.git("remote", "add", "origin", "https://github.com/team/example.git")

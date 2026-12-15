@@ -16,6 +16,29 @@ setUpModule = isolate_module
 
 
 class PlanItems(PlanItemsFixture, unittest.TestCase):
+    def test_ref_lists_keep_other_items_and_sanitize_urls_in_every_position(self):
+        url = "https://github.com/demo/library/pull/7"
+        secret = "https://FAKE-USER:FAKE-TOKEN@github.com/demo/library/pull/7"
+        for raw, expected in (
+            (url + ", #5", url + ", #5"),
+            (url + " #5", url + " #5"),
+            (url + "?diff=split, #5", url + ", #5"),
+            (secret + ", #5", url + ", #5"),
+            ("#5; " + secret, "#5; " + url),
+            (f"[#7]({secret}#discussion)", f"[#7]({url})"),
+            ("https://bugzilla.example/show_bug.cgi?id=(101)&auth=FAKE-TOKEN, #5",
+             "https://bugzilla.example/show_bug.cgi?id=(101), #5"),
+            ("https://FAKE(USER):FAKE-TOKEN@[2001:db8::1]/g/r/pull/7, #5",
+             "https://[2001:db8::1]/g/r/pull/7, #5"),
+        ):
+            with self.subTest(ref=raw):
+                result = run_cli(ORCH, "item", "sample", "Item one", "--ref", raw, "--json",
+                                 "--assets", str(self.assets), cwd=self.root, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(expected, self.plan.read_text())
+                self.assertNotIn("FAKE-", result.stdout + result.stderr + self.plan.read_text())
+                self.assertEqual(result.stderr.count("advisory:"), int(raw != expected))
+
     def test_owner_guidance_uses_harness_override(self):
         env = {**os.environ, "T3CODE_THREAD_ID": "t3-owner", "CODEX_THREAD_ID": " codex-owner ",
                "AGENT_ORCHESTRATION_HARNESS": "codex"}

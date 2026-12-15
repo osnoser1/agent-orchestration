@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import sys
 
 
 _MARKER = "<!-- orch:paused "
@@ -42,16 +41,25 @@ def _records(plan):
     return plan["pause_records"]
 
 
-def _hold(plan, key):
+def _display_key(core, key):
+    if key.startswith("ref "):
+        try:
+            return "ref " + core._refs.strip_url_credentials(key[4:])
+        except ValueError:
+            return "ref <invalid URL>"
+    return key
+
+
+def _hold(core, plan, key):
     slug = os.path.basename(plan["path"]).removesuffix(".md")
-    kind, _, value = key.partition(" ")
+    kind, _, value = _display_key(core, key).partition(" ")
     scope = f"{kind} {slug}" + (f"/{value}" if value else "")
     return f"hold {scope} until the owner resumes it"
 
 
 def plan_holds(core, plan):
     _, records = _records(plan)
-    return [_hold(plan, key) for key in (("plan",) if "plan" in records else records)]
+    return [_hold(core, plan, key) for key in (("plan",) if "plan" in records else records)]
 
 
 def read_pause_plan(core, path):
@@ -70,6 +78,10 @@ def _ref_key(core, value, repo):
     if not isinstance(value, str):
         return ""
     value = value.strip()
+    try:
+        value = core._refs.strip_url_credentials(value)
+    except ValueError:
+        return value  # Preserve the key of an invalid URL written by an earlier version.
     matches = list(core._forge_matches(value))
     if len(matches) == 1 and not matches[0]["last"] and matches[0].span() == (0, len(value)):
         match = matches[0]
@@ -121,7 +133,7 @@ def pause_scope(core, plan, *, ref=None, thread=None, records=None):
 
 def plan_hold(core, plan, **target):
     if key := pause_scope(core, plan, **target):
-        return _hold(plan, key)
+        return _hold(core, plan, key)
     return None
 
 
@@ -189,7 +201,7 @@ def _scan_hold(core, plans, ref, thread, unreadable):
             unreadable.add(exc.path)
             continue
         if key:
-            return _hold(plan, key)
+            return _hold(core, plan, key)
     return None
 
 
@@ -204,7 +216,7 @@ def work_hold(core, a, ap, *, ref=None, thread=None, path=None):
         except (OSError, ValueError):
             raise PauseStateError(path) from None
         key = _matching_scope(core, plan, ref, thread, explicit=True)
-        return _hold(plan, key) if key else None
+        return _hold(core, plan, key) if key else None
     if not (ref or thread):
         return None
     unreadable = set()
@@ -314,12 +326,12 @@ def _unmatched_resume(core, a, path, key, records):
         return 1
     commands = []
     for scope in records:
-        kind, _, value = scope.partition(" ")
+        kind, _, value = _display_key(core, scope).partition(" ")
         flags = [f"--{kind}={value}"] if value else []
         commands.append(core._orch_command(a, "resume", "--plan", a.plan, *flags, preserve=("assets", "plans_dir")))
     decision = "confirm the intended scope with the owner, then run " + " or ".join(commands)
     if not core._FULL and len("action: " + decision) > core.PLAN_LINE_MAX:
-        keys = core._shown(", ".join(records), 100)
+        keys = core._shown(", ".join(_display_key(core, scope) for scope in records), 100)
         decision = f"review the active scopes ({keys}) with " + board
     core._action(decision)
     return 1
@@ -329,7 +341,7 @@ def pause_cmd(core, a):
     core._begin(a)
     ap = a.assets or core.def_assets()
     path = core._item_path(a, a.plan, ap)
-    command = core._orch_command(a, a.cmd, *(sys.argv[sys.argv.index(a.cmd) + 1:]))
+    command = core._orch_command(a, a.cmd, *a._retry_args)
     try:
         os.stat(path)
         with core._file_lock(path + ".items.lock"):
@@ -374,7 +386,7 @@ def pause_cmd(core, a):
         core._action(core._orch_command(a, a.cmd, "--help"))
         return 1
     if a.cmd == "pause":
-        print(f"paused: {_hold(plan, key).removeprefix('hold ').removesuffix(' until the owner resumes it')}")
+        print(f"paused: {_hold(core, plan, key).removeprefix('hold ').removesuffix(' until the owner resumes it')}")
         try:
             targets = _cancel_targets(core, a, ap, plan, key)
         except (OSError, ValueError, core._AssetsReadError) as exc:
@@ -389,11 +401,11 @@ def pause_cmd(core, a):
                 decision = "rerun with --full, then " + decision
             core._action(decision)
         else:
-            core._action(_hold(plan, key))
+            core._action(_hold(core, plan, key))
         return 0
-    print(f"resumed: {key}")
+    print(f"resumed: {_display_key(core, key)}")
     if key == "plan":
-        core._action("; ".join(_hold(plan, remaining) for remaining in records) or "none")
+        core._action("; ".join(_hold(core, plan, remaining) for remaining in records) or "none")
     else:
         core._action(plan_hold(core, plan, records=records, ref=key.split(" ", 1)[1]) or "none")
     return 0

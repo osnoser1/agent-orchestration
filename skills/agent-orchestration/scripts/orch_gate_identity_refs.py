@@ -5,7 +5,7 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import cached_property
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 
 _current = ContextVar("change_input", default=None)
@@ -14,18 +14,60 @@ _SHORT = re.compile(r"(?:pr[-_ #]+|#)?([0-9]+)", re.I)
 _ROUTE = re.compile(r"/(.+)/(pulls?|pull-requests|issues|merge_requests)/([1-9][0-9]*)(?:/[^?#]*)?", re.I)
 _REPO = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+")
 _URL_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_REF_URL = re.compile(
+    rf"(?<=\(){_URL_PREFIX.pattern}(?:\([^()\s]*\)|[^()\s])+?(?=\))"
+    rf"|{_URL_PREFIX.pattern}[^\s,;<>]+"
+)
+_CREDENTIAL_KEYS = frozenset((
+    "token", "auth", "password", "passwd", "secret", "key", "api_key",
+    "sig", "signature", "session",
+))
+
+
+def _public_params(marker, params):
+    parts = re.split(r"(&|;(?=[^;&=]+=))", params)
+    kept = []
+    for index in range(0, len(parts), 2):
+        field = parts[index]
+        key, equals, _ = field.partition("=")
+        key = unquote_plus(key).casefold()
+        if equals and (key in _CREDENTIAL_KEYS or key.endswith("_token")):
+            continue
+        if kept:
+            kept.append(parts[index - 1])
+        kept.append(field)
+    return marker + "".join(kept) if kept else ""
+
+
+def _url_route(url):
+    return _ROUTE.fullmatch(url.path) if url.scheme in ("http", "https") else None
 
 
 def strip_url_credentials(ref):
-    """Keep the URL's scheme, host and path. Leave non-URL refs intact."""
+    """Keep URL identity while excluding credentials and forge navigation."""
     value = ref.strip()
     if not (prefix := _URL_PREFIX.match(value)):
         return ref
     url = urlsplit(value)
-    _, userinfo, host = url.netloc.rpartition("@")
-    if not userinfo and "?" not in value and "#" not in value:
+    host = url.netloc.rpartition("@")[2]
+    before_fragment, fragment_mark, _ = value.partition("#")
+    query_mark = "?" if "?" in before_fragment else ""
+    suffix = ""
+    if not _url_route(url):
+        suffix = _public_params(query_mark, url.query)
+        anchor, separator, query = url.fragment.partition("?")
+        if separator and "=" not in anchor:
+            suffix += fragment_mark + anchor + _public_params(separator, query)
+        else:
+            suffix += _public_params(fragment_mark, url.fragment)
+    if host == url.netloc and suffix == f"{query_mark}{url.query}{fragment_mark}{url.fragment}":
         return ref
-    return f"{prefix[0]}{host}{url.path}"
+    return f"{prefix[0]}{host}{url.path}{suffix}"
+
+
+def strip_ref_list_credentials(refs):
+    """Retain separators, labels and Markdown around the URLs in a Ref cell."""
+    return _REF_URL.sub(lambda match: strip_url_credentials(match[0]), refs)
 
 
 def _repository(repo):
@@ -45,8 +87,7 @@ def _claim(core, value):
     if "://" in value:
         try:
             url = urlsplit(value)
-            route = _ROUTE.fullmatch(url.path)
-            if url.scheme in ("http", "https") and route:
+            if route := _url_route(url):
                 path = route[1].removesuffix("/-")
                 repo = core._landing_remote_repo(f"{url.scheme}://{url.netloc}/{path}")
                 if repo := _repository(repo):

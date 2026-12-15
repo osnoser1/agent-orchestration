@@ -3,14 +3,58 @@
 import json
 import unittest
 
-from tests._isolation import isolate_module
-from tests._plan_items_fixture import PlanItemsFixture
+from tests._isolation import isolate_module, run_cli
+from tests._plan_items_fixture import HEADER, ORCH, PlanItemsFixture
 
 
 setUpModule = isolate_module
 
 
 class OwnerPause(PlanItemsFixture, unittest.TestCase):
+    def test_resuming_one_url_does_not_release_another_with_query_or_fragment_identity(self):
+        for template in ("https://bugzilla.example/show_bug.cgi?id={}", "https://review.example.org/#/c/{}/"):
+            with self.subTest(template=template):
+                first, second = (template.format(number) for number in (101, 202))
+                for ref in (first, second):
+                    self.run_orch("pause", "--plan", "sample", "--ref", ref, "--reason", "Await approval")
+                self.run_orch("resume", "--plan", "sample", "--ref", first)
+                out = self.run_orch("select", "--ref", second, "--available", "pool:model")
+                self.assertIn(f"action: hold ref sample/{second} until the owner resumes it", out)
+
+    def test_legacy_pauses_apply_to_sanitized_refs_and_can_be_resumed(self):
+        forge = "https://github.com/team/example/pull/7"
+        bug = "https://bugzilla.example/show_bug.cgi?id=101"
+        for original, clean in (
+            (forge + "#discussion_r1", forge),
+            ("https://FAKE-TOKEN@github.com/team/example/pull/7", forge),
+            (bug, bug),
+            (bug + "&access_token=FAKE-TOKEN", bug),
+        ):
+            with self.subTest(ref=original):
+                snapshot = HEADER + f'<!-- orch:paused {json.dumps({"ref " + original: "Await approval"})} -->\n'
+                self.plan.write_text(snapshot)
+                out = self.run_orch("select", "--ref", clean, "--available", "pool:model")
+                self.assertIn(" until the owner resumes it", out)
+                self.assertNotIn("FAKE-TOKEN", out)
+                self.assertEqual(self.plan.read_text(), snapshot)
+                out = self.run_orch("resume", "--plan", "sample", "--ref", clean)
+                self.assertIn("resumed:", out)
+                self.assertNotIn("FAKE-TOKEN", out)
+                self.assertNotIn("orch:paused", self.plan.read_text())
+
+    def test_failed_pause_and_resume_retries_use_sanitized_argv(self):
+        self.plan.with_name("sample.md.items.lock").mkdir()
+        raw = "https://FAKE-TOKEN@github.com/team/example/pull/7?private_token=FAKE-TOKEN"
+        clean = "https://github.com/team/example/pull/7"
+        for command, args in (("pause", ("--reason", "Await approval")), ("resume", ())):
+            with self.subTest(command=command):
+                result = run_cli(ORCH, command, "--plan", "sample", f"--ref={raw}", *args,
+                                 "--assets", str(self.assets), cwd=self.root, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"action: orch.py {command} --plan sample --ref={clean}", result.stdout)
+                self.assertNotIn("FAKE-TOKEN", result.stdout + result.stderr)
+                self.assertEqual(result.stderr.count("advisory: removed URL credentials"), 1)
+
     def test_plan_pause_survives_item_edit_and_shadows_item_resume(self):
         self.run_orch("item", "sample", "api", "--new", "--ref", "#42")
         self.run_orch("pause", "--plan", "sample", "--item", "api", "--reason", "Check scope")
