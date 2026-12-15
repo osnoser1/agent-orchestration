@@ -1,0 +1,18 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "target_policy": ["- Merge-queue: on", "- Review-options: {\"cross_family_high_risk\": true}"], "head_policy": ["- High risk: index.txt"]},
+  "ref": "EX-7",
+  "risk": "high",
+  "pools_fixture": "repair-once.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "findings", "args": ["--finding-class", "follow-up"], "expect": {"budget": "1/1"}},
+    {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0}},
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "conflict:1", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 0, "decision": "merge-repair"}},
+    {"event": "land-check", "available": "pool-a:engine-z", "expect": {"rc": 3, "selection": "review-{H1}-1"}},
+    {"event": "follow", "command": "select", "expect": {"rc": 0}},
+    {"event": "follow", "command": "dispatch-check", "run": "repair", "reviewer": "pool-a:engine-z", "expect": {"worker_run": "repair"}},
+    {"event": "follow", "command": "review-round", "expect": {"cap_decision": "land"}},
+    {"event": "land-check", "available": "pool-a:engine-z", "expect": {"rc": 0, "action": "use the queue commands above", "used": "repair"}},
+    {"event": "land-check", "available": "pool-a:engine-a,pool-b:engine-b,pool-a:engine-z", "expect": {"rc": 3, "text": "hold landing; select --role reviewer with the current offers and record a cross-family review at {H1}", "close_and_redesign": false}}
+  ]
+}

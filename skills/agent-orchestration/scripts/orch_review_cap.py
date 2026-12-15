@@ -273,11 +273,6 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             return 3
         if not a.close_and_redesign and decision.get("repair") and not final:
             repair = core._sibling_module("orch_merge_repair")
-            if a.head and a.head != decision["head"]:
-                hold = core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, decision, a.base, a.head)
-                if hold:
-                    core._action(hold)
-                    return 3
             repair.brief(core, decision)
             core._action(repair.pending(core, a, root, repo, ref, repair.original(core, rounds, decision), decision))
             return 0
@@ -447,16 +442,34 @@ def _reviewed_range(row):
 
 def selected_review(core, path, aliases, row, final, root, a, assets, options, *, required=None, repair=False):
     """Require a fresh selection and bound worker between the final and updated reviews."""
+    if not (selected := bound_review(core, path, aliases, row, final, root, a, repair=repair)):
+        return False
+    catalog, authors, reviewer, bound = selected
+    policy = (core._sibling_module("orch_merge_repair").target_policy(core, root, row["base"])
+              if repair else core._project_options(root))
+    if repair:
+        options = core._review_options(assets, policy)
+    if required is None:
+        required = options["cross_family_high_risk"] and bound.get("risk") == "high"
+        families = set(bound.get("review_families", ()))
+    else:
+        families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
+    ids, blocked = core._sibling_module("orch_cap_update").exclusions(core, catalog, authors, required, options, policy, families)
+    return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
+
+
+def bound_review(core, path, aliases, row, final, root, a, *, repair=False):
+    """Return the catalog, authors, reviewer and selection that bind this review, or None."""
     if (not repair and row.get("result") != "clean"
             or row.get("dirty") is not False or row.get("delta_from") or core._has_range_diff(row)
             or not core._review_ranges._identified_review_run(core, row)):
-        return False
+        return None
     update = core._sibling_module("orch_cap_update")
     authors, primary = update.authors(core, root, path, row["repo"], row["ref"], aliases, final, *_reviewed_range(row), a=a)
     if core._runs.key(row["run_id"]) in core._review_author_runs(path, row["ref"], {row["repo"]}, aliases, strict=True,
                                                  key=lambda label: cap_ref_key(core, label),
                                                  roles=("implementer", "orchestrator")):
-        return False
+        return None
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG,
                                            core._opt_str(a, "assets") or core.def_assets())
     resolve = core._catalog_model_resolver(catalog)
@@ -464,7 +477,7 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     implementer = row.get("implementer")
     if (not reviewer or not isinstance(implementer, str) or not isinstance(primary, str)
             or not (author := resolve(implementer)[0]) or author != resolve(primary)[0]):
-        return False
+        return None
     receipts = {}
     started = bound = False
     target = core._refs.comparison_target(core, row)
@@ -485,26 +498,14 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
         if event == "select-receipt":
             receipts[run] = entry.get("rung")
         if event == "select" and entry.get("worker_run") and not core._runs.same(entry["worker_run"], row["run_id"]):
-            return False
+            return None
         if (event == "select" and core._runs.same(entry.get("worker_run"), row["run_id"])
                 and receipts.get(run) and receipts[run] == entry.get("requested")
                 and all(entry.get(k) == row.get(k) for k in ("provider", "effort"))
                 and isinstance(model := entry.get("model"), str) and resolve(model)[0] == reviewer):
             bound = entry
             break
-    if not bound:
-        return False
-    policy = (core._sibling_module("orch_merge_repair").target_policy(core, root, row["base"])
-              if repair else core._project_options(root))
-    if repair:
-        options = core._review_options(assets, policy)
-    if required is None:
-        required = options["cross_family_high_risk"] and bound.get("risk") == "high"
-        families = set(bound.get("review_families", ()))
-    else:
-        families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
-    ids, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
-    return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
+    return (catalog, authors, reviewer, bound) if bound else None
 
 
 def updated_range_action(core, a, root, repo, ref, final, base, head, *, required=False, repair=False):
@@ -624,8 +625,7 @@ def landing_recovery(core, a, preflight, policy, entries):
             return gate.hold("review-cap", f"hold landing; {pending}"), None, None
         if (_reviewed_range(final) != _reviewed_range(decision)
                 or final.get("repair_tree") != decision["repair"]["tree"]
-                or not selected_review(core, policy.ledger_path, policy.aliases, final, source, root, a,
-                                       policy.assets, policy.options, required=policy.required, repair=True)):
+                or not bound_review(core, policy.ledger_path, policy.aliases, final, source, root, a, repair=True)):
             return gate.hold("review-cap", f"hold landing; {close}"), None, None
         if (base, head) == _reviewed_range(final):
             repair.brief(core, decision)

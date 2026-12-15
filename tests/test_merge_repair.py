@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import unittest
 
@@ -102,6 +103,64 @@ class MergeRepair(ReceiptFixture, unittest.TestCase):
 
     def test_next_tip_fails_check_with_queue(self):
         self.paired_failure(True)
+
+    def same_family_landing(self, repair, offers):
+        """Review with only the author's family offered, then land with the given offers."""
+        same = "pool-c:engine-z"
+        if repair:
+            self.assertIn("repair files", self.reserve(trigger="conflict:1"))
+            action = self.land("--available", same, rc=3).splitlines()[-1]
+            select, dispatch, review, _ = [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")
+                                           if part.startswith("run orch.py ")]
+            self.assertIn("dispatch reviewer pool-c", self.cli(*select))
+            observation = dict(run="repair", provider="pool-c", model="engine-z", effort="high", service_tier="default")
+            (self.root / dispatch[dispatch.index("--observed") + 1]).write_text(json.dumps(observation))
+            self.cli(*dispatch)
+            (self.root / review[review.index("--from-report") + 1]).write_text("VERDICT: clean\n")
+            self.cli(*review)
+        else:
+            self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref, *self.range)
+            self.cli("dispatch-check", "--final-review", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                     "--role", "reviewer", "--expected", same + "@high", "--worker-run", "full")
+            self.record("full", self.range[3], base=self.range[1], reviewer=same + "@high")
+        return [self.land("--available", available, rc=rc).splitlines()[-1] for available, rc in offers]
+
+    def eligibility_change(self, target, feature):
+        """A reviewer eligible at selection stays open at landing when the offers or checkout policy change."""
+        self.policy.write_text(self.policy.read_text().replace("- High risk: index.txt\n", ""))
+        self.track_policy(target, feature)
+        self.last_round_source()
+        _, tip, head = self.merge_update(True)
+        before = self.ledger.read_text()
+        offers = (("pool-c:engine-z", 0), ("pool-a:engine-a,pool-b:engine-b,pool-c:engine-z", 3))
+        plain = self.same_family_landing(False, offers)
+        self.assertIn("cross-family review at " + head, plain[1])
+        self.ledger.write_text(before)
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.assertEqual(self.same_family_landing(True, offers), plain)
+
+    def test_offer_change_keeps_repair_open(self):
+        self.eligibility_change("- High risk: index.txt\n- Merge-queue: on\n", "")
+
+    def test_checkout_high_risk_keeps_repair_open(self):
+        self.eligibility_change("- Merge-queue: on\n", "- High risk: index.txt\n")
+
+    def test_pending_repair_ignores_partial_range(self):
+        """Like a pending final review, a pending repair prints its pinned review for any supplied range."""
+        self.track_policy("- Merge-queue: on\n")
+        self.last_round_source()
+        _, tip, head = self.merge_update(True)
+        self.assertIn("repair files", self.reserve(trigger="conflict:1"))
+        pending = self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref)
+        self.moved_tip()
+        self.git("merge", "-q", "--no-ff", "-m", "update", "refs/remotes/origin/main")
+        updated = self.git("rev-parse", "HEAD")
+        for span in (["--head", updated], ["--base", tip, "--head", updated]):
+            with self.subTest(span=span):
+                out = self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref, *span)
+                self.assertEqual(out, pending)
+        self.range = ["--base", self.git("rev-parse", "refs/remotes/origin/main"), "--head", updated]
+        self.assertEqual(self.land(rc=3).splitlines()[-1], "action: hold landing; " + pending.splitlines()[-1][8:])
 
     def reserve(self, rc=0, trigger="queue:123"):
         return self.cli("review-round", "--cap", "--merge-repair", "--repo-dir", str(self.checkout),

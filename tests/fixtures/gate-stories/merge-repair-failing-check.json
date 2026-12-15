@@ -1,5 +1,5 @@
 {
-  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "check_new_target": true},
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "target_policy": ["- Merged-result check: [\"python3\", \"-c\", \"from pathlib import Path; raise SystemExit(int(Path('upstream-1.txt').exists()))\"]"]},
   "ref": "EX-7",
   "pools_fixture": "repair-once.yaml",
   "events": [

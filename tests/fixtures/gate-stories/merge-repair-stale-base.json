@@ -1,0 +1,14 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "target_policy": ["- Merge-queue: on"]},
+  "ref": "EX-7",
+  "pools_fixture": "repair-once.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "initial", "result": "findings", "args": ["--finding-class", "follow-up"], "expect": {"budget": "1/1"}},
+    {"event": "merge", "base": "B1", "head": "H1", "expect": {"rc": 0}},
+    {"event": "cap", "args": ["--merge-repair", "--evidence", "conflict:1", "--evidence", "resolve index.txt"], "requires": "--merge-repair", "expect": {"rc": 0, "decision": "merge-repair"}},
+    {"event": "merge", "automatic": true, "base": "B2", "head": "H2", "expect": {"rc": 0}},
+    {"event": "cap", "review_base": "B1", "expect": {"rc": 0, "close_and_redesign": false, "selection": "review-{H1}-1"}},
+    {"event": "land-check", "expect": {"rc": 3, "close_and_redesign": false, "selection": "review-{H1}-1"}}
+  ]
+}

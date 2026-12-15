@@ -85,15 +85,13 @@ class History:
         shutil.copytree(inputs / "checkout", self.repo)
         topology = story["topology"]
         policy = self.repo / ".agents/orchestration.md"
-        if topology.get("check_new_target"):
-            with policy.open("a") as stream:
-                stream.write('- Merged-result check: ["python3", "-c", "from pathlib import Path; '
-                             "raise SystemExit(int(Path('upstream-1.txt').exists()))\"]\n")
+        with policy.open("a") as stream:
+            stream.writelines(line + "\n" for line in topology.get("target_policy", ()))
         self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
-        if topology.get("queue_on_head"):
+        if lines := topology.get("head_policy"):
             with policy.open("a") as stream:
-                stream.write("- Merge-queue: on\n")
-            self.git("commit", "-am", "enable merge queue")
+                stream.writelines(line + "\n" for line in lines)
+            self.git("commit", "-am", "change policy in the PR")
             self.head = self.git("rev-parse", "HEAD")
         behaviour.fixture_target(self.repo, self.env, self.base)
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
@@ -192,7 +190,7 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
-            args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
+            args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", event.get("available", AVAILABLE)]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
                 args += ["--adapter", "./landing-adapter", "--target", target]
@@ -224,7 +222,8 @@ class History:
                     raise ValueError(f"invalid adapter path for {flag}")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if flag == "--observed":
-                    path.write_text(json.dumps(dict(run=event["run"], provider="pool-b", model="engine-b",
+                    provider, model = event.get("reviewer", REVIEWER.partition("@")[0]).split(":")
+                    path.write_text(json.dumps(dict(run=event["run"], provider=provider, model=model,
                                                     effort="high", service_tier="default")))
                 else:
                     path.write_text(event.get("report", "VERDICT: clean\n"))
