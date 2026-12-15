@@ -21,6 +21,23 @@ class ActionableArgumentsTests(unittest.TestCase):
     def cli(self, *args):
         return run_cli(ORCH, *args, text=True, capture_output=True)
 
+    def test_credentials_do_not_appear_in_argument_errors_or_corrected_examples(self):
+        raw = "https://FAKE-TOKEN@forge.test/team/example/pull/7?auth=FAKE-TOKEN"
+        clean = "https://forge.test/team/example/pull/7"
+        for args in (
+            ("revew-round", "--ref", raw),
+            ("land-chek", f"--ref={raw}", "--risk", "low"),
+            ("review-round", f"--re={raw}"),
+            ("review-round", f"--reff={raw}"),
+        ):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("FAKE-TOKEN", result.stderr + result.stdout)
+                if args[0] in ("revew-round", "land-chek"):
+                    self.assertIn("corrected example:", result.stderr)
+                    self.assertIn(clean, result.stderr)
+
     def test_invalid_choice_examples_preserve_caller_arguments(self):
         for value, replacement in (("hgh", "high"), ("???", None)):
             with self.subTest(value=value):
