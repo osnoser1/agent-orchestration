@@ -13,13 +13,13 @@ def _matches_clean_update(core, root, final, base, head):
         return False
 
 
-def pending_source(rounds, decision):
+def pending_source(rounds, decision, options):
     author = next((row["implementer"] for row in reversed(rounds)
                    if not row.get("cap_decision") and row.get("implementer")), None)
-    return {**decision, "implementer": author}
+    return {**decision, "implementer": author, "allow_fix": options["post_cap_fix_review"] == "once"}
 
 
-def patch_hold(core, a, root, repo, ref, final, base, head, options):
+def patch_hold(core, a, root, repo, ref, final, base, head):
     cap = core._sibling_module("orch_review_cap")
     close = cap.close_cap_command(core, a, ref, repo, root)
     if final.get("post_cap_fix"):
@@ -34,7 +34,7 @@ def patch_hold(core, a, root, repo, ref, final, base, head, options):
             and core._landing_preflight._landing_merge_base(core, root, final["head"], base) == final["head"]):
         return "the supplied base includes the reviewed head, so recover the full range with " + recover(head)
     if final.get("event") == "review-cap":
-        if options["post_cap_fix_review"] != "once" or not final.get("implementer"):
+        if not final.get("allow_fix") or not final.get("implementer"):
             return "run " + close
         current = core._review_commit(root, "HEAD")
         try:
