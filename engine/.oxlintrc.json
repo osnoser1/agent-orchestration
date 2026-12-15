@@ -15,10 +15,37 @@
     "import/max-dependencies": "error",
     "eslint/max-nested-callbacks": "error",
     "eslint/max-classes-per-file": "error",
-    "eslint/no-param-reassign": "error"
+    "eslint/no-param-reassign": "error",
+    "swarmready/no-policy-suppression": [
+      "error",
+      {
+        "rules": [
+          "eslint/require-unicode-regexp",
+          "import/no-cycle",
+          "parity/no-raw-regex",
+          "swarmready/descriptor-lock-identity",
+          "swarmready/no-direct-process-group-signals",
+          "swarmready/no-internal-barrels",
+          "test-timing/no-file-handoff-by-existence",
+          "test-timing/no-fixed-listen-ports",
+          "test-timing/no-long-fixed-sleeps",
+          "test-timing/no-real-time-sleeps",
+          "test-timing/no-short-runtime-timeouts",
+          "test-timing/no-skipped-node-tests",
+          "test-timing/no-unit-child-processes",
+          "test-timing/no-wall-clock-assertions"
+        ]
+      }
+    ]
   },
   "jsPlugins": ["./tooling/regex-rule.ts"],
   "overrides": [
+    {
+      "files": ["src/**/index.ts"],
+      "rules": {
+        "swarmready/no-internal-barrels": "error"
+      }
+    },
     {
       "files": ["src/**/*.ts"],
       "rules": {

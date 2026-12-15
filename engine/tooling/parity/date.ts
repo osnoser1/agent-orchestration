@@ -1,4 +1,4 @@
-import { pythonRegex } from "./regex.ts";
+import { pythonRegex } from "../../src/parity/regex.ts";
 
 // Extended ISO timestamps used in orchestration state. Keep the exact
 // microseconds and require an explicit offset for otherwise-naive inputs.

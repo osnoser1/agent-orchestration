@@ -100,7 +100,7 @@ def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_head
         raise ValueError("repair the malformed review evidence on the previously reviewed range")
     source = old_reviews[0][1]
     record_delta = functools.partial(_delta_review_action, core, command_args, repo_dir, source["repo"],
-                                     source["ref"], earlier, options)
+                                     source["ref"], earlier, options, verified=earlier)
     evidence = core._review_deltas._DeltaEvidence(core, repo_dir, earlier, options, {}, qualify_fix)
     return core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {},
                                                       record_delta=record_delta, evidence=evidence)
@@ -435,11 +435,17 @@ def _matching_review_ranges(core, bound, target, rebase_errors, matches_range, t
     return matching, exact, equivalent_ranges, text_ranges, last_range, invalid_match
 
 
-def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, runs):
+def _delta_review_action(core, a, repo_dir, repo, ref, bound, options, n, row, runs, *, verified):
     delta = row["delta_from"]
     if runs is None:
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
         return core._sibling_module("orch_review_plan").Advice(f"restore the review of {delta} or review the full range and record with {command}", command)
+    targets = [(m, prior) for m, prior in bound
+               if prior.get("run_id") in runs and core._review_rounds._resolution_target(core, prior)]
+    if advice := core._sibling_module("orch_review_receipts").empty_delta_resolution_action(
+        core, a, repo_dir, row, targets, options, [prior for _, prior in verified],
+    ):
+        return advice
     rebase = (row["old_base"], row["old_head"]) if row.get("scope") == "range-diff" else None
     command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
                                   delta=delta, rebase=rebase, resolves=runs)
@@ -478,8 +484,9 @@ def _landing_matched_review(
         for line in core._capped([f"review evidence: {'automatic merge' if merge_review._automatic_merge(core, repo_dir, (old_base, old_head), (base, head)) else 'equivalent patch'} {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound, options)
         evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
+        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound, options,
+                                         verified=evidence.verified)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
                                                covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head),
                                                full_review=functools.partial(core._review_fix_command, a, repo_dir, repo, ref, base, head))

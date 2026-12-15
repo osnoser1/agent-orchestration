@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { replay, consume } from "./reviews.ts";
+import { replay, consume } from "./review-projection.ts";
 
 const row = { event: "ReviewRoundRecorded", run_id: "r", result: "findings" };
 void test("a chunk resumes only the same source at its cursor", () => {

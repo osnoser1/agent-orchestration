@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { constants } from "node:os";
 import test from "node:test";
 
-import { exitStatus } from "./dispatcher.ts";
+import { exitStatus } from "./exit-status.ts";
 
 await test("every OS signal name and numeric wait status keeps its number", () => {
   for (const [name, number] of Object.entries(constants.signals)) {

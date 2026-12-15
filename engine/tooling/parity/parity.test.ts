@@ -4,11 +4,11 @@ import test from "node:test";
 import fc from "fast-check";
 
 import fixtures from "../../contracts/parity.json" with { type: "json" };
+import { pythonRegex } from "../../src/parity/regex.ts";
 import { parseTimestamp } from "./date.ts";
 import { pythonJson } from "./json.ts";
 import type { Json } from "./json.ts";
 import { formatFixed, roundHalfEven } from "./numeric.ts";
-import { pythonRegex } from "./regex.ts";
 import { shellQuote, shellSplit } from "./shell.ts";
 
 void test("regex agrees with Python on named captures, Unicode, PEM anchors and globs", () => {

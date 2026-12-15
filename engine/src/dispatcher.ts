@@ -1,17 +1,10 @@
 import { Buffer } from "node:buffer";
 import { type ChildProcess, spawn } from "node:child_process";
-import { constants } from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { isRpcResponse } from "./contracts.ts";
-
-export function exitStatus(code: number | null, signal: string | number | null): number {
-  if (signal === null) return code ?? 1;
-  const numbers: Readonly<Record<string, number>> = constants.signals;
-  const number = typeof signal === "number" ? signal : numbers[signal];
-  return typeof number === "number" && number > 0 ? 128 + number : 1;
-}
+import { exitStatus } from "./exit-status.ts";
 
 function recoverId(reply: unknown): string | number | null {
   if (typeof reply !== "object" || reply === null || !("id" in reply)) return null;

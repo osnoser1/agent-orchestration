@@ -1,0 +1,16 @@
+{
+  "entry": [
+    "src/index-store/entry.ts!",
+    "src/index-store/fixture.ts",
+    "tooling/guard/pre-tool-use.mjs!",
+    "tooling/projection-parity.ts",
+    "tooling/test-timing/rules.ts",
+    "**/*.test.ts"
+  ],
+  "project": [
+    "src/**/*.ts!",
+    "!src/**/*.test.ts!",
+    "!src/index-store/fixture.ts!",
+    "tooling/**/*.{ts,mjs}"
+  ]
+}

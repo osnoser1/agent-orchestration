@@ -2,6 +2,8 @@
 
 import os
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -148,13 +150,11 @@ class EngineSettings(TestCase):
         scripts.mkdir(parents=True, exist_ok=True)
         with patch.object(orch._check_module, "__file__", str(scripts / "orch_check.py")):
             self.assertFalse(orch._check_module.source_available())
-            source = root / "engine/src/cli.ts"
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.touch()
+            source = root / "engine/src"
+            sources = [source / name for name in orch._check_module.ENGINE_CLI_SOURCES]
             (root / ".nvmrc").write_text("26.15.0")
-            for name in ("dispatcher.ts", "contracts.ts", "encoding.ts", "reviews.ts", "parity/regex.ts"):
-                dependency = source.parent / name
-                dependency.parent.mkdir(exist_ok=True)
+            for dependency in sources:
+                dependency.parent.mkdir(parents=True, exist_ok=True)
                 dependency.touch()
             self.assertFalse(orch._check_module.source_available())
             node = root / "engine/node_modules/.bin/node"
@@ -165,12 +165,35 @@ class EngineSettings(TestCase):
             binary.touch(mode=0o755)
             node.symlink_to(binary)
             self.assertFalse(orch._check_module.source_available())
-            for version, expected in (("24.17.0", False), ("26.14.0", False), ("26.15.0", True), ("unknown", False)):
+            for version, expected in (("24.17.0", False), ("26.14.0", False), ("unknown", False), ("26.15.0", True)):
                 metadata = {"name": "node", "version": version}
                 (package / "package.json").write_text(json.dumps(metadata), encoding="utf-8")
                 self.assertEqual(orch._check_module.source_available(), expected)
+            for dependency in sources:
+                with self.subTest(missing=dependency.relative_to(source)):
+                    dependency.unlink()
+                    self.assertFalse(orch._check_module.source_available())
+                    dependency.touch()
             binary.chmod(0o644)
             self.assertFalse(orch._check_module.source_available())
+
+    def test_cli_starts_with_only_the_declared_sources(self):
+        engine = Path(ORCH).resolve().parents[3] / "engine"
+        node = engine / "node_modules/.bin/node"
+        if not node.is_file():
+            self.skipTest("pinned engine Node is unavailable")
+        checkout = Path.home() / "source-probe"
+        checkout.mkdir()
+        shutil.copyfile(engine / "package.json", checkout / "package.json")
+        for name in orch._check_module.ENGINE_CLI_SOURCES:
+            target = checkout / "src" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(engine / "src" / name, target)
+        result = subprocess.run(
+            [str(node), str(checkout / "src/cli.ts"), "hook", "--help"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_only_private_typescript_routes(self):
         dispatcher = orch._sibling_module("orch_command_dispatcher")

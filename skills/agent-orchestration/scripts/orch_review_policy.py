@@ -97,6 +97,10 @@ def _review_outcome(core, record, rounds, options):
     return "redesign" if at_cap else "continue"
 
 
+def blocks_landing(core, record, rounds, options):
+    return _review_outcome(core, record, rounds, options) not in ("clean", "nonblocking")
+
+
 def _identity_key(leaf):
     normalized = re.sub(r"[.\s_-]+", "-", leaf.strip())
     return re.sub(r"(?:-(?:latest|20\d\d-?\d\d-?\d\d))+$", "", normalized)

@@ -234,6 +234,10 @@ def fixture_branch_updates(case, checkout_dir, env, base, head):
     if case.get("merge"):
         if fixture_merge(checkout_dir, env, base, head) != (case["context"]["new_base"], case["context"]["new_head"]):
             raise ValueError("merge fixture commit IDs do not match")
+        if empty := case["context"].get("merge_empty_head"):
+            fixture_git(checkout_dir, env, "commit", "--quiet", "--allow-empty", "-m", "metadata only")
+            if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != empty:
+                raise ValueError("empty post-merge fixture commit ID does not match")
         if fixed := case["context"].get("merge_fix_head"):
             (checkout_dir / "index.txt").write_text("fixed after merging\n", encoding="utf-8")
             fixture_git(checkout_dir, env, "commit", "--quiet", "-am", "fix after merging")

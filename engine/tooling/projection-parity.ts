@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { cleanRef, isEntry, ScannerRequired, type Source } from "../src/projection/fold.ts";
+import { cleanRef } from "../src/projection/clean-ref.ts";
+import { isEntry, points, ScannerRequired, type Source } from "../src/projection/fold.ts";
 import { frames, assemble } from "../src/projection/frames.ts";
-import { points, refresh } from "../src/projection/queries.ts";
 import { digest, openProjection, sqliteCode } from "../src/projection/sqlite.ts";
+import { refresh } from "./projection-queries.ts";
 
 type Input = {
   sources: { stream: Source["stream"]; data: string }[];

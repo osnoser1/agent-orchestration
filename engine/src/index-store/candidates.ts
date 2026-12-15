@@ -1,7 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
-import { decode, ScannerRequired } from "../projection/fold.ts";
-import { points } from "../projection/queries.ts";
+import { decode, points, ScannerRequired } from "../projection/fold.ts";
 import { count, digest } from "../projection/sqlite.ts";
 import { read, type Manifest } from "./cursor.ts";
 import { fields } from "./wire.ts";
