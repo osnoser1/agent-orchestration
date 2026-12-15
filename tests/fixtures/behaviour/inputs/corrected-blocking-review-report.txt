@@ -1,2 +1,2 @@
-VERDICT: regression
+VERDICT: findings
 FINDINGS: false-pass=1 accepted-risk=1

@@ -2,10 +2,17 @@
 
 import os
 import re
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from uuid import uuid4
 
 
+_spec = spec_from_file_location("orch_review_policy", Path(__file__).with_name("orch_review_policy.py"))
+_policy = module_from_spec(_spec)
+_spec.loader.exec_module(_policy)
+
 POLICIES = ("final-review", "close-and-redesign", "ask")
+FINAL_BLOCKING = _policy.REVIEW_CAP_BLOCKING_CLASSES
 WORKERS = ("implementer", "reviewer")
 
 
@@ -277,8 +284,7 @@ def check_result(core, a, row, decision, final, root, retry):
         raise ValueError("record the pinned reviewer identity and evidence with " + retry(row, ()))
     finding_classes = row.get("finding_classes") or {}
     result = row["result"]
-    blocking_classes = core._sibling_module("orch_review_policy").REVIEW_REPORT_BLOCKING_CLASSES
-    blocking = result == "regression" or any(kind in finding_classes for kind in (*blocking_classes, "hang"))
+    blocking = result == "regression" or any(kind in finding_classes for kind in FINAL_BLOCKING)
     if result != "clean" and not blocking and not finding_classes:
         raise ValueError("classify the final review findings using --finding-class and rerun with the same --run-id")
     row["cap_decision"] = "close-and-redesign" if blocking else "land"

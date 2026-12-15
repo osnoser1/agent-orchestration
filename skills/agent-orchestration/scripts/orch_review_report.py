@@ -3,7 +3,7 @@
 import os
 
 
-class BlockingVerdictMismatch(ValueError):
+class BlockingReportError(ValueError):
     pass
 
 
@@ -35,31 +35,30 @@ def review_report_result(path, finding_counts, results, classes_allowed, nonbloc
         else:
             classes.append(value)
     counts = finding_counts(classes)
-    if result in ("clean", "findings"):
-        classified = " ".join(f"{kind}={counts[kind]}" for kind in blocking if kind in counts)
-        if classified:
-            raise BlockingVerdictMismatch(
-                f"hold review recording: VERDICT: {result} conflicts with blocking FINDINGS: {classified}; "
-                "correct the report to VERDICT: regression or VERDICT: design-gap as appropriate"
-            )
-    if severity.get("blocking", 0) and not any(k not in nonblocking for k in counts):
-        corrected = dict(counts)
-        corrected["other"] = severity["blocking"] + severity.get("important", 0)
-        if severity.get("nit") and "follow-up" not in corrected:
-            corrected["follow-up"] = severity["nit"]
-        line = "FINDINGS: " + " ".join(f"{k}={v}" for k, v in corrected.items())
-        verdict = "change to VERDICT: findings and " if result == "clean" else ""
-        raise ValueError(f"{verdict}classify blocking findings and replace the line with {line}; replace other with a more specific class when known")
+    _require_blocking_classes(result, counts, severity.get("blocking", 0), blocking)
     if counts and severity.get("important", 0):
         print("advisory: severity counts are not added to classes; verify every important finding and edit FINDINGS: CLASS=COUNT to include it")
     if not counts:
         counts = {k: v for k, v in (("other", severity.get("important", 0)),
                                      ("follow-up", severity.get("nit", 0))) if v}
-    if result == "clean" and severity.get("blocking", 0):
-        line = "FINDINGS: " + " ".join(f"{k}={v}" for k, v in counts.items())
-        raise ValueError(f"change to VERDICT: findings and use {line}")
     if result == "clean" and any(k not in nonblocking for k in counts):
         raise ValueError("use FINDINGS: with only follow-up or accepted-risk for VERDICT: clean")
     if result == "findings" and not counts:
         raise ValueError("include FINDINGS: CLASS=COUNT ... for VERDICT: findings")
     return result, counts
+
+
+def _require_blocking_classes(result, counts, severity, blocking):
+    classified = {kind: counts[kind] for kind in blocking if kind in counts}
+    if severity > sum(classified.values()):
+        verdict = "use VERDICT: findings and " if result == "clean" else ""
+        raise BlockingReportError(
+            f"hold review recording: FINDINGS: blocking={severity} needs a blocking class for each finding; "
+            f"{verdict}keep blocking={severity} and add the matching CLASS=COUNT entries from {', '.join(blocking)}"
+        )
+    if result == "clean" and classified:
+        findings = " ".join(f"{kind}={count}" for kind, count in classified.items())
+        raise BlockingReportError(
+            f"hold review recording: VERDICT: clean conflicts with blocking FINDINGS: {findings}; "
+            "correct the report to VERDICT: findings"
+        )

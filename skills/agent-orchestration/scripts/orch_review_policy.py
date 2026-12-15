@@ -12,7 +12,7 @@ review_family = _models.review_family
 DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
-REVIEW_REPORT_BLOCKING_CLASSES = (*REVIEW_BLOCKING_CLASSES, "false-pass")
+REVIEW_CAP_BLOCKING_CLASSES = (*REVIEW_BLOCKING_CLASSES, "false-pass", "hang")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
 REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "false-pass", "hang", "other")
 
@@ -87,22 +87,23 @@ def same_family_allowed(required, options, explicit, families, family):
 
 
 def _review_outcome(core, record, rounds, options):
-    if record.get("cap_decision") == "close-and-redesign":
-        return "redesign"
-    if record.get("cap_decision") == "land":
-        return "clean"
     result = record.get("result")
-    if result == "clean":
-        if (record.get("finding_classes") and options.get("block_followups_before_cap")
-                and record.get("_cap_round", rounds) < options["max_rounds"]):
-            return "continue"
-        return "nonblocking" if record.get("finding_classes") else "clean"
+    counts = record.get("finding_classes")
+    blocking = isinstance(counts, dict) and any(kind in counts for kind in REVIEW_CAP_BLOCKING_CLASSES)
+    final = record.get("cap_decision")
+    if final == "close-and-redesign":
+        return "redesign"
+    if final == "land":
+        return "redesign" if blocking else "clean"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
     at_cap = record.get("_cap_round", rounds) >= options["max_rounds"]
-    counts = record.get("finding_classes")
-    if result == "regression" and counts and any(kind in counts for kind in REVIEW_REPORT_BLOCKING_CLASSES):
+    if blocking:
         return "redesign" if at_cap else "continue"
+    if result == "clean":
+        if counts and options.get("block_followups_before_cap") and not at_cap:
+            return "continue"
+        return "nonblocking" if counts else "clean"
     if result in REVIEW_RESULTS and "finding_classes" in record:
         if at_cap and (counts is None or counts == {}):
             return "classify"

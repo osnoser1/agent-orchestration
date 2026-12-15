@@ -47,7 +47,7 @@ try:
         REVIEW_BLOCKING_CLASSES as REVIEW_BLOCKING_CLASSES,
         REVIEW_FINDING_CLASSES as REVIEW_FINDING_CLASSES,
         REVIEW_NONBLOCKING_CLASSES as REVIEW_NONBLOCKING_CLASSES,
-        REVIEW_REPORT_BLOCKING_CLASSES as REVIEW_REPORT_BLOCKING_CLASSES,
+        REVIEW_CAP_BLOCKING_CLASSES as REVIEW_CAP_BLOCKING_CLASSES,
         REVIEW_RESULTS as REVIEW_RESULTS,
         _valid_finding_classes as _valid_finding_classes,
         _text_only_paths as _text_only_paths,
@@ -67,7 +67,7 @@ except ModuleNotFoundError:
     REVIEW_BLOCKING_CLASSES = _module.REVIEW_BLOCKING_CLASSES
     REVIEW_FINDING_CLASSES = _module.REVIEW_FINDING_CLASSES
     REVIEW_NONBLOCKING_CLASSES = _module.REVIEW_NONBLOCKING_CLASSES
-    REVIEW_REPORT_BLOCKING_CLASSES = _module.REVIEW_REPORT_BLOCKING_CLASSES
+    REVIEW_CAP_BLOCKING_CLASSES = _module.REVIEW_CAP_BLOCKING_CLASSES
     REVIEW_RESULTS = _module.REVIEW_RESULTS
     _valid_finding_classes = _module._valid_finding_classes
     _text_only_paths = _module._text_only_paths
@@ -532,10 +532,9 @@ def _load_selection(core, a):
 
 def _repeat_report_import(core, a):
     identity = ("selection",) if a.selection else ("run_id", "reviewer")
-    repeated = [flag for name in ("evidence", "resolves") for value in getattr(a, name)
-                for flag in ("--" + name, value)]
+    evidence = [flag for value in a.evidence for flag in ("--evidence", value)]
     return core._orch_command(
-        a, "review-round", "--ref", a.ref, "--from-report", a.from_report, *repeated,
+        a, "review-round", "--ref", a.ref, "--from-report", a.from_report, *evidence,
         *(("--dirty",) if a.dirty else ()),
         preserve=(*identity, "repo", "repo_dir", "base", "head", "delta_from", "rebase_from", "merge_from",
                   "implementer", "report", "forge_state", "available", "assets", "catalog", "ledger", "now"),
@@ -551,10 +550,11 @@ def _review_result(core, a):
     try:
         return report.review_report_result(
             a.from_report, _review_finding_counts, REVIEW_RESULTS, REVIEW_FINDING_CLASSES,
-            REVIEW_NONBLOCKING_CLASSES, REVIEW_REPORT_BLOCKING_CLASSES,
+            REVIEW_NONBLOCKING_CLASSES, REVIEW_CAP_BLOCKING_CLASSES,
         )
-    except report.BlockingVerdictMismatch as exc:
-        raise ValueError(f"{exc}; then run {_repeat_report_import(core, a)}") from None
+    except report.BlockingReportError as exc:
+        resolves = "; omit --resolves while blocking findings remain" if a.resolves else ""
+        raise ValueError(f"{exc}{resolves}; then run {_repeat_report_import(core, a)}") from None
 
 
 def review_round_cmd(core, a):
