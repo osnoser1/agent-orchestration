@@ -19,6 +19,7 @@ STORIES = Path("tests/fixtures/gate-stories")
 SKILL = Path(behaviour.SKILL_PATH)
 REVIEWER = "pool-b:engine-b@high"
 AVAILABLE = "pool-a:engine-a,pool-b:engine-b"
+GENERATED_CYCLE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 
 
 def git(root, *args):
@@ -94,6 +95,7 @@ class History:
         self.git("update-ref", topology["target"], self.base)
         self.target = topology["target"]
         self.actions = {}
+        self.cycles = {}
 
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
@@ -237,12 +239,19 @@ class History:
         if event["event"] != "follow":
             self.actions.clear()
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
+        if args[0] == "review-round" and "--cap" in args:
+            for row in rows:
+                cycle = row.get("cycle")
+                if row["event"] == "review-cap" and isinstance(cycle, str) and GENERATED_CYCLE.fullmatch(cycle):
+                    self.cycles.setdefault(cycle, f"{{cycle-{len(self.cycles) + 1}}}")
         decision = observe(result.returncode, output, actions[-1], rows)
         self.actions.update(decision["next"])
         encoded = json.dumps(decision).replace(str(self.cwd.resolve()), "<workspace>")
         encoded = encoded.replace(str(script.parents[3]), "<tree>")
         for name, sha in self.names.items():
             encoded = encoded.replace(sha, "{" + name + "}")
+        for cycle, symbol in self.cycles.items():
+            encoded = encoded.replace(cycle, symbol)
         return json.loads(encoded)
 
 

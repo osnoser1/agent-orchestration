@@ -14,7 +14,9 @@ short action. Use `{"$optional": value}` for a field that must match if present.
 Use `{"$missing": true}` to require an absent field. Each prefix compares its
 ordered ledger rows with `ts`, `idempotency_key`, and `skill_version`
 omitted and a fixed synthetic host ID. The normalized rows are available to
-expectations as `ledger_delta`.
+expectations as `ledger_delta`. Generated review cycle IDs use symbols such
+as `{cycle-1}` throughout a replay so assertions can check which cycle a
+receipt belongs to.
 
 For an outstanding issue, set `known_failure` on the story and pin each
 affected event's `known_actual` to the failing fields and values. Use dotted
