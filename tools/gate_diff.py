@@ -162,7 +162,12 @@ class History:
             args = ["scope", *checkout, "--author", "pool-a:engine-a@high",
                     "--author-role", "orchestrator", *span]
         elif kind == "report":
-            args = ["review-round", *repo, *span, "--run-id", event["run"], "--result", event["result"],
+            if "report" in event:
+                (self.cwd / "report.txt").write_text(event["report"], encoding="utf-8")
+                verdict = ["--from-report", up + "report.txt"]
+            else:
+                verdict = ["--result", event["result"]]
+            args = ["review-round", *repo, *span, "--run-id", event["run"], *verdict,
                     "--reviewer", REVIEWER, "--implementer", "engine-a", "--evidence", "checks:green"]
         elif kind == "self-review":
             args = ["review-round", "--self", *repo, "--run-id", event["run"]]

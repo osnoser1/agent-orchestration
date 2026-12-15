@@ -1,0 +1,10 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "pools_fixture": "permissive-review-policy.yaml",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "review-1", "report": "VERDICT: regression\nFINDINGS: false-pass=1 accepted-risk=1\n",
+      "expect": {"rc": 0, "action": "cap", "commands": ["review-round"], "result": "regression"}}
+  ]
+}

@@ -28,7 +28,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         previous = self.head
         report = self.root / "review.txt"
         report.write_text("VERDICT: findings\nFINDINGS: regression-vs-base=1\n\nReproduction included below.\n")
-        record("findings", "--from-report", str(report))
+        self.assertIn("fix the findings and re-review the delta", record("findings", "--from-report", str(report)))
         (self.checkout / "index.txt").write_text("fixed\n")
         self.git("commit", "-am", "Fix review finding")
         self.head = self.git("rev-parse", "HEAD")
@@ -150,6 +150,56 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         report.write_text("VERDICT: clean\n")
         self.assertIn("use --from-report or --result", self.cli("review-round", *options, "--result", "clean", rc=1))
 
+    def test_clean_report_with_blocking_classes_can_retry_as_findings(self):
+        report = self.root / "review evidence.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "blocking-report",
+                   "--from-report", str(report), "--reviewer", "pool-b:engine-b@high",
+                   "--implementer", "engine-a", "--evidence", "checks:green", *self.range)
+        original = self.ledger.read_bytes()
+        for kind in ("regression-vs-base", "security", "data-loss", "false-pass", "hang"):
+            with self.subTest(kind=kind):
+                self.ledger.write_bytes(original)
+                report.write_text(f"VERDICT: clean\nFINDINGS: {kind}=1 accepted-risk=1\n")
+                out = self.cli("review-round", *options, "--resolves", "earlier", rc=1)
+                self.assertIn(f"VERDICT: clean conflicts with blocking FINDINGS: {kind}=1", out)
+                self.assertIn("correct the report to VERDICT: findings", out)
+                self.assertEqual(self.ledger.read_bytes(), original)
+                command = shlex.split(out.split("; then run ", 1)[1])
+                self.assertEqual(command[:2], ["orch.py", "review-round"])
+                self.assertNotIn("--resolves", command)
+                report.write_text(f"VERDICT: findings\nFINDINGS: {kind}=1 accepted-risk=1\n")
+                out = self.cli(*command[1:])
+                self.assertIn("fix the findings and re-review the delta", out)
+                self.assertNotIn("land-check", out)
+
+    def test_report_with_blocking_classes_routes_to_cap_under_permissive_policy(self):
+        assets = self.root / "review-policy.yaml"
+        assets.write_text("preferences: {review: {max_rounds: 1, stop_on_regression: false, after_cap_blocking: []}}\n")
+        report = self.root / "review.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--assets", str(assets),
+                   "--run-id", "capped-report", "--from-report", str(report), "--evidence", "checks:green", *self.range)
+        cases = [(kind, "findings") for kind in ("regression-vs-base", "security", "data-loss", "false-pass", "hang")]
+        for kind, verdict in (*cases, ("false-pass", "regression")):
+            with self.subTest(kind=kind, verdict=verdict):
+                self.ledger.unlink()
+                report.write_text(f"VERDICT: {verdict}\nFINDINGS: {kind}=1 accepted-risk=1\n")
+                out = self.cli("review-round", *options)
+                self.assertIn("action: run orch.py review-round --cap", out)
+                self.assertNotIn("land-check", out)
+
+    def test_report_with_only_nonblocking_findings_preserves_land_route(self):
+        report = self.root / "review.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "nonblocking-report",
+                   "--from-report", str(report), "--evidence", "checks:green", *self.range)
+        for classes, followups, risks in (("follow-up=2", 2, 0), ("accepted-risk=1", 0, 1), ("nit=3", 3, 0)):
+            with self.subTest(classes=classes):
+                self.ledger.unlink(missing_ok=True)
+                report.write_text(f"VERDICT: findings\nFINDINGS: {classes} false-pass=0\n")
+                out = self.cli("review-round", *options)
+                self.assertIn(f"group {followups} follow-up finding(s)", out)
+                self.assertIn(f"add {risks} line(s) to Accepted risk", out)
+                self.assertIn("then run orch.py land-check", out)
+
     def test_report_severity_and_clean_followups(self):
         report = self.root / "review.txt"
         options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
@@ -177,13 +227,19 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.cli("review-round", *options, "--run-id", "clean-blocking", "--result", "clean",
                  "--finding-class", "security=1", rc=1)
 
-    def test_report_blocking_severity_provides_corrected_line(self):
+    def test_report_blocking_severity_requires_a_blocking_class(self):
         report = self.root / "review.txt"
-        report.write_text("VERDICT: findings\nFINDINGS: blocking=1 important=1 nit=2\n")
-        out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                       "--run-id", "blocking", "--from-report", str(report), rc=1)
-        self.assertIn("action:", out)
-        self.assertIn("FINDINGS: other=2 follow-up=2", out)
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "blocking", "--from-report", str(report))
+        original = self.ledger.read_bytes()
+        for counts in ("blocking=1 important=1 nit=2", "blocking=1 other=1", "blocking=2 security=1"):
+            with self.subTest(counts=counts):
+                report.write_text(f"VERDICT: findings\nFINDINGS: {counts}\n")
+                out = self.cli("review-round", *options, rc=1)
+                self.assertIn("needs a blocking class for each finding", out)
+                self.assertIn("add the matching CLASS=COUNT entries", out)
+                self.assertNotIn("other=", out)
+                self.assertIn("; then run orch.py review-round", out)
+                self.assertEqual(self.ledger.read_bytes(), original)
 
     def test_clean_observations_request_followups_and_accepted_risks(self):
         report = self.root / "review.txt"
@@ -226,11 +282,11 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                        "--run-id", "blocking-clean", "--from-report", str(report), rc=1)
         self.assertIn("VERDICT: findings", out)
-        self.assertIn("FINDINGS: other=1", out)
+        self.assertIn("keep blocking=1 and add the matching CLASS=COUNT entries", out)
         report.write_text("VERDICT: clean\nFINDINGS: blocking=1 security=1\n")
         out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                        "--run-id", "classified-clean", "--from-report", str(report), rc=1)
-        self.assertIn("VERDICT: findings", out)
+        self.assertIn("correct the report to VERDICT: findings", out)
         self.assertIn("FINDINGS: security=1", out)
 
     def test_unscoped_forge_followups_hold_with_scope_and_origin(self):

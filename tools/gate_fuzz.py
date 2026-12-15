@@ -37,6 +37,7 @@ MODULES = {
 
 EMPTY_DELTA = "empty-delta-blocking-resolution"
 CAPPED_REBASE = "capped-rebase-resolution"
+BLOCKING_REPORT = "blocking-report-verdict"
 EXTRA_SEEDS = {
     "orch_review_receipts": (EMPTY_DELTA, CAPPED_REBASE),
     "orch_review_deltas": (EMPTY_DELTA, CAPPED_REBASE),
@@ -45,6 +46,8 @@ EXTRA_SEEDS = {
     "orch_merge_review": (EMPTY_DELTA, CAPPED_REBASE),
     "orch_cap_update": (CAPPED_REBASE,),
     "orch_review_policy": (CAPPED_REBASE,),
+    "orch_review_report": (BLOCKING_REPORT,),
+    "orch_review_rounds": (BLOCKING_REPORT,),
 }
 
 REPLAY_ERROR = "replay_error"
