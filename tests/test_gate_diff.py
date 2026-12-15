@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module, run_cli
-from tools import gate_diff as gates
+from tools import gate_diff as gates, gate_fuzz
 
 setUpModule = isolate_module
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,6 +103,81 @@ class GateDiff(unittest.TestCase):
             self.assertIn(changed, lines[0])
             self.assertIn("assert the intended change", lines[0])
 
+    def test_additive_gate_observations_are_summarized_across_stories(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / gates.STORIES
+        directory.mkdir(parents=True)
+        row = {"event": "review-round", "ref": "example#7", "decision": "accept"}
+        shadow = [{"reader": "review-round", "current": "distinct", "shadow": "same"}]
+        advisory = "advisory: example#7 (review-round) current=distinct shadow=same"
+        observed = dict(row, ref_shadow=shadow, ref_identity={"version": 1})
+        old_rows = [
+            gates.observe(0, "action: ok", "ok", [row, row]),
+            gates.observe(0, "action: ok", "ok", [dict(row, ref_identity={"version": 1}, ref_shadow=shadow)]),
+        ]
+        new_rows = [
+            gates.observe(0, f"action: ok\n{advisory}", "ok", [observed, observed]),
+            gates.observe(0, "action: ok", "ok", [dict(row, ref_identity={"version": 1, "item_kind": "unknown"})]),
+        ]
+        story = {"events": [{"event": "report", "expect": {"ledger_delta": step["ledger_delta"]}}
+                            for step in new_rows]}
+        for name in ("first.json", "second.json"):
+            (directory / name).write_text(json.dumps(story))
+
+        def replay(_root, tree, _story, **_kwargs):
+            return old_rows if tree.name == "base" else new_rows
+
+        lines = []
+        with (patch.object(gates, "archive"), patch.object(gates, "git", return_value=b""),
+              patch.object(gates, "replay_story", side_effect=replay)):
+            self.assertEqual(gates.run(root, "HEAD", lines.append, full=True), 0)
+        self.assertEqual(lines, [
+            "note: gate-diff: field item_kind added in 2 rows across 2 stories",
+            "note: gate-diff: field ref_identity added in 4 rows across 2 stories",
+            "note: gate-diff: field ref_shadow added in 4 rows across 2 stories and removed in 2 rows across 2 stories",
+            "ok: 2 gate stories, 0 warning(s)",
+        ])
+        self.assertIsNone(gate_fuzz.first_divergence(old_rows, new_rows))
+
+    def test_gate_observation_filter_preserves_real_changes(self):
+        row = {"event": "review-round", "ref": "example#7", "decision": "accept"}
+        advisory = "advisory: example#7 (review-round) current=distinct shadow=same"
+        cases = (
+            ("decision alongside telemetry", row, dict(row, decision="block", ref_shadow=[]), "", "ledger_delta"),
+            ("unknown field", row, dict(row, new_field=True), "", "ledger_delta"),
+            ("removed field", row, {"event": "review-round", "ref": "example#7"}, "", "ledger_delta"),
+            ("removed row", row, None, "", "ledger_delta"),
+            ("changed declared field", dict(row, ref_shadow=[]), dict(row, ref_shadow=[{}]), "", "ledger_delta"),
+            ("nested undeclared field", dict(row, ref_identity={}), dict(row, ref_identity={"other": 1}),
+             "", "ledger_delta"),
+            ("changed item kind", dict(row, ref_identity={"item_kind": "issue"}),
+             dict(row, ref_identity={"item_kind": "pr"}), "", "ledger_delta"),
+            ("nested type change", dict(row, ref_identity={"version": 1}), dict(row, ref_identity={"version": True}),
+             "", "ledger_delta"),
+            ("unrelated advisory", row, row, "advisory: review is pending", "output"),
+            ("unknown advisory reader", row, row, advisory.replace("review-round", "unrelated"), "output"),
+            ("advisory with extra output", row, row, advisory + "; review still required", "output"),
+        )
+        story = {"events": [{"event": "report", "expect": {"rc": 0}}]}
+        for name, old_row, new_row, extra, field in cases:
+            with self.subTest(name=name):
+                before = [gates.observe(0, "action: ok", "ok", [old_row])]
+                after = [gates.observe(0, f"action: ok\n{extra}".rstrip(), "ok", [new_row] if new_row else [])]
+                warnings, errors = gates.compare_story(Path("test.json"), story, before, after, "rule.py")
+                self.assertFalse(errors)
+                self.assertEqual(len(warnings), 1)
+                self.assertIn(f"{field}:", warnings[0])
+                self.assertEqual(gate_fuzz.first_divergence(before, after).field, field)
+
+    def test_explicit_ledger_expectation_still_checks_observational_fields(self):
+        row = {"event": "review-round"}
+        before = [{"ledger_delta": [dict(row, ref_shadow=[])]}]
+        after = [{"ledger_delta": [row]}]
+        story = {"events": [{"event": "report", "expect": before[0]}]}
+        warnings, errors = gates.compare_story(Path("test.json"), story, before, after, "rule.py")
+        self.assertFalse(warnings)
+        self.assertIn("ledger_delta", errors[0])
+
     def test_dirty_skill_includes_staged_unstaged_deleted_and_new_files(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -154,7 +229,7 @@ class GateDiff(unittest.TestCase):
 
             with patch.object(gates.behaviour, "call_orch", run_cli), patch.object(
                     gates.History, "arguments", side_effect=arguments):
-                lines, errors = evaluate()
+                lines, errors, _ = evaluate()
                 self.assertFalse(errors, errors)
                 self.assertIn("first difference 2", lines[0])
                 self.assertIn("review deferred", lines[0])
@@ -163,7 +238,7 @@ class GateDiff(unittest.TestCase):
                 self.assertIn("prefix 2", evaluate()[1][0])
                 original = json.dumps({"events": [{"event": "scope"}, land]}).encode()
                 with patch.object(gates, "git", return_value=original) as read_base:
-                    _, errors = evaluate({str(file): "base-sha"})
+                    _, errors, _ = evaluate({str(file): "base-sha"})
                 read_base.assert_called_once_with(ROOT, "show", f"base-sha:{file}")
                 self.assertEqual(errors, [
                     f"new.json: prefix 1: declare --new-option in a new story and keep {file} comparable on both trees",
