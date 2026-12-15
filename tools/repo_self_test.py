@@ -87,6 +87,41 @@ def write_fixture(root):
             fh.write(text)
 
 
+def pr_recovery_scenario():
+    from unittest.mock import patch
+
+    from . import pr_recovery
+
+    run = {"id": 12, "workflow_id": 4, "head_sha": "a" * 40, "event": "pull_request",
+           "status": "completed", "conclusion": "failure", "run_attempt": 1}
+    job = {"id": 13, "run_id": 12, "name": "unit", "head_sha": run["head_sha"],
+           "status": "completed", "conclusion": "failure"}
+    timestamp = b"2026-12-14T21:44:27.1234567Z "
+    log = b"".join(timestamp + line + b"\n" for line in (
+        b"Current runner version: '2.338.2'", b"AssertionError: expected ready",
+        b"Error: read ECONNRESET", b"Cleaning up orphan processes",
+    ))
+    with tempfile.TemporaryDirectory(prefix="ao-pr-recovery-") as folder:
+        root = Path(folder)
+        event = root / "event.json"
+        event.write_text(json.dumps({"workflow_run": run}), encoding="utf-8")
+        env = {"GITHUB_EVENT_PATH": str(event), "GITHUB_STEP_SUMMARY": str(root / "summary"),
+               "GITHUB_OUTPUT": str(root / "output"), "GITHUB_REPOSITORY": "example/project"}
+        responses = [run, [{"jobs": [job], "total_count": 1}], run, dict(run, run_attempt=2)]
+        with (patch.dict(os.environ, env), patch.object(pr_recovery.sys, "argv", ["pr_recovery"]),
+              patch.object(pr_recovery, "api", side_effect=responses),
+              patch.object(pr_recovery, "job_log", return_value=log),
+              patch.object(pr_recovery, "gh") as gh):
+            pr_recovery.main()
+            pr_recovery.main()
+            expected = ("run", "rerun", "12", "--failed", "--repo", "example/project")
+            if gh.call_count != 1 or gh.call_args.args != expected:
+                return "expected exactly one failed-job retry across two deliveries"
+        if (root / "output").exists():
+            return "infrastructure failure emitted a flaky-test report"
+    return "pass"
+
+
 def release_queue_scenario():
     """Replay a release after a queued fragment, then inject a release-only edit."""
     with tempfile.TemporaryDirectory(prefix="ao-release-queue-") as folder:

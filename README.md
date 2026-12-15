@@ -83,6 +83,10 @@ Keep older ledgers separate. Inspect one with `orch.py history --ledger old.json
 
 The required `validate` check runs repository rules on PRs. The merge queue runs the full Python suite and the Python compatibility job on the combined candidate. To run those jobs ahead of the queue or refresh suite weights, manually run the `validate` workflow on the candidate branch.
 
+The [PR recovery workflow](.github/workflows/pr-recovery.yml) defaults to on. Set the repository variable `AO_PR_RECOVERY` to `off` to disable it. For a completed first-attempt CI failure, it retries failed jobs once when complete logs identify infrastructure, environment, or intermittent-test failures. It uses that order of precedence and summarizes other failures as functional defects.
+
+A timeout in a marked process test qualifies as intermittent. Recovery also accepts an explicit pass for the same test and checked-out commit in a previous successful job. It looks back at up to five completed runs for the same workflow, event, and head SHA. A retry for an intermittent test files or updates an open `Flaky test: <test id>` issue. Concurrent reports for the same test share a concurrency group.
+
 To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores per effort, `source`, retrieval date, `confidence`; `rating: unrated` when data is unavailable), run `python3 skills/agent-orchestration/scripts/orch.py check`, and open a PR. Keep personal quota data, emails, and private project names out of commits.
 
 Run `python3 tools/repo.py check --base origin/main` and the other checks in [AGENTS.md](AGENTS.md), then run `agentskills validate skills/agent-orchestration` (install `skills-ref`) and `npx skills add . --list`. The installer should list only `agent-orchestration`. Verify PR bodies with `python3 tools/repo.py check-pr --base origin/main --body-file pr.md`. Plan a release from pending change fragments with `python3 tools/repo.py release`.

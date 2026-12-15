@@ -121,6 +121,7 @@ from .repo_self_test import (
     _git_repo as _git_repo,
     _write as _write,
     cmd_self_test,
+    pr_recovery_scenario,
     release_queue_scenario,
     write_fixture as write_fixture,
 )
@@ -157,6 +158,7 @@ def cmd_behaviour(args, out=print, *, cli=None):
         if not args.live:
             results = behaviour.replay(root, cli)
             results.append(("queue-safe-release", release_queue_scenario()))
+            results.append(("pr-recovery-once", pr_recovery_scenario()))
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
             outcomes = behaviour.replay_happy_paths(root, cli)
