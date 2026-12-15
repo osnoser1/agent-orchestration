@@ -18,17 +18,18 @@ keys for nested fields and `{"$missing": true}` for an absent field. Only
 identical decisions on both revisions qualify for a pinned failure. Remove the pins and issue
 when the story passes. See [the post-cap case](post-cap-replacement.json).
 
-For a new boolean switch, add it to `args` and declare `"requires": "--new-flag"`
-on that event. The base runs the same event without the switch, and comparison
-continues through every prefix. For an existing story the base command's
-`--help` must omit the switch. Remove `requires` once the base supports it.
+To exercise a new boolean switch, create a new story. Add the switch to `args`
+and declare `"requires": "--new-flag"` on that event. The base runs the same
+event without the switch, and comparison continues through every prefix.
+Keep existing stories comparable on both trees. Remove `requires` once the
+base supports the switch.
 New subcommands, choice values and incompatible inputs still need a shared
 replay path. Both CLIs must complete each event.
 
 - `topology` names the initial merge base and feature head and identifies the
   target ref. Optional `remotes` maps names to synthetic URLs. The target starts
   at the merge base. `ref` identifies the item and can change at any event.
-  `max_rounds` defaults to three and `risk` defaults to low.
+  Omit `max_rounds` to use the CLI default. `risk` defaults to low.
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.

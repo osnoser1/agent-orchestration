@@ -1,7 +1,6 @@
 {
   "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
   "ref": "EX-7",
-  "max_rounds": 3,
   "known_failure": "#887",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},

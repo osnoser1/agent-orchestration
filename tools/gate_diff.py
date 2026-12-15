@@ -57,8 +57,9 @@ class History:
         inputs = root / behaviour.FIXTURES / "inputs"
         for name in ("catalog.yaml", "pools.yaml"):
             shutil.copy(inputs / name, cwd)
-        with (cwd / "pools.yaml").open("a") as stream:
-            stream.write(f"preferences: {{review: {{max_rounds: {story.get('max_rounds', 3)}}}}}\n")
+        if "max_rounds" in story:
+            with (cwd / "pools.yaml").open("a") as stream:
+                stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
         self.repo = cwd / "checkout"
         shutil.copytree(inputs / "checkout", self.repo)
         self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
@@ -189,14 +190,14 @@ class History:
 
     def run(self, script, event, *, base=False, existing=False):
         args = self.arguments(event)
+        if args is None:
+            return {"action": "missing " + event["command"]}
         required = event.get("requires")
         if required is not None:
-            if not re.fullmatch(r"--[a-z][a-z0-9-]*", required) or not args or args.count(required) != 1:
+            if not re.fullmatch(r"--[a-z][a-z0-9-]*", required) or args.count(required) != 1:
                 raise ValueError("set requires to one boolean flag present once in this event's arguments")
             if base:
                 args = self.base_arguments(script, args, required, existing)
-        if args is None:
-            return {"action": "missing " + event["command"]}
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
         result = self.invoke(script, args)
@@ -371,8 +372,8 @@ def evaluate(root, base, temp, advisory):
     modules = ", ".join(sorted({Path(p).name for p in paths} | {p.name for p in changed})) or "none"
     warnings, errors, unchanged = [], [], []
     names = git(root, "ls-tree", "-rz", "--name-only", start, "--", str(STORIES))
-    existing = {os.fsdecode(name) for name in names.split(b"\0") if name}
-    compare = partial(evaluate_story, root, old, new, modules, advisory, existing=existing)
+    base_stories = {os.fsdecode(name): start for name in names.split(b"\0") if name}
+    compare = partial(evaluate_story, root, old, new, modules, advisory, base_stories=base_stories)
     with ThreadPoolExecutor(max_workers=4) as pool:
         for lines, failures in pool.map(compare, stories):
             for line in lines:
@@ -383,13 +384,20 @@ def evaluate(root, base, temp, advisory):
     return len(stories), warnings, errors
 
 
-def evaluate_story(root, old, new, modules, advisory, path, *, existing=()):
+def evaluate_story(root, old, new, modules, advisory, path, *, base_stories):
     try:
         story = json.loads(path.read_text())
         if not story["events"]:
             raise ValueError("empty history")
         file = STORIES / path.name
-        before = replay_story(root, old, story, existing=str(file) in existing)
+        revision = base_stories.get(str(file))
+        if revision and any(event.get("requires") for event in story["events"]):
+            base_events = json.loads(git(root, "show", f"{revision}:{file}"))["events"]
+            for i, event in enumerate(story["events"]):
+                flag = event.get("requires")
+                if flag and (i >= len(base_events) or flag != base_events[i].get("requires")):
+                    raise ValueError(f"prefix {i + 1}: declare {flag} in a new story and keep {file} comparable on both trees")
+        before = replay_story(root, old, story, existing=revision is not None)
         after = replay_story(root, new, story)
         lines, errors = compare_story(path, story, before, after, modules, advisory=advisory)
         for i, event in enumerate(story["events"], 1):

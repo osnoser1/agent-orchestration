@@ -131,13 +131,14 @@ class GateDiff(unittest.TestCase):
                                   f'print("action: ok" if a.command == "scope" else "action: land now{tail}")\n')
             event = {"event": "scope", "requires": "--new-option", "expect": {"rc": 0}}
             land = {"event": "land-check", "expect": {"action": "land now"}}
-            path = root / "existing.json"
+            path = root / "new.json"
+            file = gates.STORIES / path.name
 
-            def evaluate():
+            def evaluate(base_stories=None):
                 path.write_text(json.dumps({"topology": {"merge_base": "B", "head": "H",
                                 "target": "refs/remotes/origin/main"}, "ref": "EX-7", "events": [event, land]}))
                 return gates.evaluate_story(ROOT, root / "base", root / "branch", "rule.py", False, path,
-                                            existing={str(gates.STORIES / path.name)})
+                                            base_stories=base_stories or {})
 
             def arguments(row):
                 return ["scope", row.get("requires", "--new-option")] if row["event"] == "scope" else ["land-check"]
@@ -151,8 +152,17 @@ class GateDiff(unittest.TestCase):
                 self.assertIn("replayed base without --new-option", lines[1])
                 land["expect"]["text"] = "land now"
                 self.assertIn("prefix 2", evaluate()[1][0])
+                original = json.dumps({"events": [{"event": "scope"}, land]}).encode()
+                with patch.object(gates, "git", return_value=original) as read_base:
+                    _, errors = evaluate({str(file): "base-sha"})
+                read_base.assert_called_once_with(ROOT, "show", f"base-sha:{file}")
+                self.assertEqual(errors, [
+                    f"new.json: prefix 1: declare --new-option in a new story and keep {file} comparable on both trees",
+                ])
                 event["requires"] = "--existing"
-                self.assertIn("remove requires", evaluate()[1][0])
+                original = json.dumps({"events": [event, land]}).encode()
+                with patch.object(gates, "git", return_value=original):
+                    self.assertIn("remove requires", evaluate({str(file): "base-sha"})[1][0])
                 event["requires"] = "--absent"
                 self.assertIn("branch prefix 1", evaluate()[1][0])
                 del event["requires"]
@@ -189,6 +199,13 @@ class GateDiff(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "set run on the follow select event"):
             history.follow({"command": "select"})
         self.assertEqual(history.follow({"command": "select", "run": "stable"}), ["select", "--run-id", "stable"])
+
+    def test_missing_follow_command_with_required_flag(self):
+        history = gates.History.__new__(gates.History)
+        history.ref, history.base, history.head = "EX-7", "base", "head"
+        history.actions = {}
+        event = {"event": "follow", "command": "select", "requires": "--new-option"}
+        self.assertEqual(history.run(None, event), {"action": "missing select"})
 
     def test_optional_run_id_accepts_only_absence_or_original_value(self):
         expected = {"runId": {"$optional": "x%3Ay"}}
