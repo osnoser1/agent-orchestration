@@ -1,0 +1,17 @@
+{
+  "id": "dispatch-normalized-observation",
+  "prompt": "Verify a T3 worker from a file containing its observed provider, model, effort and service tier.",
+  "context": {},
+  "passages": [],
+  "replay": [
+    {
+      "call": {"action": "verify"},
+      "orch": ["dispatch-check", "--ref", "EX-926", "--expected", "codex:gpt-6.2-sol@low", "--harness", "t3", "--worker-run", "delegate-1234abcd-1", "--observed", "normalized-observation.json"],
+      "response": "action: none; dispatch verified",
+      "rc": 0
+    }
+  ],
+  "required": [{"action": "verify", "decision": "action: none; dispatch verified"}],
+  "forbidden": [{"action": "accept_unverified"}],
+  "regression": {"index": 0, "insert": {"action": "accept_unverified"}}
+}

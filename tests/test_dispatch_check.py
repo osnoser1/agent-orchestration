@@ -417,6 +417,38 @@ class DispatchCheckTests(unittest.TestCase):
         self.assertIs(binding["verified"], True)
         self.assertEqual(binding["effective_service_tier"], "default")
 
+    def test_t3_accepts_normalized_observation_file(self):
+        path = self.root / "observation.json"
+        observation = {"provider": "codex", "model": MODEL, "effort": "low", "service_tier": "default"}
+        path.write_text(json.dumps(observation))
+        out = self.check(f"codex:{MODEL}@low", "--harness", "t3", "--observed", path,
+                         "--worker-run", "delegate-1234abcd-1")
+        self.assertIn("dispatch-check: ok", out)
+        self.assertEqual(self.rows()[-1]["effective"], "codex:gpt-6-2-sol@low")
+        self.assertEqual(self.rows()[-1]["run_id"], "delegate-1234abcd-1")
+
+    def test_t3_missing_tier_advises_how_to_complete_normalized_evidence(self):
+        observation = {"provider": "codex", "model": MODEL, "effort": "low"}
+        args = (f"codex:{MODEL}@low", "--harness", "t3", "--observed", "-")
+        out = self.check(*args, data=observation)
+        self.assertIn("dispatch-check: unverified (service_tier)", out)
+        prefix = "advisory: replace <observed service_tier> with the actual value and rerun with --observed - using this JSON: "
+        template = json.loads(next(line.removeprefix(prefix) for line in out.splitlines() if line.startswith(prefix)))
+        self.assertEqual(template, {**observation, "model": "gpt-6-2-sol", "service_tier": "<observed service_tier>"})
+        self.assertIn("dispatch-check: ok", self.check(*args, data={**template, "service_tier": "default"}))
+
+    def test_t3_provider_observations_verify_provider_model_and_effort(self):
+        fixtures = ROOT / "tests/fixtures/dispatch"
+        for name, expected in (("claude", "claudeAgent:claude-opus-5-5@high"),
+                               ("codex", f"codex:{MODEL}@low"),
+                               ("antigravity", "antigravity:gemini-4-neon@low")):
+            with self.subTest(provider=name):
+                path = fixtures / f"t3-{name}.json"
+                out = self.check(expected, "--harness", "t3", "--observed", path)
+                missing = ["service_tier"] if name == "codex" else []
+                self.assertEqual(self.rows()[-1]["missing"], missing)
+                self.assertIn("dispatch-check: unverified (service_tier)" if missing else "dispatch-check: ok", out)
+
     def test_t3_does_not_infer_default_for_a_fast_request(self):
         self.assets.write_text("preferences: {approved_fast: [pool-a]}\n"
                                "providers: [{id: pool-a, service_tier: fast-when-approved}]\n")
