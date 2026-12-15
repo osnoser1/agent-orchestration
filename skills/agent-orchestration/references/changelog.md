@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.97.0
+
+- Record versioned change identities and report disagreements with existing review and landing matches. Admission decisions and retry commands stay unchanged.
+
 ## 0.96.0
 
 - Compile structured worker receipts and verify their reported heads at handback.
