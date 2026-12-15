@@ -1,5 +1,6 @@
 # AGENTS.md
 - Keep the skill general across users, harnesses, providers, and subscriptions.
+- Adding or changing a lifecycle/state enum or admission gate: read [State machines](docs/agents/state-machines.md).
 - Editing or reviewing agent-facing text (`skills/*/SKILL.md`, `references/`, `catalog.yaml`, `.agents/skills/`, this file): run [agent-doc-review-loop](.agents/skills/agent-doc-review-loop/SKILL.md).
 - Run `python3 skills/agent-orchestration/scripts/orch.py check`.
 - Run `python3 tools/repo.py check` and `python3 tools/repo.py check --self-test`.
