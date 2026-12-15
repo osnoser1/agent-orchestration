@@ -1,0 +1,19 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main"},
+  "ref": "EX-7",
+  "max_rounds": 1,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "review", "report": "VERDICT: findings\nFINDINGS: blocking=1 nit=1\n",
+      "expect": {"rc": 1, "action": "hold review recording: FINDINGS: blocking=1 needs a blocking class for each finding", "commands": ["review-round"], "ledger_delta": []}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "hold landing"}},
+    {"event": "report", "run": "review", "report": "VERDICT: findings\nFINDINGS: blocking=1 false-pass=1 follow-up=1\n",
+      "expect": {"rc": 0, "result": "findings", "action": "cap", "finding_classes": {"false-pass": 1, "follow-up": 1}}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "cap"}},
+    {"event": "scope", "ref": "EX-8", "expect": {"rc": 0}},
+    {"event": "report", "run": "mixed", "report": "VERDICT: findings\nFINDINGS: blocking=1 other=1\n",
+      "expect": {"rc": 1, "action": "hold review recording: FINDINGS: blocking=1 needs a blocking class for each finding", "commands": ["review-round"], "ledger_delta": []}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "hold landing"}}
+  ]
+}

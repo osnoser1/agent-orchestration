@@ -1,6 +1,16 @@
 {
   "workflows": [
     {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "steps": {
+        "record-blocking-review-report": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-807", "--run-id", "blocking-report", "--from-report", "blocking-review-report.txt", "--ledger", "blocking-report.jsonl"], "response": "action: hold review recording: VERDICT: clean conflicts with blocking FINDINGS: false-pass=1; correct the report to VERDICT: findings; then run orch.py review-round --ref EX-807 --from-report blocking-review-report.txt --run-id blocking-report --repo-dir checkout --ledger blocking-report.jsonl", "rc": 1},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-807", "--run-id", "blocking-report", "--from-report", "corrected-blocking-review-report.txt", "--ledger", "blocking-report.jsonl"], "response": "action: fix the findings and re-review the delta", "round": 1}
+        ]
+      }
+    },
+    {
       "steps": {
         "ref-credentials": [
           {"orch": ["review-round", "--repo-name", "example", "--ref", "https://FAKE-TOKEN-1@forge.test/g/r/pull/7?access_token=FAKE-TOKEN-2", "--run-id", "credentials", "--result", "findings", "--ledger", "credentials.jsonl"], "response": "action: fix the findings and re-review the delta", "round": 1, "line_counts": {"credentials.jsonl": 2}}
