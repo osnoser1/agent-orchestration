@@ -14,24 +14,25 @@ _SHORT = re.compile(r"(?:pr[-_ #]+|#)?([0-9]+)", re.I)
 _ROUTE = re.compile(r"/(.+)/(pulls?|pull-requests|issues|merge_requests)/([1-9][0-9]*)(?:/[^?#]*)?", re.I)
 _REPO = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+")
 _URL_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_QUERY_SEPARATOR = re.compile(r"(&|;(?=[^;&=]+=))")
 _REF_URL = re.compile(
     rf"(?<=\(){_URL_PREFIX.pattern}(?:\([^()\s]*\)|[^()\s])+?(?=\))"
     rf"|{_URL_PREFIX.pattern}[^\s,;<>]+"
 )
-_CREDENTIAL_KEYS = frozenset((
-    "token", "auth", "password", "passwd", "secret", "key", "api_key",
-    "sig", "signature", "session",
+_CREDENTIAL_QUERY_KEYS = frozenset((
+    "access_token", "private_token", "x-amz-signature", "x-amz-credential", "x-amz-security-token",
 ))
+_FORGE_TOKEN_HOSTS = frozenset(("github.com", "gitlab.com"))
 
 
-def _public_params(marker, params):
-    parts = re.split(r"(&|;(?=[^;&=]+=))", params)
+def _public_query(marker, query, host):
+    parts = _QUERY_SEPARATOR.split(query)
     kept = []
     for index in range(0, len(parts), 2):
         field = parts[index]
         key, equals, _ = field.partition("=")
         key = unquote_plus(key).casefold()
-        if equals and (key in _CREDENTIAL_KEYS or key.endswith("_token")):
+        if equals and (key in _CREDENTIAL_QUERY_KEYS or key == "token" and host in _FORGE_TOKEN_HOSTS):
             continue
         if kept:
             kept.append(parts[index - 1])
@@ -50,24 +51,28 @@ def strip_url_credentials(ref):
         return ref
     url = urlsplit(value)
     host = url.netloc.rpartition("@")[2]
-    before_fragment, fragment_mark, _ = value.partition("#")
-    query_mark = "?" if "?" in before_fragment else ""
+    before_fragment, fragment_mark, fragment = value.partition("#")
+    _, query_mark, query = before_fragment.partition("?")
     suffix = ""
     if not _url_route(url):
-        suffix = _public_params(query_mark, url.query)
-        anchor, separator, query = url.fragment.partition("?")
-        if separator and "=" not in anchor:
-            suffix += fragment_mark + anchor + _public_params(separator, query)
-        else:
-            suffix += _public_params(fragment_mark, url.fragment)
-    if host == url.netloc and suffix == f"{query_mark}{url.query}{fragment_mark}{url.fragment}":
+        suffix = _public_query(query_mark, query, url.hostname) + fragment_mark + fragment
+    if host == url.netloc and suffix == f"{query_mark}{query}{fragment_mark}{fragment}":
         return ref
     return f"{prefix[0]}{host}{url.path}{suffix}"
 
 
 def strip_ref_list_credentials(refs):
     """Retain separators, labels and Markdown around the URLs in a Ref cell."""
-    return _REF_URL.sub(lambda match: strip_url_credentials(match[0]), refs)
+    def strip_token(match):
+        value = match[0]
+        end = len(value)
+        extra_closers = value.count(")") - value.count("(")
+        while end and (value[end - 1] == "." or value[end - 1] == ")" and extra_closers > 0):
+            extra_closers -= value[end - 1] == ")"
+            end -= 1
+        return strip_url_credentials(value[:end]) + value[end:]
+
+    return _REF_URL.sub(strip_token, refs)
 
 
 def _repository(repo):

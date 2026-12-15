@@ -19,28 +19,50 @@ def stored(value, *remotes, namespace="example"):
 
 
 class RefIdentity(unittest.TestCase):
-    def test_non_forge_urls_keep_identity_and_filter_credentials(self):
-        bug = "https://bugzilla.example/show_bug.cgi"
-        pairs = (
-            (bug + "?id=101&private_token=FAKE-TOKEN&next=a%2Fb#details", bug + "?id=101&next=a%2Fb#details"),
-            (bug + "?%41PI_KEY=FAKE-TOKEN&id=202", bug + "?id=202"),
-            (bug + "?id=101;CUSTOM_TOKEN=FAKE-TOKEN;format=xml", bug + "?id=101;format=xml"),
-            (bug + "?id=101&token=FAKE-TOKEN;FAKE-SUFFIX", bug + "?id=101"),
-            (bug + "?id=101#access_token=FAKE-TOKEN", bug + "?id=101"),
-            (bug + "?id=101#discussion?access_token=FAKE-TOKEN", bug + "?id=101#discussion"),
-            ("https://review.example.org/#/c/101/?sig=FAKE-TOKEN&tab=diff", "https://review.example.org/#/c/101/?tab=diff"),
-            ("ssh://git:FAKE-TOKEN@[2001:db8::1]:22/team/example?rev=1#stable",
-             "ssh://[2001:db8::1]:22/team/example?rev=1#stable"),
-            ("git@forge.test:team/example", "git@forge.test:team/example"),
+    def test_only_allowlisted_credential_query_parameters_are_removed(self):
+        url = "https://storage.example/object"
+        cases = (
+            (url, "access_token"),
+            (url, "private_token"),
+            (url, "X-Amz-Signature"),
+            (url, "X-Amz-Credential"),
+            (url, "X-Amz-Security-Token"),
+            ("https://github.com/settings/profile", "token"),
+            ("https://gitlab.com/users/sign_in", "token"),
         )
-        for raw, clean in pairs:
-            with self.subTest(ref=raw):
-                self.assertEqual(refs.strip_url_credentials(raw), clean)
-        for key in ("token", "private_token", "access_token", "auth", "password", "passwd", "secret",
-                    "key", "api_key", "sig", "signature", "session", "custom_token"):
-            with self.subTest(key=key):
-                self.assertEqual(refs.strip_url_credentials(f"{bug}?id=101&{key.upper()}=FAKE-TOKEN"),
-                                 f"{bug}?id=101")
+        for base, key in cases:
+            with self.subTest(base=base, key=key):
+                dirty = f"{base}?id=101&{key.upper()}=FAKE-TOKEN&next=a%2Fb#details"
+                self.assertEqual(refs.strip_url_credentials(dirty), f"{base}?id=101&next=a%2Fb#details")
+        self.assertEqual(refs.strip_url_credentials(f"{url}?access%5Ftoken=FAKE-TOKEN;id=101"), f"{url}?id=101")
+        for base in (url, "https://github.com.example/settings/profile", "https://github.com@tracker.example/view"):
+            dirty = (f"{base}?key=ABC-101&issue=7&bug=8&change=9&c=10&p=11&number=12&token=public"
+                     "&custom_token=public&apikey=public&client_secret=public&session=public&sig=public"
+                     "&access-token=public&X-Amz-Date=public#access_token=public")
+            with self.subTest(base=base):
+                self.assertEqual(refs.strip_url_credentials(dirty), dirty.replace("github.com@", ""))
+
+    def test_sanitized_url_corpus_preserves_distinct_item_refs(self):
+        corpus = (
+            ("https://jira.example/secure/ViewIssue.jspa?key=ABC-{}&access_token=FAKE-TOKEN",
+             "https://jira.example/secure/ViewIssue.jspa?key=ABC-{}"),
+            ("https://bugzilla.example/show_bug.cgi?id={}&private_token=FAKE-TOKEN",
+             "https://bugzilla.example/show_bug.cgi?id={}"),
+            ("https://review.example.org/?access_token=FAKE-TOKEN#/c/{}/",
+             "https://review.example.org/#/c/{}/"),
+            ("https://gitlab.com/team/example/-/merge_requests/{}?private_token=FAKE-TOKEN#discussion",
+             "https://gitlab.com/team/example/-/merge_requests/{}"),
+            ("https://github.com/team/example/pull/{}?tab=files#discussion",
+             "https://github.com/team/example/pull/{}"),
+            ("ssh://git:FAKE-TOKEN@[2001:db8::1]:22/team/example?rev={}#stable",
+             "ssh://[2001:db8::1]:22/team/example?rev={}#stable"),
+        )
+        for raw, public in corpus:
+            with self.subTest(url=public):
+                clean = [refs.strip_url_credentials(raw.format(number)) for number in (101, 202)]
+                self.assertEqual(clean, [public.format(number) for number in (101, 202)])
+                self.assertNotEqual(*clean)
+        self.assertEqual(refs.strip_url_credentials("git@forge.test:team/example"), "git@forge.test:team/example")
 
     def test_versioned_rows_ignore_labels_and_invalid_proofs(self):
         repo = "forge.test/group/sub/example"
@@ -153,10 +175,13 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         for index, template in enumerate((
             "https://bugzilla.example/show_bug.cgi?id={}",
             "https://review.example.org/#/c/{}/",
+            "https://jira.example/secure/ViewIssue.jspa?key=ABC-{}",
         )):
             with self.subTest(template=template):
-                self.ledger = self.root / f"items-{index}.jsonl"
-                self.env["AGENT_ORCHESTRATION_ASSETS"] = str(self.root / f"assets-{index}.yaml")
+                case = self.root / f"items-{index}"
+                case.mkdir()
+                self.ledger = case / "ledger.jsonl"
+                self.env["AGENT_ORCHESTRATION_ASSETS"] = str(case / "assets.yaml")
                 self.ref = template.format(101)
                 self.scope()
                 self.assertIn("round: 1/3", self.record("a1", self.head))
@@ -173,6 +198,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.git("remote", "add", "origin", "https://github.com/team/example.git")
         web = "https://github.com/team/example/pull/7"
         gitlab = "https://gitlab.test/g/r/-/merge_requests/7"
+        jira = "https://jira.example/secure/ViewIssue.jspa"
         ssh = "git@forge.test:team/example"
         for index, (raw, clean) in enumerate((
             ("https://FAKE-USER:FAKE-TOKEN-1@github.com/team/example/pull/7", web),
@@ -180,6 +206,8 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             (web + "?private_token=FAKE-TOKEN-3", web),
             (web + "?access_token=FAKE-TOKEN-4#FAKE-FRAGMENT", web),
             (gitlab + "?private_token=FAKE-TOKEN-5", gitlab),
+            (jira + "?key=ABC-101&private_token=FAKE-TOKEN-6&X-Amz-Signature=FAKE-TOKEN-7",
+             jira + "?key=ABC-101"),
             (ssh, ssh),
         )):
             self.ledger = self.root / f"ref-{index}.jsonl"

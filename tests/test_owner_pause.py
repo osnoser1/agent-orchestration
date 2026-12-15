@@ -12,7 +12,8 @@ setUpModule = isolate_module
 
 class OwnerPause(PlanItemsFixture, unittest.TestCase):
     def test_resuming_one_url_does_not_release_another_with_query_or_fragment_identity(self):
-        for template in ("https://bugzilla.example/show_bug.cgi?id={}", "https://review.example.org/#/c/{}/"):
+        for template in ("https://bugzilla.example/show_bug.cgi?id={}", "https://review.example.org/#/c/{}/",
+                         "https://jira.example/secure/ViewIssue.jspa?key=ABC-{}"):
             with self.subTest(template=template):
                 first, second = (template.format(number) for number in (101, 202))
                 for ref in (first, second):
