@@ -52,6 +52,9 @@
       "linear_updates": [["fix the finding", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e"]],
       "automatic_merges": [["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "e0da00cd37b73d81caa4735f7efdf5e27090d4bb"]],
       "steps": {
+        "first-unverified-review": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "PR-7", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "run0", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "first.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: fix the findings and re-review the delta", "round": 1}
+        ],
         "merge-after-resolved-delta": [
           {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--result", "findings", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--finding-class", "security"], "response": "action: fix the findings and re-review the delta", "round": 1},
           {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "707f2d1cd5b2a49293a753c511dfca0bcb54c13e", "--run-id", "fix", "--result", "clean", "--evidence", "checks:green", "--catalog", "catalog.yaml", "--ledger", "fixed-head.jsonl", "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high", "--delta-from", "8b2baffcf985433d537d542586eebc51d4c7d637", "--resolves", "original"], "response": "action: review complete", "round": 2},
