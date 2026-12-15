@@ -129,6 +129,16 @@ class History:
     def expand(self, value):
         return re.sub(r"\{(\w+)\}", lambda match: self.names[match[1]], value)
 
+    @staticmethod
+    def inside(event):
+        """Run from the checkout without a checkout option, as an agent working inside it does."""
+        where = event.get("cwd")
+        if where not in (None, "checkout"):
+            raise ValueError("set cwd to checkout or remove it")
+        if where and (event["event"] in ("follow", "observe") or event.get("forge_target")):
+            raise ValueError(f"cwd is not supported on {event['event']} events with these fields")
+        return where == "checkout"
+
     def arguments(self, event):
         kind = event["event"]
         if "checkout" in event:
@@ -139,12 +149,14 @@ class History:
         self.ref = event.get("ref", self.ref)
         base = self.names[event["review_base"]] if "review_base" in event else self.base
         span = ["--base", base, "--head", self.head]
-        common = ["--ref", self.ref, "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"]
-        repo = ["--repo-dir", "checkout"]
+        up = "../" if self.inside(event) else ""
+        common = ["--ref", self.ref, "--ledger", up + "ledger.jsonl", "--catalog", up + "catalog.yaml"]
+        repo = [] if up else ["--repo-dir", "checkout"]
+        checkout = [] if up else ["--repo", "checkout"]
         if kind == "follow":
             return self.follow(event)
         if kind == "scope":
-            args = ["scope", "--repo", "checkout", "--author", "pool-a:engine-a@high",
+            args = ["scope", *checkout, "--author", "pool-a:engine-a@high",
                     "--author-role", "orchestrator", *span]
         elif kind == "report":
             args = ["review-round", *repo, *span, "--run-id", event["run"], "--result", event["result"],
@@ -164,7 +176,7 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
-            args = ["land-check", "--repo", "checkout", "--risk", self.risk, *span, "--available", AVAILABLE]
+            args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
                 args += ["--adapter", "./landing-adapter", "--target", target, "--operation", "merge"]
@@ -200,8 +212,8 @@ class History:
                     path.write_text(event.get("report", "VERDICT: clean\n"))
         return args
 
-    def invoke(self, script, args):
-        return self.call_orch(script, *args, cwd=self.cwd, env=self.env, capture_output=True,
+    def invoke(self, script, args, cwd=None):
+        return self.call_orch(script, *args, cwd=cwd or self.cwd, env=self.env, capture_output=True,
                               text=True, timeout=behaviour.ORCH_COMMAND_TIMEOUT)
 
     def base_arguments(self, script, args, required, existing):
@@ -226,7 +238,7 @@ class History:
                 args = self.base_arguments(script, args, required, existing)
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
-        result = self.invoke(script, args)
+        result = self.invoke(script, args, self.repo if self.inside(event) else None)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
         if not actions and event.get("forge_target"):

@@ -43,6 +43,9 @@ replay path. Both CLIs must complete each event.
   with `base`. Use `checkout` to detach at a named commit before an event.
   `review_base` pins a command to an earlier base while leaving the current
   target and head intact. See [the capped rebase](capped-rebase-resolution.json).
+  Set `"cwd": "checkout"` on `scope`, `report`, `self-review`, `cap`, `dispatch`
+  or `land-check` to run the command from inside the checkout without
+  `--repo` or `--repo-dir`. See [the default checkout](default-checkout-proof.json).
 - `report`, `cap`, `dispatch`, `observe` and `land-check` call the corresponding
   CLI with synthetic pools. Dispatch defaults to a final reviewer. Set
   `"role": "implementer"` for worker dispatch. Extra `args` accepts commit names in braces.

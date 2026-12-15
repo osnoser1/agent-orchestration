@@ -234,6 +234,51 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(self.rows(event)[-1]["ref_identity"]["proof"], {"fetch": repo})
 
+    def test_default_checkout_writes_what_the_explicit_checkout_writes(self):
+        repo = "github.com/team/example"
+        self.git("remote", "add", "origin", f"https://{repo}.git")
+        scope = ["scope", "--base", self.base, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator"]
+        review = ["review-round", "--result", "findings", "--evidence", "checks:green", "--implementer", "engine-a",
+                  "--reviewer", "pool-b:engine-b@high", *self.range]
+        log = ["log", "--event", "friction", "--note", "slow checks", "--category", "automated-checks", "--severity", "P3"]
+        for event, command, checkout in (("implementation", scope, ["--repo", "."]),
+                                         ("review-round", review, ["--repo-dir", "."]),
+                                         ("friction", log, ["--repo-dir", "."])):
+            facts = []
+            for index, flags in enumerate(([], checkout)):
+                self.ledger = self.root / f"{event}-{index}.jsonl"
+                run = ["--run-id", f"r{index}"] if event == "review-round" else []
+                result = run_cli(SKILL / "scripts/orch.py", *command, *flags, *run, "--ref", "team/example#7",
+                                 "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+                                 cwd=self.checkout, env=self.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                facts.append(self.rows(event)[-1]["ref_identity"])
+            default, explicit = facts
+            self.assertEqual(default, explicit, event)
+            self.assertEqual(default["proof"], {"fetch": repo}, event)
+
+    def test_default_fork_only_checkout_stays_unproven(self):
+        self.git("remote", "add", "origin", "https://github.com/me/example.git")
+        for index, label in enumerate(("team/example#7", "github.com/team/example#7")):
+            result = run_cli(SKILL / "scripts/orch.py", "review-round", "--run-id", f"r{index}", "--ref", label,
+                             "--result", "findings", "--evidence", "checks:green", "--implementer", "engine-a",
+                             "--reviewer", "pool-b:engine-b@high", *self.range, "--catalog", str(self.catalog),
+                             "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
+                             capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("proof", self.rows("review-round")[-1]["ref_identity"])
+
+    def test_project_name_never_selects_a_directory(self):
+        self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
+        (self.checkout / "example").mkdir()
+        result = run_cli(SKILL / "scripts/orch.py", "select", "--role", "reviewer", "--ref", "me/unrelated#7",
+                         "--repo", "example", "--run-id", "pick", "--implementer", "engine-a",
+                         "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b",
+                         "--catalog", str(self.catalog), "--ledger", str(self.ledger), cwd=self.checkout,
+                         env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("proof", self.rows("select-receipt")[-1]["ref_identity"])
+
     def test_selection_cannot_borrow_an_unrelated_checkout(self):
         self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
         for index, label in enumerate(("PR-7", "me/unrelated#7")):

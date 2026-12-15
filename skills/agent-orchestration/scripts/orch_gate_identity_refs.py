@@ -178,10 +178,11 @@ class Change:
         self.core = core
         self.raw = (core._opt_str(args, "target") if args.cmd == "land-check" else None) or core._opt_str(args, "ref")
         repo = core._opt_str(args, "repo")
-        root = core._opt_str(args, "repo_dir")
-        if not root and repo and os.path.isdir(os.path.expanduser(repo)):
-            root = repo
-        self.explicit = bool(root)
+        # The parser keeps a spelling only for a --repo declared as a checkout (metavar DIR).
+        # Elsewhere --repo names the project, even when a directory of that name exists.
+        root = core._opt_str(args, "repo_dir") or (repo if hasattr(args, "_repo_spelling") else None)
+        # Without a project name, the current directory is the project's own checkout.
+        self.explicit = bool(root) or not repo
         self.root = os.path.expanduser(root or ".")
         self.checkout_names = set()
         self.differences = []
