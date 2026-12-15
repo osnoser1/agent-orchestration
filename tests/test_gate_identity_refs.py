@@ -126,6 +126,57 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
     def rows(self, event):
         return [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row["event"] == event]
 
+    def test_ref_credentials_are_removed_before_recording_or_output(self):
+        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        web = "https://github.com/team/example/pull/7"
+        gitlab = "https://gitlab.test/g/r/-/merge_requests/7"
+        ssh = "git@forge.test:team/example"
+        for index, (raw, clean) in enumerate((
+            ("https://FAKE-USER:FAKE-TOKEN-1@github.com/team/example/pull/7", web),
+            ("https://FAKE-TOKEN-2@github.com/team/example/pull/7", web),
+            (web + "?private_token=FAKE-TOKEN-3", web),
+            (web + "?access_token=FAKE-TOKEN-4#FAKE-FRAGMENT", web),
+            (gitlab + "?private_token=FAKE-TOKEN-5", gitlab),
+            (ssh, ssh),
+        )):
+            self.ledger = self.root / f"ref-{index}.jsonl"
+            for event, options in (
+                ("gate", ["land-check", "--risk", "high", *self.range]),
+                ("implementation", ["scope", "--base", self.base, "--author", "pool-a:engine-a@high",
+                                    "--author-role", "orchestrator"]),
+                ("review-round", ["review-round", "--run-id", "review", "--result", "clean",
+                                  "--evidence", "checks:green", "--implementer", "engine-a",
+                                  "--reviewer", "pool-b:engine-b@high", *self.range]),
+                ("select-receipt", ["select", "--role", "reviewer", "--implementer", "engine-a",
+                                    "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b",
+                                    "--run-id", "select"]),
+                ("friction", ["log", "--event", "friction", "--note", "slow checks",
+                              "--category", "automated-checks", "--severity", "P3"]),
+            ):
+                with self.subTest(ref=raw, command=options[0]):
+                    result = run_cli(SKILL / "scripts/orch.py", *options, "--ref", raw,
+                                     "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+                                     cwd=self.checkout, env=self.env, capture_output=True, text=True)
+                    for output in (result.stdout, result.stderr, self.ledger.read_text()):
+                        self.assertNotIn("FAKE-", output)
+                        self.assertNotIn("_token=", output)
+                    self.assertEqual(result.returncode, 3 if event == "gate" else 0, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr.count("advisory: removed URL credentials"), int(raw != clean))
+                    row = self.rows(event)[-1]
+                    if event != "gate":
+                        self.assertEqual(row["ref"], orch._clean_ref(clean))
+                        if raw == ssh:
+                            self.assertEqual(row["ref_identity"]["local_id"], ssh)
+
+    def test_ref_credentials_are_removed_from_corrected_commands(self):
+        raw = "https://FAKE-TOKEN-1@forge.test/g/r/pull/7?access_token=FAKE-TOKEN-2"
+        result = run_cli(SKILL / "scripts/orch.py", "land-check", f"--ref={raw}", "--risk", "low",
+                         "--repo-dir", "missing", cwd=self.checkout, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("FAKE-TOKEN", result.stderr)
+        self.assertIn("--ref=https://forge.test/g/r/pull/7", result.stderr)
+        self.assertEqual(result.stderr.count("advisory: removed URL credentials"), 1)
+
     def test_f3_disk_round_trip_and_shadow_only(self):
         repo = "git.test/" + "long-group-" * 6 + "/example"
         self.git("remote", "add", "origin", f"https://login:password@{repo}.git")

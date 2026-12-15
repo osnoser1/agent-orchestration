@@ -459,7 +459,42 @@ class _LazyCommands(argparse._SubParsersAction):
         if self.choices[command] is None:
             del self.choices[command]
             _build_command(parser, self, command, parser._core)
+        subparser = self.choices[command]
+        if "--ref" in subparser._option_string_actions:
+            safe = self._safe_ref_args(subparser, values[1:])
+            if safe != values[1:]:
+                # Corrections can quote the original argv from either parser.
+                parser._input_args[len(parser._input_args) - len(safe):] = safe
+                values = [command, *safe]
+                if not subparser._validating_example:
+                    print("advisory: removed URL credentials, query or fragment from --ref", file=sys.stderr)
         super().__call__(parser, namespace, values, option_string)
+
+    @staticmethod
+    def _safe_ref_args(parser, args):
+        clean = parser._core._refs.strip_url_credentials
+        for index, token in enumerate(args):
+            if token == "--":
+                break
+            flag, equals, value = token.partition("=")
+            if not flag.startswith("--r") or not "--ref".startswith(flag):
+                continue
+            if flag != "--ref":
+                matches = parser._get_option_tuples(flag)
+                if len(matches) != 1 or matches[0][1] != "--ref":
+                    continue
+            if not equals:
+                index += 1
+                if index == len(args) or args[index].startswith("-"):
+                    continue
+                value = args[index]
+            try:
+                safe = clean(value)
+            except ValueError:
+                parser.error("invalid --ref URL; supply a valid URL without credentials")
+            if safe != value:
+                args[index] = f"{flag}={safe}" if equals else safe
+        return args
 
 
 def build_parser(core=None, *, lazy=False, prog=None):

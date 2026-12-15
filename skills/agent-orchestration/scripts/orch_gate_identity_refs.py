@@ -13,6 +13,19 @@ _ITEM = re.compile(r"([A-Za-z0-9][A-Za-z0-9_.:-]*)")
 _SHORT = re.compile(r"(?:pr[-_ #]+|#)?([0-9]+)", re.I)
 _ROUTE = re.compile(r"/(.+)/(pulls?|pull-requests|issues|merge_requests)/([1-9][0-9]*)(?:/[^?#]*)?", re.I)
 _REPO = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/(?:[A-Za-z0-9_.~-]+/)*[A-Za-z0-9_.~-]+")
+_URL_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def strip_url_credentials(ref):
+    """Keep the URL's scheme, host and path. Leave non-URL refs intact."""
+    value = ref.strip()
+    if not (prefix := _URL_PREFIX.match(value)):
+        return ref
+    url = urlsplit(value)
+    _, userinfo, host = url.netloc.rpartition("@")
+    if not userinfo and "?" not in value and "#" not in value:
+        return ref
+    return f"{prefix[0]}{host}{url.path}"
 
 
 def _repository(repo):
