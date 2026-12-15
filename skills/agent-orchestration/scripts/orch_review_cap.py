@@ -6,7 +6,6 @@ from uuid import uuid4
 
 
 POLICIES = ("final-review", "close-and-redesign", "ask")
-FINAL_BLOCKING = ("regression-vs-base", "security", "data-loss", "false-pass", "hang")
 WORKERS = ("implementer", "reviewer")
 
 
@@ -273,7 +272,8 @@ def check_result(core, a, row, decision, final, root, retry):
         raise ValueError("record the pinned reviewer identity and evidence with " + retry(row, ()))
     finding_classes = row.get("finding_classes") or {}
     result = row["result"]
-    blocking = result == "regression" or any(kind in finding_classes for kind in FINAL_BLOCKING)
+    blocking_classes = core._sibling_module("orch_review_policy").REVIEW_REPORT_BLOCKING_CLASSES
+    blocking = result == "regression" or any(kind in finding_classes for kind in (*blocking_classes, "hang"))
     if result != "clean" and not blocking and not finding_classes:
         raise ValueError("classify the final review findings using --finding-class and rerun with the same --run-id")
     row["cap_decision"] = "close-and-redesign" if blocking else "land"

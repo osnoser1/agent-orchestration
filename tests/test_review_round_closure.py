@@ -393,7 +393,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         command = shlex.split(hold.split("record with ", 1)[1].splitlines()[0])
         head = self.advance("Fix findings")
         report = self.root / "review.txt"
-        report.write_text("VERDICT: findings\nFINDINGS: security=1\n", encoding="utf-8")
+        report.write_text("VERDICT: regression\nFINDINGS: security=1\n", encoding="utf-8")
         values = {"$REVIEW_HEAD": head, "$REVIEW_REPORT_FILE": str(report), "$REVIEW_RUN_ID": "follow-on",
                   "$REVIEW_EVIDENCE": "checks:green", "$REVIEWER": "pool-b:engine-b@high", "$IMPLEMENTER": "engine-a"}
         args = [values.get(arg, arg) for arg in command[1:]]

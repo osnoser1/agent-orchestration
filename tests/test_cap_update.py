@@ -111,7 +111,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         first, review, _ = self.prepare_update("w1")
         self.cli(*first)
         (self.root / review[review.index("--from-report") + 1]).write_text(
-            "VERDICT: findings\nFINDINGS: regression-vs-base=1\n")
+            "VERDICT: regression\nFINDINGS: regression-vs-base=1\n")
         self.merge_update(False, scope=False, old_head=original, upstream="b-main-2")
         self.bind_update(run="w2")
         self.git("update-ref", "refs/remotes/origin/main", base)

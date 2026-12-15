@@ -27,7 +27,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
 
         previous = self.head
         report = self.root / "review.txt"
-        report.write_text("VERDICT: findings\nFINDINGS: regression-vs-base=1\n\nReproduction included below.\n")
+        report.write_text("VERDICT: regression\nFINDINGS: regression-vs-base=1\n\nReproduction included below.\n")
         record("findings", "--from-report", str(report))
         (self.checkout / "index.txt").write_text("fixed\n")
         self.git("commit", "-am", "Fix review finding")
@@ -150,6 +150,56 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         report.write_text("VERDICT: clean\n")
         self.assertIn("use --from-report or --result", self.cli("review-round", *options, "--result", "clean", rc=1))
 
+    def test_report_with_blocking_classes_requires_a_blocking_verdict(self):
+        report = self.root / "review evidence.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "blocking-report",
+                   "--from-report", str(report), "--reviewer", "pool-b:engine-b@high",
+                   "--implementer", "engine-a", "--evidence", "checks:green", *self.range)
+        original = self.ledger.read_bytes()
+        for verdict in ("findings", "clean"):
+            for kind in ("regression-vs-base", "security", "data-loss", "false-pass"):
+                with self.subTest(verdict=verdict, kind=kind):
+                    self.ledger.write_bytes(original)
+                    report.write_text(f"VERDICT: {verdict}\nFINDINGS: {kind}=1 accepted-risk=1\n")
+                    out = self.cli("review-round", *options, rc=1)
+                    self.assertIn(f"VERDICT: {verdict} conflicts with blocking FINDINGS: {kind}=1", out)
+                    self.assertNotIn("land-check", out)
+                    self.assertEqual(self.ledger.read_bytes(), original)
+        self.ledger.write_bytes(original)
+        report.write_text("VERDICT: findings\nFINDINGS: false-pass=1 accepted-risk=1\n")
+        out = self.cli("review-round", *options, rc=1)
+        command = shlex.split(out.split("; then run ", 1)[1])
+        self.assertEqual(command[:2], ["orch.py", "review-round"])
+        report.write_text("VERDICT: regression\nFINDINGS: false-pass=1 accepted-risk=1\n")
+        out = self.cli(*command[1:])
+        self.assertIn("stop-and-redesign", out)
+        self.assertNotIn("land-check", out)
+
+    def test_report_with_classified_regression_blocks_at_cap_under_permissive_policy(self):
+        assets = self.root / "review-policy.yaml"
+        assets.write_text("preferences: {review: {max_rounds: 1, stop_on_regression: false, after_cap_blocking: []}}\n")
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: regression\nFINDINGS: false-pass=1 accepted-risk=1\n")
+        self.ledger.unlink()
+        out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                       "--assets", str(assets), "--run-id", "capped-report", "--from-report", str(report),
+                       "--evidence", "checks:green", *self.range)
+        self.assertIn("action: run orch.py review-round --cap", out)
+        self.assertNotIn("land-check", out)
+
+    def test_report_with_only_nonblocking_findings_preserves_land_route(self):
+        report = self.root / "review.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "nonblocking-report",
+                   "--from-report", str(report), "--evidence", "checks:green", *self.range)
+        for classes, followups, risks in (("follow-up=2", 2, 0), ("accepted-risk=1", 0, 1), ("nit=3", 3, 0)):
+            with self.subTest(classes=classes):
+                self.ledger.unlink(missing_ok=True)
+                report.write_text(f"VERDICT: findings\nFINDINGS: {classes} false-pass=0\n")
+                out = self.cli("review-round", *options)
+                self.assertIn(f"group {followups} follow-up finding(s)", out)
+                self.assertIn(f"add {risks} line(s) to Accepted risk", out)
+                self.assertIn("then run orch.py land-check", out)
+
     def test_report_severity_and_clean_followups(self):
         report = self.root / "review.txt"
         options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
@@ -159,7 +209,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
             ("clean-severity", "VERDICT: clean\nFINDINGS: blocking=0 important=0 nit=2\n", {"follow-up": 2}),
             ("findings-severity", "VERDICT: findings\nFINDINGS: blocking=0 important=1 nit=2\n", {"other": 1, "follow-up": 2}),
             ("clean-classes", "VERDICT: clean\nFINDINGS: follow-up=2 accepted-risk=1\n", {"follow-up": 2, "accepted-risk": 1}),
-            ("classified", "VERDICT: findings\nFINDINGS: blocking=1 important=0 nit=2 security=1 follow-up=2\n", {"security": 1, "follow-up": 2}),
+            ("classified", "VERDICT: regression\nFINDINGS: blocking=1 important=0 nit=2 security=1 follow-up=2\n", {"security": 1, "follow-up": 2}),
         ):
             with self.subTest(run=run):
                 self.ledger.unlink(missing_ok=True)
@@ -230,7 +280,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         report.write_text("VERDICT: clean\nFINDINGS: blocking=1 security=1\n")
         out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                        "--run-id", "classified-clean", "--from-report", str(report), rc=1)
-        self.assertIn("VERDICT: findings", out)
+        self.assertIn("VERDICT: regression or VERDICT: design-gap", out)
         self.assertIn("FINDINGS: security=1", out)
 
     def test_unscoped_forge_followups_hold_with_scope_and_origin(self):

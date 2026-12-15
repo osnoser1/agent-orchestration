@@ -3,7 +3,11 @@
 import os
 
 
-def review_report_result(path, finding_counts, results, classes_allowed, nonblocking):
+class BlockingVerdictMismatch(ValueError):
+    pass
+
+
+def review_report_result(path, finding_counts, results, classes_allowed, nonblocking, blocking):
     headers = {}
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as stream:
@@ -31,6 +35,13 @@ def review_report_result(path, finding_counts, results, classes_allowed, nonbloc
         else:
             classes.append(value)
     counts = finding_counts(classes)
+    if result in ("clean", "findings"):
+        classified = " ".join(f"{kind}={counts[kind]}" for kind in blocking if kind in counts)
+        if classified:
+            raise BlockingVerdictMismatch(
+                f"hold review recording: VERDICT: {result} conflicts with blocking FINDINGS: {classified}; "
+                "correct the report to VERDICT: regression or VERDICT: design-gap as appropriate"
+            )
     if severity.get("blocking", 0) and not any(k not in nonblocking for k in counts):
         corrected = dict(counts)
         corrected["other"] = severity["blocking"] + severity.get("important", 0)

@@ -12,6 +12,7 @@ review_family = _models.review_family
 DEFAULT_REVIEW_RESULT = "findings"
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
+REVIEW_REPORT_BLOCKING_CLASSES = (*REVIEW_BLOCKING_CLASSES, "false-pass")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
 REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "false-pass", "hang", "other")
 
@@ -99,8 +100,10 @@ def _review_outcome(core, record, rounds, options):
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
     at_cap = record.get("_cap_round", rounds) >= options["max_rounds"]
+    counts = record.get("finding_classes")
+    if result == "regression" and counts and any(kind in counts for kind in REVIEW_REPORT_BLOCKING_CLASSES):
+        return "redesign" if at_cap else "continue"
     if result in REVIEW_RESULTS and "finding_classes" in record:
-        counts = record["finding_classes"]
         if at_cap and (counts is None or counts == {}):
             return "classify"
         if _valid_finding_classes(core, counts) and not any(kind in counts for kind in options["after_cap_blocking"]):

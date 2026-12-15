@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "record-blocking-review-report": 2,
     "verified-handback": 4,
     "compiled-brief-default": 2,
     "compiled-brief-override": 2,
