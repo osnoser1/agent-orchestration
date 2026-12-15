@@ -48,7 +48,7 @@ def _review_options(core, assets, policy):
         "chain_automatic_merges": project.get("chain_automatic_merges", True),
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
         "post_cap_fix_review": core._process_option(project, "post_cap_fix_review", core._preference(assets, "review.post_cap_fix_review"),
-                                                    "once", ("once", "never").__contains__),
+                                                    "never", ("once", "never").__contains__),
         "round_counting": core._process_option(project, "round_counting", core._preference(assets, "review.round_counting"),
                                                "patch", ("patch", "review").__contains__),
         "on_cap": core._process_option(project, "on_cap", core._preference(assets, "review.on_cap"), "final-review",

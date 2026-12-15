@@ -73,7 +73,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                  "--expected", "pool-b:engine-b@high", "--worker-run", "final")
         self.record("final", self.head)
 
-    def pending_fix(self, policy=None, *, bound=None):
+    def pending_fix(self, policy="once", *, bound=None):
         self.ref = "EX-800"
         self.pin_review(pending=True)
         self.post_cap_policy(policy)
@@ -244,10 +244,10 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("land now", self.land())
 
     def test_checkout_off_the_pr_keeps_the_pinned_route(self):
-        self.assert_pinned_route_off_the_pr(None)
+        self.assert_pinned_route_off_the_pr("once")
 
     def test_checkout_off_the_pr_keeps_the_pinned_route_without_fix_reviews(self):
-        self.assert_pinned_route_off_the_pr("never")
+        self.assert_pinned_route_off_the_pr(None)
 
     def test_fix_route_uses_the_explicit_head_off_the_pr(self):
         self.pending_fix()
@@ -277,10 +277,10 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.route(run="run-api-2")
 
     def test_preserved_rebases_keep_the_pinned_route(self):
-        self.assert_preserved_rebases_keep_the_pinned_route(None)
+        self.assert_preserved_rebases_keep_the_pinned_route("once")
 
     def test_preserved_rebase_keeps_the_pinned_route_without_fix_reviews(self):
-        self.assert_preserved_rebases_keep_the_pinned_route("never")
+        self.assert_preserved_rebases_keep_the_pinned_route(None)
 
     def assert_fix_review_disabled(self):
         hold = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3).splitlines()[-1]
@@ -295,11 +295,41 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.pending_fix("never")
         self.assert_fix_review_disabled()
 
+    def test_fix_review_disabled_by_default(self):
+        self.pending_fix(None)
+        self.assert_fix_review_disabled()
+
+    def test_default_keeps_a_bound_fix_range_on_the_pinned_route(self):
+        self.pending_fix(None)
+        args = ["--repo-dir", str(self.checkout), "--ref", self.ref, *self.range]
+        self.cli("select", "--final-review", "--role", "reviewer", *args, "--run-id", "pick", "--implementer", "engine-a",
+                 "--complexity", "hard", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b")
+        self.observe(["--observed", "pick.json"], "run-api")
+        self.cli("dispatch-check", "--final-review", *args, "--selection", "pick", "--observed", "pick.json")
+        (self.root / "pick.md").write_text("VERDICT: clean\n")
+        before = self.ledger.read_text()
+        recorded = self.cli("review-round", *args, "--selection", "pick", "--implementer", "engine-a",
+                            "--from-report", "pick.md", "--evidence", "tests:passed", rc=1)
+        self.assertIn("full review of the pinned range with orch.py review-round", recorded)
+        self.assertNotIn("is bound to", recorded)
+        self.assertEqual(self.ledger.read_text(), before)
+        brief = self.cap()
+        self.assertIn(f"review range: {self.base}..{self.pinned} (full)", brief)
+        self.assertNotIn("is bound to", brief)
+
     def test_repo_policy_disables_fix_review(self):
         self.pending_fix()
         self.policy.write_text(self.policy.read_text().replace(
             '"cross_family_high_risk": true}', '"cross_family_high_risk": true, "post_cap_fix_review": "never"}'))
         self.assert_fix_review_disabled()
+
+    def test_repo_policy_enables_fix_review(self):
+        self.pending_fix(None)
+        self.policy.write_text(self.policy.read_text().replace(
+            '"cross_family_high_risk": true}', '"cross_family_high_risk": true, "post_cap_fix_review": "once"}'))
+        review, land = self.bind_update()
+        self.cli(*review)
+        self.assertIn("land now", self.cli(*land))
 
     def bind_update(self, *, retry=False, run="run-api", model="engine-b"):
         action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]

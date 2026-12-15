@@ -194,7 +194,7 @@ preferences:
     max_rounds: 3
     round_counting: patch  # review counts each ordinary review
     on_cap: final-review
-    post_cap_fix_review: once  # one full review of a patch changed before the first final verdict; never keeps the pinned review
+    post_cap_fix_review: never  # once allows one full review of a patch changed before the first final verdict
     chain_plan: off  # advisory prints next commands on review-evidence holds. Use land-check --plan on demand.
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head

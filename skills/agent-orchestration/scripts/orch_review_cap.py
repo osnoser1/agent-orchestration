@@ -238,7 +238,7 @@ def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final,
     else:
         aliases = core._repo_aliases(assets)
         binding, bound = bound_worker(core, path, repo, ref, aliases, decision)
-        if bound and bound != (decision["base"], decision["head"]):
+        if bound and bound != (decision["base"], decision["head"]) and options["post_cap_fix_review"] == "once":
             rounds, _, _ = history(core, path, repo, ref, assets)
             source = core._sibling_module("orch_cap_update").cap_source(rounds, decision)
             core._action(bound_record_action(core, a, root, repo, ref, path, aliases, source, binding, *bound))
@@ -362,7 +362,7 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
             raise ValueError(updated_range_action(core, command_args, repo_dir, row["repo"], row["ref"], source, base, head))
         row["cap_decision"] = "land" if row["result"] == "clean" else "close-and-redesign"
     else:
-        if not final and decision["decision"] == "final-review":
+        if not final and decision["decision"] == "final-review" and options["post_cap_fix_review"] == "once":
             binding, bound = bound_worker(core, path, row["repo"], row["ref"], aliases, decision)
             if bound and bound != (decision["base"], decision["head"]):
                 source = core._sibling_module("orch_cap_update").cap_source(rounds, decision)
