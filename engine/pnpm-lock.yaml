@@ -216,8 +216,8 @@ importers:
         specifier: 1.97.0
         version: 1.97.0
       '@swarm-ax/swarmready':
-        specifier: 0.5.0
-        version: 0.5.0(@oxlint/plugins@1.97.0)(oxlint@1.97.0)
+        specifier: 0.7.1
+        version: 0.7.1(@oxlint/plugins@1.97.0)(oxlint@1.97.0)
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -841,8 +841,8 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@swarm-ax/swarmready@0.5.0':
-    resolution: {integrity: sha512-nDsCZ0YzE4LAnHbDiX7PHKIU5ezAwvXCfDNsAgzUu8uMyUHTSog/IusWCSszN3ZuuQGIiuUpO/nchnQM5T2uJw==}
+  '@swarm-ax/swarmready@0.7.1':
+    resolution: {integrity: sha512-Hui39eO+SZK1E8WDE8MwNtMW5onGIcB3uQKJdb9C6H4Q3ikB8BRMuU0LjqNOpGu75b5VXJhdRa0W/nZU05jiAg==}
     engines: {node: '>=22.17.0'}
     hasBin: true
     peerDependencies:
@@ -929,6 +929,9 @@ packages:
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
+
+  jsonc-parser@3.3.1:
+    resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
   knip@6.56.0:
     resolution: {integrity: sha512-G4J4elDW07P/LHRQosNL2UZghTN+0sjYYaY0dg8e6+gbqhoddguY0oLv0gz4Eb3oUhX0cHTs2N51AInFqD0Ehg==}
@@ -1520,9 +1523,10 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@swarm-ax/swarmready@0.5.0(@oxlint/plugins@1.97.0)(oxlint@1.97.0)':
+  '@swarm-ax/swarmready@0.7.1(@oxlint/plugins@1.97.0)(oxlint@1.97.0)':
     dependencies:
       '@oxlint/plugins': 1.97.0
+      jsonc-parser: 3.3.1
       oxlint: 1.97.0
 
   '@tsrs/darwin-arm64@7.1.0-rc.3':
@@ -1585,6 +1589,8 @@ snapshots:
       picomatch: 4.0.7
 
   jiti@2.7.0: {}
+
+  jsonc-parser@3.3.1: {}
 
   knip@6.56.0:
     dependencies:

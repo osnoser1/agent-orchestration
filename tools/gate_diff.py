@@ -26,11 +26,17 @@ def git(root, *args):
     return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, timeout=30).stdout
 
 
-def archive(root, ref, destination):
+def archive(root, ref, destination, *, paths=(SKILL,)):
     revision = git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
-    data = git(root, "archive", "--format=zip", revision, "--", str(SKILL))
+    data = git(root, "archive", "--format=zip", revision, "--", *map(str, paths))
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         archive.extractall(destination)
+        for member in archive.infolist():
+            executable = (member.external_attr >> 16) & 0o111
+            if executable and not member.is_dir():
+                path = destination / member.filename
+                if path.is_file() and path.resolve().is_relative_to(destination.resolve()):
+                    path.chmod((path.stat().st_mode & 0o777) | executable)
     return revision
 
 
@@ -138,6 +144,8 @@ class History:
         elif kind == "report":
             args = ["review-round", *repo, *span, "--run-id", event["run"], "--result", event["result"],
                     "--reviewer", REVIEWER, "--implementer", "engine-a", "--evidence", "checks:green"]
+        elif kind == "self-review":
+            args = ["review-round", "--self", *repo, "--run-id", event["run"]]
         elif kind == "cap":
             args = ["review-round", "--cap", *repo, *span]
         elif kind == "dispatch" and event.get("role") == "implementer":
@@ -290,15 +298,18 @@ def observe_receipts(decision, rows):
                     decision[field] = row[field]
 
 
-class StoryReplayError(ValueError):
-    def __init__(self, side, rows, detail):
-        super().__init__(f"{side} prefix {len(rows) + 1}: {detail}")
-        self.rows = rows
+class ReplayError(ValueError):
+    def __init__(self, tree, prefix, detail, *, rows=()):
+        location = tree.name if prefix is None else f"{tree.name} prefix {prefix}"
+        super().__init__(f"{location}: {detail}")
+        self.prefix = prefix
+        self.rows = tuple(rows)
         self.detail = detail
 
 
-def replay_story(root, tree, story, *, existing=False, invoke=None):
+def replay_story(root, tree, story, *, existing=False, invoke=None, baseline=None):
     """Use a stable workspace name for commands that infer the repo from cwd."""
+    baseline = tree.name == "base" if baseline is None else baseline
     with tempfile.TemporaryDirectory(prefix="gate-story-") as folder:
         workspace = Path(folder).resolve() / "workspace"
         workspace.mkdir()
@@ -307,10 +318,10 @@ def replay_story(root, tree, story, *, existing=False, invoke=None):
         for event in story["events"]:
             try:
                 rows.append(history.run(tree / SKILL / "scripts/orch.py", event,
-                                        base=tree.name == "base", existing=existing))
+                                        base=baseline, existing=existing))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError) as exc:
                 detail = str(exc).replace(str(workspace), "<workspace>").replace(str(tree), "<tree>")
-                raise StoryReplayError(tree.name, rows, detail) from exc
+                raise ReplayError(tree, len(rows) + 1, detail, rows=rows) from exc
         return rows
 
 

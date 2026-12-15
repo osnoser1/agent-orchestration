@@ -160,7 +160,11 @@ def cmd_behaviour(args, out=print, *, cli=None):
         if not args.live:
             results = behaviour.replay(root, cli)
             results.append(("queue-safe-release", release_queue_scenario()))
-            results.append(("pr-recovery-once", pr_recovery_scenario()))
+            recovery = pr_recovery_scenario()
+            if recovery == "skip":
+                out("warning: CI recovery contract skipped; action: install Node.js 22.17+ and rerun python3 tools/repo.py behaviour")
+            else:
+                results.append(("pr-recovery-once", recovery))
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
             outcomes = behaviour.replay_happy_paths(root, cli, skipped=out)
@@ -321,6 +325,14 @@ def build_parser():
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
     gates = add("gate-diff", "compare gate stories against the working tree", "gate-diff --base origin/main")
     gates.add_argument("--base", required=True, help="base Git ref")
+    gates.add_argument("--combine", action="store_true", help="advise on provisional combinations of committed refs")
+    gates.add_argument("--with", dest="related", action="append", default=[], metavar="REF",
+                       help="use a trusted local candidate ref (repeatable, skips forge discovery)")
+    gates.add_argument("--queue-ref", metavar="REF", help="use a trusted local accumulated queue ref")
+    gates.add_argument("--story", metavar="FILE", help="focus combination replay on one story")
+    gates.add_argument("--head", metavar="REF", help="use a trusted local primary ref and skip forge discovery")
+    gates.add_argument("--pr", action="append", type=int, default=[], metavar="NUMBER",
+                       help="focus sandboxed discovery on an open PR (repeatable)")
     fuzz = add("gate-fuzz", "find a counterexample for changed gate rules", "gate-fuzz --base origin/main", full=False)
     fuzz.add_argument("--base", required=True, help="base Git ref")
     fuzz.add_argument("--output", metavar="FILE", type=Path, help="write the counterexample to a new file (default: stdout)")
@@ -378,6 +390,13 @@ def main(argv=None):
     if a.cmd == "perf":
         return cmd_perf(a)
     if a.cmd == "gate-diff":
+        if a.combine:
+            if a.pr and (min(a.pr) < 1 or a.related or a.queue_ref or a.head):
+                parser.error("--pr requires positive PR numbers and cannot be used with --with, --queue-ref or --head")
+            from . import gate_combine
+            return gate_combine.run(Path(a.root).resolve(), a.base, a.related, a.queue_ref, a.story, a.head, prs=a.pr)
+        if a.related or a.queue_ref or a.story or a.head or a.pr:
+            parser.error("--with, --queue-ref, --story, --head and --pr require --combine")
         from . import gate_diff
         return gate_diff.run(Path(a.root).resolve(), a.base, full=a.full)
     if a.cmd == "gate-fuzz":

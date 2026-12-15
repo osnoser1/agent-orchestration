@@ -178,7 +178,7 @@ class Divergence:
 def replay_prefixes(root, tree, story, *, invoke=None):
     try:
         return gates.replay_story(root, tree, story, invoke=invoke)
-    except gates.StoryReplayError as exc:
+    except gates.ReplayError as exc:
         return [*exc.rows, {REPLAY_ERROR: exc.detail}]
 
 
