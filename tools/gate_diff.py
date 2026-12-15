@@ -96,7 +96,8 @@ class History:
             self.advance(event)
             kind = "scope"
         self.ref = event.get("ref", self.ref)
-        span = ["--base", self.base, "--head", self.head]
+        base = self.names[event["review_base"]] if "review_base" in event else self.base
+        span = ["--base", base, "--head", self.head]
         common = ["--ref", self.ref, "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"]
         repo = ["--repo-dir", "checkout"]
         if kind == "follow":
@@ -183,8 +184,9 @@ def observe(rc, output, action, rows):
     decision["commands"] = list(decision["next"])
     if decision["next"] and (action.startswith("run orch.py ") or action.startswith("record that review")):
         decision["action"] = next(iter(decision["next"]))
+    decision["close_and_redesign"] = "--close-and-redesign" in decision["next"].get("review-round", [])
     if "--cap" in decision["next"].get("review-round", []):
-        decision["action"] = "close-and-redesign" if "--close-and-redesign" in action else "cap"
+        decision["action"] = "close-and-redesign" if decision["close_and_redesign"] else "cap"
     if match := re.search(r"call t3_thread_interrupt (\{.*?\})", output):
         decision.update(action="interrupt", interrupt=json.loads(match[1]))
     if match := re.search(r"^round: (\d+/\d+) for (\S+)", output, re.M):
