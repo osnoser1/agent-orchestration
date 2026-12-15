@@ -310,6 +310,9 @@ def self_test_cases():
         ("snapshot exemption does not cover a second comparison", "run-identity",
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(run, past_run, row, t):\n'
                            '    # run-identity-exempt: snapshot\n    return past_run == run and row["run_id"] == t\n'), None),
+        ("snapshot exemption cannot cover a chain", "run-identity",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef changed(run, past_run, t):\n'
+                           '    return past_run == run == t  # run-identity-exempt: snapshot\n'), None),
         ("turn comparison exempted without a reason", "run-identity",
          lambda r: _append(r, SKILL_PATH + "scripts/orch.py",
                            '\ndef changed(row, turn):\n    # run-identity-exempt:\n    return row.get("run_id") != turn\n'), None),

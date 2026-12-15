@@ -220,10 +220,13 @@ def _moved_review(core, peers, record):
     for (ref, original), row in projected:
         if not core._runs.same(row.get("run_id"), record["run_id"]):
             continue
-        if ref == record["ref"] and core._runs.same(original, record["run_id"]):
+        stored, incoming = _round_evidence(row), _round_evidence(record)
+        if core._runs.same(original, record["run_id"]):
+            if ref == record["ref"] or all(old in (None, new) for old, new in zip(stored, incoming)):
+                continue
+        elif stored == incoming:
             continue
-        if _round_evidence(row) != _round_evidence(record):
-            return row
+        return original, row
     return None
 
 
@@ -259,8 +262,12 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if merge_from is not None and options.get("chain_automatic_merges"):
                 requested = _merge_request(core, repo_dir, record, command_args)
         if peers and (moved := _moved_review(core, peers, record)):
-            raise ValueError(f"review turn {run_id} is already recorded for {moved.get('repo')} {moved.get('ref')} "
-                             f"at head {moved.get('head') or '(none)'} with other evidence; replay it only with that "
+            original, prior = moved
+            spelling = "" if core._runs.same(original, run_id) else f" as {original}"
+            classify = (f"classify it with --run-id {original} and --finding-class CLASS; "
+                        if prior.get("result") == "findings" and not prior.get("finding_classes") else "")
+            raise ValueError(f"review turn {run_id} is already recorded{spelling} for {prior.get('repo')} {prior.get('ref')} "
+                             f"at head {prior.get('head') or '(none)'} with other evidence; {classify}replay it only with that "
                              f"record's range and result, or dispatch a fresh reviewer turn and record it with {retry(record, ())}")
 
         explicit = record.get("resolves", [])

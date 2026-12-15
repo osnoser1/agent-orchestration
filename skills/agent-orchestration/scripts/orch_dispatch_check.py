@@ -320,7 +320,9 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         binding = gate_inputs.get("binding")
         run = binding["run"] if binding else core._opt_str(a, "worker_run")
         if core._runs.key(run):
-            row.update(run_id=run, exact_run=True, effective="{provider}:{model}@{effort}".format(**gate_inputs["reported"]))
+            row.update(run_id=run, effective="{provider}:{model}@{effort}".format(**gate_inputs["reported"]))
+            if not binding or not binding.get("legacy_replay"):
+                row["exact_run"] = True
         if binding and binding["executed"] is not None:
             row["executed_model"] = binding["executed"]
     retry = "restore ledger access and rerun the same check"
@@ -375,8 +377,10 @@ def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, wor
         receipts.require_worker_run(core, turn)
     if bound and not core._runs.replays(bound, "worker_run", turn, core._ledger.backend(path).iter_decisions()):
         raise ValueError(f"use an observation for the recorded worker and run with --worker-run={bound['worker_run']}")
-    if bound and not core._runs.same(bound.get("worker_run"), turn):
-        a.adopted_run = bound["worker_run"]
+    if bound and not bound.get("exact_run"):
+        check[-1]["binding"]["legacy_replay"] = True
+        if not core._runs.same(bound.get("worker_run"), turn):
+            a.adopted_run = bound["worker_run"]
     return check, receipt
 
 

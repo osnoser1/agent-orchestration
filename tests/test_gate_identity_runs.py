@@ -76,6 +76,22 @@ class RunIdentity(unittest.TestCase):
                 path.write_text("".join(json.dumps(dict(row, run_id=value)) + "\n" for value in ids))
                 self.assertEqual(orch._review_rounds._finding_total(orch, str(path), "app", "PR-7", "author", {}), expected)
 
+    def test_conflicting_alias_does_not_reduce_escalation_count(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "ledger.jsonl"
+            row = dict(event="review-round", repo="app", ref="PR-7", implementer="author")
+            entries = [dict(row, run_id="x:y", result="findings", finding_classes={"security": 1}),
+                       dict(row, run_id="x%3Ay", result="clean", exact_run=True)]
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+            self.assertEqual(orch._review_rounds._finding_total(orch, str(path), "app", "PR-7", "author", {}), 1)
+
+    def test_alias_projection_compares_the_latest_classification(self):
+        row = dict(event="review-round", run_id="x:y", result="findings")
+        classified = dict(row, finding_classes={"security": 1})
+        encoded = dict(row, run_id="x%3Ay", exact_run=True)
+        rows = [(1, row), (2, classified), (3, encoded)]
+        self.assertEqual(runs.historical(rows, evidence=orch._review_rounds._round_evidence), rows)
+
     def test_cap_history_matches_legacy_only_when_unambiguous(self):
         decision = {"event": "review-cap", "worker_run": "x:y", "repo": "app", "ref": "PR-7"}
         final = {"event": "review-round", "run_id": "x%3Ay", "repo": "app", "ref": "PR-7", "cap_decision": "land"}
@@ -175,6 +191,14 @@ class ReviewAttempts(ReceiptFixture, unittest.TestCase):
                 row["worker_run"] = decoded
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in entries))
         before = self.claims()
+        original = self.obs.read_text()
+        self.obs.write_text(original.replace("%3A", ":"))
+        self.cli(*args)
+        audit = [json.loads(line) for line in self.ledger.read_text().splitlines()
+                 if json.loads(line).get("event") == "dispatch-check"][-1]
+        self.assertEqual(audit["run_id"], decoded)
+        self.assertFalse(audit.get("exact_run"))
+        self.obs.write_text(original)
         for hint in ((), ("--worker-run", decoded), ("--worker-run", self.run_id)):
             self.cli(*args, *hint)
         self.assertEqual(self.claims(), before)
@@ -351,3 +375,48 @@ class HistoricalReviews(ReceiptFixture, unittest.TestCase):
         self.record("a%253Ab", self.head)
         self.assertEqual(len(orch._review_rows(str(self.ledger), "example", self.ref)), 3)
         self.assertIn("action: hold landing", self.land(rc=3))
+
+    def test_classify_after_equivalent_ref_replay(self):
+        for ref in ("PR-7", "example#7"):
+            self.ref = ref
+            self.scope()
+            self.record("rev", self.head, result="findings")
+        for ref in ("PR-7", "example#7"):
+            self.ref = ref
+            self.record("rev", self.head, "--finding-class", "security", result="findings")
+            rows = orch._review_rows(str(self.ledger), "example", ref)
+            self.assertEqual([row["finding_classes"] for row in rows], [{"security": 1}])
+        self.ref = "team-example#7"
+        before = self.ledger.read_bytes()
+        self.record("rev", self.head, "--finding-class", "follow-up", result="findings", rc=1)
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_classify_without_equivalent_ref_replay(self):
+        self.ref = "PR-7"
+        self.scope()
+        self.record("rev", self.head, result="findings")
+        self.record("rev", self.head, "--finding-class", "security", result="findings")
+        self.assertEqual(orch._review_rows(str(self.ledger), "example", self.ref)[0]["finding_classes"], {"security": 1})
+
+    def test_unclassified_alias_points_to_stored_spelling(self):
+        self.scope()
+        self.record("a:b", self.head, result="findings")
+        self.mark_legacy()
+        before = self.ledger.read_bytes()
+        out = self.record("a%3Ab", self.head, "--finding-class", "follow-up", result="findings", rc=1)
+        self.assertIn(f"already recorded as a:b for example EX-7 at head {self.head}", out)
+        self.assertIn("classify it with --run-id a:b", out)
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.record("a:b", self.head, "--finding-class", "follow-up", result="findings")
+
+    def test_older_install_cannot_free_an_encoded_round(self):
+        self.scope()
+        self.record("a%3Ab", self.head, "--finding-class", "security", result="findings")
+        self.record("middle", self.advance("middle"), "--finding-class", "security", result="findings")
+        self.record("a:b", self.advance("third"))
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        third = [row for row in rows if row["event"] == "review-round"][-1]
+        third.pop("exact_run")
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("review-round --cap", self.record("fourth", self.advance("fourth"), rc=1))
+        self.assertIn("review-round --cap", self.land(rc=3))
