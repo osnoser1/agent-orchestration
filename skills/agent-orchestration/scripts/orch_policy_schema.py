@@ -269,7 +269,7 @@ def policy_bindings(core):
                            "after_cap_nonblocking": core._review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                            "cross_family_high_risk": _bool, "allow_authorized_exception": _bool, "by_harness": _review_harness_scopes},
         "Refusal": {"retries": _RETRY_COUNT, "reword_first": _bool, "max_families": _POSITIVE_INT},
-        "Retro": {"gate_manual_clear_ratio": _RATIO, "gate_min_resolved": _POSITIVE_INT, "max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
+        "Retro": {"advise_on_land": _bool, "advise_on_item_done": _bool, "gate_manual_clear_ratio": _RATIO, "gate_min_resolved": _POSITIVE_INT, "max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
                   "bypass_severity": lambda v: isinstance(v, str) and v in core.RETRO_BYPASS,
                   "hold_dedupe_minutes": lambda v: _NONNEGATIVE_INT(v) and v <= 2**31 - 1,
                   "cap_exempt_severity": core.RETRO_CAP_EXEMPT.__contains__},

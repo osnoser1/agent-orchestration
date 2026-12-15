@@ -274,6 +274,10 @@ def item_cmd(core, a):
                 if row is None or row["id"] != a.item or not row["wide"]:
                     raise ValueError("complete using an existing item ID")
                 plan, receipts = core._item_completion(a, plan, row, changes["state"], options, now)
+            retro = (_item_retro_advisory(core, a, changes, options, row, assets, plan, policy, ap, now, None)
+                     if plan.get("items_written") else None)
+            if retro:
+                print("advisory: " + retro)
             if core._current_dispatch_worker(row, a.thread[0], receipts):
                 core._print_lifecycle_report(a, core._completion_key(row["id"], a.thread[0], a.complete_event))
                 core._advance_items(plan, options, receipts, a=a, completed={row["id"]}, report=True)
@@ -322,5 +326,19 @@ def item_cmd(core, a):
     except ValueError as exc:
         core._action(str(exc))
         return 1
+    advisory = _item_retro_advisory(core, a, changes, options, row, assets, plan, policy, ap, now, advisory)
     return _print_item_update(core, a, path, row=row, changes=changes, options=options, plan=plan, ap=ap,
                               report=report, decisions=decisions, retired=retired, advisory=advisory)
+
+
+def _item_retro_advisory(core, a, changes, options, row, assets, plan, policy, ap, now, advisory):
+    if ("state" in changes and core._state_kind(changes["state"], options) == "done"
+            and core._state_kind(row["state"], options) != "done"):
+        aliases = core._repo_aliases(assets)
+        name = core._plan_repo(plan, options)
+        repo = core._alias_repo(core._repo_key(name), aliases) if name else core._log_repo(None, aliases, core._default_repo_dir(a.repo))
+        retro = core._sibling_module("orch_retro").retro_advisory(
+            core, a, assets, policy, core._opt_str(a, "ledger") or core.def_ledger(ap), repo, now, "advise_on_item_done")
+        if retro:
+            advisory = "; ".join(filter(None, (advisory, retro)))
+    return advisory

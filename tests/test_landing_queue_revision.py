@@ -15,6 +15,26 @@ class QueuePolicy(LandingAdapterFixture, unittest.TestCase):
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             f"preferences: {{landing: {{merge_queue: {mode}}}}}\n")
 
+    def test_due_retro_advised_for_manual_and_receipt_queue(self):
+        self.set_base_policy(self.base_policy() + "- Merge-queue: on\n")
+        self.adopt_policy_tip()
+        self.assertNotIn("retro due", self.land())
+        with self.ledger.open("a") as ledger:
+            ledger.write(json.dumps({"event": "friction", "repo": "example", "severity": "P1",
+                                     "category": "navigation", "ref": "work"}) + "\n")
+        manual = self.land()
+        prepared = self.prepare()
+        queued = self.execute("merge")
+        for output, ending in ((manual, "action: use the queue commands above"),
+                               (prepared, "action: pass the receipt"), (queued, "action: queued")):
+            with self.subTest(ending=ending):
+                self.assertIn("advisory: retro due for example", output)
+                self.assertTrue(output.splitlines()[-1].startswith(ending), output)
+        self.receipt.write_text("{}")
+        held = self.execute("merge", rc=3)
+        self.assertNotIn("retro due", held)
+        self.assertIn("hold landing", held)
+
     def test_required_cannot_override_direct_policy_or_failed_check(self):
         self.preference("required")
         tip = self.set_base_policy(self.base_policy() + '- Merge-queue: off\n'

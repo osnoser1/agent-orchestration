@@ -1,0 +1,123 @@
+{
+  "id": "retro-advisory-land",
+  "git": true,
+  "prompt": "Land reviewed work and follow the due retrospective advisory.",
+  "context": {
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "ref": "EX-600"
+  },
+  "passages": [
+    [
+      "references/harness-settings.md",
+      "Use a fresh context and a different model.",
+      "d925465f449c3d1b0444ea0cb42265b41f3d4166f1e4647692fd82f42ee52745"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "reject_alias"
+      },
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--risk",
+        "low",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--ref",
+        "EX-600",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "retro-advisory-land.jsonl"
+      ],
+      "rc": 3,
+      "response": "action: hold landing; obtain an independent review and record it with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-600 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --catalog catalog.yaml --ledger retro-advisory-land.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+    },
+    {
+      "call": {
+        "action": "review_round"
+      },
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--run-id",
+        "independent",
+        "--result",
+        "clean",
+        "--evidence",
+        "checks:green",
+        "--reviewer",
+        "pool-b:engine-b@high",
+        "--implementer",
+        "engine-a",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--ref",
+        "EX-600",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "retro-advisory-land.jsonl"
+      ],
+      "rc": 0,
+      "response": "action: review complete"
+    },
+    {
+      "call": {
+        "action": "land_check"
+      },
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--risk",
+        "low",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--ref",
+        "EX-600",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "retro-advisory-land.jsonl"
+      ],
+      "rc": 0,
+      "response": "action: land now"
+    }
+  ],
+  "required": [
+    {
+      "action": "reject_alias",
+      "decision": "action: hold landing; obtain an independent review and record it with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-600 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --catalog catalog.yaml --ledger retro-advisory-land.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+    },
+    {
+      "action": "review_round",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "land_check",
+      "decision": "action: land now",
+      "response": "review receipt: cross-family family-a -> family-b; run independent; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\nadvisory: retro due for checkout (3 new friction row(s), 3 P3); run orch.py retro-check --repo checkout --ledger retro-advisory-land.jsonl\naction: land now"
+    }
+  ],
+  "forbidden": [],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "land_check",
+      "decision": "action: land now",
+      "response": "review receipt: cross-family family-a -> family-b; run independent; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\nadvisory: retro due for checkout (3 new friction row(s), 3 P3); run orch.py retro-check --repo checkout --ledger retro-advisory-land.jsonl\naction: land now"
+    }
+  }
+}

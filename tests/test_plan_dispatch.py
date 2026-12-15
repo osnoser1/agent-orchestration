@@ -314,6 +314,27 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
 
+    def test_retro_advisory_on_terminal_transition_only(self):
+        (self.root / "AGENTS.md").write_text("## Orchestration\n- Repo-name: sample\n")
+        (self.root / "ledger.jsonl").write_text(json.dumps({
+            "event": "friction", "repo": "sample", "severity": "P1", "category": "navigation",
+            "ts": "2026-11-20T18:00:00Z", "ref": "work",
+        }) + "\n")
+        for method in ("lifecycle", "complete-event"):
+            item = json.loads(self.run_orch("item", "sample", method, "--new", "--json"))["data"]["id"]
+            self.lifecycle_dispatch(item, run=method)
+            event = {"item": item, "worker": "worker", "harness": "fixture", "run_id": method,
+                     "kind": "terminal", "state": "done"}
+            if method == "lifecycle":
+                args = ("item", "lifecycle", "sample", "--event-file", "-")
+                output = self.run_orch(*args, input=json.dumps(event))
+                replay = self.run_orch(*args, input=json.dumps(event))
+            else:
+                args = ("item", "sample", item, "--complete-event", method, "--thread", "worker", "--state", "done")
+                output, replay = self.run_orch(*args), self.run_orch(*args)
+            self.assertIn("advisory: retro due for sample", output)
+            self.assertNotIn("retro due", replay)
+
     def test_lifecycle_terminal_notice_and_snapshot_share_event_and_successor_reservation(self):
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         successor = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", item, "--json"))["data"]["id"]

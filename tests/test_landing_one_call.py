@@ -53,6 +53,17 @@ class Review844(_Base):
     def last(proc):
         return (proc.stdout.strip().splitlines() or [""])[-1]
 
+    def test_due_retro_advised_for_one_call_queue(self):
+        self.install_github_double()
+        self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head))
+        with self.ledger.open("a") as ledger:
+            ledger.write(json.dumps({"event": "friction", "repo": "example", "severity": "P1",
+                                     "category": "navigation", "ref": "work"}) + "\n")
+        result = self.one_call()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("advisory: retro due for example", result.stdout)
+        self.assertEqual(self.last(result), "queued")
+
     def test_f1_settled_state_checks_admitted_reviewed_head(self):
         self.install_github_double()
         self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head))

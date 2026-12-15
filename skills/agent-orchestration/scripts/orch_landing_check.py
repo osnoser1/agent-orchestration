@@ -42,6 +42,29 @@ except ModuleNotFoundError:
     _review_signal = _module._review_signal
 
 
+class _RetroAdvisoryGate:
+    """Emit the advisory only after the landing gate has passed."""
+
+    def __init__(self, gate, core, a, policy):
+        object.__setattr__(self, "_gate", gate)
+        object.__setattr__(self, "_advisory_args", (core, a, policy))
+
+    def __getattr__(self, name):
+        return getattr(self._gate, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._gate, name, value)
+
+    def passed(self, **kwargs):
+        result = self._gate.passed(**kwargs)
+        core, a, policy = self._advisory_args
+        retro = core._sibling_module("orch_retro").retro_advisory(
+            core, a, policy.assets, policy.parsed, policy.ledger_path, policy.repo, policy.now, "advise_on_land")
+        if retro:
+            print("advisory: " + retro)
+        return result
+
+
 class _LandingReviewEvidence(NamedTuple):
     available: Optional[list[str]]
     catalog: Optional[dict]
@@ -170,9 +193,10 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
                                  "then rerun land-check with the same range")
             for sha in evidence.chain["merges"]:
                 print(f"advisory: chained merge {sha}")
+        gate_for_landing = _RetroAdvisoryGate(gate, core, a, policy)
         if prepared is None:
             a._manual_land = policy.target_policy.get("Land")
-            gate.passed()
+            gate_for_landing.passed()
             if policy.queue:
                 core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.target_policy)
                 action = "use the queue commands above" + action.removeprefix("land now")
@@ -203,7 +227,7 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
         if evidence.chain:
             receipt_evidence["merge_chain"] = evidence.chain
         return core._finish_landing(
-            a, prepared, policy.repo, inputs, receipt_evidence, action, policy.adapter_attestation, gate,
+            a, prepared, policy.repo, inputs, receipt_evidence, action, policy.adapter_attestation, gate_for_landing,
         )
 
     if not check_followups:

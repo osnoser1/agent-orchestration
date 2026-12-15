@@ -46,9 +46,9 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 4. **Final check before landing**: run the [pre-landing checklist](references/verification.md#final-check-before-landing-step-54), including its `land-check` decision. For production targets, use the [production gate](references/orchestrator.md#production-changes).
 5. **Land**: follow repo policy `Land:` (`references/repo-policy.md`) or documented process (`AGENTS.md`/`CLAUDE.md`), within the [retro issue’s landing lane](references/improvement.md#friction-and-the-retro-loop); advance any dependent batch waiting on these paths, and wind down the supervision loop when the batch finishes (`references/supervision.md`).
 6. **Log outcome**: append completion (`ok|failed|quota|stall|rework` + findings count) to the decision ledger (`scripts/orch.py log`, `references/improvement.md`), and [log friction](references/improvement.md#friction-and-the-retro-loop).
-7. **Retro check**: when a batch closes, run `scripts/orch.py retro-check --repo <name>` for each repo it touched and follow its `action:` line (`references/improvement.md`).
+7. **Retro check**: follow retro advisories from `land-check` and `item` (`references/improvement.md`).
 
-*Done when*: proportional red→green evidence and any taste checkpoints are approved, review findings are resolved, the pre-landing checklist passes, the change lands (or, under `hold`, waits ready for its own owner authorization), dependent batches or supervision wind-down run, the outcome and friction are logged, and a closed batch's repos are retro-checked.
+*Done when*: proportional red→green evidence and any taste checkpoints are approved, review findings are resolved, the pre-landing checklist passes, the change lands (or, under `hold`, waits ready for its own owner authorization), dependent batches or supervision wind-down run, the outcome and friction are logged, and retro advisories are followed.
 
 ## 6. Quota and failure handling
 - **Quota error**: run `scripts/orch.py exhaust` with selection arguments (reset parsing and scope in `references/quota-errors.md`), log `--outcome quota`, and follow its `action:` line through the recovery order in `references/harnesses.md`. For this conversation, use [self-recovery](references/orchestrator.md#orchestrators-own-quota).
