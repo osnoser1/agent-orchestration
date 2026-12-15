@@ -24,8 +24,9 @@ def cap_ref_key(core, ref):
 
 
 def cap_item_key(core, ref):
-    if isinstance(ref, str) and core.ForgeItem.parse(ref):
-        return core._forge.landing_ref_key(core, ref, owner_transfer=False)
+    canonical = core._forge.canonical_review_ref(core, ref)
+    if canonical and core.ForgeItem.parse(canonical):
+        return core._forge.landing_ref_key(core, canonical, owner_transfer=False)
     return partial(cap_ref_key, core)
 
 
@@ -46,8 +47,9 @@ def history(core, path, repo, ref, assets, entries=None):
 
 
 def recorded_ref(core, rounds, decision, fallback):
-    if core.ForgeItem.parse(fallback):
-        return core._forge.canonical_review_ref(core, fallback)
+    canonical = core._forge.canonical_review_ref(core, fallback)
+    if canonical and core.ForgeItem.parse(canonical):
+        return canonical
     return decision.get("ref") or (rounds[-1]["ref"] if rounds else fallback)
 
 
