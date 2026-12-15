@@ -187,7 +187,7 @@ class TestLandCheck(unittest.TestCase):
         self.write_assets("  - id: antigravity\n    status: ok\n")
         p = run_cli(ORCH, "land-check", "--ref", "PR-37", "--risk", "high", "--available", "@" + avail_file,
                     "--assets", self.assets, "--catalog", CATALOG_PATH, "--now", self.NOW,
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+                    cwd=self.tmp.name, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         self.assertEqual(p.returncode, 3, p.stdout)
         self.assertIn("usable now", p.stdout)
         for val, want in (("0", 0), ("4", 0), ("2.5", 0), ("-1", 1), ("true", 1), ("nope", 1)):

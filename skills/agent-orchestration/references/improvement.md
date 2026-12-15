@@ -68,7 +68,7 @@ Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions w
 
    **Legacy lane re-check**: before queueing or merging an `auto-land` or `review-land` PR, run the repo's `Retro land` command (`references/repo-policy.md`) with the label's lane on the exact SHA you will queue or merge. Queue or merge only on a valid result for that SHA: it names one of the five lanes and the verifier to apply, and you apply both. The stricter lane wins (`auto-land` < `review-land` < `pr-only` < `confirm` < `upstream`), and a result stricter than the label holds the PR for the owner. Any other outcome (the command fails, the lane is missing or unknown, the verifier is missing, or the SHA changes after it ran) blocks queueing and merge: label the PR `hold` and re-run the check on the final SHA. In a repo without a `Retro land` line, treat these PRs as `pr-only`. The re-check is one more gate beside the pre-landing checklist and `orch.py land-check`.
 
-   Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
+   Triage the out-of-scope issues children filed ([handback](brief-template.md#milestones-and-handback)) into the next batch.
 
 *Done when*: friction is logged, retro advisories are followed, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the final-revision check and verifier for their lane. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
 

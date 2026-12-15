@@ -60,6 +60,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Land` | Adapter or documented process that consumes the [landing receipt](#landing-adapter) to queue or merge. |
 | `Retro land` | Free-text directions for legacy verification, or a verification command when `Retro lanes` is declared. See [retro policy](#retro-policy). |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
+| `Verification` | Default command text for a compiled brief's `VERIFICATION` block. Omitted by default. A non-empty authored block overrides it. |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
 

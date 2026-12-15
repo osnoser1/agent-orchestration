@@ -2,35 +2,50 @@
 
 ## Compile and dispatch
 
-Give each child one outcome. In the launch spec, set `brief_inputs` to a file relative to the spec and write three blocks.
+Give each child one outcome. Set `brief_inputs` to a file relative to the launch spec.
 
 ```text
 GOAL: <one outcome and its scope>
 CONTEXT / KNOWN FACTS: <paths, constraints, decisions, and evidence>
-VERIFICATION: <exact commands, expected results, and evidence to return>
+VERIFICATION: <commands, expected results, and evidence to return>
 ```
 
-Give reviewers the raw diff or an evidence pack so judgments stay independent. For user-visible choices, name the design checkpoint. Keep the agreed size and dependency limits with the known facts.
+Paste the [cross-repo workspace block](harnesses.md#cross-repository-dispatch) as `WORKSPACE:` when available. Give reviewers the raw diff or an evidence pack. Supply `VERIFICATION:` for task-specific checks. If omitted, the compiler uses the repo's `Verification` policy or the review verification command and repository-required checks for reviewers. The authored block overrides either default.
 
-Run `orch.py launch SPEC --print-brief` for text on stdout and dispatch instructions on stderr. Run `orch.py launch SPEC` to write the payload instead. Follow the printed action once and bind the resulting observation with `dispatch-check`.
+Run `orch.py launch SPEC` to generate the payload and selection receipt. For a preview, use `orch.py launch SPEC --print-brief --harness NAME`. A preview writes text on stdout and guidance on stderr. Generate the payload before dispatching and bind the observation with the printed `dispatch-check` command.
 
-*Done when*: the selected harness receives the brief and the launch observation is bound to the selection receipt.
+*Done when*: the selected harness receives the brief and its observation is bound to the receipt.
 
 ## Inputs and defaults
 
-- **Runtime**: prepare the checkout with `scripts/worktree-setup.sh` for compilation and lint. Use the existing `brief` spec key for a hand-written brief on a Python-only installation.
-- **Harness**: `--harness t3` defaults to the T3 JSON payload. `--harness codex` adds the CLI command to JSON. Other values write text and use the named child's [Wait entry](harnesses.md#harness-matrix) or a blocking wait when the harness has no entry. `--out` overrides the default `<spec>.payload.json` or `<spec>.payload.txt` (replace the launch-spec suffix). `--print-brief` prints text for every harness instead.
-- **Scope**: `--ref` defaults to the title slug or generated orchestrator phase ref. Supply the existing item ref to reuse review history. Add finding details to the evidence pack when the ledger holds only counts. `--head` defaults to the target checkout's HEAD for reviewers. `--run-id` defaults to `auto` for the selection receipt. `--paths` defaults to an empty list and records declared globs with the brief digest. For Review-skip, pass concrete changed paths as documented in [repo policy](repo-policy.md#repository-path-globs).
-- **Publication**: `--review-required` defaults to `yes`. Use `no` only after confirming the item may land without independent review. [Repo policy](repo-policy.md) controls publication mode, landing, skills, checkpoints, and review options. Assets supply the existing owner language, acknowledgment, and self-review defaults.
-- **Exceptions**: `--phase prepare|implement` adds a staged boundary, omitted by default. Doc review is included for declared agent-facing paths. Override with `--doc-review` or `--no-doc-review` when scope differs from the path declaration.
+- **Runtime**: a prepared checkout (`scripts/worktree-setup.sh`) or a matching `orch-native` executable beside `orch.py` enables compile and lint. On a Python-only installation, set `brief` to a hand-written file.
+- **Harness**: `--harness` overrides the spec's `harness`. A preview requires one of these inputs. Dispatch defaults to `t3` for JSON. `codex` adds the CLI command. Other harnesses receive text. `--out` overrides the default `<name>.payload.json` or `<name>.payload.txt`.
+- **Scope**: `--ref` defaults to the title slug or orchestrator phase ref. Reuse the item ref for review history. `--head` defaults to checkout HEAD. Add finding details to the evidence pack when the ledger holds only counts. `--run-id` defaults to `auto` for dispatch. `--paths` defaults to an empty list. Pass normalized repo-relative globs for the receipt and concrete changed paths for [Review-skip](repo-policy.md#repository-path-globs).
+- **Publish**: `--review-required` defaults to `yes`. Pass `no` after confirming the item may land without independent review. [Repo policy](repo-policy.md) and assets supply publication mode, commands, and defaults.
+- **Phase and docs**: `--phase prepare|implement` supplies a staged boundary, omitted by default. The doc loop applies to agent-facing paths or repo instructions that call for it. With undeclared paths, it appears as a conditional. Use `--doc-review` or `--no-doc-review` to override.
 
 ## Hand-written briefs
 
-Use `orch.py launch --check-brief FILE --brief-role ROLE` before sending a hand-written brief. The role defaults to a `ROLE:` block or is inferred from reviewer fields. Follow the action on missing fields. Use `CONSTRAINTS` for your approval or scope boundaries and `WAITING` for the child's harness.
+Fill the common line and your role's line. Use `FIELD: value` on its own line and add workspace, phase, or coordinator details when applicable.
 
-Every poll is a full model turn that carries the whole conversation and spends quota. If a recheck is necessary, sleep at least 30 s between checks.
+- **All roles** — `GOAL`, `CONTEXT / KNOWN FACTS`, `VERIFICATION`, `OWNER_LANGUAGE`, `ACKS`, `SELECTION`, `SERVICE_TIER`, `CONSTRAINTS`, `WAITING`, `REPORT`, `IF BLOCKED`.
+- **Implementer** — `PUBLISH_MODE`, `LANDING`, `WORKER_SELF_REVIEW`, and `SELF_REVIEW_CAP` for cheap or full self-review.
+- **Orchestrator** — `PUBLISH_MODE` and `LANDING`.
+- **Reviewer** — `REVIEWED HEAD`, `PRIOR FINDINGS`, `REVIEWED RANGES`, `REVIEW VERIFICATION`, `REVIEW FINDINGS`, `DELTA BLOCKING CLASSES`, `VERDICT`. Use the [review rules](review.md#re-reviews-and-evidence-packs).
 
-*Done when*: lint passes and the brief preserves repo policy, scope and independent review.
+Use `orch.py launch --check-brief FILE --brief-role ROLE` when the engine is available. The role defaults to a `ROLE:` block or is inferred from reviewer fields. Existing briefs can keep `REPORT (short, required):` with the landing directions in `CONSTRAINTS:` and the four `REVIEWER ONLY:` blocks.
+
+*Done when*: each applicable field has a value and the brief preserves scope, policy, and independent review.
+
+## Waiting
+
+Use the child's [Wait entry](harnesses.md#harness-matrix) or one blocking command with a long timeout. Every poll is a full model turn that carries the whole conversation and spends quota. If a recheck is necessary, sleep at least 30 s between checks.
+
+## Milestones and handback
+
+For a worker on a non-notifying surface, use `--parent THREAD` to override the conversation ID inferred from the caller's harness. If the harness exposes no ID, supply it explicitly. For a hand-written brief, put the ID in `COORDINATOR:`. Have the child use the harness continuation tool at PR opening, landing or ejection, blockage, and completion.
+
+Start the report with `STATUS: DONE|BLOCKED|INCOMPLETE|ESCALATE`. Include changes, verification evidence, PR or commit, and `## Obstacles / not verified`. On `ESCALATE`, stop and report ASSESSMENT (rubric rescore), Goal, Findings, and Attempts. Follow [escalation](escalation.md) for the coordinator's response. File out-of-scope findings separately and link them from the PR.
 
 ## Acknowledgment
 
@@ -38,6 +53,6 @@ Resolve owner language and acknowledgment policy with `orch.py report`. From a c
 
 ## Self-review and doc review
 
-The orchestrator owns independent review. Workers use tests and a diff read for `cheap` self-review. A worker may launch a reviewer only when the brief explicitly sets `full`. If launching is unavailable, perform that review in-session. `none` adds no self-review beyond required verification.
+The orchestrator owns independent review. For `cheap`, the worker runs tests and reads the diff. For `full`, use the review tools the harness allows, or review in-session when delegation is unavailable. For `none`, follow the brief's verification.
 
-For agent-facing docs, apply the target repo's writing guide, or `writing-for-agents` when absent. Run review → fix → re-review with at most three passes. Report the passes and list remaining gaps in `## Obstacles / not verified`.
+For agent-facing docs, apply the target repo's writing guide, or `writing-for-agents` when absent. Run review → fix → re-review with at most three passes. Report each pass and list remaining gaps in `## Obstacles / not verified`.

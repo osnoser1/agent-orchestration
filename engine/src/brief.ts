@@ -13,6 +13,16 @@ const docPath = pythonRegex(
 );
 
 const authored: readonly string[] = ["GOAL", "CONTEXT / KNOWN FACTS", "VERIFICATION"];
+const reviewFields = [
+  "REVIEWED HEAD",
+  "PRIOR FINDINGS",
+  "REVIEWED RANGES",
+  "REVIEW VERIFICATION",
+  "REVIEW FINDINGS",
+  "DELTA BLOCKING CLASSES",
+  "VERDICT",
+];
+const authorFields = [...authored, "WORKSPACE"];
 const mechanical: readonly string[] = [
   "OWNER_LANGUAGE",
   "ACKS",
@@ -23,6 +33,24 @@ const mechanical: readonly string[] = [
   "REPORT",
   "IF BLOCKED",
 ];
+const generatedFields = [
+  ...mechanical,
+  ...reviewFields,
+  "ROLE",
+  "PUBLISH_MODE",
+  "LANDING",
+  "WORKER_SELF_REVIEW",
+  "SELF_REVIEW_CAP",
+  "PHASE",
+  "REPOSITORY GUIDE",
+  "PATHS",
+  "EVIDENCE",
+  "CHECKPOINTS",
+  "DOC REVIEW",
+  "REVIEWER ONLY",
+  "COORDINATOR",
+];
+
 type Role = "implementer" | "reviewer" | "orchestrator";
 type Section = { name: string; text: string };
 type ReviewRound = {
@@ -45,10 +73,11 @@ type BriefRequest = {
   role: Role;
   header: string[];
   selection: string;
-  harnesses: string[];
   waitTable: string;
   harness: string;
   acks: boolean;
+  parent?: string | null;
+  textPayload?: boolean;
   ref: string;
   paths: string[];
   docs?: boolean;
@@ -56,14 +85,17 @@ type BriefRequest = {
   selfReview?: "none" | "cheap" | "full";
   reviewRequired: boolean;
   policy: Partial<
-    Record<"Implement" | "Review" | "PR" | "Land" | "Evidence" | "Checkpoints", string>
+    Record<
+      "Implement" | "Review" | "PR" | "Land" | "Evidence" | "Checkpoints" | "Verification",
+      string
+    >
   >;
   publishMode?: "draft+hold" | "ready+hold" | "queue-on-publish";
   review?: Review | null;
 };
 type CheckRequest = { mode: "check"; text: string; role?: Role };
 
-function sections(text: string): Section[] {
+function sections(text: string, known: readonly string[]): Section[] {
   const found: Section[] = [];
   let fence = "";
   for (const raw of text.split("\n")) {
@@ -74,7 +106,7 @@ function sections(text: string): Section[] {
     }
     const [, name = "", body = ""] = (fence ? null : fieldPattern.exec(line)) ?? [];
     const previous = found.at(-1);
-    if (name) found.push({ name, text: body });
+    if (known.includes(name)) found.push({ name, text: body });
     else if (previous) previous.text += "\n" + line;
   }
   return found;
@@ -86,29 +118,30 @@ function missing(fields: Section[], required: readonly string[]): string[] {
   );
 }
 
-export function checkBrief(text: string, role?: Role): string[] {
-  const fields = sections(text);
+function checkBrief(text: string, role?: Role): string[] {
+  const fields = sections(text, [...authorFields, ...generatedFields]);
   const name =
     role ??
     fields
       .find((field) => field.name === "ROLE")
       ?.text.trim()
       .toLowerCase();
-  const reviewFields = [
-    "REVIEWED HEAD",
-    "PRIOR FINDINGS",
-    "REVIEWED RANGES",
-    "REVIEW VERIFICATION",
-  ];
+  const legacyReview = fields.filter(
+    (field) => field.name === "REVIEWER ONLY" && field.text.trim().length > 0,
+  );
+  const legacyReport =
+    fields.some((field) => field.name === "REPORT") &&
+    text.split("\n").some((line) => line.startsWith("REPORT (short, required):"));
   const reviewer =
     name === "reviewer" ||
-    (name === undefined && fields.some((field) => reviewFields.includes(field.name)));
+    (name === undefined &&
+      (legacyReview.length > 0 || fields.some((field) => reviewFields.includes(field.name))));
   const selfMode = fields.find((field) => field.name === "WORKER_SELF_REVIEW")?.text.trim();
   return missing(fields, [
     ...authored,
     ...mechanical,
-    ...(!reviewer ? ["PUBLISH_MODE", "LANDING"] : []),
-    ...(reviewer ? [...reviewFields, "REVIEW FINDINGS", "DELTA BLOCKING CLASSES", "VERDICT"] : []),
+    ...(!reviewer ? ["PUBLISH_MODE", ...(legacyReport ? [] : ["LANDING"])] : []),
+    ...(reviewer && legacyReview.length < 4 ? reviewFields : []),
     ...(name === "implementer" ? ["WORKER_SELF_REVIEW"] : []),
     ...(selfMode?.startsWith("cheap") === true || selfMode?.startsWith("full") === true
       ? ["SELF_REVIEW_CAP"]
@@ -116,22 +149,29 @@ export function checkBrief(text: string, role?: Role): string[] {
   ]);
 }
 
-function authoredSections(text: string): Section[] {
-  const fields = sections(text);
-  const invalid = fields.filter((field) => !authored.some((name) => name === field.name));
-  const duplicates = authored.filter(
+function authoredSections(req: BriefRequest, verification: string | undefined): Section[] {
+  const fields = sections(req.text, [...authorFields, ...generatedFields]);
+  const invalid = fields.filter((field) => !authorFields.includes(field.name));
+  const duplicates = authorFields.filter(
     (name) => fields.filter((field) => field.name === name).length > 1,
   );
   const problems = [
-    ...missing(fields, authored).map((name) => `add a non-empty ${name}: block`),
-    ...invalid.map(({ name }) => `move ${name} into an authored block`),
+    ...missing(
+      fields,
+      verification === undefined ? authored : authored.filter((name) => name !== "VERIFICATION"),
+    ).map((name) => `add a non-empty ${name}: block`),
+    ...invalid.map(({ name }) => `remove the generated ${name}: field`),
     ...duplicates.map((name) => `keep one ${name}: block`),
   ];
   if (problems.length) throw new Error(problems.join("; "));
-  return fields;
+  if (verification === undefined || !missing(fields, ["VERIFICATION"]).length) return fields;
+  return [
+    ...fields.filter((field) => field.name !== "VERIFICATION"),
+    { name: "VERIFICATION", text: verification },
+  ];
 }
 
-function waiting(matrix: string, names: string[], harness: string): string {
+function waiting(matrix: string, harness: string): string {
   const rows = matrix.split("\n").filter((line) => line.startsWith("| "));
   const cells = (line: string): string[] => line.split(tablePipe).map((cell) => cell.trim());
   const waitIndex =
@@ -140,14 +180,11 @@ function waiting(matrix: string, names: string[], harness: string): string {
       .find((row) => row[1] === "Harness")
       ?.indexOf("Wait (over 1 min)") ?? -1;
   const key = harness.toLowerCase();
-  const name = names.find((candidate) => {
-    const lower = candidate.toLowerCase();
-    return lower === key || lower.startsWith(key + " ");
+  const row = rows.map(cells).find((entry) => {
+    const name = entry[1]?.toLowerCase() ?? "";
+    return name === key || name.startsWith(key + " ");
   });
-  return (
-    rows.map(cells).find((row) => row[1] === name)?.[waitIndex] ??
-    "One blocking command with a long timeout"
-  );
+  return row?.[waitIndex] ?? "One blocking command with a long timeout";
 }
 
 function reviewSections(review: Review): string[] {
@@ -167,10 +204,10 @@ function reviewSections(review: Review): string[] {
     `REVIEWED HEAD: ${review.head}`,
     `PRIOR FINDINGS: ${priorFindings.join("; ") || "none recorded"}`,
     `REVIEWED RANGES: ${[...ranges].join(", ") || "none recorded"}`,
-    `REVIEW VERIFICATION: ${review.command}\nPassed CI checks at this head: ${review.checks.join(", ") || "none verified"}. Rerun CI suites: ${review.rerun}. With passed checks and reruns off, run focused tests and reproduce findings. Otherwise run the suites in VERIFICATION.`,
+    `REVIEW VERIFICATION: ${review.command}\nPassed CI checks at this head: ${review.checks.join(", ") || "none verified"}. Rerun CI suites: ${review.rerun}. With passed checks and reruns off, run focused tests and reproduce findings. Otherwise run the suites in VERIFICATION. Use property or fuzz checks only for grant/reject logic and size them to the change.`,
     "REVIEW FINDINGS: Report every finding on the first pass. On a delta, preserve the class of unresolved blocking findings and classify additional findings as follow-up or accepted-risk with a reason.",
-    `DELTA BLOCKING CLASSES: ${review.blocking.join(", ") || "none"}. Check user-visible copy for the surface, trigger, and limits of the behavior.`,
-    "VERDICT: Include one value from clean|findings|regression|design-gap. Include FINDINGS: CLASS=COUNT for findings. A clean verdict permits only follow-up and accepted-risk counts. Read CI state once for the reviewed head before a clean verdict and list skipped lanes.",
+    `DELTA BLOCKING CLASSES: ${review.blocking.join(", ") || "none"}. Check user-visible copy for the surface, trigger, and limits of the behavior. Flag wording that could imply blocking, navigation, or a forced action the behavior does not perform.`,
+    "VERDICT: Include one value from clean|findings|regression|design-gap. Include FINDINGS: CLASS=COUNT for findings using the classes from orch.py review-round --help. A clean verdict permits only follow-up and accepted-risk counts. Read CI state once for the reviewed head before a clean verdict and list skipped lanes.",
   ];
 }
 
@@ -188,7 +225,17 @@ function publication(req: BriefRequest): string[] {
 
 function constraints(req: BriefRequest): string[] {
   const guide = req.role === "reviewer" ? req.policy.Review : req.policy.Implement;
-  const docs = req.docs ?? req.paths.some((path) => docPath.test(path));
+  const docs =
+    req.docs ??
+    (req.paths.length === 0 ||
+      req.paths.some((path) => docPath.test(path)) ||
+      ["doc-review", "doc review", "writing-for-agents"].some(
+        (term) => guide?.toLowerCase().includes(term) === true,
+      ));
+  const docTrigger =
+    req.docs !== true && req.paths.length === 0
+      ? "If editing or reviewing agent-facing docs, apply"
+      : "Apply";
   return [
     "CONSTRAINTS: Read target repo AGENTS.md / CLAUDE.md. Follow the brief scope and size budget. File unrelated findings separately and link them from the PR. Use the repo's rules and obtain approval for new tooling dependencies unless the task allows them.",
     ...(guide !== undefined ? [`REPOSITORY GUIDE: ${guide}`] : []),
@@ -203,7 +250,7 @@ function constraints(req: BriefRequest): string[] {
       : []),
     ...(docs
       ? [
-          "DOC REVIEW: Apply the repository writing guide (or writing-for-agents) in a review → fix → re-review loop of at most three passes. Report each pass.",
+          `DOC REVIEW: ${docTrigger} the repository writing guide (or writing-for-agents) in a review → fix → re-review loop of at most three passes. Report each pass.`,
         ]
       : []),
   ];
@@ -225,10 +272,16 @@ function selfReview(req: BriefRequest): string[] {
   ];
 }
 
-export function compileBrief(req: BriefRequest): { brief: string; brief_sha: string } {
-  const inputs = authoredSections(req.text);
+function compileBrief(req: BriefRequest): { brief: string; brief_sha: string } {
+  const verification =
+    req.policy.Verification ??
+    (req.review
+      ? `Run ${req.review.command} to refresh exact-head evidence. Follow REVIEW VERIFICATION and run the repository-required checks for this change.`
+      : undefined);
+  const inputs = authoredSections(req, verification);
   const brief =
     [
+      ...(req.textPayload === true ? ["<!-- orch.py launch payload -->"] : []),
       ...inputs.map(({ name, text }) => `${name}: ${text.trim()}`),
       ...req.header
         .filter(
@@ -248,8 +301,9 @@ export function compileBrief(req: BriefRequest): { brief: string; brief_sha: str
       ...selfReview(req),
       ...constraints(req),
       `WAITING: Follow the child harness guidance for waits over a minute.
-${waiting(req.waitTable, req.harnesses, req.harness)}
+${waiting(req.waitTable, req.harness)}
 Read the output when the wait completes. Every poll is a full model turn that carries the whole conversation and spends quota. If a recheck is necessary, sleep at least 30 s between checks.`,
+      ...(req.parent !== undefined && req.parent !== null ? [`COORDINATOR: ${req.parent}`] : []),
       "REPORT: Put STATUS: DONE | BLOCKED | INCOMPLETE | ESCALATE on the first line. Report changes, exact verification evidence, doc-review passes when applicable, and commit/PR. End with ## Obstacles / not verified. Link the originating conversation when launched as a new conversation. On non-notifying surfaces, use the harness continuation tool to update the coordinator at PR open, landing or ejection, block, and completion when its conversation ID is available.",
       ...(req.review ? reviewSections(req.review) : []),
       "IF BLOCKED: Stop before irreversible work with STATUS: BLOCKED. For a quota-blocked peer, tell the coordinator BLOCKED-ON-PEER <thread> <reset time or unknown> with the error and remaining work. If scope or risk exceeds the brief, stop with STATUS: ESCALATE and report ASSESSMENT (rubric rescore), Goal, Findings, and Attempts.",
@@ -257,9 +311,11 @@ Read the output when the wait completes. Every poll is a full model turn that ca
   return { brief, brief_sha: createHash("sha256").update(brief).digest("hex") };
 }
 
-export function briefStream(): object {
+type BriefReply = { brief: string; brief_sha: string } | { missing: string[] } | { error: string };
+
+export function briefStream(input = readFileSync(0, "utf8")): BriefReply {
   try {
-    const req = JSON.parse(readFileSync(0, "utf8")) as BriefRequest | CheckRequest;
+    const req = JSON.parse(input) as BriefRequest | CheckRequest;
     return req.mode === "check" ? { missing: checkBrief(req.text, req.role) } : compileBrief(req);
   } catch (err) {
     return { error: err instanceof Error ? err.message : "invalid brief input" };

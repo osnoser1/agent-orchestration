@@ -5,24 +5,25 @@ import hashlib
 import json
 import os
 import shlex
-import sys
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager
 from datetime import timezone
 from typing import NamedTuple
 
 
-LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "brief_inputs", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item")
+LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "brief_inputs", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item", "harness")
 
 
+_PLAIN_PAYLOAD_MARKER = "<!-- orch.py launch payload -->"
 EFFORT_KEY_PREFIXES = (("claudeAgent", "effort"), ("codex", "reasoningEffort"), ("antigravity", "thought_level"))
 
 
-def _default_payload_path(spec_path):
+def _default_payload_path(spec_path, harness=None):
+    suffix = ".payload.json" if harness in (None, "t3", "codex") else ".payload.txt"
     base = os.path.abspath(spec_path)
     for ext in (".launch.yaml", ".launch.yml", ".yaml", ".yml"):
         if base.endswith(ext):
-            return base[: -len(ext)] + ".payload.json"
-    return base + ".payload.json"
+            return base[: -len(ext)] + suffix
+    return base + suffix
 
 
 def _effort_option_key(core, assets, prov):
@@ -157,7 +158,7 @@ def _validate_launch_spec(core, spec_path, cli_available, catalog):
     role = spec.get("role") if isinstance(spec.get("role"), str) and spec.get("role") in core.VALID_ROLES else None
     if role is None:
         errs.append(f"role: bad value {spec.get('role')!r} (expected {'|'.join(core.VALID_ROLES)})")
-    for k in ("title", "repo"):
+    for k in ("title", "repo", "harness"):
         if spec.get(k) is not None and not _is_str(spec.get(k)):
             errs.append(f"{k}: must be a non-empty string")
     title = spec["title"].strip() if _is_str(spec.get("title")) else os.path.basename(spec_path)
@@ -205,7 +206,7 @@ def _validate_launch_spec(core, spec_path, cli_available, catalog):
     if errs:
         return errs, None
     return [], {
-        "plan": plan, "multi_item": multi_item,
+        "plan": plan, "multi_item": multi_item, "harness": (spec.get("harness") or "").strip(),
         "role": role, "title": title, "repo": spec["repo"].strip() if _is_str(spec.get("repo")) else None,
         "brief_text": brief_text, "compiled": compiled, "rubric": rubric, "ladder": ladder,
         "implementer": raw_impl.strip() if _is_str(raw_impl) else None,
@@ -230,9 +231,12 @@ def _launch_repo_dir(spec_path, repo):
 
 
 def _is_launch_payload(path):
-    """True only for a JSON payload an earlier `launch` wrote (so a mistyped --out never deletes a spec or brief)."""
+    """Recognize generated text and structured payloads before removing stale output."""
     try:
         with open(path, encoding="utf-8") as fh:
+            if fh.readline().rstrip("\r\n") == _PLAIN_PAYLOAD_MARKER:
+                return True
+            fh.seek(0)
             data = json.load(fh)
     except (OSError, ValueError):
         return False
@@ -253,7 +257,16 @@ def _cleanup_stale_payload(out_path):
 
 def _cleanup_launch_assets_error(core, a):
     if a.cmd == "launch" and a.spec and not core._opt_bool(a, "print_brief") and core._opt_str(a, "run_resume") is None:
-        _cleanup_stale_payload(core._opt_str(a, "out") or _default_payload_path(a.spec))
+        _cleanup_launch_outputs(core, a)
+
+
+def _cleanup_launch_outputs(core, a):
+    if out := core._opt_str(a, "out"):
+        _cleanup_stale_payload(out)
+    else:
+        harness = core._opt_str(a, "harness")
+        for mode in (harness,) if harness else ("t3", "text"):
+            _cleanup_stale_payload(_default_payload_path(a.spec, mode))
 
 
 @contextmanager
@@ -357,69 +370,6 @@ class _LaunchOffer(NamedTuple):
     native_review: bool
 
 
-def _report_launch_dispatch(
-    core, ap, role, out_path, gate, is_codex, floors, pre_notes, complexity, risk, rubric_str,
-    offer, prov, h_mid, slug, phase_ref, repo_base,
-):
-    cand = offer.candidate
-    req_str = f"{prov}:{h_mid}@{cand['effort']}"
-    print(offer.role_heading)
-    print(f"requested: {req_str} (service_tier={cand['service_tier']})")
-    if role == "orchestrator":
-        print(
-            "ladder: " + " -> ".join(core._cand_ref(r) for r in offer.same_rungs)
-            + (f" ; provider switch: {core._cand_ref(offer.switch_rung)}" if offer.switch_rung else "")
-        )
-        for r in (offer.same_rungs if core._FULL else ()):
-            core._detail(f"  rung: {core._fmt_cand(r)}")
-        if core._FULL and offer.switch_rung:
-            core._detail(f"  switch: {core._fmt_cand(offer.switch_rung)}")
-    elif role == "reviewer":
-        core.print_reviewer(
-            rt=offer.reviewer_tier, pick=offer.reviewer_pick, impl_model=offer.reviewer_implementer,
-            floor=floors[offer.reviewer_tier], always=True, native_review=offer.native_review,
-        )
-    else:
-        core._detail(f"  candidate: {core._fmt_cand(cand)}")
-    for pn in pre_notes:
-        print(pn)
-    core._print_notes(offer.notes)
-    print(f"payload: {out_path}")
-    # Optional flags (log defaults: --event select, --repo = cwd
-    # basename, --surface subagent) are dropped in this order only to keep the line within the output contract.
-    optional = [("--event", "select"), ("--surface", "conversation"), ("--repo", shlex.quote(repo_base))]
-    if phase_ref and os.path.realpath(ap) != os.path.realpath(core.def_assets()):
-        optional.insert(0, ("--assets", shlex.quote(os.path.abspath(os.path.expanduser(ap)))))
-    tier_flag = f" --service-tier {cand['service_tier']}" if cand["service_tier"] != "default" else ""
-    required = (
-        f"--role {role} --complexity {complexity} --risk {risk} --provider {prov} --model {h_mid} "
-        f"--effort {cand['effort']}{tier_flag} --rubric {rubric_str} --requested {req_str} --ref {phase_ref or slug}"
-    )
-    dropped = []
-    while True:
-        log_line = "log: orch.py log " + "".join(f"{k} {v} " for k, v in optional) + required
-        if len(log_line) <= 350 or not optional:
-            break
-        dropped.append(optional.pop(0))
-    lost = [f"{k} {v}" for k, v in dropped if k != "--event"]
-    if lost:
-        print("note: the log: line omits " + ", ".join(lost) + " to fit; add them when you run it")
-    print(log_line)
-    review_tail = (
-        core._reviewer_action_suffix(offer.reviewer_pick, offer.reviewer_implementer, offer.native_review)
-        if offer.reviewer_pick else ""
-    )
-    verify = f"run dispatch-check with the launch observation and requested selection{review_tail}"
-    act_full = f"call t3_thread_launch with the JSON in {out_path}; then {verify}"
-    if len("action: " + act_full) > 350:
-        act_full = f"call t3_thread_launch with the JSON in the payload: path above; then {verify}"
-    if is_codex:
-        act_full = f"run command from the payload, record thread.started.thread_id, then {verify}"
-    gate.passed()
-    core._action(act_full)
-    return 0
-
-
 def _finish_launch_dispatch(
     core, a, ap, now, catalog, assets, policy, parsed, role, repo_dir, plan_path, out_path, gate,
     is_codex, run_resume, resume, conversation, floors, pre_notes, complexity, risk, rubric_str, offer, brief_output,
@@ -518,22 +468,23 @@ def _finish_launch_dispatch(
     plain = core._opt_str(a, "harness", "t3") not in ("codex", "t3")
     if _write_launch_payload(core, out_path, payload, plain):
         return 1
-    if parsed["compiled"]:
+    if parsed["compiled"] and not brief_output:
         try:
             selection_id = bridge.record_brief_selection(core, a, gate, meta, repo, ref, role, complexity, risk, parsed["rubric"], offer)
         except (OSError, ValueError) as exc:
             _cleanup_stale_payload(out_path)
             core._action(str(exc) if isinstance(exc, ValueError) else "restore selection ledger access and rerun launch")
             return 1
-    if not (brief_output or plain or selection_id):
-        return _report_launch_dispatch(
+    reporting = core._sibling_module("orch_launch_reporting")
+    if not (brief_output or selection_id):
+        return reporting.report_launch_dispatch(
             core=core, ap=ap, role=role, out_path=out_path, gate=gate, is_codex=is_codex, floors=floors,
             pre_notes=pre_notes, complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer, prov=prov,
             h_mid=h_mid, slug=slug, phase_ref=phase_ref, repo_base=repo_base,
         )
-    return _report_compiled_dispatch(core, a, gate, payload, out_path, plain, is_codex, brief_output,
+    return reporting.report_compiled_dispatch(core, a, gate, payload, out_path, plain, is_codex, brief_output,
                                      f"{prov}:{h_mid}@{cand['effort']} (service_tier={cand['service_tier']})",
-                                     core._opt_str(a, "ref") or phase_ref or slug, selection_id, pre_notes, offer)
+                                     core._opt_str(a, "ref") or phase_ref or slug, selection_id, pre_notes, offer, floors)
 
 
 def _t3_workspace_strategy(ws):
@@ -549,7 +500,10 @@ def _write_launch_payload(core, out_path, payload, plain):
         if out_path:
             os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
             with open(out_path, "w", encoding="utf-8") as fh:
-                fh.write(payload["message"] if plain else json.dumps(payload, indent=2) + "\n")
+                message = payload["message"]
+                if plain and not message.startswith(_PLAIN_PAYLOAD_MARKER + "\n"):
+                    message = _PLAIN_PAYLOAD_MARKER + "\n" + message
+                fh.write(message if plain else json.dumps(payload, indent=2) + "\n")
     except OSError as exc:
         reason = exc.strerror or str(exc)
         print(f"error: cannot write payload to {out_path}: {reason}")
@@ -557,32 +511,6 @@ def _write_launch_payload(core, out_path, payload, plain):
         print("error: 1 problem(s); action: pass a writable file path to --out and rerun launch")
         return 1
 
-    return 0
-
-
-def _report_compiled_dispatch(core, a, gate, payload, out_path, plain, is_codex, brief_output,
-                              requested, ref, selection_id, pre_notes, offer):
-    if brief_output:
-        brief_output.write(payload["message"])
-    print(f"requested: {requested}")
-    if out_path:
-        print(f"payload: {out_path}")
-    for note in pre_notes:
-        print(note)
-    core._print_notes(offer.notes)
-    verify = "dispatch-check with the requested selection"
-    if selection_id:
-        print(f"selection: {selection_id}")
-        verify = core._orch_command(a, "dispatch-check", "--ref=" + ref, "--selection=" + selection_id,
-                                    preserve=("assets", "ledger", "catalog"))
-        verify += " --harness " + shlex.quote(core._opt_str(a, "harness", "t3"))
-        verify += ' --observed "$DISPATCH_OBSERVATION"'
-    invocation = "send the compiled brief using the selected harness"
-    if not brief_output:
-        invocation = ("send the text payload using the selected harness" if plain else
-                      "run command from the payload" if is_codex else "call t3_thread_launch with the payload")
-    gate.passed()
-    core._action(f"{invocation}; then run {verify}" + ("" if selection_id else " with the launch observation"))
     return 0
 
 
@@ -685,15 +613,20 @@ def launch_cmd(core, a):
     if not a.spec:
         core._action("pass SPEC to launch or use launch --check-brief FILE")
         return 1
-    if core._opt_bool(a, "print_brief"):
-        if a.out or a.run_resume or a.resume or a.codex_profile:
-            core._action("use --print-brief without --out or Codex execution options")
-            return 1
-        output = sys.stdout
-        with redirect_stdout(sys.stderr):
-            return _launch(core, a, output)
-    return _launch(core, a, None)
+    output = getattr(a, "brief_output", None) if core._opt_bool(a, "print_brief") else None
+    if output and (a.out or a.run_resume or a.resume or a.codex_profile or a.run_id):
+        core._action("use --print-brief without --out, --run-id, or Codex execution options")
+        return 1
+    return _launch(core, a, output)
 
+
+def _prepare_brief_launch(core, a):
+    bridge = core._sibling_module("orch_brief_bridge")
+    a.brief_engine = bridge.brief_engine(core)
+    a.paths = bridge.brief_paths(core, core._opt_list(a, "paths"))
+    a.parent = core._opt_str(a, "parent") or core._harness_thread_id(200)
+    if a.parent and not core._thread_id(a.parent, 200):
+        raise ValueError("pass a valid coordinator conversation ID to --parent")
 
 def _launch(core, a, brief_output):
     now = core.get_now(core._opt_str(a, "now"))
@@ -701,10 +634,19 @@ def _launch(core, a, brief_output):
     cat_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
     run_resume = core._opt_str(a, "run_resume")
     resume = core._opt_str(a, "resume")
-    default_out = _default_payload_path(a.spec)
-    if core._opt_str(a, "harness", "t3") not in ("t3", "codex"):
-        default_out = default_out.removesuffix(".json") + ".txt"
-    out_path = None if run_resume is not None or brief_output else core._opt_str(a, "out") or default_out
+    catalog = core.load_catalog_with_local(cat_path, ap)
+    errs, parsed = _validate_launch_spec(core, a.spec, core._opt_str(a, "available"), catalog)
+    harness = core._opt_str(a, "harness") or (parsed or {}).get("harness") or None
+    out_path = None if run_resume is not None or brief_output else core._opt_str(a, "out") or _default_payload_path(a.spec, harness)
+    if errs:
+        if out_path:
+            _cleanup_launch_outputs(core, a)
+        _report_launch_spec_errors(core, errs, a.spec, "launch")
+        return 1
+    if brief_output and not harness:
+        core._action("pass --harness NAME or set harness in SPEC to select the child's wait guidance")
+        return 1
+    a.harness = harness or "t3"
     conversation = core._opt_str(a, "conversation_language")
     is_codex = core._opt_str(a, "harness") == "codex"
     if run_resume is not None and (not is_codex or resume is None):
@@ -728,15 +670,22 @@ def _launch(core, a, brief_output):
         except (ValueError, OSError) as exc:
             core._action(str(exc))
             return 1
-    catalog = core.load_catalog_with_local(cat_path, ap)
-    errs, parsed = _validate_launch_spec(core, a.spec, core._opt_str(a, "available"), catalog)
-    if errs:
-        _report_launch_spec_errors(core, errs, a.spec, "launch", stale_payload=out_path)
-        return 1
-
     if (brief_output or core._opt_str(a, "run_id")) and not parsed["compiled"]:
-        core._action("use brief_inputs to point to the three authored blocks before running launch --print-brief")
+        core._action("set brief_inputs in SPEC before using --print-brief or --run-id")
         return 1
+    if parsed["compiled"] and run_resume is None:
+        try:
+            _prepare_brief_launch(core, a)
+        except ValueError as exc:
+            _cleanup_stale_payload(out_path)
+            core._action(str(exc))
+            return 1
+    return _resolve_launch(core, a, parsed, ap, cat_path, catalog, now, out_path, brief_output,
+                           is_codex, run_resume, resume, conversation)
+
+
+def _resolve_launch(core, a, parsed, ap, cat_path, catalog, now, out_path, brief_output,
+                    is_codex, run_resume, resume, conversation):
     role = parsed["role"]
     plan_path = None
     if parsed["plan"]:
@@ -763,7 +712,10 @@ def _launch(core, a, brief_output):
         return 2
     avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
     if role == "reviewer":
-        avail = core._review_availability(a, avail, policy)
+        review_args = argparse.Namespace(**vars(a)) if parsed["compiled"] else a
+        if review_args is not a:
+            review_args.paths = [path for path in a.paths if not any(char in path for char in "*?[")]
+        avail = core._review_availability(review_args, avail, policy)
     pre_notes = _launch_probe_notes(core, a, ap, cat_path, avail)
 
     assets = core._assets_at(ap, validate=True) if os.path.exists(ap) else None

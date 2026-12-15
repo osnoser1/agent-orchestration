@@ -1,4 +1,5 @@
 role: implementer
+harness: t3
 title: Compile importer brief
 repo: .
 brief_inputs: inputs.md
