@@ -162,7 +162,7 @@ def cmd_behaviour(args, out=print, *, cli=None):
             results.append(("pr-recovery-once", pr_recovery_scenario()))
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
-            outcomes = behaviour.replay_happy_paths(root, cli)
+            outcomes = behaviour.replay_happy_paths(root, cli, skipped=out)
             for name, count, budget, failure, _ in outcomes:
                 if failure:
                     failures.append(f"{name}: {failure}")

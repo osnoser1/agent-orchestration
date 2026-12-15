@@ -50,6 +50,11 @@ export async function main(): Promise<number | undefined> {
       return 1;
     }
   }
+  if (process.argv.length === 2 && process.env.AO_INTERNAL_STREAM === "brief") {
+    const { briefStream } = await import("./brief.ts");
+    console.log(JSON.stringify(briefStream()));
+    return 0;
+  }
   if (process.argv.length === 5 && process.env.AO_INTERNAL_STREAM === "ledger") {
     const { run } = await import("./index-store/session.ts");
     run();

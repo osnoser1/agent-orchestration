@@ -269,6 +269,17 @@ def fixture_step(case, row, checkout_dir, env, head):
             raise ValueError("candidate fixture commit ID does not match")
 
 
+def _missing_payload_output(cwd, expected):
+    missing = []
+    for relative, fragments in expected.items():
+        payload = (cwd / relative).resolve()
+        if not payload.is_relative_to(cwd.resolve()):
+            raise ValueError("keep replay payload checks inside the fixture")
+        content = payload.read_text(encoding="utf-8") if payload.is_file() else ""
+        missing.extend(fragment for fragment in fragments if fragment not in content)
+    return missing
+
+
 def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
     """Run a scenario in order, sharing its disposable assets, plan and ledger."""
     with tempfile.TemporaryDirectory(prefix="ao-replay-") as folder:
@@ -328,7 +339,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                     raise ValueError("keep replay line-count inputs inside the fixture")
                 observed_counts[relative] = len(path.read_bytes().splitlines()) if path.is_file() else 0
             yield row, {**row, "response": response, "rc": result.returncode,
-                        "stdout_bytes": len(result.stdout.encode("utf-8")), "line_counts": observed_counts}
+                        "stdout_bytes": len(result.stdout.encode("utf-8")), "line_counts": observed_counts,
+                        "missing_output": _missing_payload_output(cwd, row.get("payload_contains", {}))}
 
 
 def decision(response):
@@ -447,12 +459,21 @@ def _happy_decision(row, response):
     return "invalid schema-1 decision"
 
 
-def replay_happy_paths(root, cli=None):
+def workflow_available(root, workflow):
+    return not workflow.get("requires_pinned_engine") or (root / "engine/node_modules/.bin/node").is_file()
+
+
+def replay_happy_paths(root, cli=None, *, skipped=None):
     workflows = load_happy_paths(root)
     counts = happy_counts(workflows)
     budgets = load_budgets(root, counts.keys())
     results = []
     for workflow in workflows:
+        if not workflow_available(root, workflow):
+            if skipped is not None:
+                skipped("note: skipped " + ", ".join(workflow["steps"]) +
+                        "; run scripts/worktree-setup.sh to replay the pinned-engine scenarios")
+            continue
         tagged = [
             {**row, "step": name}
             for name, rows in workflow["steps"].items() for row in rows
@@ -471,6 +492,8 @@ def replay_happy_paths(root, cli=None):
             if number := recorded.get("round"):
                 if f"round: {number}/" not in actual["response"]:
                     failures.setdefault(name, f"expected round {number}, got {actual['response']!r}")
+            if missing := actual["missing_output"]:
+                failures.setdefault(name, f"expected payload to include {', '.join(missing)}")
             if actual["rc"] != 0 or observed != expected:
                 failures.setdefault(name, f"expected {expected!r}, got {observed!r} (exit {actual['rc']})")
             for path, count in recorded.get("line_counts", {}).items():

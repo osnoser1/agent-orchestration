@@ -94,7 +94,8 @@ class RepoContract(unittest.TestCase):
             with patch.object(behaviour, "load_happy_paths", return_value=[workflow]), \
                  patch.object(behaviour, "load_budgets", return_value=budgets):
                 actual = {row[0]: row for row in behaviour.replay_happy_paths(root, run_cli)}
-            self.assertEqual(set(actual), set(workflow["steps"]))
+            expected = set(workflow["steps"]) if behaviour.workflow_available(root, workflow) else set()
+            self.assertEqual(set(actual), expected)
             outcomes = [actual.get(row[0], row) for row in outcomes]
 
         lines = []

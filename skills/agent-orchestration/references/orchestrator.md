@@ -60,9 +60,9 @@ Use the [example spec](../assets/orchestrator.launch.example.yaml) as a starting
 ## Launch and header contract
 
 1. **Resolve**: run `scripts/orch.py launch <spec>` and follow its `action:` line.
-2. **Dispatch**: use the generated payload for T3 Code. On other harnesses, pass its message and selected settings to the [new-conversation tool](harnesses.md#harness-matrix). [Verify dispatch](harnesses.md#verify-dispatch) with the tuple and tier from `requested:` and the item ref from `log:`.
+2. **Dispatch**: use the [compiled brief or harness payload](brief-template.md#compile-and-dispatch). [Verify dispatch](harnesses.md#verify-dispatch) with the selection receipt. For a hand-written launch, use the tuple and tier from `requested:` and ref from `log:`.
 3. **Phase-boundary header**: at each phase boundary, the launched orchestrator repeats the launch header updated with the active rung and remaining escalations and budget.
-4. **Phase receipts**: run the printed selection log. Use the header's closure command with `--outcome` at phase end. Add `--handback` for a handback. Use the same phase ref for the supervisor in snapshots. Inspect the result with `history --role orchestrator` and `ledger-check`.
+4. **Phase receipts**: bind the compiled selection receipt, or run the printed selection log for a hand-written launch. Use the header's closure command with `--outcome` at phase end. Add `--handback` for a handback. Use the same phase ref for the supervisor in snapshots. Inspect the result with `history --role orchestrator` and `ledger-check`.
 
 *Done when*: the launch decision and dispatch check are applied, and a started conversation has a selection receipt.
 
