@@ -313,3 +313,23 @@ void test("A11 native query matches a live foreground daemon", options, async (t
   assert.deepEqual(await f.run(raw, env), success(direct(raw)));
   assert.equal(existsSync(f.counter), false);
 });
+
+void test("A11 PATH lookup checks the actual parent of a symlink target", options, async (t) => {
+  const f = fixture(t);
+  const child = f.start();
+  await once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
+  const health = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "daemon.health" });
+  const local = success(direct(health));
+  mkdirSync(f.dir + "/target/leaf", { recursive: true });
+  symlinkSync(f.dir + "/target/leaf", f.dir + "/link");
+  const env = { PATH: f.dir + "/link/..:" + process.env.PATH };
+  const first = await f.run(health, env);
+  if (process.platform === "darwin") {
+    assert.ok(first.stdout.includes('"pid":' + String(child.pid)), first.stdout);
+    assert.equal(existsSync(f.counter), false);
+  } else assert.deepEqual(first, local);
+  symlinkSync(f.dir + "/python3", f.dir + "/target/python3");
+  assert.deepEqual(await f.run(health, env), local);
+  assert.equal(f.count(), 1);
+  assert.equal(readFileSync(f.counter).length, process.platform === "darwin" ? 1 : 2);
+});
