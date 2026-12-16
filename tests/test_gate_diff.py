@@ -84,6 +84,30 @@ class GateDiff(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "off the checkout's refs"):
             gates.History(ROOT, Path(folder), referenced)
 
+    def test_failure_inputs_reach_the_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), json.loads(
+                (ROOT / gates.STORIES / "input-non-utf8-path.json").read_text()))
+            changed = subprocess.run(["git", "diff", "--name-only", "-z", history.base, history.head],
+                                     cwd=history.repo, env=history.env, capture_output=True, check=True).stdout
+            self.assertIn(gates.NON_UTF8_PATH + b"\0", changed)
+            tree = history.git("rev-parse", history.head + "^{tree}")
+            for shape, value in (("tree", tree), ("unfetched", gates.UNFETCHED_SHA), (None, history.head)):
+                args = history.arguments({"event": "select", **({"head_input": shape} if shape else {})})
+                self.assertEqual(args[args.index("--head") + 1], value)
+            with self.assertRaisesRegex(ValueError, "head_input to tree or unfetched"):
+                history.arguments({"event": "select", "head_input": "branch"})
+        story = json.loads((ROOT / gates.STORIES / "input-unreadable-policy.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            base = subprocess.run(["git", "show", history.base + ":.agents/orchestration.md"], cwd=history.repo,
+                                  env=history.env, capture_output=True, check=True).stdout
+            self.assertEqual(base, story["target_policy"].encode() + b"\xff")
+            self.assertEqual((history.repo / ".agents/orchestration.md").read_text(), story["head_policy"])
+        story.pop("target_policy")
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "set target_policy"):
+            gates.History(ROOT, Path(folder), story)
+
     def test_harness_select_records_quota_hold(self):
         story = json.loads((ROOT / gates.STORIES / "target-default.json").read_text())
         with tempfile.TemporaryDirectory() as folder:

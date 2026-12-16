@@ -59,6 +59,10 @@ replay path. Both CLIs must complete each event.
 - Set `target_policy` to the contents of `.agents/orchestration.md` at the
   initial base. The feature head inherits it unless you supply `head_policy`.
   Set `ancestor_policy` to insert a parent named `A` before the base.
+  Set `unreadable_target_policy: true` to end the base's policy with a byte
+  that is not valid UTF-8. Set `non_utf8_path: true` to commit a file whose
+  name is not valid UTF-8 on top of the head; that commit becomes `H`.
+  See [the unreadable target policy](input-unreadable-policy.json).
 - `topology.commits` maps each new name to a `policy` string and a `parent`.
   Use a previously defined commit name or explicit `null` for an unrelated
   root with the base tree. Set `topology.branches` to map remote-tracking
@@ -88,6 +92,9 @@ replay path. Both CLIs must complete each event.
   commit name of the forge's base branch tip. It is independent of the
   review base. Landing also writes a receipt.
   Use `infer_base: true` on `land-check` to omit `--base` and retain `--head`.
+  Set `head_input` on a command event to pass the head's tree (`tree`) or a
+  full SHA the checkout lacks (`unfetched`) as `--head`.
+  See [the tree head](input-head-tree.json).
 - An event's `messages` lists substrings to look for in combined stdout and
   stderr. Set `expect.messages` to the matching entries in list order.
   Use an empty expected list to check that none appear. Include enough of
@@ -111,7 +118,9 @@ Run `python3 tools/repo.py gate-fuzz --base origin/main` after editing a gate.
 The command maps changed Python modules to the inputs their rules read and
 tries every pair of relevant input values on the applicable seeds. It varies
 ref spelling, run identity, report and dispatch order, and whether the cap is
-reached. Each event invokes a fresh CLI against the same ledger, including
+reached. The input dimension gives the `target-fresh` seed each input that
+target facts cannot resolve: a tree or unfetched head, a path that is not
+valid UTF-8, no remote, and an unreadable target policy. Each event invokes a fresh CLI against the same ledger, including
 when a dispatch is retried. The command profiles seed replays on both
 trees and reuses their results within the sweep. A changed module reached
 by either tree gets all dimensions unless `MODULES` narrows that set.

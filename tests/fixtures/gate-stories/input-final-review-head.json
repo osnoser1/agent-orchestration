@@ -1,0 +1,10 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "harness": "t3", "args": ["--final-review"], "head_input": "tree", "expect": {"rc": 3, "text": "run orch.py --harness t3 review-round --cap --ref EX-7 --repo-name checkout --repo-dir <workspace>/checkout --catalog catalog.yaml --ledger ledger.jsonl", "messages": ["is not a commit in this checkout"]}, "messages": ["is not a commit in this checkout"]},
+    {"event": "select", "harness": "t3", "args": ["--final-review"], "head_input": "unfetched", "expect": {"rc": 3, "text": "run orch.py --harness t3 review-round --cap --ref EX-7 --repo-name checkout --repo-dir <workspace>/checkout --catalog catalog.yaml --ledger ledger.jsonl", "messages": ["is not a commit in this checkout"]}, "messages": ["is not a commit in this checkout"]}
+  ]
+}

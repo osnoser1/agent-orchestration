@@ -23,16 +23,18 @@ REF = "ref"
 RUN = "run"
 ORDER = "order"
 PHASE = "phase"
-ALL = (REF, RUN, ORDER, PHASE)
+INPUT = "input"
+ALL = (REF, RUN, ORDER, PHASE, INPUT)
 MODULES = {
     **dict.fromkeys(("orch_repo_identity", "orch_item_refs", "orch_review_identity_reporting",
                      "orch_forge", "orch_scope", "orch_landing", "orch_landing_once"), (REF,)),
     "orch_harness": (RUN,),
-    **dict.fromkeys(("orch_selection_receipts", "orch_dispatch_reviewer", "orch_dispatch_select",
-                     "orch_review_candidate"), (REF, RUN, ORDER)),
+    **dict.fromkeys(("orch_selection_receipts", "orch_dispatch_reviewer", "orch_review_candidate"), (REF, RUN, ORDER)),
+    "orch_dispatch_select": (REF, RUN, ORDER, INPUT),
     **dict.fromkeys(("orch_cap_update", "orch_review_policy", "orch_review_containment",
                      "orch_review_ranges", "orch_review_deltas", "orch_review_range_evidence",
-                     "orch_landing_preflight", "orch_merge_review"), (REF, ORDER, PHASE)),
+                     "orch_merge_review"), (REF, ORDER, PHASE)),
+    "orch_landing_preflight": (REF, ORDER, PHASE, INPUT),
 }
 
 EMPTY_DELTA = "empty-delta-blocking-resolution"
@@ -56,6 +58,7 @@ REVIEW = "reviewer-replacement"
 OBSERVE = "percent-encoded-run"
 ALIASES = "alias-switch"
 LINKED = "linked-issue-landing"
+TARGET = "target-fresh"
 
 RAW_RUN = "run:thread:mcp:launch:abc:ordinal:1"
 ENCODED_RUN = "run:thread:mcp%3Alaunch%3Aabc:ordinal:1"
@@ -63,6 +66,8 @@ REFS = ("example#7", "github.com/team/example#7",
         "https://github.com/team/example/pull/7", "https://github.com/team/example/issues/7")
 RUNS = ("final", RAW_RUN, ENCODED_RUN, "initial")
 ORDERS = ("interposed", "seed", "late-negative", "retry")
+# Inputs that target fact gathering cannot resolve. See the input-* stories.
+INPUTS = ("head-tree", "head-unfetched", "non-utf8-path", "no-remote", "unreadable-policy")
 
 
 def changed_modules(root, start, changed):
@@ -138,6 +143,22 @@ def linked_variants(root, active):
                                   events=[scope, dict(report, run=levels.get(RUN, report["run"])), land])
 
 
+def input_story(seed, level):
+    """Give the target seed's select, report and land-check one input that target facts cannot resolve."""
+    if level in ("head-tree", "head-unfetched"):
+        shape = level.removeprefix("head-")
+        return dict(seed, events=[event if event["event"] == "scope" else dict(event, head_input=shape)
+                                  for event in seed["events"]])
+    if level == "non-utf8-path":
+        # Scope cannot record a path that is not valid UTF-8 on either tree, so the variant starts at select.
+        return dict(seed, non_utf8_path=True, events=[event for event in seed["events"] if event["event"] != "scope"])
+    if level == "no-remote":
+        return dict(seed, topology=dict(seed["topology"], remotes={}))
+    if level == "unreadable-policy":
+        return dict(seed, unreadable_target_policy=True, head_policy=seed["target_policy"])
+    raise ValueError(f"unknown input {level}")
+
+
 def variants(root, active, extra_seeds=()):
     levels = {REF: REFS, RUN: RUNS, ORDER: ORDERS, PHASE: (1, 2)}
     if active:
@@ -156,6 +177,10 @@ def variants(root, active, extra_seeds=()):
         for run in (RAW_RUN, ENCODED_RUN):
             observation = dict(event["observation"], runId=run)
             yield OBSERVE, {RUN: run}, dict(seed, events=[dict(event, observation=observation)])
+    if INPUT in active:
+        seed = read_seed(root, TARGET)
+        for level in INPUTS:
+            yield TARGET, {INPUT: level}, input_story(seed, level)
     for name in extra_seeds:
         yield name, {}, read_seed(root, name)
 

@@ -20,6 +20,8 @@ STORIES = Path("tests/fixtures/gate-stories")
 SKILL = Path(behaviour.SKILL_PATH)
 REVIEWER = "pool-b:engine-b@high"
 AVAILABLE = "pool-a:engine-a,pool-b:engine-b"
+NON_UTF8_PATH = b"bad-\xff"
+UNFETCHED_SHA = "f" * 40
 GENERATED_CYCLE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 
 
@@ -84,24 +86,11 @@ class History:
         self.repo = cwd / "checkout"
         shutil.copytree(inputs / "checkout", self.repo)
         policy = self.repo / ".agents/orchestration.md"
-        if "target_policy" in story:
-            policy.write_text(story["target_policy"], encoding="utf-8")
-        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
-        if "ancestor_policy" in story:
-            policy.write_text(story["ancestor_policy"], encoding="utf-8")
-            self.git("add", ".agents/orchestration.md")
-            ancestor = self.git("commit-tree", self.git("write-tree"), "-m", "ancestor")
-            self.base = self.git("commit-tree", self.base + "^{tree}", "-p", ancestor, "-m", "base")
-            self.head = self.git("commit-tree", self.head + "^{tree}", "-p", self.base, "-m", "head")
-            self.git("checkout", "--force", "--detach", self.head)
-        if "head_policy" in story:
-            policy.write_text(story["head_policy"], encoding="utf-8")
-            self.git("commit", "--amend", "--no-edit", "-a")
-            self.head = self.git("rev-parse", "HEAD")
+        ancestor = self.commit_history(story, policy)
         behaviour.fixture_target(self.repo, self.env, self.base, configure=False)
         topology = story["topology"]
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
-        if "ancestor_policy" in story:
+        if ancestor:
             self.names["A"] = ancestor
         self.ref = story["ref"]
         self.risk = story.get("risk", "low")
@@ -148,6 +137,35 @@ class History:
 
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
+
+    def commit_history(self, story, policy):
+        """Commit the base and head with the story's policies; return the ancestor `A`, if any."""
+        if "target_policy" in story:
+            # A trailing 0xff byte makes the base policy invalid UTF-8.
+            unreadable = b"\xff" if story.get("unreadable_target_policy") else b""
+            policy.write_bytes(story["target_policy"].encode() + unreadable)
+        elif "unreadable_target_policy" in story:
+            raise ValueError("set target_policy with unreadable_target_policy")
+        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
+        ancestor = None
+        if "ancestor_policy" in story:
+            policy.write_text(story["ancestor_policy"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md")
+            ancestor = self.git("commit-tree", self.git("write-tree"), "-m", "ancestor")
+            self.base = self.git("commit-tree", self.base + "^{tree}", "-p", ancestor, "-m", "base")
+            self.head = self.git("commit-tree", self.head + "^{tree}", "-p", self.base, "-m", "head")
+            self.git("checkout", "--force", "--detach", self.head)
+        if "head_policy" in story:
+            policy.write_text(story["head_policy"], encoding="utf-8")
+            self.git("commit", "--amend", "--no-edit", "-a")
+            self.head = self.git("rev-parse", "HEAD")
+        if story.get("non_utf8_path"):
+            name = os.fsdecode(NON_UTF8_PATH)
+            (self.repo / name).write_text("path name is not valid UTF-8\n", encoding="utf-8")
+            self.git("add", "--", name)
+            self.git("commit", "-m", "Add a path that is not valid UTF-8")
+            self.head = self.git("rev-parse", "HEAD")
+        return ancestor
 
     def advertise(self, remote, spec):
         """Point a remote at a local bare repository whose HEAD advertises main at a story commit.
@@ -212,6 +230,17 @@ class History:
         self.head = self.git("rev-parse", "HEAD")
         self.names[event["head"]] = self.head
 
+    def head_input(self, event):
+        """Return the `--head` value: the head commit, its tree, or a full SHA the checkout lacks."""
+        shape = event.get("head_input")
+        if shape is None:
+            return self.head
+        if shape == "tree":
+            return self.git("rev-parse", f"{self.head}^{{tree}}")
+        if shape == "unfetched":
+            return UNFETCHED_SHA
+        raise ValueError("set head_input to tree or unfetched")
+
     def expand(self, value):
         return re.sub(r"\{(\w+)\}", lambda match: self.names[match[1]], value)
 
@@ -234,7 +263,7 @@ class History:
             kind = "scope"
         self.ref = event.get("ref", self.ref)
         base = self.names[event["review_base"]] if "review_base" in event else self.base
-        span = ["--base", base, "--head", self.head]
+        span = ["--base", base, "--head", self.head_input(event)]
         up = "../" if self.inside(event) else ""
         common = ["--ref", self.ref, "--ledger", up + "ledger.jsonl", "--catalog", up + "catalog.yaml"]
         repo = [] if up else ["--repo-dir", "checkout"]
