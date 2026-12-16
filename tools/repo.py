@@ -162,6 +162,15 @@ def cmd_behaviour(args, out=print, *, cli=None):
         if not args.live:
             results = behaviour.replay(root, cli)
             results.append(("queue-safe-release", release_queue_scenario()))
+            from .npm_bootstrap import DEFAULT_MANIFEST, load_npm_manifest
+            tag = load_npm_manifest(DEFAULT_MANIFEST)[1]["tag_pattern"][:-1] + "1.2.3"
+            for switch, code, message in (("", 0, "npm: disabled"), ("1", 1, "action: gh issue view 622")):
+                result = subprocess.run([sys.executable, "-m", "tools.npm_publish", "release"],
+                                        cwd=root, capture_output=True, text=True,
+                                        env={**os.environ, "AO_NPM_PUBLISH": switch, "GITHUB_REF": "refs/tags/" + tag})
+                passed = result.returncode == code and result.stdout.startswith(message)
+                results.append(("npm-" + ("missing-packer" if switch else "disabled"),
+                                "pass" if passed else "unexpected release decision"))
             recovery = pr_recovery_scenario()
             if recovery == "skip":
                 out("warning: CI recovery contract skipped; action: install Node.js 22.17+ and rerun python3 tools/repo.py behaviour")

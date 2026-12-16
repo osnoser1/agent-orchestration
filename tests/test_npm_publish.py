@@ -1,0 +1,221 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+from subprocess import CompletedProcess
+import unittest
+from unittest.mock import patch
+
+from tools import npm_publish as publish
+from tools.npm_bootstrap import DEFAULT_MANIFEST, OIDC_MARKER, load_npm_manifest
+
+
+class PackCases:
+    fail_at = None
+
+    def setUp(self):
+        self.names = [p["name"] for p in load_npm_manifest(DEFAULT_MANIFEST)[0]]
+        self.registry = {}
+        self.writes = []
+        self.reads = []
+        self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="123", AO_NPM_PUBLISH="",
+                                     GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
+                                     GITHUB_REPOSITORY="swarm-ax/agent-orchestration"))
+        self.enterContext(patch.object(publish.NpmCommand, "read", side_effect=self.npm))
+
+    def npm(self, argv):
+        def result(obj, code=0):
+            return CompletedProcess(argv, code, json.dumps(obj), "")
+
+        if argv[1] == "pack":
+            name = json.loads((Path(argv[2]) / "package.json").read_text())["name"]
+            record = {"filename": name.split("/")[1] + ".tgz", "integrity": "hash-" + name}
+            if "--dry-run" not in argv:
+                (Path(argv[argv.index("--pack-destination") + 1]) / record["filename"]).touch()
+            return result({name: record} if self.keyed else [record])
+        if argv[1] == "view":
+            name, version = argv[2].rsplit("@", 1)
+            self.assertEqual(version, OIDC_MARKER)
+            self.assertIn("--json", argv)
+            self.reads.append(name)
+            if name in self.registry:
+                return result([self.registry[name]] if self.keyed else self.registry[name])
+            return result({"error": {"code": "E404"}}, 1)
+        self.assertEqual(argv[1], "publish")
+        self.assertEqual(argv[3:7], ["--provenance", "--access", "public", "--ignore-scripts"])
+        self.assertEqual(argv[argv.index("--tag") + 1], "reserved")
+        name = next(n for n in self.names if Path(argv[2]).stem == n.split("/")[1])
+        self.assertTrue(Path(argv[2]).is_file())
+        if len(self.writes) == self.fail_at:
+            return result({}, 1)
+        self.writes.append(name)
+        self.registry[name] = self.record(name)
+        return result({})
+
+    def record(self, name):
+        return {"version": OIDC_MARKER, "dist-tags": {"reserved": OIDC_MARKER, "latest": "0.0.0"},
+                "dist": {"integrity": "hash-" + name, "attestations": {
+                    "provenance": {"predicateType": "https://slsa.dev/provenance/v1"}}}}
+
+    def invoke(self, mode="reserved", expected=0):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = publish.main([mode])
+        lines = output.getvalue().splitlines()
+        self.assertEqual(code, expected, lines)
+        if expected:
+            self.assertEqual(sum(line.startswith("action: ") for line in lines), 1)
+        return lines
+
+    def test_check(self):
+        self.assertEqual(len(self.invoke("check")), 7)
+        self.assertFalse(self.reads or self.writes)
+
+    def test_partial_failure(self):
+        self.fail_at = 0
+        self.assertIn("action: python3 tools/npm_bootstrap.py --apply --renew-trust", self.invoke(expected=1)[0])
+        self.fail_at = 3
+        self.assertIn("gh run rerun 123", self.invoke(expected=1)[0])
+        self.assertEqual(len(self.writes), 3)
+        self.fail_at = None
+        self.assertEqual(len(self.invoke()), 7)
+        self.assertCountEqual(self.writes, self.names)
+
+    def test_resume(self):
+        self.registry[self.names[0]] = self.record(self.names[0])
+        self.assertEqual(len(self.invoke()), 7)
+        self.assertCountEqual(self.writes, self.names[1:])
+        self.assertCountEqual(self.reads[-7:], self.names)
+        self.writes.clear()
+        self.invoke()
+        self.assertFalse(self.writes)
+
+    def test_mismatch_precedes_all_writes(self):
+        self.registry[self.names[-1]] = self.record("wrong")
+        self.assertIn("integrity", self.invoke(expected=1)[-1])
+        self.assertFalse(self.writes)
+
+    def test_verification(self):
+        for key in ("attestations", "reserved", "latest"):
+            with self.subTest(key=key):
+                record = self.record(self.names[0])
+                if key == "attestations":
+                    del record["dist"][key]
+                else:
+                    record["dist-tags"][key] = "0.0.0" if key == "reserved" else OIDC_MARKER
+                self.registry[self.names[0]] = record
+                self.assertIn("npm view", self.invoke(expected=1)[-1])
+
+    def test_missing_provenance_after_publish(self):
+        def unproven(name):
+            record = PublishTests.record(self, name)
+            record["dist"].pop("attestations")
+            return record
+
+        with patch.object(self, "record", side_effect=unproven):
+            self.assertIn("provenance", self.invoke(expected=1)[-1])
+        self.assertCountEqual(self.writes, self.names)
+
+
+class KeyedPackTests(PackCases, unittest.TestCase):
+    keyed = True
+
+
+class PublishTests(PackCases, unittest.TestCase):
+    keyed = False
+
+    def test_disabled(self):
+        self.assertEqual(self.invoke("release"), ["npm: disabled"])
+        self.assertFalse(self.reads or self.writes)
+
+    def test_missing_packer(self):
+        os.environ["AO_NPM_PUBLISH"] = "1"
+        self.assertIn("unexpected release tag", self.invoke("release", 1)[-1])
+        os.environ["GITHUB_REF"] = "refs/tags/v1.2.3"
+        self.assertIn("C2", self.invoke("release", 1)[-1])
+        self.assertFalse(self.reads or self.writes)
+
+    def test_malformed_view(self):
+        for data in ([], [{}, {}], {"version": "0.0.0"}, [None]):
+            with patch.object(publish, "view", return_value=data):
+                self.assertIn("npm view", self.invoke(expected=1)[0])
+        self.assertFalse(self.writes)
+
+    def test_bad_pack(self):
+        for data in ([], {"other": {"filename": "x", "integrity": "hash"}},
+                     [{"name": "other", "filename": "x", "integrity": "hash"}],
+                     [{"filename": "", "integrity": "hash"}]):
+            with patch.object(publish.NpmCommand, "read", return_value=CompletedProcess([], 0, json.dumps(data))):
+                self.invoke("check", 1)
+
+    def test_lock(self):
+        with patch.object(publish, "load_orch") as load:
+            lock = load.return_value._file_lock
+            lock.return_value = contextlib.nullcontext(False)
+            self.assertIn("gh run rerun 123", self.invoke(expected=1)[-1])
+            self.assertEqual(lock.call_args.args[0].name, "orchestration-release.lock")
+            self.assertFalse(self.reads or self.writes)
+
+    def test_custom_refs(self):
+        packages, target, registry, age = load_npm_manifest(DEFAULT_MANIFEST)
+        target.update(branch="trunk", tag_pattern="rel-*")
+        with patch.object(publish, "load_npm_manifest", return_value=(packages, target, registry, age)):
+            self.assertIn("--ref trunk", self.invoke(expected=1)[0])
+            os.environ.update(GITHUB_REF="refs/tags/rel-1", AO_NPM_PUBLISH="1")
+            self.assertIn("C2", self.invoke("release", 1)[0])
+
+    def test_ref(self):
+        for key in ("GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_EVENT_NAME"):
+            with self.subTest(key=key), patch.dict(os.environ, {key: "wrong"}):
+                self.assertIn("--ref main", self.invoke(expected=1)[-1])
+                self.assertFalse(self.reads or self.writes)
+
+    def test_dry_run(self):
+        from tools import repo_release
+        state = dict(problems=[], notes=[], version="1.2.3", steps=[], plan=None, repo="example/repo")
+        with patch.object(repo_release, "release_state", return_value=state):
+            for response, expected in (((1, "variable AO_NPM_PUBLISH was not found"), "disabled (AO_NPM_PUBLISH unset)"),
+                                       ((0, "1\n"), "enabled (AO_NPM_PUBLISH=1)"),
+                                       ((0, "0"), "disabled (AO_NPM_PUBLISH != 1)"),
+                                       ((1, "timeout"), "AO_NPM_PUBLISH unknown")):
+                lines = []
+                def run(command, root, response=response):
+                    self.assertEqual(command, ["gh", "variable", "get", "AO_NPM_PUBLISH", "--repo", state["repo"]])
+                    return response
+                self.assertEqual(repo_release.cmd_release(".", False, run, perf_runs=0, out=lines.append), 0)
+                self.assertIn("npm: " + expected, lines)
+
+    def test_workflow(self):
+        target = load_npm_manifest(DEFAULT_MANIFEST)[1]
+        branch, pattern = target["branch"], target["tag_pattern"]
+        root = Path(".github/workflows")
+        loader = publish.load_orch().load_yaml
+        workflow = loader((root / target["file"]).read_text())
+        pack = loader((root / "npm-pack.yml").read_text())
+        disabled, job = (workflow["jobs"][name] for name in ("disabled", "publish"))
+        self.assertEqual(disabled["permissions"], {})
+        self.assertEqual(disabled["if"], "github.event_name == 'release' && vars.AO_NPM_PUBLISH != '1'")
+        self.assertEqual(disabled["steps"][0]["run"], "echo 'npm: disabled'")
+        self.assertEqual(job["if"], "(github.event_name == 'workflow_dispatch' && inputs.mode == 'reserved' "
+                         f"&& github.ref == 'refs/heads/{branch}') || (github.event_name == 'release' && "
+                         f"vars.AO_NPM_PUBLISH == '1' && startsWith(github.ref, 'refs/tags/{pattern[:-1]}'))")
+        self.assertEqual(job["environment"], target["environment"])
+        self.assertEqual(job["concurrency"], {"group": "npm-publish"})
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(job["steps"][1]["run"], f"git merge-base --is-ancestor HEAD refs/remotes/origin/{branch}")
+        self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 0)
+        self.assertEqual(pack["on"]["schedule"], [{"cron": "17 5 * * 2"}])
+        for document in (workflow, pack):
+            self.assertEqual(document["permissions"], {"contents": "read"})
+            for name, settings in document["jobs"].items():
+                if name != "publish":
+                    self.assertNotIn("id-token", settings.get("permissions", {}))
+                for step in settings["steps"]:
+                    self.assertNotIn("${{", step.get("run", ""))
+            for value in ("secrets.", "NODE_AUTH_TOKEN"):
+                self.assertNotIn(value, str(document))
+        for steps in (job["steps"], pack["jobs"]["pack"]["steps"]):
+            self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
+            self.assertIs(steps[0]["with"]["persist-credentials"], False)
+            self.assertIn("npm install --global npm@latest --ignore-scripts", [s.get("run") for s in steps])
+        self.assertEqual(pack["jobs"]["pack"]["steps"][-1]["run"], "python3 -m tools.npm_publish check")

@@ -1,0 +1,29 @@
+name: npm reservation check
+on:
+  schedule:
+    - cron: "17 5 * * 2"
+  pull_request:
+    paths:
+      - engine/npm/**
+      - tools/npm_*.py
+      - tests/test_npm_*.py
+      - .github/workflows/npm-*.yml
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The owner requires npm@latest for trusted publishing (#622).
+      - run: npm install --global npm@latest --ignore-scripts # zizmor: ignore[adhoc-packages]
+      - run: python3 -m tools.npm_publish check

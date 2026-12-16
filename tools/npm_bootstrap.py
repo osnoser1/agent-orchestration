@@ -29,7 +29,6 @@ DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 PLACEHOLDER = "0.0.0"
 DEPRECATION = "reserved; not yet released"
 OIDC_MARKER = "0.0.1-reserved.0"
-RELEASE_POLICY = {"name": "v*", "type": "tag"}
 
 
 class Hold(Exception):
@@ -54,8 +53,10 @@ def load_npm_manifest(path):
                 (package.get("libc") not in (["glibc"], ["musl"]) if package["os"] == ["linux"]
                  else "libc" in package)):
             raise ValueError("platform selectors")
-    trust = data["trusted_publisher"]
+    trust = {"branch": "main", "tag_pattern": "v*", **data["trusted_publisher"]}
     for key, pattern in {
+        "branch": r"[A-Za-z0-9_][A-Za-z0-9_./-]*",
+        "tag_pattern": r"[A-Za-z0-9_][A-Za-z0-9_.-]*\*",
         "repository": r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+",
         "file": r"[a-zA-Z0-9_.-]+\.ya?ml",
         "environment": r"[^\x00-\x1f\x7f]+",
@@ -274,7 +275,6 @@ def environment(target, apply):
               "-F", "deployment_branch_policy[custom_branch_policies]=true"]
     rules = f"{endpoint}/deployment-branch-policies"
     list_rules = ["gh", "api", rules, "--paginate", "--slurp"]
-    add_tag = ["gh", "api", rules, "--method", "POST", "-f", "name=v*", "-f", "type=tag"]
     result = read(check)
     if result.returncode and "(HTTP 404)" not in result.stderr:
         raise Hold("could not check GitHub environment", check)
@@ -293,18 +293,22 @@ def environment(target, apply):
     if result.returncode:
         return environment_failure(list_rules, result)
     try:
-        policies = [{key: rule.get(key) for key in RELEASE_POLICY}
+        policies = [{key: rule.get(key) for key in ("name", "type")}
                     for page in view_records(json.loads(result.stdout)) for rule in page["branch_policies"]]
     except (AttributeError, KeyError, TypeError, ValueError):
         raise Hold("could not interpret GitHub deployment policies", list_rules) from None
-    if policies == [RELEASE_POLICY]:
-        return None
-    if policies:
-        raise Hold("GitHub environment must allow only deployment tag v*", list_rules)
-    result = read(add_tag)
-    if result.returncode:
-        return environment_failure(add_tag, result)
-    print(f"environment: {target['environment']} restricted to tags v*")
+    branch, tags = target["branch"], target["tag_pattern"]
+    expected = ({"name": tags, "type": "tag"}, {"name": branch, "type": "branch"})
+    if any(rule not in expected for rule in policies):
+        raise Hold(f"GitHub environment must allow only branch {branch} and tags {tags}", list_rules)
+    for rule in expected:
+        if rule in policies:
+            continue
+        add = ["gh", "api", rules, "--method", "POST", "-f", "name=" + rule["name"], "-f", "type=" + rule["type"]]
+        result = read(add)
+        if result.returncode:
+            return environment_failure(add, result)
+    print(f"environment: {target['environment']} restricted to {branch} and tags {tags}")
     return None
 
 
@@ -397,7 +401,7 @@ def bootstrap(args, retry):
                 raise Hold(f"could not verify publish trust for {name}",
                            npm.command("trust", "list", name, "--json"))
 
-    print("checklist: Run the first OIDC publish within two days of creating trust.")
+    print(f"checklist: Run the first OIDC publish within {max_age // timedelta(hours=1)} hours of reservation.")
     print("checklist: Run --renew-trust with --apply to replace matching expired entries before publishing.")
     print("checklist: After the first trusted publish, enable "
           "'Require two-factor authentication and disallow tokens' on each package.")

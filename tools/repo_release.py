@@ -767,6 +767,8 @@ def cmd_release(root, publish, run=run_release_command, check_fn=run_checks, out
     for argv in steps:
         out("  " + " ".join(argv))
     if not publish:
+        from .npm_publish import release_plan_line
+        out(release_plan_line(run, root, state.get("repo")))
         if perf_runs:
             for line in release_performance_lines(root, state, run, perf_runs):
                 out(line)
