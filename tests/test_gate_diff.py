@@ -42,6 +42,29 @@ class GateDiff(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "topology.commits.T.parent"):
                     gates.History(ROOT, Path(folder), story)
 
+    def test_forge_base_is_independent_of_the_review_base(self):
+        story = json.loads((ROOT / gates.STORIES / "target-live-no-change.json").read_text())
+        land = story["events"][2]
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            args = history.arguments(land)
+            state = json.loads((Path(folder) / "state.json").read_text())
+            self.assertEqual(state["base"], history.names["T"])
+            self.assertEqual(args[args.index("--base") + 1], history.base)
+            with self.assertRaisesRegex(ValueError, "set forge_base"):
+                history.arguments({k: v for k, v in land.items() if k != "forge_base"})
+
+    def test_advertised_remote_serves_its_head_over_the_file_transport(self):
+        story = json.loads((ROOT / gates.STORIES / "target-ci-real-new.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            advertised = subprocess.run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=history.repo,
+                                        env=history.env, capture_output=True, text=True, check=True).stdout
+            self.assertIn("ref: refs/heads/main\tHEAD", advertised)
+            self.assertIn(history.names["T"], advertised)
+            self.assertEqual(history.git("rev-parse", "origin/main"), history.base)
+            self.assertEqual(history.env["GIT_ALLOW_PROTOCOL"], "file")
+
     def test_harness_select_records_quota_hold(self):
         story = json.loads((ROOT / gates.STORIES / "target-default.json").read_text())
         with tempfile.TemporaryDirectory() as folder:

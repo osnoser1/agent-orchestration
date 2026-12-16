@@ -65,6 +65,10 @@ replay path. Both CLIs must complete each event.
   refs to commit names. A value starting with `refs/remotes/` makes a
   symbolic ref. A null value deletes the ref itself.
   See [release siblings](target-release-siblings.json).
+  Set `topology.advertised` to map a remote to a commit name. The remote then
+  points at a local bare repository whose `HEAD` advertises `main` at that
+  commit, and the story allows only the `file` transport.
+  See [the CI clone with a stale ref](target-ci-real-new.json).
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.
@@ -76,7 +80,9 @@ replay path. Both CLIs must complete each event.
 - `select` requests a reviewer for the pinned base and head using synthetic
   offers. Set `harness` on a command event to prepend `--harness` and its value.
   Set `forge_branch` on `report` or `land-check` to supply offline forge state
-  with that base branch and the current range. Landing also writes a receipt.
+  with that base branch and the current head. Set `forge_base` with it to the
+  commit name of the forge's base branch tip. It is independent of the
+  review base. Landing also writes a receipt.
   Use `infer_base: true` on `land-check` to omit `--base` and retain `--head`.
 - An event's `messages` lists substrings to look for in combined stdout and
   stderr. Set `expect.messages` to the matching entries in list order.
