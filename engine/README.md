@@ -160,7 +160,8 @@ Set `preferences.daemon.durability: on` to sync keyed mutations before
 success on every transport. Start or restart the daemon with
 `daemon --foreground` to load the setting. The CLI, local `--rpc`,
 `AO_NO_DAEMON=1` and daemon-down fallback use the same barrier with one
-command per group. Local execution reads the setting for each invocation.
+command per group. Durability is global only. Each process reads it once
+and ignores harness overrides.
 If preferences are unreadable, replay falls back to the default `off`.
 Each command takes its usual locks. Local writers can run between commands.
 

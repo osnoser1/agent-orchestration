@@ -53,14 +53,26 @@ def execute(core, args, invoke):
         return _record_mutation(core, args, invoke, path, receipt)
 
 
+_durable = None
+
+
 def _local_durable(core, assets):
+    global _durable
+    if _durable is None:
+        _durable = _read_durability(core, assets)
+    return _durable
+
+
+def _read_durability(core, assets):
     if getattr(core._ledger, "_direct_worker", False):
         return False
     try:
         with open(assets, "rb") as handle:
-            if not _may_say_on(handle.read()):
-                return False
-        return core._preference(core._assets_at(assets), "daemon.durability") == "on"
+            text = handle.read()
+        if not _may_say_on(text):
+            return False
+        raw = core._assets._parse_assets(text.decode("utf-8"), assets)
+        return core._preference(raw, "daemon.durability") == "on"
     except (OSError, core._AssetsReadError, core._AssetsChoiceError, ValueError):
         return False
 
