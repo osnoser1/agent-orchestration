@@ -34,6 +34,20 @@ def _error(request_id, code, message, data=None):
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
 
 
+def _keyed(params):
+    argv = params.get("argv") if isinstance(params, dict) else None
+    return isinstance(argv, list) and any(isinstance(arg, str) and arg.partition("=")[0] == "--idempotency-key" for arg in argv)
+
+
+def _next_step(code, failure):
+    """Name the next step for a failed keyed mutation. Receipt and command errors already start with it."""
+    if isinstance(failure, ValueError):
+        return str(failure)
+    if isinstance(failure, OSError):
+        return "restore access to local state, then check whether the mutation ran before retrying"
+    return "correct the command and its arguments, then retry" if code == -32602 else "check whether the mutation ran before retrying"
+
+
 def _replace_environment(old, env, tempdir=None):
     for key in old.keys() - env.keys():
         del os.environ[key]
@@ -49,6 +63,8 @@ def _keep_locale_coercion(startup, env):
 
 
 class CommandDispatcher:
+    actions = False
+
     def __init__(self, core, parse, run, commands):
         self.core = core
         self.parse = parse
@@ -129,7 +145,11 @@ class CommandDispatcher:
         if (request.get("jsonrpc") != "2.0" or not isinstance(method, str)
                 or type(request_id) not in (str, int, float, type(None))):
             return _error(None, -32600, "Invalid Request")
+        self.failure = None
         response = self._dispatch_request(method, request.get("params", {}), request_id)
+        if ("error" in response and method == "mutate" and (self.actions or getattr(self.failure, "durable", False))
+                and _keyed(request.get("params"))):
+            response["error"]["message"] += "; action: " + _next_step(response["error"]["code"], self.failure)
         return response if "id" in request else None
 
     def _dispatch_request(self, method, params, request_id):
@@ -156,7 +176,8 @@ class CommandDispatcher:
                     result = self._execute(parsed)
                 finally:
                     sys.stdin = stdin
-            except (ValueError, OSError):
+            except (ValueError, OSError) as exc:
+                self.failure = exc
                 return _error(request_id, -32000, "Command could not complete; check inputs and local state")
             except Exception:
                 return _error(request_id, -32603, "Internal error")

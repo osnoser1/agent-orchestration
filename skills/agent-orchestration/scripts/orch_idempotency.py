@@ -26,15 +26,37 @@ def execute(core, args, invoke):
     expiry = now - _retention_days() * 86400
     _sweep(core, root, now, expiry)
     fingerprint = _fingerprint(args)
+    group = core._ledger._group
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
-            return _replay(receipt, fingerprint)
+            _check_fingerprint(receipt, fingerprint)
+            if group or (not getattr(core._ledger, "_direct_worker", False)
+                         and core._preference(core._assets_at(assets), "daemon.durability") == "on"):
+                ledger = receipt.get("ledger") or _ledger_path(core, args, assets)
+                core._sibling_module("orch_group").sync_replay(core._ledger, ledger, path, receipt, args.cmd)
+            if "result" not in receipt:
+                raise ValueError("inspect the interrupted mutation and its receipt before retrying with a fresh key")
+            return receipt["result"]
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
-        core._atomic_text(path, json.dumps({"fingerprint": fingerprint}), mode=0o600)
+        receipt = {"fingerprint": fingerprint, "ledger": _ledger_path(core, args, assets)}
+        core._atomic_text(path, json.dumps(receipt), mode=0o600)
+        if group:
+            with group.command():
+                result = invoke(args)
+                receipt.update(result=result, streams=sorted(group.streams),
+                               files=sorted(group.outputs()))
+                core._atomic_text(path, json.dumps(receipt), mode=0o600)
+                group.owners.append((result, group.keys))
+                return result
         result = invoke(args)
-        core._atomic_text(path, json.dumps({"fingerprint": fingerprint, "result": result}), mode=0o600)
+        receipt["result"] = result
+        core._atomic_text(path, json.dumps(receipt), mode=0o600)
         return result
+
+
+def _ledger_path(core, args, assets):
+    return os.path.realpath(core._opt_str(args, "ledger") or core.def_ledger(assets))
 
 
 def _retention_days():
@@ -58,6 +80,7 @@ def _read_receipt(path):
     except ValueError as exc:
         raise ValueError("inspect the unreadable idempotency receipt before retrying the mutation") from exc
     if (not isinstance(receipt, dict) or not isinstance(receipt.get("fingerprint"), str)
+            or ("ledger" in receipt and not (isinstance(receipt["ledger"], str) and os.path.isabs(receipt["ledger"])))
             or ("result" in receipt and not _valid_result(receipt["result"]))):
         raise ValueError("inspect the invalid idempotency receipt before retrying the mutation")
     return receipt
@@ -110,10 +133,6 @@ def _fingerprint(args):
     return hashlib.sha256(payload).hexdigest()
 
 
-def _replay(receipt, fingerprint):
+def _check_fingerprint(receipt, fingerprint):
     if receipt["fingerprint"] != fingerprint:
         raise ValueError("reuse the original command and arguments for this key or pass a new --idempotency-key")
-    result = receipt.get("result")
-    if result is None:
-        raise ValueError("inspect the interrupted mutation and its receipt before retrying with a fresh key")
-    return result

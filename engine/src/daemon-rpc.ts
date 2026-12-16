@@ -14,10 +14,15 @@ export const assets = (): string =>
       join(homedir(), ".config/agent-orchestration/assets.yaml"),
   );
 
-export async function settings(
-  server = false,
-): Promise<{ enabled: boolean; idle: number; capacity: number; port?: number }> {
-  const defaults = { enabled: false, idle: 1800, capacity: 4096 };
+export async function settings(server = false): Promise<{
+  enabled: boolean;
+  idle: number;
+  capacity: number;
+  delay: number;
+  durable: boolean;
+  port?: number;
+}> {
+  const defaults = { enabled: false, idle: 1800, capacity: 4096, delay: 2, durable: false };
   if (process.env.AO_NO_DAEMON === "1") return defaults;
   try {
     const input = readFileSync(assets(), "utf8");
@@ -38,7 +43,13 @@ export async function settings(
       return defaults;
     const { parsedSettings } = await import("./daemon-settings.ts");
     return parsedSettings(input);
-  } catch {
+  } catch (error) {
+    if (
+      server &&
+      error instanceof Error &&
+      error.message.includes("action: set preferences.daemon.")
+    )
+      throw error;
     return defaults;
   }
 }
@@ -54,6 +65,10 @@ function retryable(request: unknown): boolean {
       typeof arg === "string" &&
       (arg === "--idempotency-key" || arg.startsWith("--idempotency-key=")),
   );
+}
+
+export function keyed(request: unknown): boolean {
+  return record(request) && request.method === "mutate" && retryable(request);
 }
 
 export async function rpcDispatch(): Promise<number | undefined> {

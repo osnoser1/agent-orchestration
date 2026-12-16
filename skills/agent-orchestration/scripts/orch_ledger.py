@@ -122,6 +122,9 @@ def _ledger_writer(path):
             if stream.buffer.read(1) != b"\n":
                 stream.write("\n")
         yield stream
+        if _group is not None:
+            stream.flush()
+            _group.touch(path, stream.fileno())
 
 
 _SKILL_VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -165,7 +168,7 @@ WRITES_ENABLED = False
 _Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days index",
                        defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90, None))
 _refs = _store_factory = None
-_repair = None
+_repair = _group = None
 _options = ContextVar("ledger_options", default=_Settings)
 
 
@@ -463,7 +466,12 @@ def _rotate_locked(path, limit):
         return False
     segments = _ledger_archives(path) + _numbered_rollups(path)
     number = max((int(name[-16:]) for name in segments), default=0) + 1
+    with open(path, "rb") as stream:
+        os.fsync(stream.fileno())
     os.replace(path, f"{path}.archive-{number:016d}")
+    _sync_directory(os.path.dirname(path))
+    if _group is not None:
+        _group.rotated(path)
     return True
 
 

@@ -12,6 +12,8 @@ preferences:
     native: true  # Prefer native by default. AO_NATIVE=1 can enable it only without a false pin.
   daemon:
     mode: off  # auto or on connects engine --rpc to a running daemon. AO_NO_DAEMON=1 disables it.
+    durability: off  # on syncs keyed daemon writes before reply. New local fallback writes have no group barrier.
+    group_commit_ms: 2  # With durability on, wait 0–25 ms for up to 128 keyed mutations to share one sync.
     event_capacity: 4096  # Retain 1–65536 in-memory invalidations per daemon.
     http_port: null  # Disabled. Use 0 for an ephemeral port or 1–65535. Override with --http-port N.
     idle_exit_seconds: 1800  # Override with daemon --foreground --idle-seconds N.

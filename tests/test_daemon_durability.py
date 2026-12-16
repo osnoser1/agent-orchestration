@@ -141,11 +141,146 @@ class DurableWorker(unittest.TestCase):
             self.assertEqual(proc.stdout, first["result"]["stdout"])
         self.assertEqual((self.home / "fsync.log").read_text(), "")
 
+    def test_node_rpc_and_cli_off_replay_without_sync(self):
+        node = BRIDGE.parent / "node_modules/.bin/node"
+        if not node.is_file():
+            self.skipTest("pinned engine Node is unavailable")
+        self.assets("preferences:\n  daemon:\n    mode: on\n    durability: off\n")
+        request = self.log("a", "KA")
+        first = self.serve(request)[0]
+        self.synced()
+        self.fail_sync(self.ledger)
+        engine = self.home / "engine"
+        shutil.copytree(BRIDGE.parent / "src", engine / "src", ignore=shutil.ignore_patterns("regex-fixture-*"))
+        shutil.copytree(BRIDGE.parent / "contracts", engine / "contracts")
+        shutil.copyfile(BRIDGE.parent / "package.json", engine / "package.json")
+        (self.home / "skills").symlink_to(BRIDGE.parents[1] / "skills", target_is_directory=True)
+        (engine / "bridge.py").write_text(TRACER.split("sys.argv =")[0] + BRIDGE.read_text())
+        for args in (["--rpc"], ["log", *json.loads(request)["params"]["argv"]]):
+            with self.subTest(route=args[0]):
+                result = subprocess.run([str(node), str(engine / "src/cli.ts"), *args], cwd=self.home, env=self.env,
+                                        input=request, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if args[0] == "--rpc":
+                    self.assertEqual(json.loads(result.stdout), first)
+                else:
+                    self.assertEqual(result.stdout, first["result"]["stdout"])
+                self.assertEqual((self.home / "fsync.log").read_text(), "")
+
+    def test_reserved_replay_syncs_row_but_never_runs_twice(self):
+        request = self.log("a", "KA")
+        self.serve(request)
+        receipt = next((self.home / ".idempotency").glob("*.json"))
+        data = json.loads(receipt.read_text())
+        receipt.write_text(json.dumps({k: data[k] for k in ("fingerprint", "ledger")}))
+        self.synced()
+        self.assertIn("inspect the interrupted", self.serve(request)[0]["error"]["message"])
+        self.assertLessEqual({self.inode(receipt), self.inode(self.ledger)}, self.synced())
+        self.assertEqual(len(self.ledger.read_text().splitlines()), 1)
+
+    def test_missing_atomic_output_blocks_durable_replay(self):
+        request = self.log("a", "KA")
+        first = self.serve(request)[0]
+        receipt = next((self.home / ".idempotency").glob("*.json"))
+        state = self.home / "state"
+        data = json.loads(receipt.read_text())
+        data["files"] = [str(state)]
+        receipt.write_text(json.dumps(data))
+        self.assertIn("action: restore", self.serve(request)[0]["error"]["message"])
+        self.assertEqual(self.serve(request, durable=False)[0], first)
+        state.write_text("restored")
+        self.assertEqual(self.serve(request)[0], first)
+        self.assertIn(self.inode(state), self.synced())
+
+    @unittest.skipUnless(os.name == "posix", "flock")
+    def test_replay_keeps_lock_through_order_receipt_and_folder(self):
+        self.assets("preferences:\n  ledger:\n    layout: split\n")
+        request = self.log("a", "KA")
+        first = self.serve(request)[0]
+        receipt = next((self.home / ".idempotency").glob("*.json"))
+        order = Path(str(self.ledger) + ".order")
+        self.synced()
+        tracer = TRACER.replace("    real(fd)", f"""    import fcntl
+    with open({str(self.ledger) + '.lock'!r}, 'rb') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError('sync outside lock')
+    real(fd)""")
+        (self.home / "tracer.py").write_text(tracer)
+        self.assertEqual(self.serve(request)[0], first)
+        self.assertLessEqual({self.inode(p) for p in (self.ledger, self.ledger.parent, order, receipt)}, self.synced())
+
+    @unittest.skipUnless(os.name == "posix", "RLIMIT_NOFILE")
+    def test_low_limit_splits_frames_and_bounds_array_pins(self):
+        tracer = TRACER.replace("os.fsync = fsync", """os.fsync = fsync
+import resource
+resource.setrlimit(resource.RLIMIT_NOFILE, (32, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+def observe(frame, event, arg):
+    if event == 'call' and frame.f_code.co_name == 'sync' and frame.f_code.co_filename.endswith('orch_group.py'):
+        with open(os.path.join(os.environ['HOME'], 'frames'), 'a') as output:
+            print(len(frame.f_locals['self'].files), file=output)
+sys.setprofile(observe)""")
+        (self.home / "tracer.py").write_text(tracer)
+        jobs = [self.log(str(i), str(i)) for i in range(40)]
+        replies = self.serve(*jobs[:16])
+        replies.extend(self.serve("[" + ",".join(jobs[16:]) + "]")[0])
+        self.assertEqual([r["result"]["status"] for r in replies], [0] * 40)
+        frames = [int(n) for n in (self.home / "frames").read_text().splitlines()]
+        self.assertEqual(len(frames), 3)
+        self.assertLessEqual(max(frames), 16)
+        self.assertEqual(len(self.ledger.read_text().splitlines()), 40)
+
+    def test_local_rotation_syncs_file_before_rename_then_folder(self):
+        self.local(self.log("a"))
+        self.assets("preferences:\n  ledger:\n    rotate_bytes: 1\n")
+        check = self.request("ledger-check", "--ledger", str(self.ledger))
+        self.fail_sync(self.ledger)
+        self.assertNotIn("rotated", self.local(check)["result"]["stdout"])
+        self.assertTrue(self.ledger.exists())
+        self.fail_sync()
+        self.synced()
+        self.assertIn("rotated", self.local(check)["result"]["stdout"])
+        archive = next(self.ledger.parent.glob("ledger.archive-*"))
+        self.assertLessEqual({self.inode(archive), self.inode(archive.parent)}, self.synced())
+
+    def test_replay_scans_active_archives_and_rollups(self):
+        request = self.log("a", "KA")
+        original = self.serve(request)[0]
+        files = [self.ledger]
+        for i, kind in enumerate(("rollup", "archive", "archive"), 1):
+            path = Path(f"{self.ledger}.{kind}-{i:016d}")
+            path.write_bytes(self.ledger.read_bytes())
+            files.append(path)
+        self.synced()
+        self.assertEqual(self.serve(request)[0], original)
+        self.assertLessEqual({self.inode(p) for p in files}, self.synced())
+
+    def test_rotation_inside_group_keeps_both_segments_durable(self):
+        self.assets("preferences:\n  ledger:\n    rotate_bytes: 1\n")
+        replies = self.serve(self.log("a", "KA"), self.log("b", "KB"))
+        self.assertEqual([r["result"]["status"] for r in replies], [0, 0])
+        archive = next(self.ledger.parent.glob("ledger.archive-*"))
+        self.assertLessEqual({self.inode(p) for p in (archive, self.ledger, self.ledger.parent)}, self.synced())
+
+    def test_local_on_replays_recorded_stream(self):
+        self.assets("preferences:\n  daemon:\n    durability: on\n")
+        request = self.log("a", "KA")
+        first = self.serve(request, durable=False)[0]
+        self.fail_sync(self.ledger)
+        self.assertIn("action: restore", self.local(request)["error"]["message"])
+        self.fail_sync()
+        self.synced()
+        self.assertEqual(self.local(request), first)
+        self.assertIn(self.inode(self.ledger), self.synced())
+
     def test_deleted_folder_requires_restore(self):
         request = self.log("a", "KA")
         first = self.serve(request)[0]
         shutil.rmtree(self.ledger.parent)
-        self.assertIn("action: restore", self.serve(request)[0]["error"]["message"])
+        self.assertEqual(self.serve(request)[0]["error"]["message"], SYNC_ERROR)
         self.assertEqual(self.serve(request, durable=False)[0], first)
 
     def test_folder_chain_stops_at_root(self):
@@ -161,13 +296,12 @@ class DurableWorker(unittest.TestCase):
         self.retry_with_fresh_active(kill=True)
 
     def retry_with_fresh_active(self, *, kill):
+        """Force the parked receipt to match the fresh active file even on filesystems without immediate reuse."""
         request = self.log("a", "KA")
         if kill:
             tracer = self.home / "tracer.py"
-            tracer.write_text(TRACER.replace("    real(fd)", """    if bad:
-        import signal
-        os.kill(os.getpid(), signal.SIGKILL)
-    real(fd)""").replace('raise OSError(5, "forced")', 'pass'))
+            tracer.write_text(TRACER.replace('raise OSError(5, "forced")', """import signal
+        os.kill(os.getpid(), signal.SIGKILL)"""))
             self.fail_sync(self.ledger)
             proc = subprocess.run([sys.executable, "-I", str(tracer), str(BRIDGE), "--serve", "--durable"],
                                   input=f"1\tnull\t{request}\n", cwd=self.home, env=self.env,
@@ -187,7 +321,6 @@ class DurableWorker(unittest.TestCase):
         archive = next(self.ledger.parent.glob("ledger.archive-*"))
         self.assertEqual(json.loads(archive.read_text())["ref"], "a")
         self.assertEqual(self.local(self.log("b"))["result"]["status"], 0)
-        # Make the parked receipt indistinguishable from real reuse on any filesystem.
         path = next((self.home / ".idempotency").glob("*.json"))
         data = json.loads(path.read_text())
         for entry in data.get("sync", []):
@@ -199,12 +332,12 @@ class DurableWorker(unittest.TestCase):
         self.assertLessEqual({self.inode(p) for p in (archive, self.ledger, self.ledger.parent, path)}, self.synced())
 
     def test_local_migration_inside_window_syncs_both_files(self):
+        """Run an independent local bridge after the last append and before Group.sync executes."""
         self.local(self.log("seed"))
         repo = json.loads(self.ledger.read_text())["repo"]
         old = self.inode(self.ledger)
         self.assets(f"preferences:\n  ledger:\n    repo_aliases:\n      {repo}: renamed-repo\n")
         check = self.request("ledger-check", "--ledger", str(self.ledger), "--migrate")
-        # Run an independent local bridge after the last append and before Group.sync executes.
         tracer = self.home / "worker.py"
         tracer.write_text(TRACER.replace("os.fsync = fsync", f"""os.fsync = fsync
 def migrate(frame, event, arg):
@@ -228,6 +361,7 @@ sys.setprofile(migrate)"""))
         request = self.log("a", "KA")
         self.fail_sync(self.ledger)
         self.assertIn("error", self.serve(request)[0])
+        self.fail_sync()
         repo = json.loads(self.ledger.read_text())["repo"]
         self.assets(f"preferences:\n  ledger:\n    repo_aliases:\n      {repo}: renamed-repo\n")
         check = ("ledger-check", "--ledger", str(self.ledger))
@@ -380,6 +514,9 @@ sys.setprofile(observe)""")
         query = self.request("severity", method="query")
         keyed, unkeyed, mixed = self.serve(self.log("k", "K")), self.serve(self.log("u")), self.serve(f"[{query},{self.log('m', 'M')}]")
         self.assertEqual(keyed[0]["error"]["message"], SYNC_ERROR)
+        bad, good = self.serve(self.log("bad", "bad"), self.log("other", "other", self.home / "other"))
+        self.assertEqual(bad["error"]["message"], SYNC_ERROR)
+        self.assertEqual(good["result"]["status"], 0)
         self.assertEqual(unkeyed[0]["result"]["status"], 0)
         self.assertEqual(self.serve(query)[0]["result"]["status"], 0)
         self.assertEqual(mixed[0][0]["result"]["status"], 0)
