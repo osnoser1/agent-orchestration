@@ -88,6 +88,8 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
+        elif not core._opt_str(a, "head"):
+            a._manual_review_ledger = gate.path
         reader = core._sibling_module("orch_gate_target")
         target = reader.gather(core, a, repo_dir, view, state=prepared.state if prepared else None)
         if infer and target.tip and not target.base:
@@ -99,7 +101,9 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
         if target.error:
             a.risk = "high"
         if infer:
-            a.base, a.head = target.base, target.head
+            a.base = target.base
+        a.head = target.head
+        a._review_target = target
         local_tip = target.tip if infer else None
         # Identity keeps main's revisions until #908: forge base, inferred target tip, else the checkout.
         identity_tip = prepared.state["base"] if prepared is not None else local_tip
@@ -231,8 +235,9 @@ def _landing_high_risk(core, a, root, policy):
     matches = paths.risk_path_matcher(core, policy)
     if not matches:
         return False
-    base = core._review_commit(root, core._opt_str(a, "base"))
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    target = getattr(a, "_review_target", None)
+    base = (target.span.base or target.span.supplied) if target and target.span else core._review_commit(root, core._opt_str(a, "base"))
+    head = target.head if target else core._review_commit(root, core._opt_str(a, "head"))
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
     try:

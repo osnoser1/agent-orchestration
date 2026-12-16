@@ -103,7 +103,10 @@ def capture(core, a, root, base, result, counts):
         _, _, digest = _manifest(root, base, tree)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         raise ValueError("restore the reviewed tree and blobs and rerun review-round") from exc
-    return {"base": base, "head": tree, "dirty": True, "candidate_sha256": digest, "evidence": evidence}
+    parent = core._review_commit(root, "HEAD")
+    if not parent or core._git(root, "--no-replace-objects", "write-tree") != (0, tree + "\n"):
+        raise ValueError("stage the reviewed tree and rerun review-round, or review the committed range")
+    return {"base": base, "head": tree, "candidate_parent": parent, "dirty": True, "candidate_sha256": digest, "evidence": evidence}
 
 
 class _ParentCountError(ValueError):
@@ -125,7 +128,7 @@ def commit_action(core, a, root, row):
 def pending_action(core, a, root, rows, base, head):
     if not rows or not (row := rows[-1]).get("candidate_sha256"):
         return None
-    if (row.get("base") != base or row.get("checkout_head") != head or not core._review_row_shape(row)
+    if (row.get("base") != base or row.get("candidate_parent") != head or not core._review_row_shape(row)
             or core._review_commit(root, "HEAD") != head):
         return None
     diff = ("--no-replace-objects", "diff", "--cached", "--quiet", "--ignore-submodules=none")
@@ -138,9 +141,11 @@ def pending_action(core, a, root, rows, base, head):
 def _mismatch(core, row, base, head, tree, parent, digest):
     if row.get("base") != base:
         return "review base differs from the landing base"
-    if row.get("checkout_head") == head:
+    if not row.get("candidate_parent"):
+        return "missing candidate parent proof; review the committed range"
+    if row.get("candidate_parent") == head:
         return "recorded at the landing head instead of its parent"
-    if row.get("checkout_head") != parent:
+    if row.get("candidate_parent") != parent:
         return "commit parent differs from the reviewed checkout HEAD"
     if row.get("head") != tree:
         return "committed tree differs from the reviewed tree"

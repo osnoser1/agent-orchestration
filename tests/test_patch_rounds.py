@@ -34,7 +34,7 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
         self.advance("new work")
         [(base, merged)] = behaviour.fixture_automatic_merges(self.checkout, self.env, self.base, self.head, 1)
         self.assertIn("round: 2/3", self.record("merged", merged, base=base))
-        self.assertIn("round: 2/3", self.record("repeat", self.head))
+        self.assertIn("round: 2/3", self.record("repeat", merged, base=base))
         (self.checkout / "extra.txt").write_text("extra\n")
         self.git("add", "extra.txt")
         self.git("commit", "--amend", "--no-edit", "-q")
