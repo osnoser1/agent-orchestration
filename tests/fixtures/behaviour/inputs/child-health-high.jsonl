@@ -1,0 +1,4 @@
+{"repo": "example", "ref": "PR-1", "ts": "2026-11-20T20:00:00Z", "event": "review-cap", "decision": "close-and-redesign"}
+{"repo": "example", "ref": "PR-1", "ts": "2026-11-20T20:00:00Z", "event": "friction", "signature": "test:repeat:example"}
+{"repo": "example", "ref": "PR-2", "ts": "2026-11-20T20:00:00Z", "event": "review-cap", "decision": "close-and-redesign"}
+{"repo": "example", "ref": "PR-2", "ts": "2026-11-20T20:00:00Z", "event": "friction", "signature": "test:repeat:example"}

@@ -43,7 +43,10 @@ Put the owning conversation ID in the first field of `Current state`:
 ```markdown
 ## Current state
 - Owner thread: <owning-thread-id>
+- Reports to: <coordinator-thread-id>
 ```
+
+For a child orchestrator, record its owner ID in the coordinator's Items table `Threads` column, or set `Reports to` in the child's plan to the coordinator's exact thread ID. Keep the child's PR and issue references in its Items table, including completed rows: references absent from the plan cannot be attributed. Set `Repo: owner/repo` for bare `#N` refs or use qualified refs. When child-health advice appears on the board or tick, read the child's thread and plan and send a concrete reprioritisation before the owner needs to ask. Configure `preferences.supervision.child_health` with `window_hours` (24), `cap_closures` (2), `repeat_friction` (2), and `escalations` (2), or set it to `off`.
 
 Carry everything required to resume cold after context compaction or a new session:
 
