@@ -285,7 +285,7 @@ def _base_branches(core, root, remotes, base, head):
     return tips
 
 
-def _review_target(core, a, root):
+def _policy_target(core, a, root):
     """Resolve the PR's target tip for a ranged review or selection; None when the checkout has no remote.
 
     A base outside every fetched branch still reads policy at the fetched default; land-check verifies the base.
@@ -326,7 +326,7 @@ def target_policy(core, a, root, *, tip=None, landing=False):
             tip, remote = core._landing_preflight._local_landing_range(
                 core, a, root, optional=core._opt_str(a, "base") is not None)
         else:
-            tip, remote = _review_target(core, a, root)
+            tip, remote = _policy_target(core, a, root)
     if not tip:
         return None, None, None
     loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=tip)
