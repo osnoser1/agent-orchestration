@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from time import sleep
 
 state_path = Path(os.environ["HOME"]) / "registry.json"
 state = json.loads(state_path.read_text())
@@ -95,8 +96,12 @@ elif args[:1] == ["view"]:
         when = state.get("published", {}).get(name)
         if selector == "0.0.0" and not when:
             fail("E404")
-        print(json.dumps({"time": {"0.0.0": when} if when else {},
-                          "deprecated": state.get("deprecated", {}).get(name)}))
+        time = {"0.0.0": when} if when else {}
+        deprecated = state.get("deprecated", {}).get(name)
+        if state.get("collapse_metadata") and deprecated is None:
+            print(json.dumps([time]))
+        else:
+            print(json.dumps({"time": time, "deprecated": deprecated}))
     else:
         version = state.get("latest", {}).get(name, "1.0.0")
         print(json.dumps(version))
@@ -108,6 +113,12 @@ elif args[:2] == ["trust", "list"]:
     if state.get("trust_2fa"):
         challenge()
     entries = state["packages"][args[2]]
+    if state.get("trust_spinner"):
+        sleep(0.1)
+        if "--no-progress" not in args:
+            print("⠙\x1b[1G\x1b[0K", file=sys.stderr, end="", flush=True)
+    if state.get("trust_controls"):
+        print("\x1b[1G\r⠙\x1b[1G\x1b[0K", file=sys.stderr, end="", flush=True)
     if "--no-json" in args:
         if not entries:
             print(f"No trust configurations found for package ({args[2]})")
@@ -150,6 +161,9 @@ elif args[:1] == ["deprecate"]:
     name, version = args[1].rsplit("@", 1)
     assert version == "0.0.0" and args[2] == "reserved; not yet released"
     assert name in state["published"] and name not in state.get("deprecated", {})
+    if state.pop("deprecate_fail_once", False):
+        save()
+        fail("E503")
     state.setdefault("deprecated", {})[name] = args[2]
     save()
 elif args[:2] == ["trust", "revoke"]:

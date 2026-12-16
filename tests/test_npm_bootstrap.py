@@ -97,6 +97,32 @@ class BootstrapTests(unittest.TestCase):
         self.assert_ok(self.bootstrap("--apply"))
         self.assertEqual(self.writes, [])
 
+    def test_resumes_after_failed_deprecation(self):
+        self.set_registry(environment=True, deprecate_fail_once=True, collapse_metadata=True)
+        first = self.bootstrap("--apply")
+        self.assertEqual(first.returncode, 1)
+        self.assertIn("npm command failed", first.stdout)
+        self.assertEqual(list(self.state["reservations"]), [BASE])
+        self.assertEqual(self.state.get("deprecated", {}), {})
+        (self.home / "calls.jsonl").unlink()
+        self.assert_ok(self.bootstrap("--apply"))
+        self.assertEqual(self.writes[0][:3], ["npm", "deprecate", f"{BASE}@0.0.0"])
+        self.assertEqual(sum(cmd[:2] == ["npm", "publish"] for cmd in self.writes), 6)
+        self.assertEqual(len(self.writes), 20)
+        self.assertEqual(self.state["deprecated"], dict.fromkeys(NAMES, "reserved; not yet released"))
+        self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, [TRUST]))
+
+    def test_slow_trust_list_disables_progress(self):
+        self.set_registry({BASE: [TRUST]}, trust_spinner=True)
+        self.assert_ok(self.bootstrap())
+        self.assertEqual(self.plan[0]["trusted_publisher"], "present")
+        self.assertTrue(all("--no-progress" in cmd for cmd in self.invocations if cmd[0] == "npm"))
+
+    def test_trust_list_ignores_terminal_prefix(self):
+        self.set_registry({BASE: [TRUST]}, trust_controls=True)
+        self.assert_ok(self.bootstrap())
+        self.assertEqual(self.plan[0]["trusted_publisher"], "present")
+
     def test_mismatch(self):
         for key, value in {"environment": "other", "repository": "other/repo",
                            "file": "other.yml", "permissions": ["createStagedPackage"],
