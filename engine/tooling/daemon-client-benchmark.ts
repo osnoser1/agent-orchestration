@@ -116,14 +116,16 @@ try {
     },
   );
   if (check) {
-    const args = process.argv.slice(3);
+    const reuse = process.argv[3] === "--orch";
+    const orch = reuse ? process.argv[4] : dir + "/orch";
+    assert.ok(orch !== undefined && orch !== "", "--orch requires a native executable path");
+    const args = process.argv.slice(reuse ? 5 : 3);
     process.stdout.write(
       run(process.execPath, [...args, "tooling/daemon-client-native.process.test.ts", binary], {
         env,
       }),
     );
-    const orch = dir + "/orch";
-    run(process.execPath, ["tooling/native-build.ts", "native", orch], { env });
+    if (!reuse) run(process.execPath, ["tooling/native-build.ts", "native", orch], { env });
     process.stdout.write(
       run(process.execPath, [...args, "tooling/native-rpc.process.test.ts", orch], { env }),
     );
