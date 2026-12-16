@@ -2,9 +2,7 @@
 
 from contextlib import contextmanager, nullcontext
 import os
-import time
-
-COARSE_CLOCK_SLACK_NS = 1_000_000_000
+import re
 
 
 def group_transaction():
@@ -18,7 +16,7 @@ class Group:
     def __init__(self):
         self.files, self.directories, self.chains, self.owners = {}, set(), {}, []
         self.keys = None
-        self.start = time.time_ns() - COARSE_CLOCK_SLACK_NS
+        self.identities = {}
 
     @contextmanager
     def command(self):
@@ -36,14 +34,15 @@ class Group:
         if self.keys is None:
             return
         path = os.path.abspath(path) if replace else os.path.realpath(path)
+        stat = os.fstat(fd)
+        key = ("path", path) if replace else ("inode", stat.st_dev, stat.st_ino)
+        self.identities[key] = [path, stat.st_dev, stat.st_ino]
+        self.keys.add(key)
         try:
-            stat = os.fstat(fd)
-            key = ("path", path) if replace else ("inode", stat.st_dev, stat.st_ino)
             if replace or key not in self.files:
-                previous, self.files[key] = self.files.get(key), (os.dup(fd), path)
-                if previous:
-                    os.close(previous[0])
-            self.keys.add(key)
+                previous, self.files[key] = self.files.get(key), os.dup(fd)
+                if previous is not None:
+                    os.close(previous)
         except OSError:
             self.keys.add(None)
         self.directory(os.path.dirname(path))
@@ -58,44 +57,33 @@ class Group:
                 os.close(fd)
 
     def directory(self, folder):
-        """Sync a folder whose entries changed, and the parent of each folder created since the group began.
-
-        Making a folder changes its own ctime and its parent's; a new entry changes only the folder's.
-        """
+        """Always include every ancestor. A previous process or group may have failed to sync it."""
         if self.keys is None:
             return
-        chain = self.chains.get(folder)
-        if chain is None:
+        if folder not in self.chains:
             chain = self.chains[folder] = [folder]
-            try:
-                while (parent := os.path.dirname(chain[-1])) != chain[-1] and min(
-                        os.stat(name).st_ctime_ns for name in (chain[-1], parent)) >= self.start:
-                    chain.append(parent)
-            except OSError:
-                pass
-        self.directories.update(chain)
-        self.keys.update(("directory", name) for name in chain)
+            while (parent := os.path.dirname(chain[-1])) != chain[-1]:
+                chain.append(parent)
+        self.directories.update(self.chains[folder])
+        self.keys.update(("directory", name) for name in self.chains[folder])
 
     def entries(self, receipts):
-        """Name what a retry must sync again. A retry skips a file that is gone by then."""
+        """Retain the identity even when dup failed and this group cannot acknowledge the write."""
         self.directory(receipts)
         entries = [[key[1]] for key in self.keys if key and key[0] == "directory"]
-        for key in self.keys & self.files.keys():
-            fd, path = self.files[key]
-            stat = os.fstat(fd)
-            entries.append([path, stat.st_dev, stat.st_ino])
+        entries.extend(self.identities[key] for key in self.keys & self.identities.keys())
         return sorted(entries)
 
     def sync(self):
         """Return the results whose files or folders did not reach storage. A removed folder's chain holds its parent."""
         failed = {None}
-        for key, (fd, _) in self.files.items():
+        for key, fd in self.files.items():
             try:
                 if os.fstat(fd).st_nlink:
                     os.fsync(fd)
             except OSError:
                 failed.add(key)
-        for folder in self.directories:
+        for folder in sorted(self.directories, key=len, reverse=True):
             try:
                 fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
                 try:
@@ -109,7 +97,7 @@ class Group:
         return [result for result, keys in self.owners if keys & failed]
 
     def close(self):
-        for fd, _ in self.files.values():
+        for fd in self.files.values():
             os.close(fd)
 
 
@@ -124,47 +112,65 @@ def tracking(ledger):
         group.close()
 
 
-def sync_replay(group, receipt, entries, result):
-    """A receipt can outlive a killed worker or a failed barrier, even on fallback."""
-    if group is not None:
-        _again(group, receipt, entries, result)
-        return
-    group = Group()
-    try:
-        _again(group, receipt, entries, result)
-        if group.sync():
+def sync_replay(core, args, assets, receipt, entries, result):
+    """Re-establish the barrier for the durable worker or a direct local fallback."""
+    ledger = core._ledger
+    path = os.path.realpath(core._opt_str(args, "ledger") or core.def_ledger(assets))
+    active = ledger._group
+    with nullcontext(active) if active else tracking(ledger) as group:
+        with group.command() as owner:
+            if entries is None:
+                if args.cmd != "log" or not _sync_stream(ledger, path):
+                    raise ValueError("inspect the ledger and the original receipt before relying on this unverified result")
+                group.directory(os.path.dirname(path))
+                _record_existing(group, path + ".order")
+            else:
+                for name, *identity in entries:
+                    if not identity:
+                        group.directory(name)
+                    elif name in (path, path + ".usage.jsonl"):
+                        _replay_stream(group, ledger, name, identity)
+                    else:
+                        _record_existing(group, name)
+            group.record(receipt)
+            owner.append(result)
+        if not active and group.sync():
             raise OSError("could not sync the replayed mutation")
-    finally:
-        group.close()
 
 
-def _again(group, receipt, entries, result):
-    with group.command() as owner:
-        for path, *inode in entries:
-            if not inode:
-                group.directory(path)
-            elif name := _locate(path, *inode):
-                group.record(name)
-        group.record(receipt)
-        owner.append(result)
-
-
-def _locate(path, device, inode):
-    """Find a written inode. Rotation renames ledger segments inside their folder.
-
-    Only a synced rollup or retention removes a segment; a rewrite holds the rows at the same path.
-    """
+def _record_existing(group, path):
     try:
-        found = os.stat(path)
-        if (found.st_dev, found.st_ino) == (device, inode):
-            return path
+        group.record(path)
     except FileNotFoundError:
         pass
+
+
+def _replay_stream(group, ledger, path, identity):
+    """Pin the opened inode, or cover all retained segments after a migration or rotation."""
     try:
-        with os.scandir(os.path.dirname(path)) as names:
-            for entry in names:
-                if entry.inode() == inode and entry.stat(follow_symlinks=False).st_dev == device:
-                    return entry.path
+        with open(path, "rb") as stream:
+            stat = os.fstat(stream.fileno())
+            if [stat.st_dev, stat.st_ino] == identity:
+                group.touch(path, stream.fileno())
+                return
     except FileNotFoundError:
-        return None
-    return path if os.path.exists(path) else None
+        pass
+    _sync_stream(ledger, path)
+
+
+def _sync_stream(ledger, path):
+    """Synchronize the retained set under the writer lock. An empty set means no retained segment."""
+    folder, base = os.path.split(path)
+    pattern = re.compile(re.escape(base) + r"(?:\.(?:archive|rollup)-[0-9]{16})?")
+    with ledger._file_lock(path + ".lock"):
+        found = False
+        with os.scandir(folder) as files:
+            for entry in files:
+                if pattern.fullmatch(entry.name):
+                    with open(entry.path, "rb") as stream:
+                        if not os.path.samestat(os.fstat(stream.fileno()), entry.stat(follow_symlinks=False)):
+                            raise OSError("ledger segment changed during replay")
+                        os.fsync(stream.fileno())
+                    found = True
+        ledger._sync_directory(folder)
+        return found

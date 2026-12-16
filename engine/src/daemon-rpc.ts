@@ -58,11 +58,6 @@ export async function settings(server = false): Promise<{
 function retryable(request: unknown): boolean {
   if (Array.isArray(request)) return request.every(retryable);
   if (!record(request) || request.method !== "mutate") return true;
-  return keyed(request);
-}
-
-export function keyed(request: unknown): boolean {
-  if (!record(request) || request.method !== "mutate") return false;
   const params = request.params;
   if (!record(params) || !Array.isArray(params.argv)) return false;
   return params.argv.some(
@@ -70,6 +65,10 @@ export function keyed(request: unknown): boolean {
       typeof arg === "string" &&
       (arg === "--idempotency-key" || arg.startsWith("--idempotency-key=")),
   );
+}
+
+export function keyed(request: unknown): boolean {
+  return record(request) && request.method === "mutate" && retryable(request);
 }
 
 export async function rpcDispatch(): Promise<number | undefined> {

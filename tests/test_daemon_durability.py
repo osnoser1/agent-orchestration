@@ -87,6 +87,104 @@ class DurableWorker(unittest.TestCase):
         stat = os.stat(path)
         return stat.st_dev, stat.st_ino
 
+    def test_retry_after_migration_then_rotation_syncs_replaced_segment(self):
+        request = self.log("a", "KA")
+        self.fail_sync(self.ledger)
+        self.assertIn("error", self.serve(request)[0])
+        repo = json.loads(self.ledger.read_text())["repo"]
+        self.assets(f"preferences:\n  ledger:\n    repo_aliases:\n      {repo}: renamed-repo\n")
+        check = ("ledger-check", "--ledger", str(self.ledger))
+        self.assertIn("migrated: 1", self.local(self.request(*check, "--migrate"))["result"]["stdout"])
+        self.assets("preferences:\n  ledger:\n    rotate_bytes: 1\n")
+        self.assertIn("rotated", self.local(self.request(*check))["result"]["stdout"])
+        archive = next(self.ledger.parent.glob("ledger.archive-*"))
+        self.assertEqual(json.loads(archive.read_text())["ref"], "a")
+        self.fail_sync(archive)
+        self.assertIn("error", self.serve(request)[0])
+        self.fail_sync()
+        self.synced()
+        self.assertEqual(self.serve(request)[0]["result"]["status"], 0)
+        self.assertLessEqual({self.inode(archive), self.inode(archive.parent)}, self.synced())
+        archive.unlink()
+        self.assertEqual(self.serve(request)[0]["result"]["status"], 0)
+
+    def test_order_repair_without_reservation_requires_sync(self):
+        order = Path(f"{self.ledger}.order")
+        order.write_bytes(b"?")
+        self.fail_sync(order)
+        request = self.log("a", "KA")
+        self.assertIn("error", self.serve(request)[0])
+        self.assertEqual(order.read_bytes(), b"")
+        self.fail_sync()
+        self.assertEqual(self.serve(request)[0]["result"]["status"], 0)
+        self.assertIn(self.inode(order), self.synced())
+
+    def test_new_key_after_failed_parent_sync_retries_ancestors(self):
+        ledger = self.home / "new/sub/ledger"
+        self.fail_sync(ledger.parent.parent)
+        self.assertIn("error", self.serve(self.log("a", "KA", ledger))[0])
+        time.sleep(1.2)
+        self.assertIn("error", self.serve(self.log("b", "KB", ledger))[0])
+        self.fail_sync()
+        self.assertEqual(self.serve(self.log("c", "KC", ledger))[0]["result"]["status"], 0)
+        self.assertIn(self.inode(ledger.parent.parent), self.synced())
+
+    def test_dup_failure_keeps_ledger_obligation(self):
+        tracer = self.home / "tracer.py"
+        tracer.write_text(TRACER.replace("os.fsync = fsync", """os.fsync = fsync
+dup = os.dup
+def fail(fd):
+    ledger = os.path.join(os.environ["HOME"], "led/ledger")
+    if os.path.exists(ledger) and os.path.samestat(os.stat(ledger), os.fstat(fd)):
+        raise OSError(24, "forced")
+    return dup(fd)
+os.dup = fail"""))
+        request = self.log("a", "KA")
+        self.assertIn("error", self.serve(request)[0])
+        tracer.write_text(TRACER)
+        self.fail_sync(self.ledger)
+        self.assertIn("error", self.serve(request)[0])
+        self.fail_sync()
+        self.assertEqual(self.serve(request)[0]["result"]["status"], 0)
+        self.assertIn(self.inode(self.ledger), self.synced())
+        self.assertEqual(len(self.ledger.read_text().splitlines()), 1)
+
+    def test_upgrade_replay_syncs_legacy_ledger(self):
+        request = self.log("a", "KA")
+        original = self.serve(request, durable=False)[0]
+        self.assertEqual(original["result"]["status"], 0)
+        before = self.ledger.read_bytes()
+        self.synced()
+        self.fail_sync(self.ledger)
+        self.assertIn("action:", self.serve(request)[0]["error"]["message"])
+        self.fail_sync()
+        self.assertEqual(self.serve(request)[0], original)
+        self.assertLessEqual({self.inode(self.ledger), self.inode(self.ledger.parent)}, self.synced())
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.ledger.unlink()
+        self.assertIn("action:", self.serve(request)[0]["error"]["message"])
+
+    def test_off_keyed_write_does_not_prepare_a_group_context(self):
+        tracer = TRACER.replace("os.fsync = fsync", """os.fsync = fsync
+def observe(frame, event, arg):
+    if event == "call" and frame.f_code.co_name == "__init__" and frame.f_back.f_code.co_name == "execute":
+        if frame.f_back.f_code.co_filename.endswith("orch_idempotency.py") and "self" in frame.f_locals:
+            with open(os.path.join(os.environ["HOME"], "contexts"), "a") as log:
+                print(type(frame.f_locals["self"]).__name__, file=log)
+sys.setprofile(observe)""")
+        (self.home / "tracer.py").write_text(tracer)
+        self.assertEqual(self.serve(self.log("a", "KA"), durable=False)[0]["result"]["status"], 0)
+        self.assertFalse((self.home / "contexts").exists())
+
+    def test_downgrade_replay_returns_result_without_sync(self):
+        request = self.log("a", "KA")
+        original = self.serve(request)[0]
+        self.assertEqual(original["result"]["status"], 0)
+        self.synced()
+        self.fail_sync(self.ledger)
+        self.assertEqual(self.serve(request, durable=False)[0], original)
+        self.assertEqual((self.home / "fsync.log").read_text(), "")
+
     def test_retry_after_rotation_syncs_the_rotated_row_and_replays_everywhere(self):
         self.assets("preferences:\n  ledger:\n    rotate_bytes: 1\n")
         self.fail_sync(self.ledger)

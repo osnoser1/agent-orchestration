@@ -72,6 +72,7 @@ def main():
         if sys.argv[2:] == ["--durable"]:
             serve_groups(dispatcher, script)
             return
+        dispatcher.core._ledger._direct_worker = True
         for line in sys.stdin.buffer:
             context, raw = line.split(b"\t", 1)
             with dispatcher.caller(json.loads(context)):
@@ -105,7 +106,7 @@ def run_group(groups, dispatcher, script, batch):
         for line in batch:
             context, raw = line.split(b"\t", 1)
             with dispatcher.caller(json.loads(context)):
-                responses.append(respond(raw, script, dispatcher))
+                responses.append(dispatch(raw, script, dispatcher, grouped=True))
         failed = group.sync()
     for response in responses:
         for item in response if isinstance(response, list) else [response] if response else []:
@@ -115,19 +116,17 @@ def run_group(groups, dispatcher, script, batch):
         yield encode_reply(response)
 
 
-def dispatch(raw, script, dispatcher=None):
-    return encode_reply(respond(raw, script, dispatcher))
-
-
-def respond(raw, script, dispatcher=None):
+def dispatch(raw, script, dispatcher=None, *, grouped=False):
     try:
         document = raw.decode("utf-8")
         request = parse_request(document)
     except (ValueError, RecursionError):
-        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-    if dispatcher is None:
-        dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
-    return dispatcher.dispatch(request)
+        response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+    else:
+        if dispatcher is None:
+            dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
+        response = dispatcher.dispatch(request)
+    return response if grouped else encode_reply(response)
 
 
 def encode_reply(response):

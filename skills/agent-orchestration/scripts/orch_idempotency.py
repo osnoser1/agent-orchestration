@@ -1,6 +1,5 @@
 """Optional durable result receipts for one CLI mutation at a time per key."""
 
-from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -32,18 +31,20 @@ def execute(core, args, invoke):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
             result = _replay(receipt, fingerprint)
-            if "sync" in receipt:
-                core._sibling_module("orch_group").sync_replay(group, path, receipt["sync"], result)
+            if group or ("sync" in receipt and not getattr(core._ledger, "_direct_worker", False)):
+                core._sibling_module("orch_group").sync_replay(core, args, assets, path, receipt.get("sync"), result)
             return result
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
         core._atomic_text(path, json.dumps({"fingerprint": fingerprint}), mode=0o600)
-        with group.command() if group else nullcontext([]) as owner:
-            result = invoke(args)
-            completed = {"fingerprint": fingerprint, "result": result}
-            if group:
-                completed["sync"] = group.entries(root)
-            core._atomic_text(path, json.dumps(completed), mode=0o600)
-            owner.append(result)
+        if group:
+            with group.command() as owner:
+                result = invoke(args)
+                completed = {"fingerprint": fingerprint, "result": result, "sync": group.entries(root)}
+                core._atomic_text(path, json.dumps(completed), mode=0o600)
+                owner.append(result)
+                return result
+        result = invoke(args)
+        core._atomic_text(path, json.dumps({"fingerprint": fingerprint, "result": result}), mode=0o600)
         return result
 
 

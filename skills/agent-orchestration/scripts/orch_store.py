@@ -317,14 +317,19 @@ class JsonlStore(StorageBackend):
                     mode = stream.read(1)
                     if not repair or mode in (b"S", b"M"):
                         if end < size:
-                            stream.truncate(end)
+                            self._repair_order(stream, end)
                         return mode
                     end -= 1
                 if size and not os.path.exists(self.usage):
-                    stream.truncate(0)
+                    self._repair_order(stream, 0)
                 return None
         except FileNotFoundError:
             return None
+
+    def _repair_order(self, stream, size):
+        stream.truncate(size)
+        if self.ledger._group is not None:
+            self.ledger._group.touch(self.order, stream.fileno())
 
     def _reserve(self, mode):
         """O_APPEND assigns a unique batch number even across independent stream locks.
