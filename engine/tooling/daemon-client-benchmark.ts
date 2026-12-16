@@ -122,6 +122,11 @@ try {
         env,
       }),
     );
+    const orch = dir + "/orch";
+    run(process.execPath, ["tooling/native-build.ts", "native", orch], { env });
+    process.stdout.write(
+      run(process.execPath, [...args, "tooling/native-rpc.process.test.ts", orch], { env }),
+    );
   } else {
     console.log(
       JSON.stringify({

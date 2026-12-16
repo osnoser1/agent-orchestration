@@ -94,9 +94,9 @@ It cannot reproduce a caller's sandbox, mount namespace or groups. Use
 The CLI caches daemon settings in `d.sock.settings` beside the socket.
 The worker caches one parsed assets file in memory. Both check device,
 inode, size, mtime, ctime and a SHA-256 of the text on the next call.
-Restart to change the running server's idle timeout. The native executable
-uses direct dispatch only. Set `preferences.daemon.mode` in assets to `auto`
-or `on` for `--rpc` to try that server. Both fall back locally without
+Restart to change the running server's idle timeout. Both the native executable
+and the Node CLI use the same RPC client. Set `preferences.daemon.mode` in
+assets to `auto` or `on` for `--rpc` to try that server. Both fall back locally without
 starting it. The default is `off`. `AO_NO_DAEMON=1` disables both endpoints.
 `--idle-seconds N` overrides `preferences.daemon.idle_exit_seconds` (1800).
 Send one JSON-RPC document per line (up to 1 MiB), with `engine_version`,
@@ -250,6 +250,8 @@ and HTTP discovery file.
 From `engine/`, run `pnpm test:daemon-native` with the native build tools
 installed. The test builds a stripped probe with Node islands disabled, runs
 it outside the source directory and checks the two frames at a private socket.
+It also builds the native CLI and checks dispatch, fallback and keyed replay.
+The regular `pnpm test` run skips these checks when the binaries are absent.
 
 Run `pnpm bench:daemon-client` for three interleaved Node and compiled runs at
 niceness 19 against the foreground daemon. Each run discards 100 warmups,

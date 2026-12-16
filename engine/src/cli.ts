@@ -35,14 +35,6 @@ async function nodeMain(): Promise<number | undefined> {
       return 1;
     }
   }
-  if (
-    process.argv.length === 3 &&
-    process.argv[2] === "--rpc" &&
-    process.env.AO_NO_DAEMON !== "1"
-  ) {
-    const { rpcDispatch } = await import("./daemon-rpc.ts");
-    return rpcDispatch();
-  }
   return main();
 }
 

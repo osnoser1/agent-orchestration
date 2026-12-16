@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Socket } from "node:net";
 import process from "node:process";
 import { test, type TestContext } from "node:test";
@@ -26,11 +34,15 @@ function fixture(t: TestContext, mode = "on") {
   const counter = path + ".fallbacks";
   const calls = dir + "/calls";
   const replay = dir + "/stdin";
-  const env = { ...process.env, PATH: dir + ":" + process.env.PATH };
+  const env = {
+    ...process.env,
+    ORIGINAL_PATH: process.env.PATH,
+    PATH: dir + ":" + process.env.PATH,
+  };
   writeFileSync(
     dir + "/python3",
     `#!/bin/sh
-PATH="${process.env.PATH}"
+PATH="$ORIGINAL_PATH"
 if [ "$#" = 2 ] && [ "$1" = -I ]; then
   echo rpc >> "${calls}"
   cat > "${replay}"
@@ -47,7 +59,7 @@ exec python3 "$@"
     extra: NodeJS.ProcessEnv = {},
     args = ["--rpc"],
   ) {
-    assert.ok(binary);
+    assert.ok(binary !== undefined);
     const child = spawn(binary, args, { env: { ...env, ...extra }, timeout: 10000 });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -128,7 +140,7 @@ for (const mode of ["on", "auto"]) {
     await f.listen(() => "");
     const kill = { AO_NO_DAEMON: "1" };
     assert.deepEqual(await f.run(raw, kill), success(direct(raw)));
-    await f.run("", kill, ["daemon", "--foreground"]);
+    assert.notEqual((await f.run("", kill, ["daemon", "--foreground"])).code, null);
     assert.equal(f.count(), 1);
     assert.equal(f.connections(), 0);
     assert.equal(existsSync(f.path + ".settings"), false);
@@ -156,8 +168,9 @@ for (const failure of ["A3 missing", "A4 refused", "A5 denied"]) {
     {
       ...options,
       skip:
-        options.skip ||
-        (failure === "A5 denied" && process.getuid?.() === 0 && "requires unprivileged user"),
+        options.skip !== false
+          ? options.skip
+          : failure === "A5 denied" && process.getuid?.() === 0 && "requires unprivileged user",
     },
     async (t) => {
       const f = fixture(t);
@@ -168,11 +181,19 @@ for (const failure of ["A3 missing", "A4 refused", "A5 denied"]) {
           server.close();
           renameSync(f.path + ".old", f.path);
         } else {
-          chmodSync(f.path, 0);
+          const denied = f.dir + "/denied";
+          mkdirSync(denied);
+          renameSync(f.path, denied + "/socket");
+          symlinkSync(denied + "/socket", f.path);
+          chmodSync(denied, 0);
           mkdirSync(f.counter);
         }
       }
-      assert.deepEqual(await f.run(), success(direct(raw)));
+      try {
+        assert.deepEqual(await f.run(), success(direct(raw)));
+      } finally {
+        if (failure === "A5 denied") chmodSync(f.dir + "/denied", 0o700);
+      }
       assert.equal(f.count(), 1);
       assert.equal(f.connections(), 0);
       if (failure !== "A5 denied") assert.equal(readFileSync(f.counter).length, 1);

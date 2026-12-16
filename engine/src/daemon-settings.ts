@@ -7,7 +7,7 @@ import { record } from "./contracts.ts";
 import { socketPath } from "./daemon-path.ts";
 import { bridge } from "./dispatcher.ts";
 
-type Settings = {
+export type Settings = {
   enabled: boolean;
   idle: number;
   capacity: number;
@@ -16,21 +16,21 @@ type Settings = {
   port?: number;
 };
 
-function portSetting(value: unknown) {
-  if (value === undefined || value === null) return {};
-  return { port: typeof value === "number" ? value : -1 };
+function withPort(settings: Settings, value: unknown): Settings {
+  if (value !== undefined && value !== null) settings.port = typeof value === "number" ? value : -1;
+  return settings;
 }
 
 function cacheKey(input: string) {
-  const { dev, ino, size, mtimeNs, ctimeNs } = statSync(assets(), { bigint: true });
+  const stat = statSync(assets(), { bigint: true });
   // Bind the snapshot to the bytes read even if the path changed before stat.
   return [
     "groups-v1",
-    dev,
-    ino,
-    size,
-    mtimeNs,
-    ctimeNs,
+    String(stat.dev),
+    String(stat.ino),
+    String(stat.size),
+    String(stat.mtimeNs),
+    String(stat.ctimeNs),
     createHash("sha256").update(input).digest("hex"),
   ].join(":");
 }
@@ -50,14 +50,16 @@ function cached(key: string): Settings | undefined {
       typeof data.capacity === "number" &&
       typeof data.idle === "number"
     )
-      return {
-        enabled: data.enabled,
-        capacity: data.capacity,
-        delay: data.delay,
-        durable: data.durable,
-        idle: data.idle,
-        ...portSetting(data.port),
-      };
+      return withPort(
+        {
+          enabled: data.enabled,
+          capacity: data.capacity,
+          delay: data.delay,
+          durable: data.durable,
+          idle: data.idle,
+        },
+        data.port,
+      );
   } catch {
     // A missing or unusable cache is a cold start.
   }
@@ -68,7 +70,19 @@ function remember(key: string, value: Settings) {
   try {
     const path = socketPath() + ".settings";
     const temp = path + "." + randomUUID();
-    writeFileSync(temp, JSON.stringify({ key, ...value }), { mode: 0o600, flag: "wx" });
+    writeFileSync(
+      temp,
+      JSON.stringify({
+        key,
+        enabled: value.enabled,
+        idle: value.idle,
+        capacity: value.capacity,
+        delay: value.delay,
+        durable: value.durable,
+        port: value.port,
+      }),
+      { mode: 0o600, flag: "wx" },
+    );
     try {
       renameSync(temp, path);
     } catch {
@@ -83,22 +97,24 @@ export function parsedSettings(input: string): Settings {
   const key = cacheKey(input);
   const hit = cached(key);
   if (hit) return hit;
-  const { stdout } = spawnSync("python3", ["-I", "-B", bridge, "--settings"], {
+  const result = spawnSync("python3", ["-I", "-B", bridge, "--settings"], {
     input,
     encoding: "utf8",
   });
-  const parsed: unknown = JSON.parse(stdout);
+  const parsed: unknown = JSON.parse(result.stdout);
   if (!Array.isArray(parsed)) throw new Error("Invalid daemon settings");
   const mode: unknown = parsed[0];
   const idle: unknown = parsed[1];
-  const value = {
-    enabled: mode === "auto" || mode === "on",
-    ...portSetting(parsed[2]),
-    delay: typeof parsed[4] === "number" ? parsed[4] : -1,
-    durable: parsed[5] === "on",
-    capacity: typeof parsed[3] === "number" ? parsed[3] : -1,
-    idle: typeof idle === "number" ? idle : Number.NaN,
-  };
+  const value = withPort(
+    {
+      enabled: mode === "auto" || mode === "on",
+      delay: typeof parsed[4] === "number" ? parsed[4] : -1,
+      durable: parsed[5] === "on",
+      capacity: typeof parsed[3] === "number" ? parsed[3] : -1,
+      idle: typeof idle === "number" ? idle : Number.NaN,
+    },
+    parsed[2],
+  );
   if (parsed[5] !== "on" && parsed[5] !== "off")
     throw new Error("Invalid durability; action: set preferences.daemon.durability to off or on");
   if (!Number.isInteger(value.delay) || value.delay < 0 || value.delay > 25)
