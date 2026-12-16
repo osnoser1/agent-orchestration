@@ -2,11 +2,10 @@
   "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "commits": {"T": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}}, "branches": {"refs/remotes/origin/HEAD": null, "refs/remotes/origin/main": null}, "advertised": {"origin": "T"}},
   "ref": "EX-7",
   "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
-  "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high", "checkout fetch origin main"]}, "messages": ["risk promoted to high", "checkout fetch origin main"], "known_actual": {"messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": ["--reviewer", "pool-c:engine-z@high"], "expect": {"rc": 0, "messages": ["risk promoted to high", "checkout fetch origin main"]}, "messages": ["risk promoted to high", "checkout fetch origin main"], "known_actual": {"messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["checkout fetch origin main"]}, "messages": ["checkout fetch origin main", "land now"], "known_actual": {"messages": []}}
+    {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high", "checkout fetch origin main"]}, "messages": ["risk promoted to high", "checkout fetch origin main"]},
+    {"event": "report", "run": "review", "result": "clean", "args": ["--reviewer", "pool-c:engine-z@high"], "expect": {"rc": 0, "messages": ["risk promoted to high", "checkout fetch origin main"]}, "messages": ["risk promoted to high", "checkout fetch origin main"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["checkout fetch origin main"]}, "messages": ["checkout fetch origin main", "land now"]}
   ]
 }

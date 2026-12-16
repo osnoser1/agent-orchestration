@@ -12,9 +12,10 @@ setUpModule = isolate_module
 gate = orch._sibling_module("orch_gate_target")
 
 
-def facts(remote="origin", branch="main", *, tip="tip", base=True, head=False, named=False, policy=None, error=""):
+def facts(remote="origin", branch="main", *, tip="tip", base=True, head=False, named=False, policy=None, error="",
+          local="tip", authority=None):
     policy = {"High risk": [{"kind": "glob", "value": "index.txt"}]} if policy is None else policy
-    return gate.Facts(remote, branch, named, tip, "B", base, head, True, json.dumps(policy), error)
+    return gate.Facts(remote, branch, named, tip, "B", base, head, True, json.dumps(policy), error, local, authority)
 
 
 def project(*args, **kwargs):
@@ -49,12 +50,28 @@ class TargetProjection(unittest.TestCase):
 
     def test_tip_containing_the_head_is_unknown(self):
         named = project(head=True, named=True)
-        self.assertEqual((named.kind, named.tip, named.fresh), ("head", None, False))
-        self.assertEqual(named.fix, "git -C 'a checkout' fetch origin main")
+        self.assertEqual((named.kind, named.tip, named.fresh, named.fix, named.adapter), ("head", None, False, "", True))
         self.assertIn("head already in target main", named.reason)
+        self.assertIn("--adapter github", named.warnings[0])
         default = project(head=True)
         self.assertIn("remote set-head origin --auto", default.fix)
+        self.assertIn("or rerun with --adapter github", default.warnings[0])
         self.assertEqual(default.effective, "{}")
+        moved = project(head=True, named=True, local="old", authority="tip")
+        self.assertEqual((moved.fix, moved.adapter), ("git -C 'a checkout' fetch origin main", False))
+
+    def test_authoritative_sha_overrides_the_local_ref(self):
+        sha = "a" * 40
+        for local, reason in (("b" * 40, "local origin/main differs from the target tip aaaaaaaaaaaa"),
+                              (None, "target origin/main is not fetched")):
+            with self.subTest(local=local):
+                target = project(tip=sha, local=local, authority=sha)
+                self.assertEqual((target.kind, target.fresh, target.moved, target.tip), ("moved", True, True, sha))
+                self.assertEqual(target.reason, reason)
+                self.assertEqual(target.fix, "git -C 'a checkout' fetch origin main")
+                self.assertIn(target.fix, target.warnings[-1])
+        same = project(tip=sha, local=sha.upper(), authority=sha)
+        self.assertEqual((same.kind, same.moved, same.warnings), ("", False, ()))
 
     def test_stale_target_keeps_its_tip_for_promotion_only(self):
         target = project(base=False)
@@ -87,6 +104,7 @@ class RemoteChoice(unittest.TestCase):
         none = choose([])
         self.assertEqual(none.kind, "no-remote")
         self.assertIn("https://forge/team/repo.git", none.setup)
+        self.assertIn("checkout has no remote, so the checkout policy applies", none.warnings[-1])
         ambiguous = choose(["x", "y"])
         self.assertEqual(ambiguous.kind, "remote")
         self.assertIn("preferences.prod_remote", ambiguous.warnings[-1])
