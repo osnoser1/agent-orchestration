@@ -10,6 +10,7 @@ preferences:
     engine: python  # python | hybrid | ts. All commands still run in Python.
     # native: false or AO_NATIVE=0 disables native, even with a stale AO_NATIVE=1.
     native: true  # Prefer native by default. AO_NATIVE=1 can enable it only without a false pin.
+    # slice_overrides: {}  # Dry-run only; override a slice with e.g. {A: node}.
   daemon:
     mode: off  # auto or on connects engine --rpc to a running daemon. AO_NO_DAEMON=1 disables it.
     # durability: on  # Syncs keyed writes before reply, including local fallback.
