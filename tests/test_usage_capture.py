@@ -11,12 +11,57 @@ from subprocess import PIPE
 from unittest.mock import patch
 
 from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import _run, orch
 from tests._usage_fixture import UsageTestsFixture, END, NOW, ORCH, START
 
 setUpModule = isolate_module
 
 
 class UsageTests(UsageTestsFixture, unittest.TestCase):
+    def test_mapped_usage_buffers_in_memory_and_persists_new_entries(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        transcript = sessions / "transcript.jsonl"
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-a", "providerThreadId": "session-a"},
+        ]}), encoding="utf-8")
+        (self.root / "plan.threads.json").write_text(json.dumps({"repo": "example", "threads": [
+            {"id": "thread-a", "ref": "PR-1", "state": "closed", "role": "implementer", "harness": "t3"},
+        ]}), encoding="utf-8")
+
+        def record(request_id):
+            return json.dumps(dict(type="assistant", sessionId="session-a", requestId=request_id, timestamp=END,
+                                   message={"model": "engine-a", "usage": {"output_tokens": 1}})) + "\n"
+
+        args = ["usage", "--from", "claude", "--sessions", str(sessions), "--map-from", "t3", str(evidence),
+                "--assets", str(self.assets), "--ledger", str(self.ledger), "--plans-dir", str(self.root),
+                "--catalog", str(self.catalog), "--repo-dir", str(self.root), "--now", NOW]
+        transcript.write_text(record("first"), encoding="utf-8")
+        with patch.dict(os.environ, AO_HOST_ID="usage-test"), patch("tempfile.gettempdir", return_value=str(self.root)) as tempdir:
+            rc, out = _run(orch.main, args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 recorded, 0 already recorded, 1 matched to plan threads", out)
+            before = self.ledger.read_bytes()
+            os.utime(self.ledger, (1, 1))
+            modified = self.ledger.stat().st_mtime_ns
+
+            rc, out = _run(orch.main, args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("0 recorded, 1 already recorded", out)
+            self.assertEqual(self.ledger.read_bytes(), before)
+            self.assertEqual(self.ledger.stat().st_mtime_ns, modified)
+            tempdir.assert_not_called()
+
+            transcript.write_text(record("first") + record("second"), encoding="utf-8")
+            with patch.object(orch._usage_module(), "_MAPPED_USAGE_SPOOL_BYTES", 1):
+                rc, out = _run(orch.main, args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 recorded, 1 already recorded, 1 matched to plan threads", out)
+            tempdir.assert_called_once()
+            self.assertTrue(self.ledger.read_bytes().startswith(before))
+            self.assertEqual([row["ref"] for row in self.rows()], ["PR-1", "PR-1"])
+
     def test_codex_cumulative_totals_and_last_request(self):
         path = self.root / "rollout.jsonl"
 
