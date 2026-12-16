@@ -125,12 +125,14 @@ sys.setprofile(rotate)""")
         self.synced()
         self.fail_sync(self.ledger)
         assets = self.home / "assets.yaml"
-        for data in (b"\xff", b"- one\n- two\n", b"scalar\n", None):
+        for data in (b"\xff", b"- one\n- two\n", b"scalar\n", b"denied", None):
             if data is None:
                 assets.unlink()
                 assets.mkdir()
             else:
                 assets.write_bytes(data)
+                if data == b"denied":
+                    assets.chmod(0)
             with self.subTest(data=data, route="rpc"):
                 self.assertEqual(self.local(request), first)
             with self.subTest(data=data, route="cli"):
@@ -648,7 +650,10 @@ sys.setprofile(observe)""")
         self.assets("preferences:\n  ledger:\n    rotate_bytes: 1\n")
         reply = self.serve(self.request("ledger-check", "--ledger", str(self.ledger), "--idempotency-key", "KR"))
         self.assertIn("rotated", reply[0]["result"]["stdout"])
-        self.assertIn(self.inode(self.ledger.parent), self.synced())
+        calls = (self.home / "fsync.log").read_text().splitlines()
+        self.assertEqual(calls.count("%s %s ok" % self.inode(self.ledger.parent)), 2)
+        receipts = [json.loads(p.read_text()) for p in (self.home / ".idempotency").glob("*.json")]
+        self.assertEqual([r["streams"] for r in receipts], [[str(self.ledger.resolve())]] * 2)
 
     def test_new_folders_sync_their_parents_up_to_an_existing_one(self):
         """A retry after the folders age past a new group's start syncs them without using timestamps."""
