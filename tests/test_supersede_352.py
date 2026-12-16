@@ -66,7 +66,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
 
     def test_same_family_follow_up_full_review_supersedes(self):
         self.review_limit(4)
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
@@ -105,6 +105,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.git("reset", "--hard", self.base)
         self.git("commit", "--allow-empty", "-qm", "new base")
         new_base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", new_base)
         (self.checkout / "index.txt").write_text("Update the index\n")
         self.git("commit", "-qam", "rewritten patch")
         rewritten = self.git("rev-parse", "HEAD")
@@ -151,6 +152,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.git("reset", "--hard", self.base)
         self.git("commit", "--allow-empty", "-qm", "middle base")
         middle_base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", middle_base)
         self.git("cherry-pick", current)
         middle = self.git("rev-parse", "HEAD")
         self.cli("scope", "--repo", str(self.checkout), "--base", middle_base, "--ref", self.ref,

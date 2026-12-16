@@ -199,7 +199,7 @@ else:
         branch = "release/week#12+%"
         self.set_forge(base=self.head, base_ref=branch, pr_base=self.base)
         # Both commits exist locally. The review over base..head is stale when the live base already has head.
-        self.assertIn("re-review", self.github_gate("--write-receipt", str(self.receipt), rc=3))
+        self.assertIn("head already in target", self.github_gate("--write-receipt", str(self.receipt), rc=3))
         self.assertFalse(self.receipt.exists())
         self.set_forge(base_ref=branch, pr_base=self.head)
         self.github_gate("--write-receipt", str(self.receipt))

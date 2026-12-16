@@ -137,7 +137,7 @@ class EmptyDeltaResolutions(MergeFixture, unittest.TestCase):
         self.assertEqual("action: land now", self.land(risk="low").splitlines()[-1])
 
     def test_landing_policy_can_make_a_follow_up_block_an_empty_resolution(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
         self.scope()
         prior = self.head
         self.record("follow-up", prior, "--finding-class", "follow-up", result="findings")

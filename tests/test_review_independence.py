@@ -131,7 +131,7 @@ class Status(LandingAdapterFixture, unittest.TestCase):
 
 class Identity(ReceiptFixture, unittest.TestCase):
     def test_aliases_do_not_approve(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text("preferences: {review: {cross_family_high_risk: true}}\n")
         self.scope()
         self.review("fresh", "pool-a", "engine-z")
@@ -151,7 +151,7 @@ class Identity(ReceiptFixture, unittest.TestCase):
                 self.land(rc=3)
 
     def test_low_risk_rejects_self_review_and_accepts_a_new_review(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.scope()
         self.review("old", "pool-a", "engine-z")
         rows = list(map(json.loads, self.ledger.read_text().splitlines()))
@@ -170,7 +170,7 @@ class Identity(ReceiptFixture, unittest.TestCase):
         coordinator = {"family": "one", "id": "engine-b", "coordinator": True}
         self.assertFalse(policy.independent(author, coordinator))
         self.assertFalse(policy.independent(coordinator, author))
-        self.policy.write_text("- Repo-name: example\n- Review-options: {\"cross_family_high_risk\": true}\n")
+        self.configure_target("- Repo-name: example\n- Review-options: {\"cross_family_high_risk\": true}\n")
         self.scope()
         self.review("old", "pool-b", "engine-b")
         content = self.catalog.read_text().replace("    name: Engine B", "    coordinator: true\n    name: Engine B")
@@ -219,7 +219,7 @@ class Identity(ReceiptFixture, unittest.TestCase):
                 self.assertTrue(policy.independent(reviewer, {"family": "one", "id": route}))
 
     def test_tagged_self_review_cannot_be_recorded_or_used_for_landing(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.scope()
         self.review("old", "pool-b", "engine-b")
         mid = "openrouter/engine-a:thinking"

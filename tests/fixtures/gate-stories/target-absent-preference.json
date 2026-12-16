@@ -3,11 +3,10 @@
   "ref": "EX-7",
   "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n- Prod-remote: origin\n",
   "pools_fixture": "pools-prod-remote.yaml",
-  "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 0, "messages": ["preferences.prod_remote upstream is absent"]}, "messages": ["preferences.prod_remote upstream is absent"], "known_actual": {"messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["preferences.prod_remote upstream is absent"]}, "messages": ["preferences.prod_remote upstream is absent"], "known_actual": {"messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 0, "messages": ["land now", "preferences.prod_remote upstream is absent"]}, "messages": ["land now", "preferences.prod_remote upstream is absent"], "known_actual": {"messages": ["land now"]}}
+    {"event": "select", "expect": {"rc": 0, "messages": ["preferences.prod_remote upstream is absent"]}, "messages": ["preferences.prod_remote upstream is absent"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["preferences.prod_remote upstream is absent"]}, "messages": ["preferences.prod_remote upstream is absent"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 0, "messages": ["land now", "preferences.prod_remote upstream is absent"]}, "messages": ["land now", "preferences.prod_remote upstream is absent"]}
   ]
 }

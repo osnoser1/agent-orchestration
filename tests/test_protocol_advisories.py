@@ -5,7 +5,8 @@ import unittest
 
 from tests._isolation import isolate_module
 from tests._output_contract import ORCH_FINAL, Case, assert_contract
-from tests._plan_items_fixture import PlanItemsFixture, REPO_ROOT
+from tests._plan_items_fixture import PlanItemsFixture
+from tools import behaviour
 
 setUpModule = isolate_module
 
@@ -112,16 +113,38 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         self.assertNotIn("Block window", self.plan.read_text())
         self.assertIn("yes: Proceed?", self.plan.read_text())
 
+    def test_non_ranged_commands_without_remote_head(self):
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        env = behaviour.fixture_env(self.root)
+        behaviour.fixture_checkout(checkout, env)
+        behaviour.fixture_git(checkout, env, "remote", "add", "origin", str(self.root / "absent.git"))
+        for command, options, status, expected in (
+            ("select", ("--complexity", "hard", "--risk", "medium", "--available", "pool-a:gpt-6.2-sol"), 0, "dispatch"),
+            ("dispatch-check", ("--expected", "pool-a:gpt-6.2-sol@high", "--provider", "pool-b",
+                                "--model", "gpt-6.2-sol", "--effort", "high"), 3, "action:"),
+            ("review-round", ("--run-id", "note", "--result", "clean"), 0, "review complete"),
+        ):
+            with self.subTest(command=command):
+                output = self.run_orch(command, "--ref", "item-a", *options, cwd=checkout, want=status)
+                self.assertIn(expected, output)
+                self.assertNotIn("cannot verify target policy", output)
+
     def test_land_check_uses_ledger_context_and_stops_after_escalation(self):
         self.assets.write_text("preferences:\n  escalation:\n    findings: 2\n")
         ref = "PR-42"
         repo = "agent-orchestration"
+        checkout = self.root / repo
+        checkout.mkdir()
+        env = behaviour.fixture_env(self.root)
+        base, _ = behaviour.fixture_checkout(checkout, env)
+        behaviour.fixture_target(checkout, env, base)
         self.seed(dict(event="select", repo=repo, ref=ref, effective="codex:gpt-6-2-sol@medium",
                        complexity="standard", risk="high"),
                   dict(event="review-round", repo=repo, ref=ref, run_id="review-1", result="findings",
                        implementer="gpt-6-2-sol", finding_classes={"security": 2}))
         args = ("land-check", "--repo-name", repo, "--ref", ref, "--risk", "low",
-                "--available", "codex:gpt-6-2-sol", "--repo-dir", REPO_ROOT, "--base", "HEAD")
+                "--available", "codex:gpt-6-2-sol", "--repo-dir", checkout, "--base", "HEAD")
         output = self.assert_advisory_contract(args, "advisory: review-1 for PR-42; run: orch.py escalate", want=3)
         self.assertIn("--findings 2 --complexity standard --risk high --available codex:gpt-6-2-sol", output)
         rows = list(map(json.loads, (self.root / "ledger.jsonl").read_text().splitlines()))

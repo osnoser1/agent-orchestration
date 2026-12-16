@@ -237,7 +237,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
                 self.assertIn("round: 1/3", self.record("b1", self.head))
 
     def test_ref_credentials_are_removed_before_recording_or_output(self):
-        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/team/example.git")
         web = "https://github.com/team/example/pull/7"
         gitlab = "https://gitlab.test/g/r/-/merge_requests/7"
         jira = "https://jira.example/secure/ViewIssue.jspa"
@@ -292,7 +292,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
 
     def test_f3_disk_round_trip_and_shadow_only(self):
         repo = "git.test/" + "long-group-" * 6 + "/example"
-        self.git("remote", "add", "origin", f"https://login:password@{repo}.git")
+        self.git("remote", "set-url", "origin", f"https://login:password@{repo}.git")
         self.ref = f"https://{repo}/pull/7/files?diff=split#discussion"
         self.scope()
         self.assertIn("round: 1/3", self.record("first", self.head))
@@ -316,7 +316,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.assertIn({"reader": "cap", "current": "distinct", "shadow": "unresolved"}, rows[-1]["ref_shadow"])
 
     def test_f1_owner_change_and_amendment_keep_original_proof(self):
-        self.git("remote", "add", "origin", "https://github.com/old/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/old/example.git")
         self.ref = "old/example#7"
         self.record("first", self.head, result="findings")
         self.git("remote", "set-url", "origin", "https://github.com/new/example.git")
@@ -329,7 +329,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.assertIn({"reader": "cap", "current": "same", "shadow": "distinct"}, next_round["ref_shadow"])
 
     def test_f2_collision_and_legacy_amendment(self):
-        self.git("remote", "add", "origin", "https://github.com/a-b/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/a-b/example.git")
         self.ref = "https://github.com/a-b/example/pull/7"
         self.record("first", self.head, result="findings")
         self.git("remote", "set-url", "origin", "https://github.com/a/b-example.git")
@@ -347,7 +347,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
 
     def test_f1_upstream_added_after_blocker_never_rebinds_the_row(self):
         self.ref = "team/example#7"
-        self.git("remote", "add", "origin", "git@github.com:team/example.git")
+        self.git("remote", "set-url", "origin", "git@github.com:team/example.git")
         self.record("blocking", self.head, "--finding-class", "security", result="findings")
         self.git("remote", "add", "fork", "https://github.com/me/example.git")
         self.ref = "github.com/team/example#7"
@@ -359,6 +359,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
 
     def test_fork_origin_repro_preserves_cap_and_reports_disagreement(self):
         self.policy.write_text("- Repo-name: example\n")
+        self.git("remote", "remove", "origin")
         for remote, owner in (("origin", "me"), ("upstream", "team")):
             self.git("remote", "add", remote, f"https://github.com/{owner}/example.git")
         self.git("update-ref", "refs/remotes/upstream/main", self.base)
@@ -379,15 +380,18 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.assertIn({"reader": "cap", "current": "same", "shadow": "unresolved"}, self.rows("gate")[-1]["ref_shadow"])
 
     def test_security_blocker_in_fork_only_checkout(self):
-        self.git("remote", "add", "origin", "https://github.com/me/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/me/example.git")
         self.ref = "PR-7"
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
         self.git("remote", "add", "upstream", "https://github.com/team/example.git")
+        self.git("update-ref", "refs/remotes/upstream/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
         self.ref = "github.com/team/example#7"
         self.advance("new patch")
         output = self.record("fresh", self.head)
         self.assertIn("round: 2/3", output)
         self.assertIn("advisory: github.com/team/example#7", output)
+        self.git("update-ref", "-d", "refs/remotes/upstream/main")
         self.assertIn("hold landing", self.land(risk="low", rc=3))
         blocker, fresh = self.rows("review-round")
         self.assertNotIn("proof", blocker["ref_identity"])
@@ -397,7 +401,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
 
     def test_named_project_accepts_exact_cwd_remote(self):
         repo = "github.com/team/example"
-        self.git("remote", "add", "origin", f"https://{repo}.git")
+        self.git("remote", "set-url", "origin", f"https://{repo}.git")
         for command, event, options in (
             ("review-round", "review-round", ["--repo-name", "example", "--result", "findings"]),
             ("select", "select-receipt", ["--repo", "example", "--role", "reviewer", "--implementer", "engine-a",
@@ -412,7 +416,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
     def test_checkout_evidence_across_reviewer_directories(self):
         from shutil import copytree
 
-        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/team/example.git")
         self.ref = "github.com/team/example#7"
         self.cli("select", "--repo-dir", str(self.checkout), "--role", "reviewer", "--implementer", "engine-a",
                  "--complexity", "hard", "--risk", "high", "--available", "pool-b:engine-b",
@@ -439,7 +443,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
 
     def test_default_checkout_writes_what_the_explicit_checkout_writes(self):
         repo = "github.com/team/example"
-        self.git("remote", "add", "origin", f"https://{repo}.git")
+        self.git("remote", "set-url", "origin", f"https://{repo}.git")
         scope = ["scope", "--base", self.base, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator"]
         review = ["review-round", "--result", "findings", "--evidence", "checks:green", "--implementer", "engine-a",
                   "--reviewer", "pool-b:engine-b@high", *self.range]
@@ -461,7 +465,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertEqual(default["proof"], {"fetch": repo}, event)
 
     def test_default_fork_only_checkout_stays_unproven(self):
-        self.git("remote", "add", "origin", "https://github.com/me/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/me/example.git")
         for index, label in enumerate(("team/example#7", "github.com/team/example#7")):
             result = run_cli(SKILL / "scripts/orch.py", "review-round", "--run-id", f"r{index}", "--ref", label,
                              "--result", "findings", "--evidence", "checks:green", "--implementer", "engine-a",
@@ -472,7 +476,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertNotIn("proof", self.rows("review-round")[-1]["ref_identity"])
 
     def test_project_name_never_selects_a_directory(self):
-        self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
+        self.git("remote", "set-url", "origin", "https://github.com/me/unrelated.git")
         (self.checkout / "example").mkdir()
         result = run_cli(SKILL / "scripts/orch.py", "select", "--role", "reviewer", "--ref", "me/unrelated#7",
                          "--repo", "example", "--run-id", "pick", "--implementer", "engine-a",
@@ -484,7 +488,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
 
     def test_escalate_binds_the_current_checkout_only_without_a_project_name(self):
         repo = "github.com/me/unrelated"
-        self.git("remote", "add", "origin", f"https://{repo}.git")
+        self.git("remote", "set-url", "origin", f"https://{repo}.git")
         for name, flags in (("named", ["--repo-name", "other"]), ("default", [])):
             self.ledger = self.root / f"{name}.jsonl"
             result = run_cli(SKILL / "scripts/orch.py", "escalate", "--role", "implementer", *flags,
@@ -502,7 +506,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
                     self.assertEqual(fact["proof"], {"fetch": repo}, event)
 
     def test_land_check_name_keeps_its_checkout_default(self):
-        self.git("remote", "add", "origin", "https://github.com/team/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/team/example.git")
         self.ref = "team/example#7"
         self.scope()
         self.record("r1", self.head)
@@ -512,7 +516,9 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
                              "--risk", "low", *self.range, "--catalog", str(self.catalog),
                              "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
                              capture_output=True, text=True)
-            self.assertNotIn("advisory:", result.stdout, flags)
+            refresh = "advisory: run git fetch origin immediately before land-check to verify the current target"
+            advisories = [line for line in result.stdout.splitlines() if "advisory:" in line]
+            self.assertEqual(advisories, [] if name == "other" else [refresh], flags)
             rows = [json.loads(line) for line in self.ledger.read_bytes()[size:].splitlines()]
             for row in rows:
                 self.assertNotIn("ref_shadow", row, flags)
@@ -521,7 +527,7 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
         self.assertIn("map other to example", result.stdout)
 
     def test_selection_cannot_borrow_an_unrelated_checkout(self):
-        self.git("remote", "add", "origin", "https://github.com/me/unrelated.git")
+        self.git("remote", "set-url", "origin", "https://github.com/me/unrelated.git")
         for index, label in enumerate(("PR-7", "me/unrelated#7")):
             result = run_cli(SKILL / "scripts/orch.py", "select", "--role", "reviewer", "--ref", label,
                              "--repo", "example", "--run-id", f"pick-{index}", "--implementer", "engine-a",
@@ -534,18 +540,18 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
             self.assertNotIn("proof", row["ref_identity"])
 
     def test_checkout_commit_keeps_local_identity_across_project_rename(self):
-        self.policy.write_text("- Repo-name: old-name\n")
+        self.configure_target("- Repo-name: old-name\n")
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
-        self.policy.write_text("- Repo-name: new-name\n")
+        self.configure_target("- Repo-name: new-name\n")
         self.advance("new patch")
         output = self.record("fresh", self.head)
         self.assertEqual([row["repo"] for row in self.rows("review-round")], ["old-name", "new-name"])
         self.assertNotIn("shadow=distinct", output)
 
     def test_alias_keeps_security_history_across_project_rename(self):
-        self.policy.write_text("- Repo-name: old-name\n")
+        self.configure_target("- Repo-name: old-name\n")
         self.record("blocker", self.head, "--finding-class", "security", result="findings")
-        self.policy.write_text("- Repo-name: new-name\n")
+        self.configure_target("- Repo-name: new-name\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             "preferences: {ledger: {repo_aliases: {old-name: new-name}}}\n")
         self.advance("new patch")

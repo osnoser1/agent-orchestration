@@ -3,6 +3,7 @@
   "prompt": "Record the clean review, then run the adapter's explicit queue and merge steps with the same receipt on a target declaring Merge-queue: off.",
   "git": true,
   "checkout_dir": "legacy/checkout",
+  "checkout_default_branch": true,
   "checkout_remote": "https://forge.example/test/checkout.git",
   "context": {
     "ref": "forge.example/test/checkout#43",

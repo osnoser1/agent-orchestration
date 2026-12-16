@@ -10,29 +10,20 @@ if str(REPO_ROOT) not in sys.path:
 from tests._isolation import bind_orch, isolate_module  # noqa: E402
 from tests.test_retro_stack import ORCH, NOW, RetroWorkspace  # noqa: E402
 
+from tests._target_fixture import ReviewCheckout
+
 setUpModule = isolate_module
 
 
-class ReviewConvergenceTests(RetroWorkspace):
+class ReviewConvergenceTests(ReviewCheckout, RetroWorkspace):
     def rows(self):
         return [row for row in super().rows() if row["event"] != "gate" and not row.get("signature")]
 
     def set_target(self, checkout, base):
+        if not self.git("remote", cwd=checkout):
+            self.git("remote", "add", "origin", ".", cwd=checkout)
         self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
-
-    def review_checkout(self):
-        checkout = self.root / "example"
-        checkout.mkdir()
-        self.git("init", "-q", cwd=checkout)
-        return checkout
-
-    def review_commit(self, checkout, text):
-        (checkout / "file.txt").write_text(text, encoding="utf-8")
-        self.git("add", "file.txt", cwd=checkout)
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
-                 "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
-        return self.git("rev-parse", "HEAD", cwd=checkout)
 
     def test_land_check_holds_a_repo_override_that_hides_recorded_findings(self):
         checkout = self.review_checkout()
@@ -574,8 +565,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text(
             '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
-        head = "a" * 40
         signal = self.root / "attestation.json"
+        self.publish_policy()
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Candidate")
+        head = self.git("rev-parse", "HEAD")
         cases = [(result, kind) for result in ("design-gap", "regression") for kind in (None, "accepted-risk", "follow-up")]
         for i, (result, kind) in enumerate(cases):
             ref = f"PR-{i + 10}"
@@ -615,14 +608,19 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assert_unknown_target(*land)
         invalid = '- Review-options: {"after_cap_blocking":["data_loss"]}\n'
         policy.write_text(signal_policy + invalid)
-        rc, out = self.orch(*land)
+        self.publish_policy()
+        rc, out = self.orch(*land, "--base", self.git("rev-parse", "HEAD"))
         self.assertEqual(rc, 3, out)
-        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        self.assertIn("warning: repair Review-options in repo policy", out)
+        self.assertIn("action: hold landing; cannot verify", out)
         policy.write_text("- Review-signal: none\n" + invalid)
-        rc, out = self.orch(*land)
+        self.publish_policy()
+        rc, out = self.orch(*land, "--base", self.git("rev-parse", "HEAD"))
         self.assertEqual(rc, 3, out)
-        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        self.assertIn("warning: repair Review-options in repo policy", out)
+        self.assertIn("action: hold landing; cannot verify", out)
         policy.write_text("- Review-signal: none\n")
+        self.git("remote", "remove", "origin")
         self.assert_unknown_target(*land)
 
     def test_review_signal_relay_requires_policy_and_recorded_report(self):
@@ -685,6 +683,8 @@ class ReviewConvergenceTests(RetroWorkspace):
         (self.root / "app").mkdir()
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text('- Review-options: {"max_rounds":1}\n')
+        self.git("add", ".agents")
+        self.set_target(self.root, self.review_commit(self.root, "base"))
         args = ("review-round", "--ref", "PR-9", "--result", "findings", "--run-id", "review-1")
         rc, out = self.orch(*args, "--repo", "app")
         self.assertEqual(rc, 0, out)

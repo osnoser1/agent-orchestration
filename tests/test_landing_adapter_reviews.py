@@ -368,7 +368,10 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.base = previous
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
+        fetched = self.git("rev-parse", "origin/main")
+        self.git("update-ref", "refs/remotes/origin/main", previous)
         self.review("newer-base", "pool-b", "engine-b")
+        self.git("update-ref", "refs/remotes/origin/main", fetched)
         result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", rc=3)
         self.assertIn("git fetch origin", result)
 

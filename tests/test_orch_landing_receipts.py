@@ -17,13 +17,14 @@ class TestLandingReceipts(ReceiptFixture, unittest.TestCase):
         self.git("add", str(self.policy))
         self.git("commit", "--quiet", "-m", "base policy")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", candidate)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
 
         repo = "forge.example/team/example"
         self.ref = f"{repo}#7"
-        self.git("remote", "add", "origin", f"git@forge.example:{repo.split('/', 1)[1]}.git")
+        self.git("remote", "set-url", "origin", f"git@forge.example:{repo.split('/', 1)[1]}.git")
         forge = self.root / "forge.json"
         forge.write_text(json.dumps(dict(repo=repo, target=self.ref, base=self.base, base_ref="main", head=self.head)))
         return forge

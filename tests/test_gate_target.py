@@ -1,0 +1,141 @@
+"""Target projection and consumer contracts for #991 amendment 8."""
+
+import json
+from pathlib import Path
+import unittest
+
+from tools import gate_diff
+from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import orch
+
+setUpModule = isolate_module
+gate = orch._sibling_module("orch_gate_target")
+
+
+def facts(remote="origin", branch="main", *, tip="tip", base=True, head=False, named=False, policy=None, error=""):
+    policy = {"High risk": [{"kind": "glob", "value": "index.txt"}]} if policy is None else policy
+    return gate.Facts(remote, branch, named, tip, "B", base, head, True, json.dumps(policy), error)
+
+
+def project(*args, **kwargs):
+    return gate.project_target(facts(*args, **kwargs), "H", "a checkout")
+
+
+def choose(names, pref=None, matches=(), known=None):
+    return gate.project_remote(names, pref, matches, known or {}, "H", "a checkout", "forge/team/repo")
+
+
+class TargetProjection(unittest.TestCase):
+    def test_known_target_that_contains_the_base_is_fresh(self):
+        target = project()
+        self.assertTrue(target.fresh)
+        self.assertEqual((target.tip, target.branch, target.base), ("tip", "main", "B"))
+        self.assertEqual(target.policy["High risk"][0]["value"], "index.txt")
+        target.policy.clear()
+        self.assertTrue(target.policy)
+        self.assertEqual(target.warnings, ())
+
+    def test_unknown_default_is_never_inferred(self):
+        target = project(branch=None, tip=None)
+        self.assertEqual((target.kind, target.tip, target.fresh), ("default", None, False))
+        fix = "git -C 'a checkout' fetch origin && git -C 'a checkout' remote set-head origin --auto"
+        self.assertEqual(target.fix, fix)
+        self.assertEqual(target.setup, "cd 'a checkout' && git fetch origin && git remote set-head origin --auto")
+        self.assertIn(fix, target.warnings[0])
+
+    def test_unfetched_branch(self):
+        target = project(branch="release", tip=None, named=True)
+        self.assertEqual((target.kind, target.fix), ("fetch", "git -C 'a checkout' fetch origin release"))
+
+    def test_tip_containing_the_head_is_unknown(self):
+        named = project(head=True, named=True)
+        self.assertEqual((named.kind, named.tip, named.fresh), ("head", None, False))
+        self.assertEqual(named.fix, "git -C 'a checkout' fetch origin main")
+        self.assertIn("head already in target main", named.reason)
+        default = project(head=True)
+        self.assertIn("remote set-head origin --auto", default.fix)
+        self.assertEqual(default.effective, "{}")
+
+    def test_stale_target_keeps_its_tip_for_promotion_only(self):
+        target = project(base=False)
+        self.assertEqual((target.kind, target.tip, target.fresh), ("stale", "tip", False))
+        self.assertEqual(target.fix, "git -C 'a checkout' fetch origin main")
+        self.assertIn(target.fix, target.warnings[0])
+        quiet = gate.project_target(facts(base=False)._replace(base_on_head=False), "H", ".")
+        self.assertEqual(quiet.warnings, ())
+
+    def test_invalid_policy_is_reported(self):
+        target = project(error="repair Review-options in repo policy")
+        self.assertTrue(target.fresh)
+        self.assertEqual(target.warnings, ("repair Review-options in repo policy",))
+
+
+class RemoteChoice(unittest.TestCase):
+    def test_remote_order(self):
+        for names, pref, matches, expected in (
+            ([], None, (), None),
+            (["alice", "origin"], None, (), "origin"),
+            (["origin", "upstream"], "upstream", ("origin",), "origin"),
+            (["origin", "upstream"], None, ("upstream",), "upstream"),
+            (["upstream"], None, (), "upstream"),
+            (["alice", "upstream"], None, (), None),
+        ):
+            with self.subTest(names=names, pref=pref, matches=matches):
+                self.assertEqual(gate.remote_choice(names, pref, matches)[0], expected)
+
+    def test_missing_and_ambiguous_remotes(self):
+        none = choose([])
+        self.assertEqual(none.kind, "no-remote")
+        self.assertIn("https://forge/team/repo.git", none.setup)
+        ambiguous = choose(["x", "y"])
+        self.assertEqual(ambiguous.kind, "remote")
+        self.assertIn("preferences.prod_remote", ambiguous.warnings[-1])
+        self.assertEqual(choose(["x", "y"], "y", ("x", "y")), "y")
+        self.assertEqual(choose(["x", "y"], "y", ("x",)), "x")
+        absent = choose(["origin"], "missing", known={"origin": facts()})
+        self.assertIn("preferences.prod_remote missing", absent.warnings[0])
+        self.assertTrue(absent.fresh)
+
+    def test_redirect_requires_the_second_policy_to_confirm(self):
+        redirect = facts(policy={"Prod-remote": "upstream"})
+        self.assertEqual(choose(["origin", "upstream"], known={"origin": redirect}), "upstream")
+        absent = choose(["origin"], known={"origin": redirect})
+        self.assertIn("Prod-remote upstream is absent", absent.warnings[0])
+        self.assertEqual(absent.remote, "origin")
+        confirmed = facts("upstream", policy={"Prod-remote": "upstream"})
+        self.assertEqual(choose(["origin", "upstream"], known={"origin": redirect, "upstream": confirmed}).remote,
+                         "upstream")
+        for other in (facts("upstream", policy={}), facts("upstream", policy={"Prod-remote": "origin"})):
+            with self.subTest(other=other):
+                result = choose(["origin", "upstream"], known={"origin": redirect, "upstream": other})
+                self.assertEqual(result.kind, "remote")
+                self.assertIn("preferences.prod_remote", result.reason)
+        unknown = facts("upstream", branch=None, tip=None)
+        self.assertEqual(choose(["origin", "upstream"], known={"origin": redirect, "upstream": unknown}).kind, "default")
+
+    def test_a_tip_containing_the_head_cannot_redirect(self):
+        own = facts(head=True, policy={"Prod-remote": "upstream"})
+        self.assertEqual(choose(["origin", "upstream"], known={"origin": own}).kind, "head")
+
+
+class Consumers(unittest.TestCase):
+    def test_recoverable_targets_warn_all_consumers(self):
+        root = Path(__file__).resolve().parents[1]
+        for name, warning in (("absent-preference", "preferences.prod_remote upstream"),
+                              ("maintainer", "Prod-remote upstream"), ("invalid", "Review-options"),
+                              ("disagree", "preferences.prod_remote"), ("stale", "fetch origin main")):
+            with self.subTest(name=name):
+                story = json.loads((root / gate_diff.STORIES / f"target-{name}.json").read_text())
+                rows = gate_diff.replay_story(root, root, story, invoke=run_cli)
+                for row in rows[1:3]:
+                    self.assertEqual(row["rc"], 0, row["output"])
+                    self.assertTrue(any(line.startswith("warning:") and warning in line for line in row["output"]),
+                                    row["output"])
+
+    def test_invalid_target_requires_cross_family_even_for_low_risk_repairs(self):
+        root = Path(__file__).resolve().parents[1]
+        story = json.loads((root / gate_diff.STORIES / "target-invalid.json").read_text())
+        story["events"][2]["args"] = ["--reviewer", "pool-c:engine-z@high"]
+        result = gate_diff.replay_story(root, root, story, invoke=run_cli)[-1]
+        self.assertEqual(result["rc"], 3)
+        self.assertIn("record a cross-family review", result["text"])

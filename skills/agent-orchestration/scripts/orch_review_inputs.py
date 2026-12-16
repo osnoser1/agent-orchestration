@@ -204,8 +204,11 @@ def _unverified_review_base(core, a, root, base, head, resolved, tip):
 
 
 def review_merge_base(core, a, root, base, head, *, required=True):
+    target = getattr(a, "_review_target", None)
+    # Commands that resolved the target reuse its tip; the others keep the fetched-default discovery.
     result = core._landing_preflight.resolve_review_base(
-        core, root, head, supplied=base, discover_ref=core._opt_str(a, "ref") or "",
+        core, root, head, supplied=base, target_tip=target.tip if target else None,
+        discover_ref=None if target else core._opt_str(a, "ref") or "",
     )
     if result.base:
         return result.base
