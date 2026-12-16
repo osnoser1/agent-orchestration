@@ -255,6 +255,8 @@ def _cap_applies(core, a, ap, assets, repo_dir, target, tip):
             name, _ = _landing_repo_identity(core, inputs)
             requested = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
             repo = _ledger_repo(core, aliases, requested, name, identity, repo_dir)
+            if not repo:
+                return True  # An unresolved repository keeps main's order; main's landing reports it next.
             entries = core._sibling_module("orch_protocol_advisories").review_entries(core._ledger.backend(path).iter_entries())
             return cap.landing_capped(core, path, repo, ref, assets, options, list(entries))
     except (OSError, UnicodeError, ValueError, TypeError, core._policy_module.PolicyReadError):

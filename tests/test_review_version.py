@@ -178,6 +178,21 @@ class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
                 self.assertIn("--head omitted", output)
                 self.assertIn("REVIEW_HEAD", output)
 
+    def test_unresolved_ledger_repository_keeps_main_cap_order(self):
+        # No Repo-name and a suspicious checkout and remote name: main keeps the cap in force (#1042 review r3).
+        policy, cap = orch._sibling_module("orch_landing_policy"), orch._sibling_module("orch_review_cap")
+        self.ledger.write_text(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "event": "review-cap", "repo": "other",
+                                           "ref": "PR-41", "decision": "final-review"}) + "\n", encoding="utf-8")
+        a = argparse.Namespace(ledger=str(self.ledger), ref="PR-41", repo_name=None, _manual_review_ledger=None)
+        with patch.object(cap, "landing_may_cap", return_value=True), \
+                patch.object(policy, "_landing_repo_identity", return_value=(None, None)), \
+                patch.object(policy, "_ledger_repo", return_value=None), \
+                patch.object(orch, "_load_repo_policy", return_value={"parsed": {}}), \
+                patch.object(cap, "landing_capped", return_value=False) as capped:
+            self.assertTrue(policy._cap_applies(orch, a, None, {}, str(self.checkout),
+                                                argparse.Namespace(error=None, policy={}), self.head))
+        capped.assert_not_called()
+
     def test_snapshot_and_manual_observations_do_not_share_a_cache(self):
         ref = "forge.example/team/example#7"
         self.git("remote", "set-url", "origin", "https://forge.example/team/example.git")
