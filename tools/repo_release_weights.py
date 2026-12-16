@@ -9,6 +9,7 @@ import sys
 
 from .repo_common import VERSIONS_PATH, load_repo_tool
 from .repo_versions import RELEASE_WEIGHTS, changed_paths, git_output
+from .unit_shards import shard_count
 
 
 def _step(root, run, argv):
@@ -20,24 +21,16 @@ def _step(root, run, argv):
 
 DEFAULT_WEIGHT_THRESHOLD_SECONDS = 0.5
 WEIGHTS_RUN_TRAILER = "Weights-Run"
-WORKFLOW_PATH = ".github/workflows/validate.yml"
 
 
-def release_shards(settings, workflow):
-    if "weight_shards" in settings:
-        shards = settings["weight_shards"]
+def release_shards(policy, weights):
+    release = policy.get("release", {})
+    if "weight_shards" in release:
+        shards = release["weight_shards"]
         if type(shards) is not int or shards < 1:
             raise ValueError("invalid release weight shard count")
         return shards
-    matrices = re.findall(r"^ +shard: (\[.*\])$", workflow, re.MULTILINE)
-    if len(matrices) != 1:
-        raise ValueError("cannot determine the unit shard matrix in validate.yml")
-    specs = json.loads(matrices[0])
-    if not isinstance(specs, list) or not specs or set(specs) != {
-        f"{i}/{len(specs)}" for i in range(1, len(specs) + 1)
-    } or len(set(specs)) != len(specs):
-        raise ValueError("invalid unit shard matrix in validate.yml")
-    return len(specs)
+    return shard_count(weights, policy.get("unit_shards", {}))
 
 
 def weight_max_load(weights, shards, test_ids=None):
@@ -68,7 +61,8 @@ def refresh_release_weights(checkout, run, state):
     path = Path(checkout, RELEASE_WEIGHTS)
     original = None
     try:
-        settings = json.loads(Path(checkout, VERSIONS_PATH).read_text(encoding="utf-8")).get("release", {})
+        policy = json.loads(Path(checkout, VERSIONS_PATH).read_text(encoding="utf-8"))
+        settings = policy.get("release", {})
         enabled = settings.get("weight_refresh", True)
         if type(enabled) is not bool:
             raise ValueError("release.weight_refresh must be true or false")
@@ -77,10 +71,9 @@ def refresh_release_weights(checkout, run, state):
         threshold = settings.get("weight_threshold_seconds", DEFAULT_WEIGHT_THRESHOLD_SECONDS)
         if type(threshold) not in (int, float) or not 0 <= threshold < math.inf:
             raise ValueError("invalid release weight threshold")
-        workflow = "" if "weight_shards" in settings else Path(checkout, WORKFLOW_PATH).read_text(encoding="utf-8")
-        shards = release_shards(settings, workflow)
         original = path.read_bytes()
         old_weights = json.loads(original)
+        shards = release_shards(policy, old_weights)
         weight_max_load(old_weights, shards)
         runs = json.loads(_step(checkout, run, ["gh", "run", "list", "--repo", state["repo"],
             "--workflow", "validate.yml", "--event", "merge_group", "--status", "success", "--limit", "100",
@@ -90,9 +83,10 @@ def refresh_release_weights(checkout, run, state):
             raise ValueError("no green merge-group run found for the release base")
         _step(checkout, run, [sys.executable, "-I", "tools/performance.py", "--record-weights-from-ci", str(selected)])
         new_weights = json.loads(path.read_bytes())
-        new = weight_max_load(new_weights, shards)
+        new_shards = release_shards(policy, new_weights)
+        new = weight_max_load(new_weights, new_shards)
         old = weight_max_load(old_weights, shards, new_weights)
-        if abs(new - old) <= threshold:
+        if shards == new_shards and abs(new - old) <= threshold:
             raise ValueError(f"predicted max-shard change {new - old:+.2f}s is at or below {threshold:.2f}s")
         return selected
     except Exception as exc:
@@ -114,17 +108,18 @@ def release_weights_body(root, run, state, sha):
     try:
         if RELEASE_WEIGHTS not in changed_paths(root, state["head"], sha, run):
             return ""
-        settings = json.loads(git_output(root, run, "show", f"{state['head']}:{VERSIONS_PATH}")).get("release", {})
-        workflow = "" if "weight_shards" in settings else git_output(root, run, "show", f"{state['head']}:{WORKFLOW_PATH}")
-        shards = release_shards(settings, workflow)
+        policy = json.loads(git_output(root, run, "show", f"{state['head']}:{VERSIONS_PATH}"))
         old_weights = json.loads(git_output(root, run, "show", f"{state['head']}:{RELEASE_WEIGHTS}"))
         new_weights = json.loads(git_output(root, run, "show", f"{sha}:{RELEASE_WEIGHTS}"))
+        shards = release_shards(policy, old_weights)
+        new_shards = release_shards(policy, new_weights)
         old = weight_max_load(old_weights, shards, new_weights)
-        new = weight_max_load(new_weights, shards)
+        new = weight_max_load(new_weights, new_shards)
         message = git_output(root, run, "log", "-1", "--format=%B", sha)
         matches = re.findall(rf"(?m)^{WEIGHTS_RUN_TRAILER}: ([1-9][0-9]*)$", message)
         source = f"; CI run {matches[0]}" if len(matches) == 1 else ""
-        return f"Suite weights: predicted max-shard CPU {old:.2f}s → {new:.2f}s ({new - old:+.2f}s, {shards} shards{source})."
+        count = str(shards) if shards == new_shards else f"{shards} → {new_shards}"
+        return f"Suite weights: predicted max-shard CPU {old:.2f}s → {new:.2f}s ({new - old:+.2f}s, {count} shards{source})."
     except Exception as exc:
         state.get("out", print)(f"note: suite weights report unavailable: {exc}")
         return ""

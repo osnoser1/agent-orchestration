@@ -5,7 +5,6 @@ from collections import Counter
 import importlib.util
 import io
 import json
-import re
 from pathlib import Path
 import shutil
 import statistics
@@ -531,17 +530,12 @@ class PerformanceGuard(unittest.TestCase):
         self.assertIn("wall budget exceeded (child CPU unavailable)", lines[-1])
         self.assertIn("test_subprocess", lines[-1])
 
-    def test_ci_unit_matrix_covers_every_shard_once(self):
-        workflow = (ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
-        matrices = re.findall(r"^ +shard: (\[.*\])$", workflow, re.MULTILINE)
-        self.assertEqual(len(matrices), 1, "expected one inline unit shard matrix")
-        shards = json.loads(matrices[0])
-        self.assertTrue(shards)
-        self.assertCountEqual(shards, [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)])
-
     def test_real_discovery_is_partitioned_once_by_the_ci_matrix(self):
-        workflow = (ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
-        shards = json.loads(re.search(r"^ +shard: (\[.*\])$", workflow, re.MULTILINE).group(1))
+        matrix = run_cli(ROOT / "tools/repo.py", "unit-shards", "--all", cwd=ROOT,
+                         capture_output=True, text=True, check=True)
+        shards = json.loads(matrix.stdout)
+        self.assertTrue(shards)
+        self.assertEqual(shards, [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)])
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
         discovered = [case.id() for case in performance.test_cases(suite)]
         self.assertTrue(discovered)
@@ -565,15 +559,15 @@ class PerformanceGuard(unittest.TestCase):
         self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
         self.assertIn("error: perf: --missing-weight-warning must be nonnegative", lines)
 
-    def test_unweighted_count_reads_weights_and_tolerates_unreadable_file(self):
+    def test_partition_weights_reads_weights_and_tolerates_unreadable_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             weights = Path(tmp) / "suite-weights.json"
-            ids = ["a", "b", "c"]
-            self.assertEqual(performance.unweighted_count(ids, weights), 3)
+            self.assertEqual(performance.partition_weights(weights), {})
             weights.write_text("<<<<<<< ours\n{}\n=======\n", encoding="utf-8")
-            self.assertEqual(performance.unweighted_count(ids, weights), 3)
-            weights.write_text(json.dumps({"a": 1.0, "stale": 2.0}), encoding="utf-8")
-            self.assertEqual(performance.unweighted_count(ids, weights), 2)
+            self.assertEqual(performance.partition_weights(weights), {})
+            recorded = {"a": 1.0, "stale": 2.0}
+            weights.write_text(json.dumps(recorded), encoding="utf-8")
+            self.assertEqual(performance.partition_weights(weights), recorded)
 
     def test_weighted_assignments_balance_and_break_ties_deterministically(self):
         weights = {"heavy": 9.0, "other": 8.0, "medium": 2.0, "light": 1.0}
@@ -597,9 +591,9 @@ class PerformanceGuard(unittest.TestCase):
             for case, name in zip(cases, predicted_weights):
                 case.id = lambda name=name: name
             suite = unittest.TestSuite(cases)
-            with patch.object(performance.Path, "read_text", return_value=json.dumps(weights)):
-                return [sum(predicted_weights[case.id()] for case in performance.suite_shard(suite, index, count))
-                        for index in range(1, count + 1)]
+            return [sum(predicted_weights[case.id()]
+                        for case in performance.suite_shard(suite, index, count, weights=weights))
+                    for index in range(1, count + 1)]
 
         baseline = loads(weights)
         self.assertEqual(baseline, [6.0] * count)
@@ -621,6 +615,7 @@ class PerformanceGuard(unittest.TestCase):
             for name, expected in (("test_failure", 1), ("test_ok", 0)):
                 suite = unittest.TestSuite([Example(name)])
                 with (patch.object(unittest.defaultTestLoader, "discover", return_value=suite),
+                      patch.object(unittest.case, "_module_cleanups", []),
                       contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
                     self.assertEqual(performance.profile_suite(1, 1, path), expected)
                 if expected:

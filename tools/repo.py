@@ -8,7 +8,7 @@ Commands:
   check --self-test                 build broken fixture trees and assert every rule fires
   check-pr --body-file FILE         report workflow deltas and validate skill PR bodies
   load                             estimate Markdown loaded by common workflows
-  unit-shards --base REF [--run]     print the PR unit shard list as JSON and optionally run it
+  unit-shards (--all | --base REF)   print the full or PR unit matrix as JSON, optionally run it
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
   gate-diff --base REF             compare review decisions against the working tree
@@ -315,8 +315,10 @@ def build_parser():
     p.add_argument("--orch-line-warning", type=int, default=ORCH_LINE_WARNING,
                    help=f"warn above this net increase in lines (default: {ORCH_LINE_WARNING})")
     add("load", "estimate Markdown loaded by common workflows", "load --full")
-    shards = add("unit-shards", "select affected unit shards as JSON", "unit-shards --base origin/main", full=False)
-    shards.add_argument("--base", required=True, help="Git ref for the candidate's change range")
+    shards = add("unit-shards", "print unit shards as JSON", "unit-shards --base origin/main", full=False)
+    shard_mode = shards.add_mutually_exclusive_group(required=True)
+    shard_mode.add_argument("--base", help="Git ref for the candidate's change range")
+    shard_mode.add_argument("--all", action="store_true", help="print the full matrix")
     shards.add_argument("--run", action="store_true", help="also run each selected shard with the CI CPU budget")
     perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
     perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")

@@ -14,8 +14,7 @@ permissions:
 
 jobs:
   unit_selection:
-    if: github.event_name == 'pull_request'
-    name: Select PR unit shards
+    name: Select unit shards
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -30,24 +29,27 @@ jobs:
         env:
           AO_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if shards=$(python3 -I tools/repo.py unit-shards --base "$AO_BASE"); then
-            printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "$shards"
-          else
-            echo "::warning::Unit shard selection exited unsuccessfully. Run python3 -I tools/repo.py unit-shards --base $AO_BASE locally; using the full matrix."
+          args=(--all)
+          if [ -n "$AO_BASE" ]; then
+            args=(--base "$AO_BASE")
           fi
+          # Keep warnings visible to Actions while capturing the JSON separately.
+          exec 3>&1
+          shards=$(python3 -I tools/repo.py unit-shards "${args[@]}" 2>&3)
+          printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$shards"
 
   unit:
     needs: unit_selection
-    if: ${{ !cancelled() && !needs.unit_selection.outputs.shards }}
+    if: ${{ needs.unit_selection.outputs.shards != '' && needs.unit_selection.outputs.shards != '[]' }}
     name: unit (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/24", "2/24", "3/24", "4/24", "5/24", "6/24", "7/24", "8/24", "9/24", "10/24", "11/24", "12/24", "13/24", "14/24", "15/24", "16/24", "17/24", "18/24", "19/24", "20/24", "21/24", "22/24", "23/24", "24/24"]
-    steps: &unit_steps
+        shard: ${{ fromJSON(needs.unit_selection.outputs.shards) }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -57,18 +59,6 @@ jobs:
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
           AO_SUITE_CI_TIMINGS: "1"
-
-  pr_unit:
-    needs: unit_selection
-    if: ${{ needs.unit_selection.outputs.shards != '' && needs.unit_selection.outputs.shards != '[]' }}
-    name: PR unit (${{ matrix.shard }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.unit_selection.outputs.shards) }}
-    steps: *unit_steps
 
   python_floor:
     if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
@@ -165,7 +155,7 @@ jobs:
           fi
 
   validate:
-    needs: [repo_rules, unit_selection, unit, pr_unit, python_floor]
+    needs: [repo_rules, unit_selection, unit, python_floor]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -177,26 +167,19 @@ jobs:
           AO_SELECTION_RESULT: ${{ needs.unit_selection.result }}
           AO_SELECTED_SHARDS: ${{ needs.unit_selection.outputs.shards }}
           AO_SUITE_RESULT: ${{ needs.unit.result }}
-          AO_PR_SUITE_RESULT: ${{ needs.pr_unit.result }}
           AO_PYTHON_FLOOR_RESULT: ${{ needs.python_floor.result }}
         run: |
           expected_suite=success
-          expected_pr_suite=skipped
-          expected_selection=skipped
           expected_floor=success
           if [ "$AO_EVENT" = pull_request ]; then
-            expected_selection=success
             expected_floor=skipped
-            if [ -n "$AO_SELECTED_SHARDS" ]; then
+            if [ "$AO_SELECTED_SHARDS" = '[]' ]; then
               expected_suite=skipped
-              if [ "$AO_SELECTED_SHARDS" != '[]' ]; then
-                expected_pr_suite=success
-              fi
             fi
           fi
-          if [ "$AO_RULES_RESULT" != success ] || [ "$AO_SELECTION_RESULT" != "$expected_selection" ] ||
-            [ "$AO_SUITE_RESULT" != "$expected_suite" ] || [ "$AO_PR_SUITE_RESULT" != "$expected_pr_suite" ] ||
+          if [ "$AO_RULES_RESULT" != success ] || [ "$AO_SELECTION_RESULT" != success ] ||
+            [ "$AO_SUITE_RESULT" != "$expected_suite" ] ||
             [ "$AO_PYTHON_FLOOR_RESULT" != "$expected_floor" ]; then
-            echo "::error::Repository rules: $AO_RULES_RESULT (expected success); unit selection: $AO_SELECTION_RESULT (expected $expected_selection); full unit suite: $AO_SUITE_RESULT (expected $expected_suite); PR unit suite: $AO_PR_SUITE_RESULT (expected $expected_pr_suite); Python floor: $AO_PYTHON_FLOOR_RESULT (expected $expected_floor)."
+            echo "::error::Repository rules: $AO_RULES_RESULT (expected success); unit selection: $AO_SELECTION_RESULT (expected success); unit suite: $AO_SUITE_RESULT (expected $expected_suite); Python floor: $AO_PYTHON_FLOOR_RESULT (expected $expected_floor)."
             exit 1
           fi

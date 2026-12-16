@@ -1,4 +1,4 @@
-"""Select PR unit shards from the suite's actual discovery and partition."""
+"""Size the unit matrix and select affected shards for a pull request."""
 
 import ast
 from collections import defaultdict
@@ -12,19 +12,52 @@ import subprocess
 import sys
 
 from . import performance
+from .repo_common import VERSIONS_PATH
 
-COUNT = 24
+FALLBACK_COUNT = 24
 CPU_BUDGET = 90
-ALL = [f"{index}/{COUNT}" for index in range(1, COUNT + 1)]
+DEFAULT_TARGET_SECONDS = 62.5
+DEFAULT_MIN_COUNT = 4
+DEFAULT_MAX_COUNT = 64
+MATRIX_LIMIT = 256
 SHARED = {
     ".github/workflows/validate.yml",
     "tools/ci_weights.py",
     "tools/performance.py",
     "tools/repo.py",
     "tools/repo_common.py",
-    "tools/suite-weights.json",
+    performance.SUITE_WEIGHTS,
+    VERSIONS_PATH,
     "tools/unit_shards.py",
 }
+
+
+def shard_count(weights, settings):
+    if not isinstance(settings, dict):
+        raise ValueError("unit_shards policy must be an object")
+    target = settings.get("target_seconds", DEFAULT_TARGET_SECONDS)
+    floor = settings.get("min_count", DEFAULT_MIN_COUNT)
+    cap = settings.get("max_count", DEFAULT_MAX_COUNT)
+    if type(target) not in (int, float) or not 0 < target < CPU_BUDGET:
+        raise ValueError(f"unit_shards.target_seconds must be between 0 and {CPU_BUDGET} (exclusive)")
+    if type(floor) is not int or type(cap) is not int or not 1 <= floor <= cap <= MATRIX_LIMIT:
+        raise ValueError(f"unit_shards requires 1 <= min_count <= max_count <= {MATRIX_LIMIT}")
+    return max(floor, min(cap, math.ceil(performance.weight_total(weights) / target)))
+
+
+def matrix(count):
+    return [f"{index}/{count}" for index in range(1, count + 1)]
+
+
+def read_plan(root):
+    weights = json.loads((root / performance.SUITE_WEIGHTS).read_bytes())
+    try:
+        policy = json.loads((root / VERSIONS_PATH).read_bytes())
+    except FileNotFoundError:
+        policy = {}
+    if not isinstance(policy, dict):
+        raise ValueError(f"{VERSIONS_PATH} must contain a JSON object")
+    return weights, matrix(shard_count(weights, policy.get("unit_shards", {})))
 
 
 def git_paths(root, *args):
@@ -135,10 +168,10 @@ def shared_unit_path(path):
             not (test_file(path) or source_module(path) or documentation_path(path)))
 
 
-def select_shards(root, changed):
+def select_shards(root, changed, weights, shards):
     """Keep broad coverage for data and code with no statically mapped tests."""
     if any(map(shared_unit_path, changed)):
-        return ALL
+        return shards
     code = {path for path in changed if test_file(path) or source_module(path)}
     if not code:
         return []
@@ -150,29 +183,32 @@ def select_shards(root, changed):
     }
     tests = affected_tests(root, code, sources)
     if tests is None:
-        return ALL
+        return shards
     test_modules = {name for path in tests for name in module_names(path)}
     ids = discover_ids(root)
-    weights = json.loads((root / "tools/suite-weights.json").read_bytes())
-    if not isinstance(weights, dict) or any(
-        type(weight) not in (int, float) or not 0 <= weight < math.inf for weight in weights.values()
-    ):
-        raise ValueError("invalid suite weights")
-    assignments = performance.suite_assignments(weights, COUNT, test_ids=ids)
+    assignments = performance.suite_assignments(weights, len(shards), test_ids=ids)
     selected = {index for name, index in assignments.items()
                 if any(name.startswith(module + ".") for module in test_modules)}
-    return [ALL[index] for index in sorted(selected)] or ALL
+    return [shards[index] for index in sorted(selected)] or shards
 
 
 def run_selection(root, base, *, run=False):
     root = Path(root).resolve()
+    mode = "--all" if base is None else f"--base {shlex.quote(base)}"
+    rerun = f"rerun python3 -I tools/repo.py unit-shards {mode}"
     try:
-        shards = select_shards(root, changed_unit_paths(root, base))
-    except (ArithmeticError, ImportError, OSError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
-        print(f"warning: shard selection failed ({exc}); running all shards. "
-              f"Verify the Git base and test discovery, then rerun python3 -I tools/repo.py "
-              f"unit-shards --base {shlex.quote(base)}", file=sys.stderr)
-        shards = ALL
+        weights, shards = read_plan(root)
+    except (ArithmeticError, OSError, ValueError, RecursionError) as exc:
+        print(f"::warning::Unit shard count failed ({exc!r}); running all {FALLBACK_COUNT} shards. "
+              f"Check {performance.SUITE_WEIGHTS} and {VERSIONS_PATH}, then {rerun}", file=sys.stderr)
+        shards = matrix(FALLBACK_COUNT)
+    else:
+        if base is not None:
+            try:
+                shards = select_shards(root, changed_unit_paths(root, base), weights, shards)
+            except (ArithmeticError, ImportError, OSError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
+                print(f"::warning::Unit shard selection failed ({exc!r}); running all shards. "
+                      f"Verify the Git base and test discovery, then {rerun}", file=sys.stderr)
     print(json.dumps(shards), flush=True)
     if not run:
         return 0

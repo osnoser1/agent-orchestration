@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module
-from tools import performance, repo_release_weights, unit_shards
+from tools import performance, unit_shards
 
 setUpModule = isolate_module
 
@@ -25,6 +25,8 @@ class UnitShards(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
         self.write("tools/suite-weights.json", json.dumps(self.weights))
+        self.policy(target_seconds=1, min_count=2, max_count=8)
+        self.all_shards = ["1/3", "2/3", "3/3"]
         self.write("tools/sample.py", "from . import leaf\n")
         self.write("tools/leaf.py", "")
         self.write("tests/test_alpha.py", "from tools import sample\n")
@@ -39,25 +41,80 @@ class UnitShards(unittest.TestCase):
     def selected(self, *files):
         with (patch.object(unit_shards, "git_paths", return_value=self.sources),
               patch.object(unit_shards, "discover_ids", return_value=self.ids)):
-            return unit_shards.select_shards(self.root, set(files))
+            weights, shards = unit_shards.read_plan(self.root)
+            return unit_shards.select_shards(self.root, set(files), weights, shards)
 
-    def shard(self, test_id):
-        assignments = performance.suite_assignments(self.weights, unit_shards.COUNT, test_ids=self.ids)
-        return [unit_shards.ALL[assignments[test_id]]]
+    def policy(self, **settings):
+        self.write("tools/versions.json", json.dumps({"unit_shards": settings}))
+
+    def full_matrix(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(unit_shards.run_selection(self.root, None), 0)
+        return json.loads(out.getvalue()), err.getvalue()
+
+    def test_count_increases_when_weight_crosses_a_target_multiple(self):
+        self.assertEqual(self.full_matrix(), (self.all_shards, ""))
+        self.write("tools/suite-weights.json", json.dumps({**self.weights, "test_extra": 0.01}))
+        self.assertEqual(self.full_matrix(), (["1/4", "2/4", "3/4", "4/4"], ""))
+
+    def test_count_respects_floor_and_cap(self):
+        self.policy(target_seconds=2, min_count=4)
+        self.assertEqual(self.full_matrix(), ([f"{i}/4" for i in range(1, 5)], ""))
+        self.policy(target_seconds=0.01, max_count=5)
+        self.assertEqual(self.full_matrix(), ([f"{i}/5" for i in range(1, 6)], ""))
+
+    def test_bad_weights_or_policy_fall_back_to_fixed_matrix(self):
+        for weights in (None, "invalid JSON", "[]", '{}', '{"test":-1}', '{"test":NaN}',
+                        '{"test_a":1e308,"test_b":1e308}'):
+            with self.subTest(weights=weights):
+                if weights is None:
+                    (self.root / "tools/suite-weights.json").unlink()
+                else:
+                    self.write("tools/suite-weights.json", weights)
+                shards, warning = self.full_matrix()
+                self.assertEqual(shards, [f"{i}/24" for i in range(1, 25)])
+                self.assertIn("::warning::", warning)
+                self.assertIn("python3 -I tools/repo.py unit-shards --all", warning)
+        self.write("tools/suite-weights.json", json.dumps(self.weights))
+        self.policy(target_seconds=0)
+        shards, warning = self.full_matrix()
+        self.assertEqual(shards, [f"{i}/24" for i in range(1, 25)])
+        self.assertIn("target_seconds", warning)
+
+    def test_every_test_runs_once_under_the_computed_count(self):
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(UnitShards)
+        cases = list(performance.test_cases(suite))
+        weights = {case.id(): i for i, case in enumerate(cases[:3])}
+        self.write("tools/suite-weights.json", json.dumps(weights))
+        shards, _ = self.full_matrix()
+        self.assertEqual(shards, self.all_shards)
+        with patch.object(performance, "__file__", self.root / "tools/performance.py"):
+            actual = [test.id() for shard in shards
+                      for test in performance.test_cases(performance.suite_shard(suite, *performance.shard_spec(shard)))]
+        self.assertCountEqual(actual, [case.id() for case in cases])
+
+    def test_invalid_weights_still_let_workers_partition_the_suite(self):
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(UnitShards)
+        self.write("tools/suite-weights.json", "not JSON")
+        with patch.object(performance, "__file__", self.root / "tools/performance.py"):
+            actual = [test.id() for i in range(1, 25)
+                      for test in performance.test_cases(performance.suite_shard(suite, i, 24))]
+        self.assertCountEqual(actual, [case.id() for case in performance.test_cases(suite)])
 
     def test_changed_test_uses_its_partition(self):
-        self.assertEqual(self.selected("tests/test_beta.py"), self.shard(self.ids[1]))
+        self.assertEqual(self.selected("tests/test_beta.py"), ["2/3"])
 
     def test_changed_module_reaches_test_through_relative_import(self):
-        self.assertEqual(self.selected("tools/leaf.py"), self.shard(self.ids[0]))
+        self.assertEqual(self.selected("tools/leaf.py"), ["1/3"])
 
     def test_unmapped_code_runs_all_shards_even_with_a_changed_test(self):
-        self.assertEqual(self.selected("tools/dynamic.py", "tests/test_beta.py"), unit_shards.ALL)
+        self.assertEqual(self.selected("tools/dynamic.py", "tests/test_beta.py"), self.all_shards)
 
     def test_shared_infrastructure_runs_all_shards(self):
         for path in unit_shards.SHARED | {"tests/_isolation.py", "tests/fixtures/data.json", "tests/fixtures/sample.md"}:
             with self.subTest(path=path):
-                self.assertEqual(self.selected(path), unit_shards.ALL)
+                self.assertEqual(self.selected(path), self.all_shards)
 
     def test_docs_only_runs_no_shards(self):
         self.assertEqual(self.selected("README.md", "skills/example/references/design.md"), [])
@@ -66,7 +123,10 @@ class UnitShards(unittest.TestCase):
         for path in (".agents/orchestration.md", "AGENTS.md",
                      "skills/agent-orchestration/references/changelog-archive-1.md"):
             with self.subTest(path=path):
-                self.assertEqual(self.selected(path), unit_shards.ALL)
+                self.assertEqual(self.selected(path), self.all_shards)
+
+    def test_shard_policy_changes_run_all_shards(self):
+        self.assertEqual(self.selected("tools/versions.json"), self.all_shards)
 
     def test_dynamically_loaded_script_covers_cli_tests_with_a_static_importer(self):
         script = "skills/example/scripts/orch_mod.py"
@@ -77,12 +137,13 @@ class UnitShards(unittest.TestCase):
         self.write("tests/test_alpha.py", "import orch_mod\n")
         self.write("tests/test_beta.py", "import subprocess\nsubprocess.run(['python3', 'orch.py'])\n")
         self.sources.update({script, "skills/example/scripts/orch.py"})
-        self.assertEqual(self.selected(script), unit_shards.ALL)
+        self.assertEqual(self.selected(script), self.all_shards)
 
-    def test_count_and_cpu_budget_match_validate_workflow(self):
+    def test_dynamic_matrix_and_cpu_budget_in_validate_workflow(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/validate.yml"
         text = workflow.read_text(encoding="utf-8")
-        self.assertEqual(repo_release_weights.release_shards({}, text), unit_shards.COUNT)
+        self.assertIn("shard: ${{ fromJSON(needs.unit_selection.outputs.shards) }}", text)
+        self.assertNotIn('"1/24"', text)
         self.assertEqual(re.findall(r"--suite-seconds (\d+)", text), [str(unit_shards.CPU_BUDGET)])
 
     def test_failed_git_diff_runs_all_shards(self):
@@ -90,7 +151,7 @@ class UnitShards(unittest.TestCase):
         with (patch.object(unit_shards, "changed_unit_paths", side_effect=subprocess.CalledProcessError(1, "git")),
               contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
             self.assertEqual(unit_shards.run_selection(self.root, "origin/main"), 0)
-        self.assertEqual(json.loads(out.getvalue()), unit_shards.ALL)
+        self.assertEqual(json.loads(out.getvalue()), self.all_shards)
         self.assertIn("shard selection failed", err.getvalue())
 
     def test_run_uses_the_ci_budget_and_reports_failure(self):
