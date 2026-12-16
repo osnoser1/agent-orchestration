@@ -73,7 +73,10 @@ def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_settings=Fals
     policy = core._load_repo_policy(root, check_fs=False)
     if check_settings and core._policy_module.report_retro_cap_config(core, a, root, policy):
         return None
-    return _checked_retro_policy(core, a, root, policy, strict=dispatch, check_settings=check_settings)
+    checked = _checked_retro_policy(core, a, root, policy, strict=dispatch, check_settings=check_settings)
+    if checked is not None and "Priority" in policy["invalid_fields"]:
+        checked["Priority"] = {"enabled": False}
+    return checked
 
 
 def _checked_retro_policy(core, a, root, policy, *, strict, check_settings=False):
@@ -338,6 +341,16 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, policy, assets
         core._action(f"{resume} {ref}: {status} on {prior.get('ts')}; {next_step}")
         return 0
     severity = _retro_dispatch_priority(core, ledger_path, repo, ref, events)
+    backlog_module = core._sibling_module("orch_backlog")
+    if backlog_module.priority_config(core, assets, policy)["enabled"] and backlog_module.issue_ref(core, ref):
+        backlog = backlog_module.load(core, a, assets, core._opt_str(a, "assets") or core.def_assets(), now, repo=repo, policy=policy)
+        key = backlog.key(ref, backlog.target)
+        item = next((candidate for candidate in backlog.ranked() if candidate.ref == key), None)
+        if (item and not item.stale_state and item.ref not in backlog.missing
+                and backlog._forge_observation(item.qualified, item.ref[1], item.ref[0]) == ("open", True)):
+            promoted = core._sibling_module("orch_backlog_board").effective_priority(item, backlog.priority_config)
+            if promoted in core.SEVERITIES and core.SEVERITIES.index(promoted) < core.SEVERITIES.index(severity):
+                severity = promoted
     entry = {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref}
     if approval:
         entry["owner_approved"] = approval

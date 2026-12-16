@@ -31,6 +31,7 @@
   "skills/agent-orchestration/references/selection.md": "owner-decision",
   "skills/agent-orchestration/references/fallbacks.md": "owner-decision",
   "skills/agent-orchestration/references/quota-errors.md": "owner-decision"}
+- Priority: {"default_reach": "skill"}
 - Retro: {"max_groups_per_day": 8}
 - Retro land: `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --adapter github --write-receipt FILE`
 - Review-options: {"changelog_fragment_dir": "changes", "followup_target": "#861"}

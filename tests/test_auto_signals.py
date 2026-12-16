@@ -411,7 +411,7 @@ class AutoSignalTests(_OrchCliFixture):
         out = self.cli("backlog", "--repo", "demo/demo-app")
         self.assertIn("demo/demo-app#7", out)
         self.assertIn("demo/demo-app#12", out)
-        self.assertIn("orch.py board --reconcile --forge-repo demo/demo-app", out)
+        self.assertIn("orch.py board --reconcile --assets", out)
         forge = orch._sibling_module("orch_item_refs")
 
         def observe(core, repo, query, timeout, *args, strict=False):
@@ -420,8 +420,7 @@ class AutoSignalTests(_OrchCliFixture):
             return {f"r{number}": {"issueState": "OPEN"} for number in (7, 12)}
 
         with patch.object(forge, "_github_graphql", side_effect=observe):
-            rc, board = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
-                                            "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+            rc, board = run_orch(orch, ORCH, ["board", "--reconcile", "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
         self.assertEqual(rc, 0, board)
         out = self.cli("backlog", "--repo", "demo/demo-app")
         self.assertNotIn("missing forge observation", out)

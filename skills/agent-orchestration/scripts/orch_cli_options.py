@@ -537,6 +537,7 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--migrate", action="store_true", help="rewrite mapped repo aliases in the entire ledger")
     if n == "backlog":
         p.add_argument("--repo", required=True, metavar="NAME", help="repository name or alias")
+        p.add_argument("--repo-dir", metavar="DIR", help="repository policy directory")
         p.add_argument("--plan", metavar="PLAN", help="limit candidates to a plan file or slug")
         p.add_argument("--ledger", metavar="FILE", help="use a local decision ledger")
         p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")

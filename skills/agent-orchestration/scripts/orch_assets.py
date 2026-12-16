@@ -66,6 +66,7 @@ PREFERENCE_KEYS = (
     "review.block_followups_before_cap", "review.followup_target", "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_remote", "prod_window_override", "report_acks",
+    "priority.enabled", "priority.default_reach", "priority.skill_reach", "priority.thresholds",
     "backlog.signal_dedup_hours", "backlog.auto_signal_threshold", "backlog.blocking_window_days", "backlog.half_life_days", "backlog.weights",
     "worktrees.retire", "worktrees.min_idle_hours", "worktrees.advise_over",
     "retro.advise_on_land", "retro.advise_on_item_done", "retro.default_lane", "retro.upstream_auto", "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.cap_exempt_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
