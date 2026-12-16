@@ -1,6 +1,8 @@
 """Path parsing and classification for retro dispatch and landing."""
 
+import os
 import re
+import shlex
 from pathlib import Path, PurePosixPath
 
 
@@ -98,7 +100,12 @@ def _retro_dispatch_command(core, a, *args, preserve=()):
 def _retro_dispatch_retry(core, a, *, needs_owner, preserve_now=False):
     paths = ("--paths", *a.paths) if a.paths is not None else ()
     deleted = tuple(part for path in a.deleted_path for part in ("--deleted-path", path))
-    command = _retro_dispatch_command(core, a, *paths, *deleted, preserve=("issue_body", "base", "diff_base", *(("now",) if preserve_now else ())))
+    added = tuple(part for path in a.new_path for part in ("--new-path", path))
+    closed = tuple(part for issue in core._opt_list(a, "closed_issue") for part in ("--closed-issue", issue))
+    full = ("--full",) if a.full else ()
+    command = _retro_dispatch_command(core, a, *paths, *deleted, *added, *closed, *full,
+                                      preserve=("issue_body", "base", "diff_base", "plans_dir", "claim",
+                                                "idempotency_key", *(("now",) if preserve_now else ())))
     return (f"only after the owner authorizes dispatch, rerun {command} --owner-approved <evidence>"
             if needs_owner else f"rerun {command}")
 
@@ -147,6 +154,37 @@ def _retro_index_entries(core, root, directories):
     return directories if rc else directories & {row.partition("\t")[2] for row in tracked.split("\0")}
 
 
+def _retro_diff_paths(core, root, ref):
+    rc, base = core._git(root, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    base = base.strip()
+    fork = core._landing_preflight._landing_merge_base(core, root, base, "HEAD") if not rc else None
+    if not fork:
+        raise ValueError("cannot resolve the diff base")
+    return _retro_landing_paths(core, root, fork, "HEAD")
+
+
+def _retro_worktree_paths(core, root):
+    rc, status = core._git(root, "--no-optional-locks", "-c", "status.renames=false", "status", "--porcelain=v1",
+                           "-z", "--untracked-files=all", "--ignore-submodules=none")
+    if rc:
+        raise ValueError("cannot read working-tree status")
+    return [entry[3:] for entry in status.split("\0") if entry]
+
+
+def _retro_existing_paths(core, a, root, paths, diff_paths, worktree_paths, retry):
+    declared = {PurePosixPath(p.replace("\\", "/")).as_posix() for p in [*a.deleted_path, *a.new_path]}
+    for path in paths:
+        exists_at_base = a.base and core._git(root, "cat-file", "-e", f"{a.base}:{path}")[0] == 0
+        if not (os.path.lexists(root / path) or path in declared or path in diff_paths
+                or path in worktree_paths or exists_at_base):
+            quoted = shlex.quote(path)
+            core._action(f"fix or remove {quoted}, then rerun {retry}; for new add --new-path {quoted}; "
+                         f"for deleted add --deleted-path {quoted} or --base <ref>; "
+                         "for committed changes use --diff-base <ref>")
+            return False
+    return True
+
+
 def _retro_lane(core, a, policy, assets):
     paths = a.paths
     root = Path(core._default_repo_dir(a.repo_dir))
@@ -154,24 +192,34 @@ def _retro_lane(core, a, policy, assets):
     retry = _retro_dispatch_retry(core, a, needs_owner=False, preserve_now=True).removeprefix("rerun ")
     git_rc, git_root = core._git(root, "rev-parse", "--show-toplevel")
     checkout = git_rc == 0 and Path(git_root.strip()).resolve() == root.resolve()
-    diff_paths = []
+    diff_paths, diff_subtrees, worktree_paths = [], set(), []
+    if a.diff_base and a.issue_body:
+        print("warning: --issue-body is ignored when --diff-base is given; check the finding's paths by hand")
     if not checkout:
         print("warning: --repo-dir is not a git checkout; check --paths by hand against the intended changes")
         if a.diff_base and paths is None:
-            paths = []
-    elif a.diff_base:
-        rc, diff = core._git(root, "diff", "--name-only", "-z", f"{a.diff_base}...HEAD", "--")
-        if rc:
-            print("error: cannot read the requested diff")
-            core._action(f"fix --diff-base or fetch its history, then rerun {retry}")
+            core._action(f"identify paths and rerun {command} --paths <path...>")
             return None
-        diff_paths = diff.split("\0")[:-1]
+    elif a.diff_base:
+        try:
+            diff_paths, diff_subtrees = _retro_diff_paths(core, root, a.diff_base)
+            worktree_paths = _retro_worktree_paths(core, root)
+        except (ValueError, UnicodeError):
+            core._action(f"fix --diff-base, fetch its history and restore working-tree access, then rerun {retry}")
+            return None
+        if worktree_paths:
+            print("warning: uncommitted paths: " + ", ".join(worktree_paths) + "; check and include them")
+        if not diff_paths:
+            core._action(f"commit the change or remove --diff-base and rerun {command} --paths <path...>")
+            return None
         if paths is None:
             paths = diff_paths
         else:
             missing = sorted(set(diff_paths) - {PurePosixPath(p.replace("\\", "/")).as_posix() for p in paths})
             if missing:
                 print("warning: diff paths missing from --paths: " + ", ".join(missing) + "; check --paths by hand")
+            paths = [*paths, *diff_paths]
+        paths = [*paths, *worktree_paths]
     if paths is None:
         try:
             paths = _retro_issue_paths(a.issue_body) if a.issue_body else []
@@ -184,11 +232,11 @@ def _retro_lane(core, a, policy, assets):
             print("error: ambiguous Files section in the Markdown issue body")
             core._action(f"identify the finding's paths and rerun {command} --paths <path...>, or rerun {command} --diff-base <ref>")
             return None
-        if not paths and (policy["Retro lanes"].keys() - {"default"} or _retro_risk_paths(core, policy)):
+        if not paths and not (a.new_path or a.deleted_path) and (policy["Retro lanes"].keys() - {"default"} or _retro_risk_paths(core, policy)):
             core._action(f"identify the finding's paths and rerun {command} --paths <path...> (empty for a pathless finding), or rerun {command} --diff-base <ref>")
             return None
-    raw_paths = [path.replace("\\", "/") for path in paths]
-    paths = [PurePosixPath(path).as_posix() for path in raw_paths]
+    raw_paths = [path.replace("\\", "/") for path in [*paths, *a.new_path, *a.deleted_path]]
+    paths = list(dict.fromkeys(PurePosixPath(path).as_posix() for path in raw_paths))
     if any("*" in path or "?" in path for path in paths):
         print("error: dispatch paths must be literal")
         core._action(f"rerun {command} --paths <literal-repo-relative-path...>, or rerun {command} --diff-base <ref>")
@@ -198,20 +246,13 @@ def _retro_lane(core, a, policy, assets):
         print("error: dispatch paths must be repository-relative")
         core._action(f"rerun {command} --paths <repo-relative-path...>, or rerun {command} --diff-base <ref>")
         return None
-    if checkout:
-        patterns = [core._glob_re(glob.removeprefix("./")) for glob in policy["Retro lanes"] if glob != "default"]
-        deleted = {PurePosixPath(p.replace("\\", "/")).as_posix() for p in a.deleted_path}
-        for path in paths:
-            exists_at_base = a.base and core._git(root, "cat-file", "-e", f"{a.base}:{path}")[0] == 0
-            if not ((root / path).exists() or any(pattern.fullmatch(path) for pattern in patterns)
-                    or path in deleted or path in diff_paths or exists_at_base):
-                core._action(f"fix or remove {path}, then rerun {retry}")
-                return None
+    if checkout and not _retro_existing_paths(core, a, root, paths, diff_paths, worktree_paths, retry):
+        return None
     directories = {path for path in paths if (root / path).is_dir() and not (root / path).is_symlink()}
     real_directories = {path for path in directories
                         if not any((root / parent).is_symlink() for parent in PurePosixPath(path).parents if parent.parts)}
-    declared = {path for raw, path in zip(raw_paths, paths) if raw.endswith(("/", "/."))}
-    subtrees = directories | declared
+    declared = {PurePosixPath(raw).as_posix() for raw in raw_paths if raw.endswith(("/", "/."))}
+    subtrees = directories | declared | diff_subtrees
     entries = (subtrees - real_directories) | _retro_index_entries(core, root, real_directories)
     try:
         lane = _retro_classify_paths(core, policy, assets, paths, subtrees)

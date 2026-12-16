@@ -554,6 +554,7 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--base", help="base revision for --dispatch deletions or fetched target SHA for --landing-lane")
         p.add_argument("--head", help="full SHA of the final PR head for --landing-lane")
         p.add_argument("--diff-base", metavar="REF", help="derive dispatch paths from REF...HEAD")
+        p.add_argument("--new-path", action="append", default=[], metavar="PATH", help="declare a new dispatch path (repeatable)")
         p.add_argument("--deleted-path", action="append", default=[], metavar="PATH", help="declare a deleted dispatch path (repeatable)")
         p.add_argument("--paths", action="extend", nargs="*", metavar="PATH", help="repo-relative finding paths for --dispatch (empty for pathless findings)")
         p.add_argument("--issue-body", metavar="FILE", help="Markdown for --dispatch or --upstream (see references/improvement.md)")
@@ -567,7 +568,7 @@ def _ledger_and_policy_options(core, n, p):
         filing.add_argument("--release", action="store_true", help="release a reservation without a filed issue")
         p.add_argument("--closed-issue", metavar="REF", action="append", default=[], help="verified closed issue (repeatable)")
     if n in ("ledger-check", "retro-check"):
-        p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS if n == "retro-check" else "thread snapshots (default: plans/ next to assets.yaml)")
+        p.add_argument("--plans-dir", metavar="DIR", help="thread snapshots (default: plans/ next to assets.yaml)")
         p.add_argument("--ledger", help=argparse.SUPPRESS if n == "retro-check" else None)
     if n == "policy":
         p.add_argument("--repo", metavar="DIR", help="repository directory (default: the current directory)")

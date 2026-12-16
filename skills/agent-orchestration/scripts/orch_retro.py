@@ -459,8 +459,8 @@ def _retro_mode_valid(core, a, *, dispatch, issue):
     elif core._opt_str(a, "target_repo") is not None or core._opt_str(a, "upstream_issue") is not None:
         core._action("use --target-repo and --upstream-issue with --upstream TRACKING-ISSUE")
         return False
-    if not dispatch and (a.diff_base or a.deleted_path):
-        core._action("use --dispatch ITEM for --diff-base or --deleted-path")
+    if not dispatch and (a.diff_base or a.deleted_path or a.new_path):
+        core._action("use --dispatch ITEM for --diff-base, --new-path or --deleted-path")
         return False
     if not (dispatch or upstream) and (getattr(a, "paths", None) is not None or getattr(a, "issue_body", None)):
         core._action("use --dispatch ITEM for --paths or --issue-body")

@@ -13,7 +13,7 @@
     [
       "references/improvement.md",
       "identify the files the fix could touch",
-      "0f57843de9a4d1e862cae1ef577746cd93e862ed66051d0cc7d672a045972510"
+      "19a34b96cbb21b6ae8001b756307b7a371fa6effb155c920297072705743f478"
     ]
   ],
   "replay": [
@@ -34,7 +34,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: fix or remove indx.txt, then rerun orch.py retro-check --repo example-app --dispatch '#21' --paths indx.txt --repo-dir retro-dispatch --now 2026-11-20T21:00:00Z",
+      "response": "action: fix or remove indx.txt, then rerun orch.py retro-check --repo example-app --dispatch '#21' --paths indx.txt --repo-dir retro-dispatch --now 2026-11-20T21:00:00Z; for new add --new-path indx.txt; for deleted add --deleted-path indx.txt or --base <ref>; for committed changes use --diff-base <ref>",
       "rc": 1
     },
     {
@@ -61,7 +61,7 @@
   "required": [
     {
       "action": "retro_typo_check",
-      "decision": "action: fix or remove indx.txt, then rerun orch.py retro-check --repo example-app --dispatch '#21' --paths indx.txt --repo-dir retro-dispatch --now 2026-11-20T21:00:00Z"
+      "decision": "action: fix or remove indx.txt, then rerun orch.py retro-check --repo example-app --dispatch '#21' --paths indx.txt --repo-dir retro-dispatch --now 2026-11-20T21:00:00Z; for new add --new-path indx.txt; for deleted add --deleted-path indx.txt or --base <ref>; for committed changes use --diff-base <ref>"
     },
     {
       "action": "retro_valid_check",
