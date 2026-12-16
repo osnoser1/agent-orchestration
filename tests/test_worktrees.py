@@ -72,13 +72,87 @@ class WorktreeSafetyTests(unittest.TestCase):
         dirty = self.root / 'dirty'
         self.git(self.repo, 'worktree', 'add', '--detach', str(dirty))
         (dirty / 'untracked').write_text('keep this')
-        core = fake_core(_preference=lambda assets, key, default: default)
+        core = fake_core(_preference=lambda assets, key, default: default,
+                         def_assets=lambda: str(self.root / 'assets.yaml'))
         policy = {'Worktrees': {'advise_over': 0}}
         with patch.object(self.mod, '_github', side_effect=AssertionError('forge called')):
+            self.assertEqual(self.run_retire(None, branch=None, adapter=None, retire=False), 0)
             self.assertIn('orch.py worktrees --retire', self.mod.worktree_advisory(core, self.repo, {}, policy))
             self.assertEqual(self.run_retire(None, branch=None, adapter=None), 0)
             self.assertIsNone(self.mod.worktree_advisory(core, self.repo, {}, policy))
         self.assertTrue(dirty.exists())
+
+    def test_board_reads_summary_without_inspecting_worktrees(self):
+        from tests._orch_test_support import orch
+
+        self.git(self.wt, 'checkout', '--detach')
+        self.age()
+        assets = self.root / 'assets.yaml'
+        assets.write_text('preferences: {worktrees: {advise_over: 0}}\n')
+        plans = self.root / 'plans'
+        plans.mkdir()
+        module = orch._sibling_module('orch_worktrees')
+        args = ['--repo-dir', str(self.repo), '--assets', str(assets)]
+        real_git = module._worktree_git
+        with patch.object(module, '_worktree_git', wraps=real_git) as git:
+            for state in ('missing', 'fresh', 'stale'):
+                with self.subTest(state=state), redirect_stdout(StringIO()) as output:
+                    if state == 'fresh':
+                        self.assertEqual(orch.main(['worktrees', *args]), 0)
+                    git.reset_mock()
+                    clock = time.time() + (48 * 3600 if state == 'stale' else 0)
+                    with patch.object(module.time, 'time', return_value=clock):
+                        self.assertEqual(orch.main(['board', '--plans-dir', str(plans), *args]), 0)
+                    self.assertEqual({call.args[1:] for call in git.call_args_list}
+                                     - {('rev-parse', '--path-format=absolute', '--git-common-dir')}, set())
+                    self.assertEqual('1 worktrees can be retired' in output.getvalue(), state == 'fresh')
+
+    def test_worktree_refs_require_remote_history(self):
+        self.git(self.wt, 'checkout', '--detach')
+        (self.wt / 'file').write_text('local commit')
+        self.git(self.wt, 'commit', '-am', 'local')
+        head = self.git(self.wt, 'rev-parse', 'HEAD')
+        self.git(self.wt, 'update-ref', 'refs/worktree/keep', head)
+        self.git(self.wt, 'checkout', '--detach', 'origin/main')
+        self.age()
+        self.assertEqual(self.verdict().reason, 'unpushed')
+        self.git(self.repo, 'update-ref', 'refs/remotes/origin/saved', head)
+        self.assertIsNone(self.verdict().reason)
+
+    def test_git_operations_in_progress_are_kept(self):
+        self.git(self.wt, 'checkout', '--detach')
+        gitdir = Path(self.git(self.wt, 'rev-parse', '--absolute-git-dir'))
+        head = self.git(self.wt, 'rev-parse', 'HEAD')
+        for name in ('rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'sequencer',
+                     'BISECT_LOG', 'BISECT_START'):
+            marker = gitdir / name
+            with self.subTest(name=name):
+                if name.startswith('rebase-') or name == 'sequencer':
+                    marker.mkdir()
+                else:
+                    marker.write_text(head + '\n')
+                try:
+                    self.age()
+                    self.assertEqual(self.verdict().reason, 'in-progress')
+                finally:
+                    marker.rmdir() if marker.is_dir() else marker.unlink()
+
+    def test_landing_advice_for_non_utf8_branch_is_printable(self):
+        (self.wt / 'file').write_text('merged change')
+        self.git(self.wt, 'commit', '-am', 'merged')
+        head = self.git(self.wt, 'rev-parse', 'HEAD')
+        self.git(self.wt, 'branch', '-m', os.fsdecode(b'feature-\xff'))
+        core = fake_core(_default_repo_dir=lambda repo: repo, _assets_at=lambda path: {},
+                         _opt_str=lambda args, key: getattr(args, key, None), def_assets=lambda: '',
+                         _preference=lambda assets, key, default: default)
+        args = SimpleNamespace(repo=str(self.repo), assets=None, adapter='github')
+        with patch.object(self.mod, 'checked_policy', return_value={}):
+            advice = self.mod.landing_advice(core, args, head)
+        self.assertIn(b'orch.py worktrees', advice.encode('utf-8'))
+        self.assertNotIn('--branch', advice)
+
+    def test_assets_off_cannot_be_overridden_by_policy(self):
+        self.assert_retirement_off(mode='off', policy={'Worktrees': {'retire': 'auto'}})
 
     def assert_retirement_off(self, **options):
         with redirect_stdout(StringIO()) as output:
@@ -244,7 +318,8 @@ class WorktreeSafetyTests(unittest.TestCase):
 
     def run_retire(self, state, *, branch='child', adapter='github', policy=None, mode='advise', retire=True):
         head = self.git(self.wt, 'rev-parse', 'HEAD')
-        core = fake_core(_begin=lambda args: None, def_assets=lambda: '',
+        core = fake_core(_begin=lambda args: None, def_assets=lambda: str(self.root / 'assets.yaml'),
+                               _atomic_text=lambda path, data, **kwargs: path.write_text(data),
                                _assets_at=lambda path: {}, _project_options=lambda path: {},
                                _opt_str=lambda args, key: getattr(args, key, None),
                                _preference=lambda assets, key, default: mode if key == 'worktrees.retire' else default,

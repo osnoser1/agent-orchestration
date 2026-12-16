@@ -282,8 +282,8 @@ Repository policy for the agent-orchestration skill; it overrides the skill's de
 
 ## Worktrees
 
-Set `Worktrees: {"retire":"advise","min_idle_hours":24,"advise_over":20}` to override `preferences.worktrees`. Both thresholds are non-negative integers. Board and tick advise when the count of detached worktrees eligible for local retirement exceeds `advise_over`. They use the same checks as `worktrees --retire` without an adapter.
+Set `Worktrees: {"retire":"advise","min_idle_hours":24,"advise_over":20}` to override `preferences.worktrees`. Both thresholds are non-negative integers. Board and tick use the last full `orch.py worktrees` summary to advise when the locally eligible detached count exceeds `advise_over`. Run `orch.py worktrees` to refresh the count. Summaries expire after one hour.
 
 - **`advise` (default)**: follow the retirement command after merge.
 - **`auto`**: a confirmed merge attempts retirement when the head branch is unique and GitHub evidence is available. Follow the printed command when a manual step remains.
-- **`off`**: retirement is disabled, including explicit `--retire` calls.
+- **`off`**: retirement is disabled, including explicit `--retire` calls. A user preference of `off` takes precedence over repository policy.

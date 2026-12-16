@@ -578,7 +578,7 @@ def tick_cmd(core, a):
     options = _tick_options(core, assets, policy)
     options.update(tier_assets=assets, tier_policy=policy)
     options["board"] = core._board_options(assets, policy)
-    options["worktrees_advisory"] = core._sibling_module("orch_worktrees").worktree_advisory(core, core._opt_str(a, "repo"), assets, policy)
+    options["worktrees_advisory"] = core._sibling_module("orch_worktrees").worktree_advisory(core, core._opt_str(a, "repo"), assets, policy, ap)
     options["ledger"] = core.def_ledger(ap)
     options["quality_ledger"] = core._quality_claim_ledger(ap, assets, core._opt_str(a, "repo"))
     if a.mine is not None and not core._thread_id(a.mine, options["board"]["thread_id_max_chars"]):
