@@ -14,9 +14,9 @@ import { createServer, type Socket } from "node:net";
 import process from "node:process";
 import { test, type TestContext } from "node:test";
 
-import { checkoutIdentity, singleLine, socketPath } from "../src/daemon-client.ts";
+import { remote, checkoutIdentity, singleLine, socketPath } from "../src/daemon-client.ts";
 import { frames } from "../src/daemon-frames.ts";
-import { direct, isolate, mutation, query } from "./daemon-fixture.ts";
+import { helloMismatch, direct, isolate, mutation, query } from "./daemon-fixture.ts";
 
 const binary = process.argv[2];
 const options = {
@@ -85,7 +85,7 @@ exec python3 "$@"
   }
   const accepted: string[] = [];
   let connections = 0;
-  async function listen(reply: (request: string) => string | undefined) {
+  async function listen(reply: (request: string) => string | undefined, endpoint = path) {
     const server = createServer((socket) => {
       connections++;
       void serve(socket).catch(() => socket.destroy());
@@ -99,7 +99,7 @@ exec python3 "$@"
         }
       }
     }
-    server.listen(path);
+    server.listen(endpoint);
     await once(server, "listening");
     t.after(() => server.close());
     return server;
@@ -126,6 +126,7 @@ exec python3 "$@"
     listen,
     witness,
     connections: () => connections,
+    accepted,
   };
 }
 
@@ -275,13 +276,60 @@ void test("A9 unsafe inputs stay local", options, async (t) => {
   assert.equal(f.count(), 8);
 });
 
+async function diagnose(f: ReturnType<typeof fixture>, health: string) {
+  const counted = existsSync(f.counter);
+  const node = await remote(health, identity);
+  const runtime = f.dir + "/probe";
+  mkdirSync(runtime + "/ao", { recursive: true, mode: 0o700 });
+  await f.listen(() => "", runtime + "/ao/d.sock");
+  await f.run(health, { PATH: process.env.PATH, XDG_RUNTIME_DIR: runtime });
+  const line = f.accepted[0];
+  const info = {
+    socketBytes: Buffer.byteLength(f.path),
+    socket: existsSync(f.path),
+    counted,
+    nodeAccepted: node !== undefined,
+  };
+  if (line === undefined) return { ...info, failure: "no native hello" };
+  return { ...info, ...helloMismatch(line, identity) };
+}
+
 void test("A11 native query matches a live foreground daemon", options, async (t) => {
   const f = fixture(t);
   const child = f.start();
   await once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
   const health = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "daemon.health" });
   const env = { PATH: process.env.PATH };
-  assert.ok((await f.run(health, env)).stdout.includes('"pid":' + String(child.pid)));
+  const result = await f.run(health, env);
+  if (!result.stdout.includes('"pid":' + String(child.pid)))
+    assert.fail(
+      JSON.stringify({
+        health: result,
+        serverExit: child.exitCode,
+        serverErrors: child.errors,
+        ...(await diagnose(f, health)),
+      }),
+    );
   assert.deepEqual(await f.run(raw, env), success(direct(raw)));
   assert.equal(existsSync(f.counter), false);
+});
+
+void test("A11 PATH lookup checks the actual parent of a symlink target", options, async (t) => {
+  const f = fixture(t);
+  const child = f.start();
+  await once(child.stdout, "data", { signal: AbortSignal.timeout(10000) });
+  const health = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "daemon.health" });
+  const local = success(direct(health));
+  mkdirSync(f.dir + "/target/leaf", { recursive: true });
+  symlinkSync(f.dir + "/target/leaf", f.dir + "/link");
+  const env = { PATH: f.dir + "/link/..:" + process.env.PATH };
+  const first = await f.run(health, env);
+  if (process.platform === "darwin") {
+    assert.ok(first.stdout.includes('"pid":' + String(child.pid)), first.stdout);
+    assert.equal(existsSync(f.counter), false);
+  } else assert.deepEqual(first, local);
+  symlinkSync(f.dir + "/python3", f.dir + "/target/python3");
+  assert.deepEqual(await f.run(health, env), local);
+  assert.equal(f.count(), 1);
+  assert.equal(readFileSync(f.counter).length, process.platform === "darwin" ? 1 : 2);
 });
