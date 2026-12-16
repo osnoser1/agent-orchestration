@@ -89,7 +89,7 @@ def measure_sample(orch, inputs, name, argv, *, engine=None):
 
 
 def landing_fixture(work, home):
-    """Give landing a fetched target and expose only Git to the timed CLI."""
+    """Give landing a local origin, a fetched target behind HEAD, and only Git on PATH."""
     git = shutil.which("git")
     if not git:
         raise ValueError("land-check benchmark requires Git")
@@ -99,11 +99,14 @@ def landing_fixture(work, home):
     home.mkdir()
     env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"}
     for args in (
-        ("init", "--quiet", "--template="),
+        ("-c", "init.defaultBranch=main", "init", "--quiet", "--template="),
         ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
          "commit", "--quiet", "--allow-empty", "-m", "Target"),
+        ("remote", "add", "origin", str(work)),
         ("update-ref", "refs/remotes/origin/main", "HEAD"),
         ("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"),
+        ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+         "commit", "--quiet", "--allow-empty", "-m", "Change"),
     ):
         subprocess.run([git, *args], cwd=work, env=env, check=True, capture_output=True, timeout=30)
     return str(bin_dir)
