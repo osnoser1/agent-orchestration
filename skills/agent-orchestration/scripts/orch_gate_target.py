@@ -69,6 +69,7 @@ class Target(NamedTuple):
     span: Span | None = None
     current_base: str | None = None
     range_error: str = ""  # Why Git cannot verify the reviewed range from an explicit --base.
+    held: Target | None = None  # land-check's hold for an omitted --head without a binding, outside the review cap.
 
     @property
     def policy(self):
@@ -450,7 +451,7 @@ def gather(core, a, root, assets, *, state=None):
 
 def _bound_head(core, path, item):
     """An exact manual item binding, never an observation of the live forge."""
-    latest, capped = None, False
+    latest = None
     history = core._sibling_module("orch_selection_history")
     for _, row in history.ranking_rows(core, path, strict=True, cache_writes=False):
         if row.get("event") not in ("review-round", "review-cap"):
@@ -458,8 +459,7 @@ def _bound_head(core, path, item):
         proof = core._map(core._map(row.get("ref_identity")).get("proof"))
         if row.get("ref") == item.ref or (row.get("ref") == core._ledger_ref_key(item.ref) and proof.get("fetch") == item.repo):
             latest = row.get("head")
-            capped |= row["event"] == "review-cap"
-    return latest, capped
+    return latest
 
 
 def _resolve_target(core, a, root, assets, state):
@@ -477,16 +477,16 @@ def _resolve_target(core, a, root, assets, state):
     base = core._review_commit(root, supplied) if explicit and supplied else None
     names = _remote_names(root)
     matches = tuple(core._checkout_forge_remotes(root, item.repo, "\n".join(names))) if item else ()
-    missing_head = ""
+    unbound = ""
     if value is None and item and not state.get("head") and not core._opt_bool(a, "final_review"):
         path = getattr(a, "_manual_review_ledger", None)
-        bound, capped = _bound_head(core, path, item) if matches and path else (None, False)
-        # Cap recovery keeps its checkout default until #910. Ordinary reviews require a matching binding.
+        bound = _bound_head(core, path, item) if matches and path else None
         head, tree = versions.commit_tree(core, root, "HEAD") if path else (None, None)
-        if not capped and (not bound or bound not in (head, tree)):
+        if not bound or bound not in (head, tree):
             known = bound if isinstance(bound, str) and core.COMMIT_SHA.fullmatch(bound) else "unknown"
-            missing_head = f"--head omitted, checkout HEAD {head or 'unknown'}, bound head {known}, current PR head unknown"
-            head, tree = None, None
+            unbound = f"--head omitted, checkout HEAD {head or 'unknown'}, bound head {known}, current PR head unknown"
+        if path:
+            value = "HEAD"  # The review cap keeps main's checkout default until #910; `held` covers the rest.
     else:
         if value is None:
             value = state.get("head") or "HEAD"
@@ -501,16 +501,20 @@ def _resolve_target(core, a, root, assets, state):
             break
         facts[decision] = _gather(core, root, cache, decision, head, base, state.get("base_ref"), _forge_base(core, state),
                                   detail=detail)
-    if missing_head and decision.kind == "unresolved":
-        warning = f"target unknown: {missing_head}; pass --head with the current PR head SHA"
-        decision = decision._replace(reason=missing_head, warnings=(warning,))
+    held = None
+    if unbound:
+        held = decision if value is None else project_remote(names, preferred, matches, {}, None, root, item.repo, (None, "empty"))
+        if held.kind == "unresolved":
+            held = held._replace(reason=unbound, warnings=(f"target unknown: {unbound}; pass --head with the current PR head SHA",))
+        if value is None:
+            decision, held = held, None
     # An explicit --base that Git cannot relate to --head is not an omitted one (#1012 review r1, F14).
     resolved, error = decision.base, ""
     if explicit:
         resolved, error = merge_base(core, root, cache, base, head)
         if head:
             decision = decision._replace(range_error=_range_error(core, root, supplied, base, head, resolved, error))
-    return decision._replace(span=versions.Span(base, resolved, head, tree, error))
+    return decision._replace(span=versions.Span(base, resolved, head, tree, error), held=held)
 
 
 def review(core, a, root, assets):

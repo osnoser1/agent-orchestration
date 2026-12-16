@@ -154,6 +154,21 @@ class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
         self.assertIn("--head", self.land(rc=3))
         self.assertIn("land now", self.land("--head", self.head))
 
+    def test_another_repository_cap_keeps_the_current_head_hold(self):
+        self.ref = "forge.example/team/example#7"
+        self.git("remote", "set-url", "origin", "https://forge.example/fork/example.git")
+        self.range = []
+        self.scope()
+        self.record("bound", self.head)
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "event": "review-cap", "repo": "other",
+                                     "ref": "PR-7", "decision": "final-review"}) + "\n")
+        for options, rc in (((), 3), (("--plan",), 0)):
+            with self.subTest(options=options):
+                output = self.land(*options, rc=rc)
+                self.assertIn("--head omitted", output)
+                self.assertNotIn("land now", output)
+
     def test_snapshot_and_manual_observations_do_not_share_a_cache(self):
         ref = "forge.example/team/example#7"
         self.git("remote", "set-url", "origin", "https://forge.example/team/example.git")

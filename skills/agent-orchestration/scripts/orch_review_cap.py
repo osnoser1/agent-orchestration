@@ -413,6 +413,30 @@ def ordinary_rounds(rows, options=None):
     return max((count for count, _ in numbered_rounds(rows, options or {})), default=0)
 
 
+def cap_reached(rounds, decision, options):
+    """Landing and new reports follow the cap path once a decision exists or the ordinary rounds are spent."""
+    return bool(decision) or ordinary_rounds(rounds, options) >= options["max_rounds"]
+
+
+def landing_capped(core, policy, entries):
+    rounds, decision, _ = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
+    return cap_reached(rounds, decision, policy.options)
+
+
+def landing_may_cap(core, path, ref, options):
+    """A superset of landing_capped for any repository: every distinct report counts as a round."""
+    key, reports = cap_ref_key(core, ref), set()
+    reader = core._sibling_module("orch_selection_history")
+    for pos, row in reader.ranking_rows(core, path, strict=True, cache_writes=False):
+        if (row.get("event") not in ("review-round", "review-cap") or not isinstance(row.get("ref"), str)
+                or cap_ref_key(core, row["ref"]) != key):
+            continue
+        if row["event"] == "review-cap" or row.get("cap_decision"):
+            return True
+        reports.add((row.get("repo"), row.get("run_id") or pos))
+    return len(reports) >= options["max_rounds"]
+
+
 def _reviewed_range(row):
     return row.get("base"), row.get("head")
 
@@ -554,7 +578,7 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
 
 def landing_recovery(core, a, preflight, policy, entries):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
-    if not decision and ordinary_rounds(rounds, policy.options) < policy.options["max_rounds"]:
+    if not cap_reached(rounds, decision, policy.options):
         return None, None, None
     ref = recorded_ref(rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo

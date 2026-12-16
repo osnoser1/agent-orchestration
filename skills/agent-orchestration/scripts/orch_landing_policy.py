@@ -92,6 +92,8 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
             a._manual_review_ledger = gate.path
         reader = core._sibling_module("orch_gate_target")
         target = reader.gather(core, a, repo_dir, view, state=prepared.state if prepared else None)
+        if target.held and not _cap_may_apply(core, a, view, target):
+            target = target.held
         if infer and target.tip and not target.base:
             raise ValueError("pass --base and a checkout containing the head and a unique merge base")
         if (held := reader.admit(core, a, target, gate, replay, repo_dir)) is not None:
@@ -219,7 +221,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         )
     except ValueError as exc:
         return gate.hold(reason, f"hold landing; {exc}")
-    return _LandingPolicy(
+    result = _LandingPolicy(
         queue=queue, target_policy=target_policy,
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
@@ -227,6 +229,31 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         approval_assets=approval_assets, by_label=by_label if item is not None else None,
         ledger_path=path, options=options, required=required,
     )
+    target = getattr(a, "_review_target", None)
+    if target and target.held and not _cap_applies(core, result):
+        return core._sibling_module("orch_gate_target").admit(core, a, target.held, gate, preflight.replay,
+                                                              preflight.repo_dir)
+    return result
+
+
+# The review cap keeps main's checkout HEAD default until #910. A cheap superset of it routes the target
+# holds before the landing repository is known; the exact check of main's recovery follows the policy.
+def _cap_may_apply(core, a, assets, target):
+    options = core._review_options({}, {}) if target.error else core._review_options(assets, target.policy)
+    try:
+        return core._sibling_module("orch_review_cap").landing_may_cap(
+            core, a._manual_review_ledger, core._clean_ref(a.ref), options)
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return True
+
+
+def _cap_applies(core, policy):
+    protocol = core._sibling_module("orch_protocol_advisories")
+    try:
+        entries = list(protocol.review_entries(core._ledger.backend(policy.ledger_path).iter_entries()))
+        return core._sibling_module("orch_review_cap").landing_capped(core, policy, entries)
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return True  # Main's recovery reads the same ledger next and reports the failure.
 
 def _landing_high_risk(core, a, root, policy):
     if a.risk == "high":
