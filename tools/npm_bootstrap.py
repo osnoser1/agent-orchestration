@@ -1,0 +1,434 @@
+"""Plan or perform the one-time npm package and trusted-publisher setup."""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import errno
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import shlex
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import quote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MANIFEST = ROOT / "engine/npm/packages.json"
+NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier", "--no-progress"]
+DEFAULT_NPM_COMMAND = ("npx", "-y", "npm@latest")
+AUTH_URL = re.compile(rb"Authenticate your account at:\s*(https?://[^\s]+)[\r\n]")
+TERMINAL_PREFIX = re.compile(
+    r"(?m)^(?:[\u2800-\u28ff]?\x1b\[[0-?]*[ -/]*[@-~]|"
+    r"[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f])+"
+)
+OTP = b"Enter OTP:"
+DEFAULT_REGISTRY = "https://registry.npmjs.org/"
+PLACEHOLDER = "0.0.0"
+DEPRECATION = "reserved; not yet released"
+OIDC_MARKER = "0.0.1-reserved.0"
+RELEASE_POLICY = {"name": "v*", "type": "tag"}
+
+
+class Hold(Exception):
+    def __init__(self, reason, command):
+        self.reason = reason
+        self.command = command
+
+
+def load_npm_manifest(path):
+    data = json.loads(path.read_text())
+    wrapper, platforms = data["wrapper"], data["platforms"]
+    packages = [wrapper, *platforms]
+    name_pattern = r"@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*"
+    names = [package["name"] for package in packages]
+    if len(names) != len(set(names)) or not all(re.fullmatch(name_pattern, name) for name in names):
+        raise ValueError("package names")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", wrapper["bin"]):
+        raise ValueError("wrapper bin")
+    for package in platforms:
+        if (package["os"] not in (["linux"], ["darwin"]) or
+                package["cpu"] not in (["x64"], ["arm64"]) or
+                (package.get("libc") not in (["glibc"], ["musl"]) if package["os"] == ["linux"]
+                 else "libc" in package)):
+            raise ValueError("platform selectors")
+    trust = data["trusted_publisher"]
+    for key, pattern in {
+        "repository": r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+",
+        "file": r"[a-zA-Z0-9_.-]+\.ya?ml",
+        "environment": r"[^\x00-\x1f\x7f]+",
+    }.items():
+        if not re.fullmatch(pattern, trust[key]):
+            raise ValueError(f"trusted publisher {key}")
+    placeholder = data["placeholder"]
+    registry = urlsplit(data.get("registry", DEFAULT_REGISTRY))
+    if (registry.scheme not in ("https", "http") or not registry.hostname or
+            registry.username or registry.password or registry.query or registry.fragment):
+        raise ValueError("registry URL")
+    max_age = data.get("reservation_max_age_hours", 36)
+    if (placeholder["version"] != PLACEHOLDER or placeholder["tag"] != "latest" or
+            type(max_age) is not int or max_age <= 0):
+        raise ValueError("placeholder settings")
+    return packages, trust, registry.geturl().rstrip("/") + "/", timedelta(hours=max_age)
+
+
+class NpmCommand:
+    def __init__(self, prefix, registry, packages):
+        self.prefix = prefix
+        self.registry = registry
+        scopes = sorted({package["name"].split("/", 1)[0] for package in packages})
+        self.scope_flags = [f"--{scope}:registry={registry}" for scope in scopes]
+        self.env = {**os.environ, "npm_config_registry": registry, "NPM_CONFIG_REGISTRY": registry,
+                    **{f"npm_config_{scope}:registry": registry for scope in scopes}}
+
+    def command(self, *args):
+        """Trust subcommands reject scope flags and use the unscoped registry."""
+        scope_flags = () if args[0] == "trust" else self.scope_flags
+        return [*self.prefix, *args, f"--registry={self.registry}", *scope_flags]
+
+    def read(self, command):
+        return read(command, self.env, NPM_OPTIONS)
+
+
+def read(command, env=None, options=()):
+    try:
+        return subprocess.run([*command, *options], stdin=subprocess.DEVNULL, env=env,
+                              capture_output=True, text=True, errors="replace")
+    except OSError:
+        raise Hold(f"{command[0]} could not start", command) from None
+
+
+def error_code(result):
+    try:
+        return json.loads(result.stdout)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        match = re.search(r"(?m)^npm error code (E[A-Z0-9]+)$", result.stderr)
+        return match[1] if match else None
+
+
+def view(npm, package, *fields):
+    command = npm.command("view", package, *fields, "--json", "--prefer-online", "--no-offline")
+    result = npm.read(command)
+    if result.returncode:
+        if error_code(result) == "E404":
+            return None
+        raise Hold(f"could not read package metadata for {package}", command)
+    try:
+        return json.loads(result.stdout) if result.stdout.strip() else {}
+    except ValueError:
+        raise Hold(f"could not interpret package metadata for {package}", command) from None
+
+
+def view_records(data):
+    return data if isinstance(data, list) else [data]
+
+
+def has_provenance(data):
+    for entry in view_records(data):
+        if isinstance(entry, dict) and entry.get("version") == OIDC_MARKER:
+            attestations = entry.get("dist.attestations", {})
+            provenance = attestations.get("provenance", {}) if isinstance(attestations, dict) else {}
+            predicate = provenance.get("predicateType", "") if isinstance(provenance, dict) else ""
+            if isinstance(predicate, str) and predicate.startswith("https://slsa.dev/provenance/"):
+                return True
+    return False
+
+
+def reservation_state(npm, name, max_age):
+    metadata = view(npm, f"{name}@{PLACEHOLDER}", "time", "deprecated")
+    marker = view(npm, f"{name}@reserved", "version", "dist.attestations")
+    if metadata is None:
+        return False, False
+    for entry in view_records(metadata):
+        if not isinstance(entry, dict):
+            continue
+        timestamps = entry.get("time", entry)
+        try:
+            published = datetime.fromisoformat(timestamps[PLACEHOLDER].replace("Z", "+00:00"))
+            expired = datetime.now(timezone.utc) - published > max_age
+        except (KeyError, AttributeError, ValueError, TypeError):
+            continue
+        return entry.get("deprecated") != DEPRECATION, expired and not has_provenance(marker)
+    raise Hold(f"could not determine placeholder publication time for {name}",
+               npm.command("view", f"{name}@{PLACEHOLDER}", "time", "--json"))
+
+
+def publishers(npm, name, target, retry):
+    command = npm.command("trust", "list", name)
+    output = TERMINAL_PREFIX.sub("", run_pty(npm, command, ROOT, retry, capture=True))
+    blocks = re.split(r"(?m)^type: ", output)[1:]
+    if not blocks and f"No trust configurations found for package ({name})" in output.splitlines():
+        return "absent", []
+    matches = []
+    for block in blocks:
+        lines = ("type: " + block).strip().splitlines()
+        pairs = [line.split(": ", 1) for line in lines]
+        if any(len(pair) != 2 for pair in pairs) or len({pair[0] for pair in pairs}) != len(pairs):
+            return "mismatch", []
+        entry = dict(pairs)
+        identifier = entry.get("id", "")
+        if (entry != {"type": "github", "id": identifier, "permissions": "publish",
+                      **{key: target[key] for key in ("repository", "file", "environment")}}
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier)):
+            return "mismatch", []
+        matches.append(identifier)
+    return ("present", matches) if matches and len(set(matches)) == len(matches) else ("mismatch", [])
+
+
+def forward_auth(pending, interactive, retry):
+    while match := AUTH_URL.search(pending):
+        url = match[1].decode("ascii", errors="replace")
+        try:
+            address = urlsplit(url)
+        except ValueError:
+            raise Hold("npm printed an invalid authentication URL", retry) from None
+        if (address.hostname and not address.username and not address.password
+                and url.isascii() and url.isprintable()):
+            print(f"need: npm-2fa {url}", flush=True)
+        pending = pending[match.end():]
+    while OTP in pending:
+        print("need: npm-2fa otp", flush=True)
+        if not interactive:
+            raise Hold("npm requires an authenticator code in an interactive terminal", retry)
+        pending = pending.split(OTP, 1)[1]
+    return pending[-4096:]
+
+
+def run_pty(npm, command, cwd, retry, capture=False):
+    """Give npm the terminals it needs for EOTP and suppress all non-prompt output."""
+    master, slave = pty.openpty()
+    interactive = sys.stdin.isatty()
+    try:
+        with subprocess.Popen([*command, *NPM_OPTIONS,
+                               "--no-browser", "--no-json", "--no-color"],
+                              cwd=cwd, env=npm.env, stdin=None if interactive else slave,
+                              stdout=slave, stderr=slave, start_new_session=True) as process:
+            os.close(slave)
+            slave = None
+            pending = b""
+            output = bytearray()
+            try:
+                while True:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError as error:
+                        if error.errno != errno.EIO:
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    if capture:
+                        output.extend(chunk)
+                    pending = forward_auth(pending + chunk, interactive, retry)
+            except BaseException:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                raise
+            if process.wait():
+                raise Hold("npm command failed; rerun to inspect current state",
+                           command if capture else retry)
+            return output.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    except OSError:
+        raise Hold("could not run npm command", command) from None
+    finally:
+        os.close(master)
+        if slave is not None:
+            os.close(slave)
+
+
+def deprecate_placeholder(npm, name, retry):
+    run_pty(npm, npm.command("deprecate", f"{name}@{PLACEHOLDER}", DEPRECATION), ROOT, retry)
+
+
+def publish_placeholder(npm, package, target, retry):
+    name = package["name"]
+    with TemporaryDirectory(prefix="orch-npm-reservation-") as directory:
+        metadata = {key: package[key] for key in ("name", "os", "cpu", "libc") if key in package}
+        metadata["version"] = PLACEHOLDER
+        path = Path(directory)
+        (path / "package.json").write_text(json.dumps(metadata), encoding="utf-8")
+        repo = target["repository"]
+        (path / "README.md").write_text(
+            f"This package name is reserved. Releases: https://github.com/{repo}/releases\n",
+            encoding="utf-8")
+        command = npm.command("publish", "--access", "public", "--ignore-scripts", "--tag=latest",
+                              "--no-dry-run", "--no-provenance")
+        run_pty(npm, command, directory, retry)
+    deprecate_placeholder(npm, name, retry)
+    command = npm.command("dist-tag", "ls", name)
+    result = npm.read(command)
+    if result.returncode:
+        raise Hold(f"could not read reservation dist-tags for {name}", command)
+    tags = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+    print(f"latest: {name} {tags.get('latest', 'unset')}")
+
+
+def environment(target, apply):
+    endpoint = f"repos/{target['repository']}/environments/{quote(target['environment'], safe='')}"
+    check = ["gh", "api", endpoint]
+    create = [*check, "--method", "PUT", "-F", "deployment_branch_policy[protected_branches]=false",
+              "-F", "deployment_branch_policy[custom_branch_policies]=true"]
+    rules = f"{endpoint}/deployment-branch-policies"
+    list_rules = ["gh", "api", rules, "--paginate", "--slurp"]
+    add_tag = ["gh", "api", rules, "--method", "POST", "-f", "name=v*", "-f", "type=tag"]
+    result = read(check)
+    if result.returncode and "(HTTP 404)" not in result.stderr:
+        raise Hold("could not check GitHub environment", check)
+    print(f"environment: {target['environment']} {'absent' if result.returncode else 'present'}")
+    if not apply:
+        return None
+    try:
+        policy = None if result.returncode else json.loads(result.stdout).get("deployment_branch_policy")
+    except (AttributeError, ValueError):
+        raise Hold("could not interpret GitHub environment", check) from None
+    if not policy or not policy.get("custom_branch_policies") or policy.get("protected_branches"):
+        result = read(create)
+        if result.returncode:
+            return environment_failure(create, result)
+    result = read(list_rules)
+    if result.returncode:
+        return environment_failure(list_rules, result)
+    try:
+        policies = [{key: rule.get(key) for key in RELEASE_POLICY}
+                    for page in view_records(json.loads(result.stdout)) for rule in page["branch_policies"]]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise Hold("could not interpret GitHub deployment policies", list_rules) from None
+    if policies == [RELEASE_POLICY]:
+        return None
+    if policies:
+        raise Hold("GitHub environment must allow only deployment tag v*", list_rules)
+    result = read(add_tag)
+    if result.returncode:
+        return environment_failure(add_tag, result)
+    print(f"environment: {target['environment']} restricted to tags v*")
+    return None
+
+
+def environment_failure(command, result):
+    if any(f"(HTTP {code})" in result.stderr for code in (401, 403, 404)):
+        print(f"environment: administrator must run {shlex.join(command)}", flush=True)
+        return command
+    raise Hold("could not configure GitHub environment", command)
+
+
+def npm_authenticated(npm):
+    whoami = npm.command("whoami", "--json")
+    identity = npm.read(whoami)
+    if identity.returncode:
+        if error_code(identity) in ("ENEEDAUTH", "E401"):
+            print(f"need: {shlex.join(npm.command('login', '--auth-type=web'))}")
+            return False
+        raise Hold("npm could not check authentication", whoami)
+    return True
+
+
+def bootstrap(args, retry):
+    try:
+        prefix = shlex.split(os.environ.get("AO_NPM_COMMAND", "")) or DEFAULT_NPM_COMMAND
+    except ValueError:
+        raise Hold("invalid AO_NPM_COMMAND quoting",
+                   ["env", "AO_NPM_COMMAND=", *retry]) from None
+    try:
+        packages, target, registry, max_age = load_npm_manifest(args.manifest)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        raise Hold("invalid package manifest; correct its path or contents", retry) from None
+
+    npm = NpmCommand(prefix, registry, packages)
+    if not npm_authenticated(npm):
+        return 1
+
+    plan = []
+    due = []
+    mismatch = []
+    for package in packages:
+        name = package["name"]
+        version = view(npm, name, "version", "--tag=latest")
+        exists = version is not None
+        deprecate, expired = reservation_state(npm, name, max_age) if exists else (False, False)
+        status, ids = ("unchecked", []) if args.skip_trust else (
+            publishers(npm, name, target, retry) if exists else ("absent", []))
+        if expired:
+            due.append(name)
+        if status == "mismatch":
+            mismatch.append(name)
+        renew = args.renew_trust and status == "present"
+        action = "hold" if status == "mismatch" else (
+            "renew-trust" if expired or renew else ("configure-trust" if status == "absent" else "skip"))
+        if not exists:
+            action = "publish-placeholder" if args.skip_trust else "publish-placeholder-and-configure-trust"
+        elif deprecate and action == "skip":
+            action = "deprecate-placeholder"
+        plan.append((package, exists, deprecate, status, ids if renew else []))
+        print(json.dumps({"name": name, "registry": registry, "exists_on_npm": exists,
+                          "latest_is_placeholder": PLACEHOLDER in view_records(version),
+                          "trusted_publisher": status, "action": action}))
+
+    if mismatch:
+        raise Hold(f"review the trusted publisher for {mismatch[0]} before retrying",
+                   npm.command("trust", "list", mismatch[0], "--json"))
+    if due and not (args.apply and args.renew_trust):
+        print(f"action: renew trust (--renew-trust) | packages: {', '.join(due)}", flush=True)
+        return 1
+
+    manual = environment(target, args.apply)
+    if not args.apply:
+        return 0
+    for package, exists, deprecate, status, ids in plan:
+        name = package["name"]
+        if not exists:
+            publish_placeholder(npm, package, target, retry)
+        elif deprecate:
+            deprecate_placeholder(npm, name, retry)
+        if manual:
+            continue
+        for identifier in ids:
+            command = npm.command("trust", "revoke", name, "--id", identifier, "--no-dry-run")
+            run_pty(npm, command, ROOT, retry)
+        if status == "absent" or ids:
+            command = npm.command("trust", "github", name, "--file", target["file"], "--repo",
+                                  target["repository"], "--env", target["environment"],
+                                  "--allow-publish", "--yes", "--no-dry-run")
+            run_pty(npm, command, ROOT, retry)
+            if publishers(npm, name, target, retry)[0] != "present":
+                raise Hold(f"could not verify publish trust for {name}",
+                           npm.command("trust", "list", name, "--json"))
+
+    print("checklist: Run the first OIDC publish within two days of creating trust.")
+    print("checklist: Run --renew-trust with --apply to replace matching expired entries before publishing.")
+    print("checklist: After the first trusted publish, enable "
+          "'Require two-factor authentication and disallow tokens' on each package.")
+    if manual:
+        print(f"need: {shlex.join(manual)}")
+        return 1
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="perform the planned setup")
+    parser.add_argument("--manifest", type=Path,
+                        default=os.environ.get("AO_NPM_PACKAGES_MANIFEST", DEFAULT_MANIFEST),
+                        help="override the engine npm package manifest")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--skip-trust", action="store_true", help="claim package names without configuring trust")
+    modes.add_argument("--renew-trust", action="store_true", help="replace matching trust by ID")
+    args = parser.parse_args(argv)
+    retry = ["python3", str(Path(__file__).resolve()), *argv]
+    try:
+        return bootstrap(args, retry)
+    except Hold as error:
+        print(f"hold: {error.reason} | next: {shlex.join(error.command)}", flush=True)
+        return 1
+    except (KeyboardInterrupt, OSError):
+        print(f"hold: bootstrap interrupted or local I/O failed | next: {shlex.join(retry)}",
+              flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
