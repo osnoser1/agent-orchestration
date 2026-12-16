@@ -160,8 +160,9 @@ Set `preferences.daemon.durability: on` to sync keyed mutations before
 success on every transport. Start or restart the daemon with
 `daemon --foreground` to load the setting. The CLI, local `--rpc`,
 `AO_NO_DAEMON=1` and daemon-down fallback use the same barrier with one
-command per group. Durability is global only. Each process reads it once
-and ignores harness overrides.
+command per group. Each process reads durability once from the global
+assets file (`AGENT_ORCHESTRATION_ASSETS` or the default path).
+Neither `--assets` nor a harness override changes durability.
 If preferences are unreadable, replay falls back to the default `off`.
 Each command takes its usual locks. Local writers can run between commands.
 

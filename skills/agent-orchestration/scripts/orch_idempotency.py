@@ -27,7 +27,7 @@ def execute(core, args, invoke):
     _sweep(core, root, now, expiry)
     fingerprint = _fingerprint(args)
     group = core._ledger._group
-    durable = group or _local_durable(core, assets)
+    durable = group or _local_durable(core)
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
@@ -56,16 +56,17 @@ def execute(core, args, invoke):
 _durable = None
 
 
-def _local_durable(core, assets):
+def _local_durable(core):
     global _durable
     if _durable is None:
-        _durable = _read_durability(core, assets)
+        _durable = _read_durability(core)
     return _durable
 
 
-def _read_durability(core, assets):
+def _read_durability(core):
     if getattr(core._ledger, "_direct_worker", False):
         return False
+    assets = core.def_assets()
     try:
         with open(assets, "rb") as handle:
             text = handle.read()

@@ -173,9 +173,10 @@ class GlobalPreference(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(IDEMPOTENCY, "_durable", None, create=True):
             path = Path(tmp) / "assets.yaml"
             path.write_text(preferences("on"))
-            self.assertTrue(IDEMPOTENCY._local_durable(orch, str(path)))
-            path.write_text(preferences("off"))
-            self.assertTrue(IDEMPOTENCY._local_durable(orch, str(path)))
+            with patch.dict(os.environ, AGENT_ORCHESTRATION_ASSETS=str(path)):
+                self.assertTrue(IDEMPOTENCY._local_durable(orch))
+                path.write_text(preferences("off"))
+                self.assertTrue(IDEMPOTENCY._local_durable(orch))
 
     def test_real_reader_for_split_keys_and_unicode_spaces(self):
         for key in ("durability\n      ", '"durability" # sync\n      ', "durability\u00a0", "durability\u2009",
@@ -192,7 +193,8 @@ class GlobalPreference(unittest.TestCase):
         with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "assets.yaml"
             path.write_text(text)
-            with patch.object(IDEMPOTENCY, "_durable", None, create=True), \
+            with patch.dict(os.environ, AGENT_ORCHESTRATION_ASSETS=str(path)), \
+                    patch.object(IDEMPOTENCY, "_durable", None, create=True), \
                     patch.object(orch._assets, "_parse_assets", wraps=orch._assets._parse_assets) as reader:
-                self.assertIs(IDEMPOTENCY._local_durable(orch, str(path)), enabled)
+                self.assertIs(IDEMPOTENCY._local_durable(orch), enabled)
                 self.assertEqual(reader.call_count, int(parsed))
