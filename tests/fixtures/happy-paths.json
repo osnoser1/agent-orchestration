@@ -649,6 +649,13 @@
           {"orch": ["board", "--assets", "effective-priority/settings.yaml", "--ledger", "effective-priority/ledger.jsonl", "--plans-dir", "effective-priority/plans", "--now", "2026-11-20T21:00:00Z", "--publish", "effective-priority/board.json"], "response": "ok: 1 item(s) across 1 plan(s); none needs the owner", "payload_contains": {"effective-priority/board.json": ["filed P3 | effective P2", "note: priority: example/project#7"]}}
         ]
       }
+    },
+    {
+      "steps": {
+        "retro-filed-evidence-exemption": [
+          {"orch": ["retro-check", "--repo", "example", "--dispatch", "#7", "--assets", "priority-filed/settings.yaml", "--ledger", "priority-filed/ledger.jsonl", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch #7 (P1, exempt from the daily cap) through Steps 2-5 with its lane (references/improvement.md)", "line_counts": {"priority-filed/ledger.jsonl": 13}}
+        ]
+      }
     }
   ]
 }
