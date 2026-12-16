@@ -304,6 +304,17 @@ class Scaling(unittest.TestCase):
 
 
 class PerformanceGuard(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("git"), "land-check benchmark requires Git")
+    def test_land_check_sample_has_a_resolvable_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, home = Path(tmp) / "work", Path(tmp) / "home"
+            shutil.copytree(ROOT / "tests/fixtures/golden/input", work)
+            env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
+                   "PATH": performance.landing_fixture(work, home), "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml")}
+            done = run_cli(ROOT / performance.ENTRY, *performance.commands()["land-check"], cwd=work, env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_tighter_of_absolute_and_relative_limits_wins(self):
         lines = []
         self.assertTrue(performance.compare({"relative": 121, "absolute": 151, "boundary": 120},
