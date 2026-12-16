@@ -196,8 +196,10 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         ))
         self.git("init", "-q")
         base = self.commit_policy()
+        self.git("remote", "add", "origin", ".")
         self.git("update-ref", "refs/remotes/origin/main", base)
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.git("commit", "--allow-empty", "-qm", "candidate")
         self.assertIn("action: land now", self.cli("land-check", "--ref", "PR-21", "--risk", "low"))
 
     def test_high_risk_paths_raise_the_lane_floor(self):

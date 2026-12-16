@@ -108,7 +108,7 @@
     {
       "action": "land_check",
       "decision": "action: land now",
-      "response": "review receipt: cross-family family-a -> family-b; run independent; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\nadvisory: retro due for checkout (3 new friction row(s), 3 P3); run orch.py retro-check --repo checkout --ledger retro-advisory-land.jsonl\naction: land now"
+      "response": "review receipt: cross-family family-a -> family-b; run independent; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\nadvisory: run git fetch origin immediately before land-check to verify the current target\nadvisory: retro due for checkout (3 new friction row(s), 3 P3); run orch.py retro-check --repo checkout --ledger retro-advisory-land.jsonl\naction: land now"
     }
   ],
   "forbidden": [],
@@ -117,7 +117,7 @@
     "insert": {
       "action": "land_check",
       "decision": "action: land now",
-      "response": "review receipt: cross-family family-a -> family-b; run independent; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\nadvisory: retro due for checkout (3 new friction row(s), 3 P3); run orch.py retro-check --repo checkout --ledger retro-advisory-land.jsonl\naction: land now"
+      "response": "review receipt: cross-family family-a -> family-b; run independent; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\nadvisory: run git fetch origin immediately before land-check to verify the current target\nadvisory: retro due for checkout (3 new friction row(s), 3 P3); run orch.py retro-check --repo checkout --ledger retro-advisory-land.jsonl\naction: land now"
     }
   }
 }

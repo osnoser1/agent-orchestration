@@ -204,8 +204,12 @@ def _unverified_review_base(core, a, root, base, head, resolved, tip):
 
 
 def review_merge_base(core, a, root, base, head, *, required=True):
+    target = getattr(a, "_review_target", None)
+    tip = target.tip if target else None
+    # A known target tip is the ancestry evidence. Without one, as for a target that contains the
+    # head or an ambiguous remote, discover the fetched default tip as main does (#1012 review r1, F15).
     result = core._landing_preflight.resolve_review_base(
-        core, root, head, supplied=base, discover_ref=core._opt_str(a, "ref") or "",
+        core, root, head, supplied=base, target_tip=tip, discover_ref=None if tip else core._opt_str(a, "ref") or "",
     )
     if result.base:
         return result.base

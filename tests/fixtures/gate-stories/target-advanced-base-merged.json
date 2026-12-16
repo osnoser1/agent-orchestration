@@ -1,0 +1,10 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "commits": {"T": {"policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n", "parent": "B"}, "M": {"policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n", "parent": ["T", "H"]}}, "branches": {"refs/remotes/origin/main": "M"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "harness": "t3", "review_base": "T", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "result": "clean", "range": "{B}..{H}", "text": "review complete", "messages": ["(merge-base)", "head already in target main"]}, "messages": ["(merge-base)", "head already in target main", "cannot verify --base"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["head already in target main"]}, "messages": ["head already in target main", "land now"]}
+  ]
+}

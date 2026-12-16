@@ -53,7 +53,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertFalse(self.ledger.exists())
 
     def test_text_only_delta_accepts_fragments_and_rejects_code(self):
-        self.policy.write_text('- Repo-name: example\n'
+        self.configure_target('- Repo-name: example\n'
                                '- Review-options: {"changelog_fragment_dir": "changes"}\n')
         prior = self.head
         self.record("initial", prior)
@@ -77,11 +77,11 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"review base: {tip} -> {self.base} (merge-base)", out)
         self.assertIn(f"action: diff-check {prior}..{text_head}", out)
         behaviour.fixture_target(self.checkout, self.env, self.base)
-        self.policy.write_text('- Repo-name: example\n'
+        self.advance_policy('- Repo-name: example\n'
                                '- Review-options: {"changelog_fragment_dir": "changes", "text_only_paths": []}\n')
         self.assertIn("text_only_paths is explicitly set to []", self.cli(*args, text_head, rc=1))
         self.assertIn("re-review the delta", self.land(risk="low", rc=3))
-        self.policy.write_text('- Repo-name: example\n'
+        self.advance_policy('- Repo-name: example\n'
                                '- Review-options: {"text_only_paths": ["changes/"]}\n')
         code_head = self.advance("Change application code")
         out = self.cli(*args, code_head, rc=1)
@@ -96,7 +96,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.check_fragment_front_matter("\ufeff")
 
     def check_fragment_front_matter(self, prefix):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
         fragment = self.checkout / "changes" / "note.md"
         fragment.parent.mkdir()
         fragment.write_text(prefix + "---\nbump: patch\n---\n- Initial text.\n")
@@ -132,10 +132,10 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
             return output
 
         self.assertIn("neither text_only_paths nor a changelog fragment directory is configured", action())
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": true}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"text_only_paths": true}\n')
         self.assertIn('repair Review-options', action())
         self.assertIn('"text_only_paths": true', action())
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
         self.assertIn(f"head {prior} equals the prior head", action(current=prior))
         self.assertIn("not a descendant", action(current=self.base))
         self.assertIn("no prior review row", action(previous=self.base))
@@ -152,7 +152,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             "preferences: {review: {reviewer_runs_ci_suites: true}}\n")
         self.assertIn("reviewer_runs_ci_suites: true", self.cli(*args))
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"reviewer_runs_ci_suites": false}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"reviewer_runs_ci_suites": false}\n')
         self.assertIn("reviewer_runs_ci_suites: false", self.cli(*args))
 
     def test_github_checks_use_only_success_from_the_review_head(self):
@@ -216,23 +216,24 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
 
     def test_policy_can_keep_the_pre_cap_hold(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.record("follow-ups", self.head, "--finding-class", "follow-up", result="findings")
         assets.write_text("preferences: {review: {block_followups_before_cap: true}}\n")
         self.assertIn("review findings: follow-ups", self.land(risk="low", rc=3))
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": false}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"block_followups_before_cap": false}\n')
+        self.record("overridden", self.head, "--finding-class", "follow-up", result="findings")
         self.assertIn("action: land now", self.land(risk="low"))
         assets.unlink()
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
-        self.assertIn("review findings: follow-ups", self.land(risk="low", rc=3))
+        self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.assertIn("review findings: overridden", self.land(risk="low", rc=3))
 
     def test_clean_followups_obey_pre_cap_policy(self):
         self.scope()
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
         out = self.record("clean-followups", self.head, "--finding-class", "follow-up")
         self.assertIn("action: fix the findings and re-review the delta", out)
         self.assertIn("review findings: clean-followups", self.land(risk="low", rc=3))
-        self.policy.write_text('- Repo-name: example\n')
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_resolution_source_cannot_resolve_redesign_finding(self):
@@ -256,7 +257,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         for policy, kind, expected in ((True, "follow-up", (True, False)), (False, "other", (False, True)),
                                        (True, "other", (True, True))):
             with self.subTest(policy=policy, kind=kind):
-                self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": '
+                self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": '
                                        + str(policy).lower() + '}\n')
                 out = self.record("attempt", self.head, "--finding-class", kind, "--resolves", "original",
                                   result="findings", rc=1)
@@ -299,7 +300,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_nonblocking_can_amend_a_classified_follow_up(self):
-        self.policy.write_text('- Repo-name: example\n'
+        self.configure_target('- Repo-name: example\n'
                                '- Review-options: {"max_rounds": 2, "block_followups_before_cap": true}\n')
         previous = self.head
         self.record("follow-up", previous, "--finding-class", "follow-up", result="findings")
@@ -357,7 +358,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_cap_preserves_other_resolution(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 2}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"max_rounds": 2}\n')
         previous = self.head
         self.record("original", previous, "--finding-class", "other", result="findings")
         current = self.advance("Fix the original finding")
@@ -398,7 +399,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_nonblocking_cannot_close_redesign_or_regression(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"stop_on_regression": false}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"stop_on_regression": false}\n')
         for result in ("regression", "design-gap"):
             self.record(result, self.head, "--finding-class", "follow-up", result=result)
             out = self.record("review", self.head, "--finding-class", "follow-up", "--resolves", result,
@@ -406,7 +407,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
             self.assertIn("clean independent review", out)
 
     def test_resolution_requires_only_nonblocking_findings_even_at_cap(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 2, '
+        self.configure_target('- Repo-name: example\n- Review-options: {"max_rounds": 2, '
                                '"stop_on_regression": false, "after_cap_blocking": []}\n')
         previous = self.head
         self.record("original", previous, "--finding-class", "security", result="findings")
@@ -432,7 +433,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("original", self.land(rc=3))
 
     def test_nonblocking_resolution_requires_policy_and_range_coverage(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
         previous = self.head
         self.record("original", previous, "--finding-class", "security", result="findings")
         current = self.advance("Fix the finding")
@@ -440,12 +441,12 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         out = self.record("attempt", current, "--delta-from", previous, *args, result="findings", rc=1)
         self.assertIn("record this report with orch.py review-round", out)
         self.assertIn("block_followups_before_cap", out)
-        self.policy.write_text("- Repo-name: example\n")
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         out = self.record("attempt", current, *args, result="findings", rc=1)
         self.assertIn("outside review attempt's range", out)
         self.record("attempt", current, "--delta-from", previous, *args, result="findings")
         self.assertIn("action: land now", self.land())
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
         self.assertIn("original", self.land(rc=3))
 
     def test_landing_uses_review_report_for_a_new_resolution(self):
@@ -470,7 +471,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_implementer_run_cannot_record_or_amend_a_resolution(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         previous = self.head
         self.record("findings", previous, "--finding-class", "security", result="findings")
         current = self.advance("Fix findings")
@@ -509,7 +510,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertNotIn("amend with", hold)
 
     def test_pre_cap_follow_up_full_review_leaves_predecessor_findings_open(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 5}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"max_rounds": 5}\n')
         previous = self.head
         self.record("original", previous)
         current = self.advance("Update the index")

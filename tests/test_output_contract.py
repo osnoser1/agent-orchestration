@@ -418,11 +418,17 @@ class OrchContract(unittest.TestCase):
         ]
         for i in range(15):
             lines += ["  - kind: preferred-review", "    ref: PR-37", "    needs: '!anthropic/T4'" if i == 0 else f"    needs: need-{i:02d}"]
+        from tools import behaviour
+        checkout = Path(w.dir) / "landing"
+        checkout.mkdir(exist_ok=True)
+        env = behaviour.fixture_env(checkout)
+        base, _ = behaviour.fixture_checkout(checkout, env)
+        behaviour.fixture_target(checkout, env, base)
         lc_assets = w.write("\n".join(lines) + "\n", "land-check-assets.yaml")
         avail = "claude:claude-opus-5-5,antigravity:gemini-4-neon"
         return [
             Case(["land-check", "--ref", "PR-37", "--risk", "low", *w.common(lc_assets)], 2, ORCH_FINAL, rc=3, env=w.env, cwd=w.dir, shows=("determine the target tip",)),
-            Case(["land-check", "--ref", "PR-37", "--risk", "high", "--available", avail, *w.common(lc_assets)], 13, ORCH_FINAL, rc=3,
+            Case(["land-check", "--repo", str(checkout), "--ref", "PR-37", "--risk", "high", "--available", avail, *w.common(lc_assets)], 13, ORCH_FINAL, rc=3,
                  env=w.env, cwd=w.dir, shows=("followup: preferred-review PR-37", "hold landing until")),
         ]
 

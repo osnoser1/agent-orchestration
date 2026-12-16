@@ -20,7 +20,6 @@ class MergeResolutions(MergeFixture, unittest.TestCase):
                  "--author", "pool-b:engine-b@high", "--author-role", "implementer")
         _, base, merge = self.merge_update(True, old_head=fixed)
         scopes = self.ledger.read_text()
-        policy = self.policy.read_text()
         full = (f'orch.py review-round --repo-dir {self.checkout} --ref {self.ref} --base {self.base} '
                 f'--head {fixed} --implementer engine-b --catalog {self.catalog} --run-id "$REVIEW_RUN_ID" '
                 '--reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"')
@@ -42,9 +41,8 @@ class MergeResolutions(MergeFixture, unittest.TestCase):
         ):
             with self.subTest(target=target, remaining=remaining, condition=condition):
                 self.ledger.write_text(scopes)
-                self.policy.write_text(policy.replace('"cross_family_high_risk": true',
-                                                      '"block_followups_before_cap": true')
-                                       if condition == "blocked" else policy)
+                options = json.dumps({"block_followups_before_cap": condition == "blocked"})
+                self.advance_policy(f"- Repo-name: example\n- Review-options: {options}\n", base=base)
                 classes = ("--finding-class", target) if target else ()
                 self.record("finding", old, *classes, result="findings")
                 if condition == "implementer":
@@ -67,6 +65,7 @@ class MergeResolutions(MergeFixture, unittest.TestCase):
                     self.assertTrue(output.strip().endswith(retry), output)
 
     def test_merge_only_cannot_resolve_findings(self):
+        self.configure_target('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
         self.scope()
         old, base, merge = self.merge_update(False)
         for kind in ("security", "data-loss"):
@@ -77,7 +76,7 @@ class MergeResolutions(MergeFixture, unittest.TestCase):
         self.record("merge", merge, "--merge-from", f"{self.base}..{old}", base=base)
         self.assertIn("hold landing", self.land(risk="low", rc=3))
 
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        (self.root / "pools.yaml").write_text("preferences: {review: {block_followups_before_cap: false}}\n")
         self.base = base
         fixed = self.advance("fix both findings after merge")
         resolves = ("--delta-from", merge, "--resolves", "security", "--resolves", "data-loss")

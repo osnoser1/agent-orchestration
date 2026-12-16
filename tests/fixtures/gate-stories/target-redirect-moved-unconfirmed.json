@@ -1,0 +1,10 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/fork/checkout.git", "upstream": "https://forge.example/test/checkout.git"}, "commits": {"F": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n- Prod-remote: upstream\n"}, "T": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n- Prod-remote: origin\n"}}, "branches": {"refs/remotes/origin/HEAD": null, "refs/remotes/origin/main": "F"}, "advertised": {"origin": {"commit": "T", "server_only": true}}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n- Prod-remote: upstream\n",
+  "events": [
+    {"event": "report", "run": "review", "result": "clean", "args": ["--reviewer", "pool-c:engine-z@high"], "expect": {"rc": 0, "messages": ["checkout fetch origin main", "redirects to unconfirmed upstream"]}, "messages": ["checkout fetch origin main", "redirects to unconfirmed upstream"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["checkout fetch origin main"]}, "messages": ["checkout fetch origin main", "land now"]}
+  ]
+}

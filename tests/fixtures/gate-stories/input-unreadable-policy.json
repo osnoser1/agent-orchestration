@@ -1,0 +1,13 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "unreadable_target_policy": true,
+  "head_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":false}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "harness": "t3", "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["repair live base policy"]}, "messages": ["repair live base policy"]},
+    {"event": "report", "harness": "t3", "args": ["--reviewer", "pool-c:engine-z@high"], "run": "review", "result": "clean", "expect": {"rc": 0, "result": "clean", "text": "review complete", "messages": ["repair live base policy"]}, "messages": ["repair live base policy"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["repair live base policy", "record a cross-family review"]}, "messages": ["repair live base policy", "record a cross-family review"]}
+  ]
+}

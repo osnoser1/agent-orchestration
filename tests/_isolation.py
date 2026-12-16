@@ -94,15 +94,20 @@ def isolate_module():
     stack.enter_context(protect_paths(*protected))
 
 
+def _cli_env(env):
+    child_env = dict(os.environ if env is None else env)
+    for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
+        child_env.setdefault(key, os.environ[key])
+    child_env["USERPROFILE"] = child_env["HOME"]
+    return child_env
+
+
 def run_cli(script, *args, env=None, **kwargs):
     import subprocess
 
     if not _protected:
         raise AssertionError("register isolate_module as setUpModule before running a CLI test")
-    child_env = dict(os.environ if env is None else env)
-    for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
-        child_env.setdefault(key, os.environ[key])
-    child_env["USERPROFILE"] = child_env["HOME"]
+    child_env = _cli_env(env)
     if (binary := os.environ.get("ORCH_BIN")) and os.path.basename(script) == "orch.py":
         from tests._engine_sandbox import oracle_command
 
@@ -112,6 +117,33 @@ def run_cli(script, *args, env=None, **kwargs):
     if result.returncode == _BLOCKED:
         raise AssertionError(_MESSAGE)
     return result
+
+
+def cli_shim(directory, script, env=None):
+    """Return run_cli's environment for script, with an executable named after it first on PATH.
+
+    A test that runs a printed command, such as `orch.py land-check ...` in `sh -c`, then runs
+    the script in run_cli's sandbox.
+    """
+    import shlex
+
+    if not _protected:
+        raise AssertionError("register isolate_module as setUpModule before running a CLI test")
+    child_env = _cli_env(env)
+    if (binary := os.environ.get("ORCH_BIN")) and os.path.basename(script) == "orch.py":
+        from tests._engine_sandbox import oracle_command
+
+        command = oracle_command(binary, [], _protected)
+    else:
+        child_env[_CHILD_STATE] = json.dumps(_protected)
+        command = [sys.executable, "-I", _BOOTSTRAP, os.fspath(script)]
+    directory = os.fspath(directory)
+    shim = os.path.join(directory, os.path.basename(script))
+    with open(shim, "w", encoding="utf-8") as stream:
+        stream.write(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n')
+    os.chmod(shim, 0o755)
+    child_env["PATH"] = directory + os.pathsep + child_env.get("PATH", "")
+    return child_env
 
 
 def run_orch(module, script, args, cwd, env):

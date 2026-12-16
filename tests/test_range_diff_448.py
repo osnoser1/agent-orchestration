@@ -19,7 +19,7 @@ class SameFamilyRangeDiff(receipts.ReceiptFixture, unittest.TestCase):
         self.catalog = catalog
 
     def test_single_family_accepts_independent_range_diff(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.scope()
         self.review("approved", "pool-a", "engine-z")
         self.rebase(record_author=False)

@@ -432,6 +432,7 @@
       "action": "queue_wait"
     }
   },
+  "checkout_default_branch": true,
   "checkout_remote": "https://forge.example/test/checkout.git",
   "git": true
 }

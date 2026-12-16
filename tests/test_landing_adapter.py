@@ -469,11 +469,7 @@ if operation in ("status", "queue"):
                      "--model", "engine-b", "--effort", "high")
             rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
             self.assertEqual([row["ref"] for row in rows[-3:]], [ref.replace("/", "-")] * 3)
-            rc = 3 if orch.ForgeItem.parse(ref) else 0
-            out = self.land(rc=rc)
-            self.assertIn(f"run legacy-{index}", out)
-            if rc:
-                self.assertIn("determine the target tip", out)
+            self.assertIn(f"run legacy-{index}", self.land())
 
     def test_dirty_review_cannot_reuse_a_receipt(self):
         self.prepare()

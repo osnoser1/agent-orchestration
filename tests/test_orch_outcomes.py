@@ -527,6 +527,7 @@ class ReviewContextWrite(ReceiptFixture, unittest.TestCase):
         self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_context_inherits_from_completion_without_selection_or_start(self):
+        self.configure_target("- Repo-name: example\n- High risk: other.txt\n")
         row = {"event": "complete", "ts": EARLY, "repo": "example", "ref": self.ref,
                "provider": "pool-a", "model": "engine.a", "effort": "high", "run_id": "worker-1",
                "outcome": "ok", "complexity": "hard", "risk": "low"}

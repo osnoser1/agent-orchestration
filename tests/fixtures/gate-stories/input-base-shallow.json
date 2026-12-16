@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "shallow": ["B", "H"]},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n- Review-skip: pool-c -> index.txt\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":false}}}\n",
+  "events": [
+    {"event": "select", "harness": "t3", "args": ["--available", "pool-c:engine-z", "--paths", "index.txt"], "expect": {"rc": 0, "text": "dispatch reviewer pool-c/engine-z @ high (service_tier=default) now; use a fresh review context; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["have no unique merge base", "fetch --unshallow", "so the checkout policy applies"]}, "messages": ["have no unique merge base", "fetch --unshallow", "so the checkout policy applies"]},
+    {"event": "report", "harness": "t3", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "messages": ["have no unique merge base", "no unique merge-base for", "--unshallow"]}, "messages": ["have no unique merge base", "no unique merge-base for", "--unshallow"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": []}, "messages": ["land now"]}
+  ]
+}

@@ -270,6 +270,8 @@ class InstanceDispatchLimits(unittest.TestCase):
         subprocess.run([*git, "remote", "add", "origin", "https://example.invalid/team/actual-app.git"], check=True)
         subprocess.run([*git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                         "commit", "-q", "--allow-empty", "-m", "initial"], check=True)
+        subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        subprocess.run([*git, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], check=True)
         worktree = self.root / "app-worktree"
         subprocess.run([*git, "worktree", "add", "-q", "--detach", str(worktree)], check=True)
         self.root = worktree

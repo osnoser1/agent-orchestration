@@ -1,0 +1,13 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "branches": {"refs/remotes/origin/main": "A", "refs/remotes/origin/topic": "H"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "ancestor_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"]}, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"]}, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["target stale", "git -C", "checkout fetch origin", "then run orch.py"]}, "messages": ["target stale", "git -C", "checkout fetch origin", "then run orch.py"]}
+  ]
+}

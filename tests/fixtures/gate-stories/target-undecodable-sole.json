@@ -1,0 +1,12 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {}, "branches": {"refs/remotes/origin/HEAD": null, "refs/remotes/origin/main": null}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n",
+  "non_utf8_remote": ".",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["is not valid UTF-8", "remote rename \"$(printf 'other\\377')\" other"]}, "messages": ["is not valid UTF-8", "remote rename \"$(printf 'other\\377')\" other"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "result": "clean", "text": "review complete", "messages": ["is not valid UTF-8", "remote rename \"$(printf 'other\\377')\" other"]}, "messages": ["is not valid UTF-8", "remote rename \"$(printf 'other\\377')\" other"]}
+  ]
+}

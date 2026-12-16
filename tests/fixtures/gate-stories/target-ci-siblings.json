@@ -1,0 +1,12 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "commits": {"T": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}},\"max_self_passes\":3}\n"}}, "branches": {"refs/remotes/origin/HEAD": null, "refs/remotes/origin/feature": "T"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "messages": []}, "messages": ["target candidates", "branch -dr"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": []}, "messages": ["target candidates", "branch -dr"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["checkout && git fetch origin && git remote set-head origin --auto"]}, "messages": ["land now", "checkout && git fetch origin && git remote set-head origin --auto"]},
+    {"event": "land-check", "harness": "t3", "infer_base": true, "expect": {"rc": 3, "messages": ["checkout && git fetch origin && git remote set-head origin --auto"]}, "messages": ["land now", "checkout && git fetch origin && git remote set-head origin --auto"]}
+  ]
+}

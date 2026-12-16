@@ -57,6 +57,28 @@ class GateFuzzTests(unittest.TestCase):
         self.assertEqual([story["events"][0]["observation"]["runId"] for story in observations],
                          [gate_fuzz.RAW_RUN, gate_fuzz.ENCODED_RUN])
 
+    def test_input_variants_give_the_target_seed_each_unresolvable_input(self):
+        cases = [(levels, story) for name, levels, story in gate_fuzz.variants(ROOT, {gate_fuzz.INPUT})]
+        self.assertEqual([levels for levels, _ in cases], [{gate_fuzz.INPUT: level} for level in gate_fuzz.INPUTS])
+        stories = dict(zip(gate_fuzz.INPUTS, (story for _, story in cases), strict=True))
+        for shape in ("tree", "blob", "unfetched", "missing-ref"):
+            events = stories["head-" + shape]["events"]
+            self.assertEqual([event.get("head_input") for event in events], [None, shape, shape, shape])
+        self.assertEqual([event.get("base_input") for event in stories["base-unfetched"]["events"]],
+                         [None, "unfetched", "unfetched", "unfetched"])
+        self.assertEqual(stories["undecodable-remote"]["non_utf8_remote"], ".")
+        self.assertTrue(stories["non-utf8-path"]["non_utf8_path"])
+        self.assertEqual([event["event"] for event in stories["non-utf8-path"]["events"]],
+                         ["select", "report", "land-check"])
+        self.assertEqual(stories["no-remote"]["topology"]["remotes"], {})
+        self.assertEqual(set(stories["no-remote"]["topology"]["branches"].values()), {None})
+        unreadable = stories["unreadable-policy"]
+        self.assertTrue(unreadable["unreadable_target_policy"])
+        self.assertEqual(unreadable["head_policy"], unreadable["target_policy"])
+        for story in stories.values():
+            with tempfile.TemporaryDirectory() as folder:
+                gate_diff.History(ROOT, Path(folder), story)
+
     def test_targets_tracked_and_untracked_rule_modules(self):
         scripts = gate_diff.SKILL / "scripts"
         paths = (str(scripts / "orch_scope.py") + "\0" + str(scripts / "orch_board.py") + "\0").encode()
@@ -77,7 +99,7 @@ class GateFuzzTests(unittest.TestCase):
               patch.object(gate_fuzz, "seed_profiles", return_value=({}, {gate_fuzz.EMPTY_DELTA: {"orch_scope"}})),
               patch.object(gate_fuzz, "replay_prefixes", side_effect=lambda root, tree, story: [{}] * len(story["events"]))):
             self.assertEqual(gate_fuzz.run(ROOT, "HEAD", out=lines.append, diagnostics=diagnostics.append), 0)
-        self.assertIn("dimensions order, phase, ref, run", lines[0])
+        self.assertIn("dimensions input, order, phase, ref, run", lines[0])
         self.assertIn("empty-delta-blocking-resolution", lines[0])
         self.assertIn("seed probes did not reach orch_unclassified", diagnostics[0])
 

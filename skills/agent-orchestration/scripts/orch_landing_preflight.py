@@ -183,13 +183,6 @@ def _landing_merge_base(core, root, tip, head):
     return base if rc == 0 and core.COMMIT_SHA.fullmatch(base) else None
 
 
-def _local_default_branch_hint(core, root, remote="origin"):
-    if core._git(root, "remote", "get-url", "--", remote)[0] == 0:
-        remote = core.shlex.quote(remote)
-        return f"run git fetch {remote} and git remote set-head {remote} --auto, or pass --base"
-    return None
-
-
 def _fetched_default_tips(core, root, item):
     remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
     tips = {}
@@ -226,39 +219,6 @@ def resolve_review_base(core, root, head, *, supplied=None, target_tip=None, dis
     )[0]))
     base = merge_base if on_target or merge_base == supplied else None
     return ReviewBase(base, merge_base, target_tip, on_target)
-
-
-def _local_landing_range(core, a, root, *, optional=False):
-    """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
-    item = core.ForgeItem.parse(a.ref)
-    remotes, tips = _fetched_default_tips(core, root, item)
-    if len(tips) != 1:
-        if not tips and optional:
-            return None, None
-        if not tips and remotes and item:
-            hint = _local_default_branch_hint(core, root, remotes[0])
-            if hint:
-                raise ValueError(hint.removesuffix(", or pass --base"))
-        if item or tips:
-            raise ValueError("use a matching remote with a unique fetched default branch or supply --forge-state")
-        return None, None
-    tip, remote = next(iter(tips.items()))
-    if optional:
-        base = core._opt_str(a, "base")
-        # _landing_review rejects HEAD and unresolved bases with their own recovery instructions.
-        if base not in (tip, "HEAD") and (commit := core._review_commit(root, base)):
-            if not resolve_review_base(core, root, None, supplied=commit, target_tip=tip).on_target:
-                fetch = core.shlex.join(("git", "-C", root, "fetch", remote))
-                mode = ("--plan",) if core._opt_bool(a, "plan") else ()
-                retry = core._land_check_command(a, *mode, omit=("base",))
-                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {fetch}, then run {retry}")
-        return tip, remote
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-    base = resolve_review_base(core, root, head, target_tip=tip).base
-    if not base:
-        raise ValueError("pass --base and a checkout containing the head and a unique merge base")
-    a.base, a.head = base, head
-    return tip, remote
 
 
 def _landing_forge_call(core, a, operation, current=None, *, attestation=None, recover_queue=False):

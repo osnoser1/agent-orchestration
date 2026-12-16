@@ -35,6 +35,7 @@
         "action": "review_round",
         "result": "clean"
       },
+      "fetched_tip": "8b2baffcf985433d537d542586eebc51d4c7d637",
       "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-686", "--base", "8b2baffcf985433d537d542586eebc51d4c7d637", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--run-id", "follow-up", "--result", "clean", "--finding-class", "follow-up", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
       "response": "action: group 1 follow-up finding(s) by cause; search topic issue; otherwise file one issue per verifiable cause; add 0 line(s) to Accepted risk in the PR body for EX-686, then run orch.py land-check --ref EX-686 --repo-name checkout --repo checkout --base 8b2baffcf985433d537d542586eebc51d4c7d637 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --risk \"$REVIEW_RISK\"",
       "rc": 0
@@ -43,8 +44,9 @@
       "call": {
         "action": "land_check"
       },
+      "fetched_tip": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
       "orch": ["land-check", "--ref", "EX-686", "--repo-name", "checkout", "--repo", "checkout", "--base", "8b2baffcf985433d537d542586eebc51d4c7d637", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--risk", "low"],
-      "response": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <cwd>/checkout fetch origin, then run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl",
+      "response": "target stale: run git -C <cwd>/checkout fetch origin main\naction: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <cwd>/checkout fetch origin main, then run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --base \"$(git -C <cwd>/checkout merge-base origin/main 2d276a81c3dca338883af96d194adccd45bfeab6)\"",
       "rc": 3
     },
     {
@@ -52,8 +54,8 @@
         "action": "land_check"
       },
       "fetched_tip": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
-      "orch": ["land-check", "--ref", "EX-686", "--risk", "low", "--repo", "checkout", "--repo-name", "checkout", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl"],
-      "response": "action: hold landing; the recorded review base is newer than the fetched tip. If you have not fetched yet, run git fetch origin in <cwd>/checkout. If the tip is current, re-review the full range 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..2d276a81c3dca338883af96d194adccd45bfeab6 and record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-686 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
+      "orch": ["land-check", "--ref", "EX-686", "--risk", "low", "--repo", "checkout", "--repo-name", "checkout", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792"],
+      "response": "review evidence: stale 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637\naction: hold landing; re-review the delta 8b2baffcf985433d537d542586eebc51d4c7d637..2d276a81c3dca338883af96d194adccd45bfeab6 and record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-686 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --delta-from 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves regression-vs-base --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
       "rc": 3
     }
   ],
@@ -70,11 +72,11 @@
     },
     {
       "action": "land_check",
-      "decision": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <cwd>/checkout fetch origin, then run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl"
+      "decision": "action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <cwd>/checkout fetch origin main, then run orch.py land-check --ref EX-686 --risk low --repo checkout --repo-name checkout --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --base \"$(git -C <cwd>/checkout merge-base origin/main 2d276a81c3dca338883af96d194adccd45bfeab6)\""
     },
     {
       "action": "land_check",
-      "decision": "action: hold landing; the recorded review base is newer than the fetched tip. If you have not fetched yet, run git fetch origin in <cwd>/checkout. If the tip is current, re-review the full range 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..2d276a81c3dca338883af96d194adccd45bfeab6 and record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-686 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+      "decision": "action: hold landing; re-review the delta 8b2baffcf985433d537d542586eebc51d4c7d637..2d276a81c3dca338883af96d194adccd45bfeab6 and record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-686 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --delta-from 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves regression-vs-base --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
     }
   ],
   "forbidden": [

@@ -1,0 +1,12 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":false}}}\n",
+  "events": [
+    {"event": "select", "harness": "t3", "args": ["--available", "pool-c:engine-z"], "base_input": "unfetched", "expect": {"rc": 0, "text": "dispatch reviewer pool-c/engine-z @ high (service_tier=default) now; use a fresh review context; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["--base ffffffffffffffffffffffffffffffffffffffff is not a commit in this checkout", "so the checkout policy applies"]}, "messages": ["--base ffffffffffffffffffffffffffffffffffffffff is not a commit in this checkout", "so the checkout policy applies", "risk promoted to high"]},
+    {"event": "select", "harness": "t3", "args": ["--available", "pool-c:engine-z", "--run-id", "tree"], "base_input": "tree", "expect": {"rc": 0, "text": "dispatch reviewer pool-c/engine-z @ high (service_tier=default) now; use a fresh review context; bind its run with orch.py dispatch-check --selection tree ...", "messages": ["is not a commit in this checkout", "so the checkout policy applies"]}, "messages": ["is not a commit in this checkout", "so the checkout policy applies", "risk promoted to high"]},
+    {"event": "report", "harness": "t3", "base_input": "unfetched", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "text": "--base 'ffffffffffffffffffffffffffffffffffffffff': commit unavailable; point --repo-dir at a checkout containing 'ffffffffffffffffffffffffffffffffffffffff' and rerun review-round"}},
+    {"event": "land-check", "harness": "t3", "base_input": "unfetched", "expect": {"rc": 3, "messages": []}, "messages": ["land now"]}
+  ]
+}
