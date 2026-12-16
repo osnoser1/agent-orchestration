@@ -15,28 +15,41 @@ import { createConnection, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import process from "node:process";
 
-import { record, isRpcResponse } from "./contracts.ts";
-import { frames, maxRequest, FrameOverflow } from "./daemon-frames.ts";
-import { assets, interpreter, socketPath } from "./daemon-path.ts";
-import { daemonReply } from "./dispatcher.ts";
+import { assets } from "./assets-path.ts";
+import { daemonReply, record, isRpcResponse } from "./contracts.ts";
+import { maxRequest, FrameOverflow } from "./daemon-frames.ts";
+import { interpreter, socketPath } from "./daemon-path.ts";
 
 export { socketPath };
 export const runtimePath = (path: string): string => join(dirname(path), "orchd.runtime.json");
-export const engineRoot = realpathSync(new URL("../", import.meta.url));
 export function directoryId(path: string): string {
-  const { dev, ino } = statSync(path, { bigint: true });
-  return `${dev}:${ino}`;
+  const stat = statSync(path, { bigint: true });
+  return `${stat.dev}:${stat.ino}`;
 }
-export const engineId = directoryId(engineRoot);
-export const scriptsRoot = join(engineRoot, "../skills/agent-orchestration/scripts");
-export const scriptsId = directoryId(scriptsRoot);
-export const engineVersion = readFileSync(
-  new URL("../../skills/agent-orchestration/SKILL.md", import.meta.url),
-  "utf8",
-)
-  .split('version: "')[1]
-  ?.split('"')[0];
-if (engineVersion === undefined || engineVersion === "") throw new Error("Missing engine version");
+
+type Identity = {
+  engine_root: string;
+  engine_id: string;
+  scripts_id: string;
+  engine_version: string;
+};
+
+export function checkoutIdentity(root: string): Identity {
+  const engine_root = realpathSync(root);
+  const scriptsRoot = join(engine_root, "../skills/agent-orchestration/scripts");
+  const engine_version = readFileSync(join(scriptsRoot, "../SKILL.md"), "utf8")
+    .split('version: "')[1]
+    ?.split('"')[0];
+  if (engine_version === undefined || engine_version === "")
+    throw new Error("Missing engine version");
+  return {
+    engine_root,
+    engine_id: directoryId(engine_root),
+    scripts_id: directoryId(scriptsRoot),
+    engine_version,
+  };
+}
+
 // Observe creation permissions without changing the process-wide mask.
 function creationMode(path: string): number {
   if (process.platform === "linux") {
@@ -63,15 +76,12 @@ function countFallback(path: string): void {
   }
 }
 
-function hello(path: string): string {
+function hello(path: string, identity: Identity): string {
   const greeting = JSON.stringify({
     jsonrpc: "2.0",
     id: 0,
     method: "daemon.hello",
-    engine_version: engineVersion,
-    engine_id: engineId,
-    scripts_id: scriptsId,
-    engine_root: engineRoot,
+    ...identity,
     cwd: process.cwd(),
     python: interpreter()?.id,
     context: { env: process.env, umask: 0o777 ^ creationMode(path) },
@@ -103,43 +113,87 @@ export function singleLine(raw: string): string {
 
 export const deadlineMs = 5000;
 
+function checkHandshake(line: string, identity: Identity): void {
+  const handshake: unknown = JSON.parse(line);
+  if (
+    !record(handshake) ||
+    handshake.id !== 0 ||
+    handshake.jsonrpc !== "2.0" ||
+    !record(handshake.result) ||
+    handshake.result.engine_version !== identity.engine_version ||
+    handshake.result.engine_id !== identity.engine_id ||
+    handshake.result.scripts_id !== identity.scripts_id ||
+    handshake.result.engine_root !== identity.engine_root
+  )
+    throw new Error("Handshake failed");
+}
+
+function receive(
+  client: Socket,
+  raw: string,
+  greeting: string,
+  identity: Identity,
+  timeout: number,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => finish(undefined), timeout);
+    function finish(reply: string | undefined): void {
+      clearTimeout(timer);
+      resolve(reply);
+    }
+    const parts: Buffer[] = [];
+    let greeted = false;
+    client.on("data", (chunk: Buffer) => {
+      try {
+        let start = 0;
+        while (start < chunk.length) {
+          const end = chunk.indexOf(10, start);
+          const part = chunk.subarray(start, end < 0 ? chunk.length : end);
+          parts.push(part);
+          if (end < 0) return;
+          const line = (parts.length === 1 ? part : Buffer.concat(parts)).toString("utf8");
+          parts.length = 0;
+          if (greeted) {
+            finish(validReply(raw, line) ? (line === "" ? "" : line + "\n") : undefined);
+            return;
+          }
+          checkHandshake(line, identity);
+          greeted = true;
+          start = end + 1;
+        }
+      } catch {
+        finish(undefined);
+      }
+    });
+    client.on("error", () => finish(undefined));
+    client.on("end", () => finish(undefined));
+    client.on("close", () => finish(undefined));
+    try {
+      client.write(greeting + "\n" + singleLine(raw) + "\n");
+    } catch {
+      finish(undefined);
+    }
+  });
+}
+
 export async function remote(
   raw: string,
-  connect = createConnection,
+  identity: Identity,
+  connect?: (path: string) => Socket,
   timeout = deadlineMs,
 ): Promise<string | undefined> {
   let socket: Socket | undefined;
-  let timer: NodeJS.Timeout | undefined;
   let path: string | undefined;
   try {
     path = socketPath();
     if (Buffer.byteLength(raw) > maxRequest) throw new FrameOverflow();
-    const greeting = hello(path);
-    const client = connect(path);
-    socket = client;
-    timer = setTimeout(() => client.destroy(new Error("Timeout")), timeout);
-    const lines = frames(client);
-    client.write(greeting + "\n" + singleLine(raw) + "\n");
-    const handshake: unknown = JSON.parse((await lines.next()).value ?? "");
-    if (
-      !record(handshake) ||
-      handshake.id !== 0 ||
-      handshake.jsonrpc !== "2.0" ||
-      !record(handshake.result) ||
-      handshake.result.engine_version !== engineVersion ||
-      handshake.result.engine_id !== engineId ||
-      handshake.result.scripts_id !== scriptsId ||
-      handshake.result.engine_root !== engineRoot
-    )
-      throw new Error("Handshake failed");
-
-    const reply = await lines.next();
-    if (reply.done !== true && validReply(raw, reply.value))
-      return reply.value === "" ? "" : reply.value + "\n";
+    const greeting = hello(path, identity);
+    socket = connect === undefined ? createConnection(path) : connect(path);
+    const reply = await receive(socket, raw, greeting, identity, timeout);
+    if (reply !== undefined) return reply;
   } catch {
     // Transport failures share the same direct dispatch path.
   } finally {
-    clearTimeout(timer);
     socket?.destroy();
   }
   if (path !== undefined) {

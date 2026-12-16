@@ -3,7 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { isRpcResponse, record } from "./contracts.ts";
+import { daemonReply, isRpcResponse } from "./contracts.ts";
 import { exitStatus } from "./exit-status.ts";
 
 export const bridge = fileURLToPath(new URL("../bridge.py", import.meta.url));
@@ -15,21 +15,6 @@ function recoverId(reply: unknown): string | number | null {
   return typeof id === "number" && Number.isFinite(id) && Math.abs(id) <= Number.MAX_SAFE_INTEGER
     ? id
     : null;
-}
-
-export function daemonReply(value: unknown): boolean {
-  return (
-    record(value) &&
-    value.jsonrpc === "2.0" &&
-    "id" in value &&
-    record(value.result) &&
-    ((Number.isInteger(value.result.pid) && typeof value.result.engine_version === "string") ||
-      (typeof value.result.epoch === "string" &&
-        Array.isArray(value.result.events) &&
-        Number.isSafeInteger(value.result.next_seq) &&
-        Number.isSafeInteger(value.result.oldest_seq) &&
-        typeof value.result.truncated === "boolean"))
-  );
 }
 
 export function emitReply(raw: string, daemon = false): void {

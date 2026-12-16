@@ -25,7 +25,7 @@ import {
   scriptsId,
   engineRoot,
   engineVersion,
-} from "./daemon-client.ts";
+} from "./daemon-checkout.ts";
 
 await test("dispatcher corpus and concurrent query streams are byte identical", async (t) => {
   const { dir, start, cli } = isolate(t);

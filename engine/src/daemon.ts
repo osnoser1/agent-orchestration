@@ -7,14 +7,14 @@ import { DatabaseSync } from "node:sqlite";
 import {
   deadlineMs,
   directoryId,
+  socketPath,
+  runtimePath,
   scriptsId,
   scriptsRoot,
   engineId,
   engineRoot,
   engineVersion,
-  socketPath,
-  runtimePath,
-} from "./daemon-client.ts";
+} from "./daemon-checkout.ts";
 import { frames, FrameOverflow, maxRequest, oversizeReply, validContext } from "./daemon-frames.ts";
 import { assets, settings } from "./daemon-rpc.ts";
 import { workerProcess } from "./daemon-worker.ts";
