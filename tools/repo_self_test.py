@@ -5,8 +5,9 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from .repo_checks import cmd_check, run_checks
+from .repo_checks import PYTHON_FLOOR, cmd_check, run_checks
 from .repo_common import CAP, CHANGELOG_PATH, ORCH_SCRIPTS, SKILL_PATH, Report, capped, sh
+from .repo_gate_imports import check_gate_imports
 from .repo_lint import load_config
 from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
 from .repo_pr import cmd_check_pr
@@ -469,10 +470,18 @@ def gate_import_self_tests():
     ]
     for name, files, expected in cases:
         with tempfile.TemporaryDirectory(prefix="repo-gate-import-selftest-") as tmp:
-            write_fixture(tmp)
             for module, source in files.items():
                 _write(tmp, ORCH_SCRIPTS + module + ".py", source)
-            errors = run_checks(tmp, terms_file=os.path.join(tmp, FIX_TERMS_PATH)).errors
+            if name == "rule imports core":
+                write_fixture(tmp)
+                report = run_checks(tmp, terms_file=os.path.join(tmp, FIX_TERMS_PATH))
+            else:
+                scripts = Path(tmp, ORCH_SCRIPTS)
+                sources = {path.relative_to(scripts): path.read_text(encoding="utf-8")
+                           for path in scripts.glob("*.py")}
+                report = Report()
+                check_gate_imports(sources, report, feature_version=PYTHON_FLOOR)
+            errors = report.errors
             wanted = {f"gate-import: {ORCH_SCRIPTS}{module}.py:{line}: {offender!r}"
                       for module, line, offender in expected}
             actual = {error.partition("; action: ")[0] for error in errors if "; action: " in error}
