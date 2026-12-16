@@ -26,12 +26,23 @@ def execute(core, args, invoke):
     expiry = now - _retention_days() * 86400
     _sweep(core, root, now, expiry)
     fingerprint = _fingerprint(args)
+    group = core._ledger._group
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
-            return _replay(receipt, fingerprint)
+            result = _replay(receipt, fingerprint)
+            if group or ("sync" in receipt and not getattr(core._ledger, "_direct_worker", False)):
+                core._sibling_module("orch_group").sync_replay(core, args, assets, path, receipt.get("sync"), result)
+            return result
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
         core._atomic_text(path, json.dumps({"fingerprint": fingerprint}), mode=0o600)
+        if group:
+            with group.command() as owner:
+                result = invoke(args)
+                completed = {"fingerprint": fingerprint, "result": result, "sync": group.entries(root)}
+                core._atomic_text(path, json.dumps(completed), mode=0o600)
+                owner.append(result)
+                return result
         result = invoke(args)
         core._atomic_text(path, json.dumps({"fingerprint": fingerprint, "result": result}), mode=0o600)
         return result
@@ -58,9 +69,17 @@ def _read_receipt(path):
     except ValueError as exc:
         raise ValueError("inspect the unreadable idempotency receipt before retrying the mutation") from exc
     if (not isinstance(receipt, dict) or not isinstance(receipt.get("fingerprint"), str)
+            or ("sync" in receipt and not _valid_sync(receipt["sync"]))
             or ("result" in receipt and not _valid_result(receipt["result"]))):
         raise ValueError("inspect the invalid idempotency receipt before retrying the mutation")
     return receipt
+
+
+def _valid_sync(entries):
+    """Each entry is [folder] or [file, st_dev, st_ino]."""
+    return isinstance(entries, list) and all(
+        isinstance(entry, list) and len(entry) in (1, 3) and isinstance(entry[0], str) and os.path.isabs(entry[0])
+        and all(type(number) is int for number in entry[1:]) for entry in entries)
 
 
 def _valid_result(result):

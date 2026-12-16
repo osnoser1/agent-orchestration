@@ -128,6 +128,11 @@ def _check_runtime(core, assets):
     mode = core._preference(assets, "daemon.mode", "off")
     idle = core._preference(assets, "daemon.idle_exit_seconds", 1800)
     port = core._preference(assets, "daemon.http_port")
+    delay = core._preference(assets, "daemon.group_commit_ms", 2)
+    if type(delay) is not int or not 0 <= delay <= 25:
+        errors.append("set preferences.daemon.group_commit_ms to an integer from 0 to 25")
+    if core._preference(assets, "daemon.durability", "off") not in ("off", "on"):
+        errors.append("set preferences.daemon.durability to off or on")
     capacity = core._preference(assets, "daemon.event_capacity", 4096)
     if type(capacity) is not int or not 1 <= capacity <= 65536:
         errors.append("set preferences.daemon.event_capacity to an integer from 1 to 65536")

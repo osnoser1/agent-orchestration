@@ -145,6 +145,42 @@ dispatcher with those privileges. A five-second timeout or invalid reply
 can follow a committed write. Check history or reuse the idempotency key
 before retrying.
 
+### Durable daemon writes
+
+`preferences.daemon.durability` defaults to `off`. The daemon then passes
+each request straight to the worker without grouping or syncing. This
+includes saved results from a previous run with durability enabled.
+
+Set it to `on` to sync what each keyed `mutate` request wrote before the
+daemon replies. Each group syncs written files and their directory chains
+through the filesystem root, including ancestors from previous runs.
+Keyed mutations wait up to
+`preferences.daemon.group_commit_ms` (0–25 ms, default 2), and up to 128 of
+them share one sync per file. Zero syncs each request alone. Queries,
+unkeyed mutations and JSON-RPC arrays close the group and run alone. Only
+keyed mutations are synced, including those inside an array. Each command
+keeps its own locks, so local writers can run between commands.
+
+A sync error fails only the requests whose files or folders it covered.
+Restore storage access and retry with the same idempotency key. The retry
+syncs the original files again, including a ledger segment that rotation
+renamed, before it returns the saved result. If migration replaced the inode,
+replay syncs the retained segments under the writer lock. A local fallback
+also honors recorded sync obligations. When upgrading from an older receipt
+without those obligations, the durable worker syncs the retained log segments,
+order file if present and receipt. If it cannot establish what to sync, it
+asks for inspection and leaves the original command untouched.
+An unacknowledged write can be read by other processes before its group fsync, the same as today. Only acknowledged writes are durable.
+
+The normal reader skips malformed JSON. An append starts a fresh line after
+a torn tail. Validation can still report the damaged line. A crash before a
+result receipt is complete leaves a reservation for manual inspection.
+
+Run the full crash series from `engine/` with
+`AO_CHAOS_RUNS=50 node --test src/daemon-group.process.test.ts`.
+The regular suite runs one kill per process type. The test inserts its
+pre-sync barrier only in a disposable copy.
+
 ### Reading committed events
 
 Send a standalone JSON-RPC request on either transport, for example
