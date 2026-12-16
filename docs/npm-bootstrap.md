@@ -1,10 +1,10 @@
 # One-time npm setup
 
 The release operator needs an npm account with write access to the package
-scope, a GitHub CLI session with access to the release repository, and an npm
-CLI whose `npm trust github --help` includes `--allow-publish`. Node 26.15.0
-ships npm 11.21.3 with this flag. npm 11.13.0 can inspect the CLI and registry
-state, but its trust command cannot request direct publish permission.
+scope and a GitHub CLI session with access to the release repository. The
+bootstrap runs the latest npm with `npx -y npm@latest`. Set
+`AO_NPM_COMMAND` to an executable and any prefix arguments to replace that
+command. Quote arguments containing spaces as you would in a shell command.
 
 From the repository root, review the plan and then apply it from a terminal.
 
@@ -13,8 +13,9 @@ python3 tools/npm_bootstrap.py
 python3 tools/npm_bootstrap.py --apply
 ```
 
-If npm reports a logged-out session, run `npm login --auth-type=web` and
-rerun the bootstrap. The bootstrap executes the writes sequentially under the
+If npm reports a logged-out session, run the printed login command and
+rerun the bootstrap. The default is `npx -y npm@latest login --auth-type=web`.
+The bootstrap executes the writes sequentially under the
 same npm login. Open each URL printed as `need: npm-2fa <url>` and finish the
 browser challenge. If npm offers to skip 2FA for five minutes, that choice can
 reduce the number of challenges. When the script prints `need: npm-2fa otp`,
@@ -57,8 +58,9 @@ npm requires a first successful trusted publish within two days of creating
 the entry. When npm lists no entry, rerunning creates it. The CLI's trust
 listing can retain an expired entry without exposing its expiry status.
 Check the package's trusted publishing settings on npmjs.com if the window
-has passed. Run `npm trust list <package> --json` to identify the expired
-entry, then `npm trust revoke <package> --id <expired-id>` and rerun the
+has passed. Use the npm command from the printed checklist to run
+`trust list <package> --json` and identify the expired entry. Then run
+`trust revoke <package> --id <expired-id>` with the same npm command and rerun the
 bootstrap. After the first successful trusted publish, enable **Require
 two-factor authentication and disallow tokens** in each package's
 **Publishing access** settings.

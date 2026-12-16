@@ -8,6 +8,7 @@ from pathlib import Path
 import pty
 import re
 import shlex
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -16,7 +17,7 @@ from urllib.parse import quote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "engine/npm/packages.json"
 NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier"]
-LOGIN = ["npm", "login", "--auth-type=web"]
+DEFAULT_NPM_COMMAND = ("npx", "-y", "npm@latest")
 AUTH_URL = re.compile(rb"Authenticate your account at:\s*(https?://[^\s]+)[\r\n]")
 OTP = b"Enter OTP:"
 
@@ -58,10 +59,9 @@ def load_npm_manifest(path):
     return packages, trust, placeholder
 
 
-def read(command):
-    executable = [*command, *NPM_OPTIONS] if command[0] == "npm" else command
+def read(command, options=()):
     try:
-        return subprocess.run(executable, stdin=subprocess.DEVNULL,
+        return subprocess.run([*command, *options], stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, errors="replace")
     except OSError:
         raise Hold(f"{command[0]} could not start", command) from None
@@ -75,24 +75,24 @@ def error_code(result):
         return match[1] if match else None
 
 
-def package_exists(name, placeholder):
+def package_exists(npm, name, placeholder):
     """Read the packument even when npm view has no latest version to print."""
-    command = ["npm", "view", name, "version", "--tag=latest", "--json"]
-    result = read(command)
+    command = [*npm, "view", name, "version", "--tag=latest", "--json"]
+    result = read(command, NPM_OPTIONS)
     if result.returncode == 0:
         if result.stdout.strip() == json.dumps(placeholder["version"]):
             raise Hold(f"{name} has the placeholder tagged latest",
-                       ["npm", "dist-tag", "rm", name, "latest"])
+                       [*npm, "dist-tag", "rm", name, "latest"])
         return True
     if error_code(result) == "E404":
         return False
     raise Hold(f"could not check package {name}", command)
 
 
-def publisher_status(name, target):
+def publisher_status(npm, name, target):
     """Read npm trust list's stream of zero or more JSON objects."""
-    command = ["npm", "trust", "list", name, "--json"]
-    result = read(command)
+    command = [*npm, "trust", "list", name, "--json"]
+    result = read(command, NPM_OPTIONS)
     if result.returncode:
         raise Hold(f"could not list trusted publishers for {name}", command)
     remaining = result.stdout.strip()
@@ -136,15 +136,15 @@ def forward_auth(pending, interactive, retry):
     return pending[-4096:]
 
 
-def write_npm(command, cwd, retry):
+def write_npm(npm, command, cwd, retry):
     """Give npm the terminals it needs for EOTP and suppress all non-prompt output."""
     master, slave = pty.openpty()
     interactive = sys.stdin.isatty()
     try:
-        with subprocess.Popen(["npm", *command, *NPM_OPTIONS,
+        with subprocess.Popen([*npm, *command, *NPM_OPTIONS,
                                "--no-browser", "--no-json", "--no-color"],
                               cwd=cwd, stdin=None if interactive else slave,
-                              stdout=slave, stderr=slave) as process:
+                              stdout=slave, stderr=slave, start_new_session=True) as process:
             os.close(slave)
             slave = None
             pending = b""
@@ -160,7 +160,10 @@ def write_npm(command, cwd, retry):
                         break
                     pending = forward_auth(pending + chunk, interactive, retry)
             except BaseException:
-                process.terminate()
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
                 raise
             if process.wait():
                 raise Hold(f"npm {command[0]} failed; rerun to inspect current state", retry)
@@ -172,7 +175,7 @@ def write_npm(command, cwd, retry):
             os.close(slave)
 
 
-def publish_placeholder(package, placeholder, target, retry):
+def publish_placeholder(npm, package, placeholder, target, retry):
     with TemporaryDirectory(prefix="orch-npm-reservation-") as directory:
         metadata = {key: package[key] for key in ("name", "os", "cpu", "libc") if key in package}
         metadata["version"] = placeholder["version"]
@@ -181,16 +184,17 @@ def publish_placeholder(package, placeholder, target, retry):
         repo = target["repository"]
         (path / "README.md").write_text(
             f"This package name is reserved for https://github.com/{repo}.\n", encoding="utf-8")
-        write_npm(["publish", "--access", "public", "--ignore-scripts", "--tag",
-                   placeholder["tag"], "--no-dry-run"], directory, retry)
+        command = ["publish", "--access", "public", "--ignore-scripts", "--tag",
+                   placeholder["tag"], "--no-dry-run"]
+        write_npm(npm, command, directory, retry)
 
     name = package["name"]
-    command = ["npm", "dist-tag", "ls", name]
-    result = read(command)
+    command = [*npm, "dist-tag", "ls", name]
+    result = read(command, NPM_OPTIONS)
     tags = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
     if tags.get("latest") == placeholder["version"]:
         raise Hold(f"{name} has the placeholder tagged latest",
-                   ["npm", "dist-tag", "rm", name, "latest"])
+                   [*npm, "dist-tag", "rm", name, "latest"])
     if result.returncode or tags.get(placeholder["tag"]) != placeholder["version"]:
         raise Hold(f"could not verify reservation dist-tag for {name}", command)
 
@@ -220,22 +224,27 @@ def environment(target, apply):
 
 def bootstrap(args, retry):
     try:
+        npm = shlex.split(os.environ.get("AO_NPM_COMMAND", "")) or DEFAULT_NPM_COMMAND
+    except ValueError:
+        raise Hold("invalid AO_NPM_COMMAND quoting",
+                   ["env", "AO_NPM_COMMAND=", *retry]) from None
+    try:
         packages, target, placeholder = load_npm_manifest(args.manifest)
     except (OSError, ValueError, KeyError, TypeError):
         raise Hold("invalid package manifest; correct its path or contents", retry) from None
 
-    whoami = ["npm", "whoami", "--json"]
-    identity = read(whoami)
+    whoami = [*npm, "whoami", "--json"]
+    identity = read(whoami, NPM_OPTIONS)
     if identity.returncode:
         if error_code(identity) in ("ENEEDAUTH", "E401"):
-            print(f"need: {shlex.join(LOGIN)}")
+            print(f"need: {shlex.join([*npm, 'login', '--auth-type=web'])}")
             return 1
         raise Hold("npm could not check authentication", whoami)
     plan = []
     for package in packages:
         name = package["name"]
-        exists = package_exists(name, placeholder)
-        status = publisher_status(name, target) if exists else "absent"
+        exists = package_exists(npm, name, placeholder)
+        status = publisher_status(npm, name, target) if exists else "absent"
         action = {
             "present": "skip", "mismatch": "hold", "absent": "configure-trust",
         }[status] if exists else "publish-placeholder-and-configure-trust"
@@ -247,14 +256,7 @@ def bootstrap(args, retry):
     if mismatch:
         environment(target, apply=False)
         raise Hold(f"review the trusted publisher for {mismatch} before retrying",
-                   ["npm", "trust", "list", mismatch, "--json"])
-
-    if args.apply and any(status == "absent" for _, _, status in plan):
-        help_command = ["npm", "trust", "github", "--help"]
-        help_result = read(help_command)
-        if help_result.returncode or "--allow-publish" not in help_result.stdout:
-            raise Hold("switch PATH to npm with --allow-publish (e.g. Node 26.15.0), then retry",
-                       retry)
+                   [*npm, "trust", "list", mismatch, "--json"])
 
     manual = environment(target, args.apply)
     if not args.apply:
@@ -262,18 +264,20 @@ def bootstrap(args, retry):
     for package, exists, status in plan:
         name = package["name"]
         if not exists:
-            publish_placeholder(package, placeholder, target, retry)
+            publish_placeholder(npm, package, placeholder, target, retry)
         if status == "absent":
-            write_npm(["trust", "github", name, "--file", target["file"], "--repo",
+            command = ["trust", "github", name, "--file", target["file"], "--repo",
                        target["repository"], "--env", target["environment"],
-                       "--allow-publish", "--yes", "--no-dry-run"], ROOT, retry)
-            if publisher_status(name, target) != "present":
+                       "--allow-publish", "--yes", "--no-dry-run"]
+            write_npm(npm, command, ROOT, retry)
+            if publisher_status(npm, name, target) != "present":
                 raise Hold(f"could not verify publish trust for {name}",
-                           ["npm", "trust", "list", name, "--json"])
+                           [*npm, "trust", "list", name, "--json"])
 
     print("checklist: Complete a trusted publish within two days of creating trust.")
-    print("checklist: If npm shows expired trust, run npm trust list <package> --json, "
-          "then npm trust revoke <package> --id <expired-id> and rerun this command.")
+    print(f"checklist: If npm shows expired trust, run {shlex.join(npm)} trust list <package> "
+          f"--json, then {shlex.join(npm)} trust revoke <package> --id <expired-id> "
+          "and rerun this command.")
     print("checklist: After the first trusted publish, enable "
           "'Require two-factor authentication and disallow tokens' on each package.")
     if manual:

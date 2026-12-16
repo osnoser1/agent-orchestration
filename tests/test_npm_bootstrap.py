@@ -21,7 +21,7 @@ TRUST = {"type": "github", "repository": "swarm-ax/agent-orchestration",
 class BootstrapTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name in ("gh", "npm"):
+        for name in ("gh", "npm", "npx"):
             executable = self.home / name
             executable.write_text(f"#!{sys.executable}\n" + FAKE.read_text())
             executable.chmod(0o755)
@@ -33,21 +33,24 @@ class BootstrapTests(unittest.TestCase):
             "packages": packages or {}, "environment": False, "reservations": {}, **kwargs,
         }))
 
-    def bootstrap(self, *args):
+    def bootstrap(self, *args, npm_command="npm"):
         env = {**os.environ, "HOME": str(self.home),
                "PATH": str(self.home),
                "npm_config_offline": "true", "npm_config_registry": "http://127.0.0.1:9"}
         for key in ("T3CODE_THREAD_ID", "T3CODE_SESSION_ID", "CODEX_THREAD_ID",
-                    "AO_NPM_PACKAGES_MANIFEST"):
+                    "AO_NPM_PACKAGES_MANIFEST", "AO_NPM_COMMAND"):
             env.pop(key, None)
+        if npm_command is not None:
+            env["AO_NPM_COMMAND"] = npm_command
         program = "from tools.npm_bootstrap import main; import sys; sys.exit(main(sys.argv[1:]))"
         result = subprocess.run([sys.executable, "-c", program, *args], env=env, cwd=ROOT,
                                 text=True, capture_output=True, timeout=15)
         calls_path = self.home / "calls.jsonl"
-        self.calls = [json.loads(line) for line in calls_path.read_text().splitlines()] \
+        self.invocations = [json.loads(line) for line in calls_path.read_text().splitlines()] \
             if calls_path.exists() else []
+        self.calls = [["npm", *cmd[3:]] if cmd[0] == "npx" else cmd for cmd in self.invocations]
         self.writes = [cmd for cmd in self.calls if cmd[:2] == ["npm", "publish"]
-                       or (cmd[:3] == ["npm", "trust", "github"] and "--help" not in cmd)
+                       or cmd[:3] == ["npm", "trust", "github"]
                        or (cmd[0] == "gh" and "--method" in cmd)]
         self.state = json.loads(self.registry.read_text())
         self.plan = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
@@ -57,7 +60,9 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_fresh(self):
-        self.assert_ok(self.bootstrap("--apply"))
+        self.assert_ok(self.bootstrap("--apply", npm_command=None))
+        self.assertTrue(all(cmd[:3] == ["npx", "-y", "npm@latest"]
+                            for cmd in self.invocations if cmd[0] != "gh"))
         self.assertEqual(list(self.state["reservations"]), list(NAMES))
         self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, [TRUST]))
         self.assertTrue(self.state["environment"])
@@ -97,9 +102,15 @@ class BootstrapTests(unittest.TestCase):
         self.set_registry(logged_out=True)
         result = self.bootstrap("--apply")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][:2], ["npm", "whoami"])
+        self.assertEqual(self.invocations, [["npm", "whoami", "--json"]])
         self.assertEqual(result.stdout.strip(), "need: npm login --auth-type=web")
+
+    def test_invalid_npm_command_stops_before_authentication(self):
+        result = self.bootstrap("--apply", npm_command="'unclosed")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.invocations, [])
+        self.assertIn("hold: invalid AO_NPM_COMMAND quoting | next: env AO_NPM_COMMAND=",
+                      result.stdout)
 
     def test_web_2fa(self):
         self.set_registry(two_factor=True)

@@ -8,11 +8,18 @@ import sys
 state_path = Path(os.environ["HOME"]) / "registry.json"
 state = json.loads(state_path.read_text())
 tool = Path(sys.argv[0]).name
+prefix = [tool]
+args = sys.argv[1:]
+if tool == "npx":
+    assert args[:2] == ["-y", "npm@latest"]
+    prefix.extend(args[:2])
+    args = args[2:]
+    tool = "npm"
 if tool == "npm":
-    assert not sys.argv[1].startswith("-"), "npm trust requires the command before global flags"
-args = [arg for arg in sys.argv[1:] if arg not in ("--logs-max=0", "--no-update-notifier")]
+    assert not args[0].startswith("-"), "npm trust requires the command before global flags"
+args = [arg for arg in args if arg not in ("--logs-max=0", "--no-update-notifier")]
 with state_path.with_name("calls.jsonl").open("a") as log:
-    log.write(json.dumps([tool, *args]) + "\n")
+    log.write(json.dumps([*prefix, *args]) + "\n")
 
 
 def save():
@@ -47,8 +54,6 @@ elif args[:2] == ["dist-tag", "ls"]:
 elif args[:2] == ["trust", "list"]:
     for entry in state["packages"][args[2]]:
         print(json.dumps(entry, indent=2))
-elif args[:2] == ["trust", "github"] and "--help" in args:
-    print("npm trust github [package] --file --repo --env --yes --allow-publish")
 elif args[:1] == ["publish"]:
     assert sys.stdin.isatty() and sys.stdout.isatty()
     assert {"--access", "public", "--ignore-scripts", "--tag", "reserved"} <= set(args)
