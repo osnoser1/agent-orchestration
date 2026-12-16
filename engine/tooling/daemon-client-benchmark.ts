@@ -62,7 +62,7 @@ function measure(label: string, command: string[], runNumber: number, reply: str
       end_to_end_ms: stats(request),
     }),
   );
-  assert.ok(rtt[0] !== undefined && rtt[0] < 1, `${label} p50 must be below 1 ms`);
+  if (!check) assert.ok(rtt[0] !== undefined && rtt[0] < 1, `${label} p50 must be below 1 ms`);
 }
 
 async function benchmark(): Promise<void> {
@@ -80,7 +80,8 @@ async function benchmark(): Promise<void> {
     assert.match(String(await Promise.race([ready, closed])), /^listening /u);
     const reply = run("nice", ["-n", "19", "python3", "-I", "bridge.py"], { input: raw, env });
     for (let i = 1; i <= 3; i++) {
-      if (i % 2 === 0) measure("compiled", [binary], i, reply);
+      if (check || i % 2 === 0) measure("compiled", [binary], i, reply);
+      if (check) continue;
       measure("node", [process.execPath, entry], i, reply);
       if (i % 2 !== 0) measure("compiled", [binary], i, reply);
     }
@@ -129,6 +130,7 @@ try {
     process.stdout.write(
       run(process.execPath, [...args, "tooling/native-rpc.process.test.ts", orch], { env }),
     );
+    if (process.platform === "darwin") await benchmark();
   } else {
     console.log(
       JSON.stringify({
