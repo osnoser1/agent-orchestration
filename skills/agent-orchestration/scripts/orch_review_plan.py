@@ -35,8 +35,10 @@ class _PlanGate:
         self.steps = ()
         self.replan = False
         self.action = None
+        self.reason = None
 
     def hold(self, reason, action=None):
+        self.reason = reason
         self.action = action
         return 3
 
@@ -207,7 +209,7 @@ def land_plan_cmd(core, a, landing_inputs, landing_policy, review_evidence, revi
     if isinstance(preflight, int):
         if gate.action:
             core._action(gate.action)
-        return 1
+        return 0 if gate.reason == "current-head-required" else 1
     policy = landing_policy(core, a, preflight)
     if isinstance(policy, int):
         if gate.action:

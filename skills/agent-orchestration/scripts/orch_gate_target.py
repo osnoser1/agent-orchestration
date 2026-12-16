@@ -81,7 +81,7 @@ class Target(NamedTuple):
         return self.fresh and not self.error and not self.range_error
 
 
-REVIEW_HEAD = '"${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}"'
+REVIEW_HEAD = '"${REVIEW_HEAD:?set REVIEW_HEAD to the current PR head SHA}"'
 
 
 def remote_choice(names, preferred, matches):
@@ -181,7 +181,7 @@ def project_head(remote, root, value, shape):
     if shape == "other":
         commit = _git_fix(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
         return target._replace(resolve=f"REVIEW_HEAD=$({commit})")
-    return target._replace(ask="set REVIEW_HEAD to the reviewed commit SHA")
+    return target._replace(ask="set REVIEW_HEAD to the current PR head SHA")
 
 
 def _shown_remote(name):
@@ -476,15 +476,20 @@ def _resolve_target(core, a, root, assets, state):
     base = core._review_commit(root, supplied) if explicit and supplied else None
     names = _remote_names(root)
     matches = tuple(core._checkout_forge_remotes(root, item.repo, "\n".join(names))) if item else ()
-    bound = None
-    if value is None:
-        value = state.get("head") or ("" if item else "HEAD")
-        if item and matches and not value and (path := getattr(a, "_manual_review_ledger", None)):
-            bound = _bound_head(core, path, item)
-            value = "HEAD" if bound else ""
-    head, tree = versions.commit_tree(core, root, value)
-    if bound and bound not in (head, tree):
-        value, head, tree = "", None, None
+    missing_head = ""
+    if value is None and item and not state.get("head"):
+        path = getattr(a, "_manual_review_ledger", None)
+        bound = _bound_head(core, path, item) if matches and path else None
+        # The checkout can confirm a binding or explain a mismatch. It cannot supply a PR head on its own.
+        head, tree = versions.commit_tree(core, root, "HEAD") if path else (None, None)
+        if not bound or bound not in (head, tree):
+            known = bound if isinstance(bound, str) and core.COMMIT_SHA.fullmatch(bound) else "unknown"
+            missing_head = f"--head omitted, checkout HEAD {head or 'unknown'}, bound head {known}, current PR head unknown"
+            head, tree = None, None
+    else:
+        if value is None:
+            value = state.get("head") or "HEAD"
+        head, tree = versions.commit_tree(core, root, value)
     preferred = core._preference(assets, "prod_remote")
     detail = core._opt_bool(a, "text_only")
     unresolved = None if head else _head_shape(core, root, value)
@@ -495,6 +500,9 @@ def _resolve_target(core, a, root, assets, state):
             break
         facts[decision] = _gather(core, root, cache, decision, head, base, state.get("base_ref"), _forge_base(core, state),
                                   detail=detail)
+    if missing_head and decision.kind == "unresolved":
+        warning = f"target unknown: {missing_head}; pass --head with the current PR head SHA"
+        decision = decision._replace(reason=missing_head, warnings=(warning,))
     # An explicit --base that Git cannot relate to --head is not an omitted one (#1012 review r1, F14).
     resolved, error = decision.base, ""
     if explicit:
@@ -561,8 +569,11 @@ def admit(core, a, target, gate, replay, repo_dir):
     retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
     if target.kind == "unresolved":
         if target.resolve or target.ask:
-            retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo", "head")) + f" --head {REVIEW_HEAD}"
-        return _hold_steps(gate, target.reason, target.resolve or target.fix, retry, ask=target.ask)
+            mode = ("--plan",) if core._opt_bool(a, "plan") else ()
+            retry = core._land_check_command(replay, *mode, "--repo", repo_dir, omit=("repo", "head")) + f" --head {REVIEW_HEAD}"
+        missing = core._opt_str(replay, "head") is None
+        return _hold_steps(gate, target.reason, target.resolve or target.fix, retry, ask=target.ask,
+                           code="current-head-required" if missing else "target-tip-unknown")
     if target.kind == "unreadable":
         if target.fix:
             return _hold_steps(gate, target.reason, target.fix, retry)
@@ -599,7 +610,7 @@ def admit(core, a, target, gate, replay, repo_dir):
     return gate.hold("target-tip-unknown", action)
 
 
-def _hold_steps(gate, reason, setup, retry, *, ask=""):
+def _hold_steps(gate, reason, setup, retry, *, ask="", code="target-tip-unknown"):
     """Hold with a retry that runs only after its setup succeeds; long commands get their own lines."""
     lead = f"hold landing; {reason}; " + (f"{ask}, then " if ask else "")
     action = lead + "run " + (f"{setup} && {retry}" if setup else retry)
@@ -609,4 +620,4 @@ def _hold_steps(gate, reason, setup, retry, *, ask=""):
         print(f"retry: {retry}")
         action = lead + ("run the setup command above and, only if it succeeds, the retry command above" if setup
                          else "run the retry command above")
-    return gate.hold("target-tip-unknown", action)
+    return gate.hold(code, action)

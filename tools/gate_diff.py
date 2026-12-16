@@ -299,6 +299,12 @@ class History:
             raise ValueError(f"cwd is not supported on {event['event']} events with these fields")
         return where == "checkout"
 
+    @staticmethod
+    def landing_span(event, span):
+        if event.get("infer_base"):
+            span = span[2:]
+        return span[:-2] if event.get("omit_head") else span
+
     def arguments(self, event):
         kind = event["event"]
         if "stage" in event:
@@ -350,8 +356,7 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
-            if event.get("infer_base"):
-                span = span[2:]
+            span = self.landing_span(event, span)
             args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
