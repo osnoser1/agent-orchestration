@@ -6,6 +6,9 @@ import process from "node:process";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
+import { validContext } from "../src/daemon-frames.ts";
+import { interpreter } from "../src/daemon-path.ts";
+
 function copyCheckout(dir: string, retries = 3): string {
   try {
     return copySources(dir);
@@ -128,4 +131,41 @@ export function mutation(ledger: string): string {
       ],
     },
   });
+}
+
+export function helloMismatch(
+  line: string,
+  identity: Record<string, string>,
+): Record<string, unknown> {
+  const request = JSON.parse(line) as Record<string, unknown>;
+  const expected = {
+    ...identity,
+    cwd: process.cwd(),
+    assets: process.env.AGENT_ORCHESTRATION_ASSETS,
+  };
+  const mismatch = Object.entries(expected)
+    .filter(([key, value]) => request[key] !== value)
+    .map(([key]) => key);
+  const python = interpreter()?.id;
+  if (python === undefined || request.python !== python) mismatch.push("python");
+  const context = request.context;
+  if (!validContext(context)) mismatch.push("context");
+  else
+    for (const key of [
+      "LANG",
+      "LC_ALL",
+      "LC_CTYPE",
+      "LD_LIBRARY_PATH",
+      "LD_PRELOAD",
+      "PYTHONTZPATH",
+    ])
+      if (context.env[key] !== process.env[key]) mismatch.push(key);
+  return {
+    mismatch,
+    unsafePath: process.env.PATH?.split(":").findIndex(
+      (dir) => !dir.startsWith("/") || dir.split("/").includes(".."),
+    ),
+    nodePython: python ?? "missing",
+    nativePython: request.python ?? "missing",
+  };
 }
