@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.102.0
+
+- Surface child orchestrator health in board and tick using plan references and ledger evidence.
+
 ## 0.101.1
 
 - Require a counterexample test for each reviewer-prescribed rule in fix rounds, and an inventory of real input shapes before a format rule is chosen.
