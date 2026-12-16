@@ -50,8 +50,9 @@ New subcommands, choice values and incompatible inputs still need a shared
 replay path. Both CLIs must complete each event.
 
 - `topology` names the initial merge base and feature head and identifies the
-  target ref. Optional `remotes` maps names to synthetic URLs. The target starts
-  at the merge base. `ref` identifies the item and can change at any event.
+  target ref. Optional `remotes` maps names to synthetic URLs, and optional
+  `branches` maps extra remote-tracking refs to named commits, such as a
+  stacked PR's parent branch. The target starts at the merge base. `ref` identifies the item and can change at any event.
   Omit `max_rounds` to use the CLI default. `risk` defaults to low.
   Set `pools_fixture` to a filename from `tests/fixtures/behaviour/inputs`
   to replay with a different synthetic pool configuration.
@@ -69,7 +70,7 @@ replay path. Both CLIs must complete each event.
   Set `forge_target` on `land-check` to exercise the linked-issue route using
   the same offline forge fixture as the behaviour suite.
   `follow` runs the named command from the current action chain with a fake
-  observation or verdict. Supply `run` to replace an automatic selection ID
+  observation or verdict, from the directory of the event that printed it. Supply `run` to replace an automatic selection ID
   with a deterministic one. See [the rebase loop](rebased-final-review-loop.json).
 - Assert `rc`, `action`, full action `text`, ordered `commands`, the next `selection` ID, structured `next` arguments, `pending` (requested finding IDs or recovery steps), `result`,
   `decision`, `cap_decision`, `budget` (used/limit), `identity`, `worker_run`,

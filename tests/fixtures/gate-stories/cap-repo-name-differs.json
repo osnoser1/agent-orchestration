@@ -1,0 +1,15 @@
+{
+  "critical": true,
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main",
+    "remotes": {"origin": "https://forge.example/test/example-app.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: example\n- Review-options: {\"max_rounds\": 1, \"on_cap\": \"close-and-redesign\"}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "r1", "result": "findings", "args": ["--finding-class", "regression-vs-base"],
+      "expect": {"rc": 0, "budget": "1/1"}},
+    {"event": "dispatch", "role": "implementer", "run": "fix", "cwd": "checkout", "expect": {"rc": 3, "action": "cap"}},
+    {"event": "follow", "command": "review-round", "expect": {"rc": 0, "decision": "close-and-redesign"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "cap"}}
+  ]
+}

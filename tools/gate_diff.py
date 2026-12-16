@@ -109,9 +109,14 @@ class History:
             self.names[sibling] = self.git("commit-tree", tree, "-p", self.base, "-m", "Sibling")
         self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
+        for ref, name in topology.get("branches", {}).items():
+            if not ref.startswith("refs/remotes/"):
+                raise ValueError("set topology branches to remote-tracking refs such as refs/remotes/origin/parent")
+            self.git("update-ref", ref, self.names[name])
         if rows := story.get("initial_rows"):
             (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
+        self.follow_dir = None
         self.cycles = {}
 
     def git(self, *args):
@@ -272,7 +277,9 @@ class History:
                 args = self.base_arguments(script, args, required, existing)
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
-        result = self.invoke(script, args, self.repo if self.inside(event) else None)
+        # Follow a printed command from the directory where the CLI printed it, as its relative paths assume.
+        where = self.follow_dir if event["event"] == "follow" else self.repo if self.inside(event) else None
+        result = self.invoke(script, args, where)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
         if not actions and event.get("forge_target"):
@@ -284,6 +291,7 @@ class History:
             raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()
+            self.follow_dir = where
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
         if args[0] == "review-round" and "--cap" in args:
             for row in rows:

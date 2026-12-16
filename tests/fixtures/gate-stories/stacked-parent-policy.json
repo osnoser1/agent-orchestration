@@ -1,0 +1,16 @@
+{
+  "topology": {"merge_base": "B", "head": "P", "target": "refs/remotes/origin/main",
+    "remotes": {"origin": "https://forge.example/test/checkout.git"}, "branches": {"refs/remotes/origin/parent": "P"}},
+  "ref": "forge.example/test/checkout#41",
+  "risk": "low",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"cross_family_high_risk\": true}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"cross_family_high_risk\": true}\n",
+  "events": [
+    {"event": "commit", "head": "C", "review_base": "P", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "report", "run": "same", "result": "clean", "review_base": "P", "args": ["--reviewer", "pool-c:engine-z@high"],
+      "expect": {"rc": 0, "action": "review complete"}},
+    {"event": "land-check", "review_base": "P", "forge_target": "forge.example/test/checkout#41", "expect": {"rc": 3}},
+    {"event": "report", "run": "cross", "result": "clean", "review_base": "P", "expect": {"rc": 0, "action": "review complete"}},
+    {"event": "land-check", "review_base": "P", "forge_target": "forge.example/test/checkout#41", "expect": {"rc": 0}}
+  ]
+}
