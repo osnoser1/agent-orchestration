@@ -8,7 +8,7 @@
     [
       "references/supervision.md",
       "For a child orchestrator, set `Reports to` in its plan",
-      "3542787ea246f01c64fa5f157eafec616e13968e9f99eb8949c05cd6230fc078"
+      "49d90dc7cabfdaddf7f50140df4063d2c19b1b7bd724bb7901daf1da2d07a355"
     ]
   ],
   "replay": [

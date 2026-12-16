@@ -225,7 +225,7 @@ def _free_result_is_no_worse(res_all, res_free):
     return True
 
 
-def _defer_refuse(core, res, ref, *, emit):
+def _defer_refuse(core, res, ref, *, emit, target=None):
     """Print refusal lines and action for a `defer` call where `select` would dispatch or stage; return exit 5."""
     for line in res["lines"]:
         print(line)
@@ -238,7 +238,7 @@ def _defer_refuse(core, res, ref, *, emit):
         act += res["reviewer_suffix"]
         act += res.get("followup_suffix") or ""
     elif res["kind"] == "dispatch_orchestrator":
-        act = f"launch the orchestrator on {core._dispatch_ref(res['candidate'])}; do not defer {ref}" + core._orch_action_suffix(res.get("switch_rung"), name_rung=True)
+        act = f"launch the orchestrator on {core._dispatch_ref(res['candidate'])}; do not defer {ref}" + core._orch_action_suffix(res.get("switch_rung"), name_rung=True, target=target)
     else:
         act = res["action"] + f"; do not defer {ref}"
     (emit if res["kind"] == "stage" else core._action)(act)
@@ -314,12 +314,13 @@ def _evaluate_defer_gate(*, core, a, now, ap, ref, catalog, assets, sel_a, uncap
     def refuse(result):
         work_gate.passed()
         gate.hold("usable-selection")
-        return _defer_refuse(core, result, ref, emit=emit)
+        return _defer_refuse(core, result, ref, emit=emit, target=core._sibling_module("orch_coordinator_routing").coordinator(core, a))
 
     limits = core._sibling_module("orch_instance_limits")
 
     def select(args=sel_a, record=True):
-        return core._eval_select(args, record_followups=record, instance_limits=False)
+        result = core._eval_select(args, record_followups=record, instance_limits=False)
+        return core._sibling_module("orch_coordinator_routing").selection(core, a, result)
 
     if not (capped_lookup or instance_caps):
         res = select()
@@ -497,6 +498,7 @@ def defer_cmd(core, a):
         assets=ap,
         now=core._opt_str(a, "now"),
         full=core._FULL,
+        _route_approvals=True, plans_dir=core._opt_str(a, "plans_dir"), plan=core._opt_str(a, "plan"),
     )
 
     catalog = core.load_catalog_with_local(core.DEF_CATALOG if not core._opt_str(a, "catalog") else core._opt_str(a, "catalog"), ap)

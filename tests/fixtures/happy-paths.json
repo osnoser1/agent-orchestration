@@ -28,7 +28,7 @@
               "coordinator-routing/child/pools.yaml"
             ],
             "rc": 3,
-            "response": "action: ask your coordinator coord-1 once (only emergency models or efforts are higher: pool-b:engine-b@max); once approved, ensure preferences.approved_emergency includes an active grant for engine-b@max, rerun this escalate with --approved --to pool-b:engine-b@max, then verify the switch with dispatch-check --selection using the printed ID; meanwhile continue at the highest tier active grants allow, record the choice in your plan and keep working; hold only irreversible or outward-facing actions"
+            "response": "action: ask coordinator coord-1: approve emergency pool-b:engine-b@max; default: highest tier active grants allow; record in plan; keep working; hold irreversible or outward-facing actions; after approval rerun escalate --approved --to pool-b:engine-b@max"
           },
           {
             "orch": [

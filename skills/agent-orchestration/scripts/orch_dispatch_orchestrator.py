@@ -199,10 +199,13 @@ def _compute_orchestrator_ladder(
     return same_rungs[0], same_rungs, switch_rung, extra_notes, {"rc": 0, "tier": tier, "floor": floor, "max_escalations": oprefs["max_escalations"]}
 
 
-def _orch_action_suffix(core, switch_rung, name_rung=False):
+def _orch_action_suffix(core, switch_rung, name_rung=False, target=None):
     """Suffixes of select's orchestrator `action:` line, reused by `defer` refusals and `exhaust --self`; those pass
     `name_rung` so the clause names the phase-boundary provider-switch rung and is not read as a gate on the self-switch."""
-    if switch_rung and name_rung:
+    if switch_rung and target:
+        detail = f" to {core._cand_ref(switch_rung)}" if name_rung else ""
+        sw = "; " + core._sibling_module("orch_coordinator_routing").approval(target, "approve provider switch" + detail, "stay on the current provider")
+    elif switch_rung and name_rung:
         sw = f"; ask the user before the phase-boundary provider switch to {core._cand_ref(switch_rung)}"
     else:
         sw = "; ask the user before the provider switch" if switch_rung else ""
@@ -212,6 +215,7 @@ def _orch_action_suffix(core, switch_rung, name_rung=False):
 def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=None, assets_exists=False, record_followups=True):
     """Evaluate orchestrator effort/model ladder and optional cross-provider switch without printing."""
     lines = []
+    target = core._sibling_module("orch_coordinator_routing").coordinator(core, a) if core._opt_bool(a, "_route_approvals") else None
     detail = lambda s: lines.append(s) if core._FULL else None
 
     def _stop(rc, kind, action, resume_iso=None):
@@ -284,15 +288,20 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
             ), resume_iso=sched_iso)
         if stop_rc == 3:
             cause = info["cause"]
-            return _stop(3, "ask" if cause == "ask" else "stop", core._stop_action_text(
+            result = _stop(3, "ask" if cause == "ask" else "stop", core._stop_action_text(
                 rc=3, resume_iso=None, who="", cause=cause,
             ))
-        return _stop(2, "stop", core._stop_action_text(rc=2, resume_iso=None, notes=extra_notes))
+            result["approval_kind"] = "spend" if cause == "ask" else None
+            return result
+        result = _stop(2, "stop", core._stop_action_text(rc=2, resume_iso=None, notes=extra_notes))
+        result["approval_kind"] = "no-tier"
+        return result
 
     lines.append(f"orchestrator tier {tier} (>= {floor}; coordination {coord})")
     lines.append("ladder: " + " -> ".join(core._cand_ref(r) for r in same_rungs))
     if switch_rung:
-        lines.append(f"provider switch (phase boundary, ask the user first): {core._cand_ref(switch_rung)}")
+        lines.append(f"provider switch (phase boundary, ask coordinator {target} first): {core._cand_ref(switch_rung)}" if target else
+                     f"provider switch (phase boundary, ask the user first): {core._cand_ref(switch_rung)}")
     if core._FULL:
         for r in same_rungs:
             detail(f"  rung: {core._fmt_cand(r)}")
@@ -313,7 +322,7 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
     act = phase_act or (
         f"launch the orchestrator on {core._dispatch_ref(same_rungs[0])}; "
         "climb the ladder only on an escalation trigger (references/escalation.md)"
-        + _orch_action_suffix(core, switch_rung)
+        + _orch_action_suffix(core, switch_rung, target=target)
     )
     return {
         "rc": 0,

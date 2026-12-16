@@ -130,7 +130,8 @@ def _manual_reset_selection(res, provider, scoped=False):
     if res["kind"] == "error":
         return res
     return {**res, "rc": 3, "kind": "ask", "candidate": None, "provider": None, "resume_iso": None,
-            "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
+            "action": _manual_reset_action(provider, res["action"], scoped=scoped),
+            "approval_kind": "manual-reset", "approval_provider": provider}
 
 
 def _eval_select(core, a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False, gate=None,
@@ -299,6 +300,8 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
                 return {
                     "rc": 3,
                     "kind": "ask",
+                    "approval_kind": "preferred",
+                    "approval_detail_index": len(lines) - len(core._note_lines(notes)) - 1 if core._FULL else None,
                     "lines": lines,
                     "action": (
                         f"ask the user once (preferred {pref_need} exhausted: proceed provisionally with "
@@ -540,6 +543,7 @@ def select(core, a):
         core._action(str(exc) if type(exc) is ValueError else "restore ledger access and rerun select")
         return 1
     tracked = bool(run_id or ref or plan)
+    a._route_approvals = True
     res = _eval_select(core=core, a=a, record_followups=tracked, manual_reset=True, note_pending=True, gate=gate, history=history)
     if run_id and res["rc"] == 0 and res.get("candidate") and not res.get("in_place"):
         try:
@@ -549,10 +553,7 @@ def select(core, a):
             return 1
     if rule := core._opt_str(a, "surface_rule"):
         print(f"surface: {core._rule_surface(rule)} ({rule})")
-    routing = core._sibling_module("orch_coordinator_routing")
-    coordinator = routing.coordinator(core, a)
-    res["action"] = routing.route_approval(res["action"], coordinator)
-    res["lines"] = [routing.route_approval(line, coordinator) for line in res["lines"]]
+    res = core._sibling_module("orch_coordinator_routing").selection(core, a, res)
     pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
     pacing_shown = False
     for line in res["lines"]:

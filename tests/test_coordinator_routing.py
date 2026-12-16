@@ -10,26 +10,29 @@ setUpModule = isolate_module
 
 
 class TestCoordinatorRouting(unittest.TestCase):
-    def test_routing_each_approval_and_ambiguity(self):
+    def test_selection_routes_only_explicit_approval_kinds(self):
         module = orch._sibling_module("orch_coordinator_routing")
-        samples = [
-            ("ask the user once (only emergency models or efforts are higher)", "highest tier"),
-            ("ask the user once (only emergency or pay-per-use models remain)", "highest tier"),
-            ("ask the user once before switching the orchestrator's provider", "current provider"),
-            ("ask the user before the provider switch", "current provider"),
-            ("ask the user once (current rung has no rated score)", "next item"),
-            ("no tier match: ask the user", "next item"),
-            ("ask the user once to apply the manual reset", "next item"),
-            ("ask the user once (preferred model exhausted)", "next item"),
-        ]
-        for line, default in samples:
-            with self.subTest(line=line):
-                self.assertEqual(module.route_approval(line, None), line)
-                routed = module.route_approval(line, "coord-1")
-                self.assertIn("your coordinator coord-1", routed)
-                self.assertIn(default, routed)
-                self.assertIn("record", routed)
-                self.assertIn("irreversible or outward-facing", routed)
+        args = _Args(plan=None)
+        for kind, default in (("spend", "or move to the next item if none"),
+                              ("no-tier", "next item"), ("manual-reset", "next item"),
+                              ("preferred", "next item")):
+            with self.subTest(kind=kind), patch.object(module, "coordinator", return_value="coord-1"):
+                result = module.selection(orch, args, {"action": "original", "lines": ["ask the user about colors"], "approval_kind": kind})
+                self.assertIn("coordinator coord-1", result["action"])
+                self.assertIn(default, result["action"])
+                self.assertEqual(result["lines"], ["ask the user about colors"])
+        with patch.object(module, "coordinator", return_value=None):
+            result = module.selection(orch, args, {"action": "original", "lines": [], "approval_kind": "spend"})
+            self.assertEqual(result["action"], "original")
+
+    def test_manual_reset_routes_preferred_fallback_detail_without_rewriting_other_lines(self):
+        routing = orch._sibling_module("orch_coordinator_routing")
+        result = {"action": "manual reset", "approval_kind": "manual-reset", "approval_provider": "pool",
+                  "approval_detail_index": 0, "lines": ["ASK: Ask the user once about fallback", "ask the user about colors"]}
+        with patch.object(routing, "coordinator", return_value="coord-1"):
+            routing.selection(orch, _Args(), result)
+        self.assertIn("ask coordinator coord-1", result["lines"][0])
+        self.assertEqual(result["lines"][1], "ask the user about colors")
 
     def test_find_coordinator_from_current_thread_and_explicit_plan(self):
         module = orch._sibling_module("orch_coordinator_routing")
@@ -59,8 +62,9 @@ class TestCoordinatorRouting(unittest.TestCase):
                 with self.subTest(current=current), patch.object(orch, "_CURRENT_HARNESS", "t3"), patch.dict(os.environ, {"T3CODE_THREAD_ID": "child-1"}):
                     rc, out = _run(orch.escalate_cmd, args)
                     self.assertEqual(rc, 3, out)
-                    self.assertIn("ask your coordinator coord-1", out)
+                    self.assertIn("ask coordinator coord-1", out)
                     self.assertIn(default, out)
+                    self.assertLessEqual(len(out.strip().splitlines()[-1]), 350)
 
     def test_select_routes_preferred_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,5 +76,55 @@ class TestCoordinatorRouting(unittest.TestCase):
             with patch.object(orch, "_CURRENT_HARNESS", "t3"), patch.dict(os.environ, {"T3CODE_THREAD_ID": "child-1"}):
                 rc, out = _run(orch.select, args)
             self.assertEqual(rc, 3, out)
-            self.assertIn("ask your coordinator coord-1", out)
+            self.assertIn("ask coordinator coord-1", out)
             self.assertIn("move to the next item", out)
+
+    def test_invalid_coordinators_and_explicit_owner_are_rejected(self):
+        module = orch._sibling_module("orch_coordinator_routing")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "child.md")
+            args = _Args(assets=os.path.join(tmp, "assets.yaml"), plans_dir=tmp, plan=None)
+            with patch.object(orch, "_CURRENT_HARNESS", "t3"), patch.dict(os.environ, {"T3CODE_THREAD_ID": "child-1"}):
+                for target in ("<coordinator-thread-id>", "child-1", "coord-\ufffd1"):
+                    with self.subTest(target=target):
+                        _write(path, f"# Plan\nOwner thread: child-1\nReports to: {target}\n\n## Current state\nWorking.\n")
+                        self.assertIsNone(module.coordinator(orch, args))
+                _write(path, "# Plan\nOwner thread: other\nReports to: coord-1\n\n## Current state\nWorking.\n")
+                args.plan = path
+                self.assertIsNone(module.coordinator(orch, args))
+                _write(path, "# Plan\nReports to: coord-1\n\n## Current state\nWorking.\n")
+                self.assertIsNone(module.coordinator(orch, args))
+
+    def test_plan_discovery_fails_safe_for_ambiguous_and_ineligible_plans(self):
+        module = orch._sibling_module("orch_coordinator_routing")
+        with tempfile.TemporaryDirectory() as tmp:
+            args = _Args(assets=os.path.join(tmp, "assets.yaml"), plans_dir=tmp, plan=None)
+            path = os.path.join(tmp, "child.md")
+            with patch.object(orch, "_CURRENT_HARNESS", "t3"), patch.dict(os.environ, {"T3CODE_THREAD_ID": "child-1"}):
+                for text in ("# Plan\nOwner thread: other\nReports to: coord-1\n\n## Current state\nWorking.\n",
+                             "# Plan\nOwner thread: child-1\n\n## Current state\nWorking.\n",
+                             "# Plan\nOwner thread: child-1\nReports to: coord-1\n\n## Current state\n<!-- orch:closed 2026-11-20 -->\n"):
+                    _write(path, text)
+                    self.assertIsNone(module.coordinator(orch, args))
+                _write(path, "# Plan\nOwner thread: child-1\nReports to: coord-1\n\n## Current state\nWorking.\n")
+                _write(os.path.join(tmp, "second.md"), "# Plan\nOwner thread: child-1\n\n## Current state\nWorking.\n")
+                self.assertIsNone(module.coordinator(orch, args))
+
+    def test_no_allowed_candidates_names_fallback(self):
+        routing = orch._sibling_module("orch_coordinator_routing")
+        with patch.object(routing, "coordinator", return_value="coord-1"):
+            result = routing.selection(orch, _Args(), {"action": "original", "lines": [], "approval_kind": "spend"})
+        self.assertIn("or move to the next item if none", result["action"])
+
+    def test_select_leaves_followup_title_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = os.path.join(tmp, "assets.yaml")
+            _write_anthropic_exhausted_assets(assets)
+            _write(os.path.join(tmp, "child.md"), "# Plan\nOwner thread: child-1\nReports to: coord-1\n\n## Current state\nWorking.\n")
+            args = _sel(assets, "claude:claude-sonnet-5-5,antigravity:gemini-4-neon", plans_dir=tmp,
+                        complexity="standard", risk="low", ui=True, ref="ask the user about colors")
+            with patch.object(orch, "_CURRENT_HARNESS", "t3"), patch.dict(os.environ, {"T3CODE_THREAD_ID": "child-1"}):
+                rc, out = _run(orch.select, args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("followup recorded: [ui-review] ask the user about colors", out)
+            self.assertNotIn("ask your coordinator", out)

@@ -284,6 +284,7 @@ def _eval_select_reviewer(
         return {
             "rc": 3,
             "kind": "ask" if cause == "ask" else "stop",
+            "approval_kind": "spend" if cause == "ask" else None,
             "lines": lines,
             "action": core._stop_action_text(rc=3, resume_iso=None, who="the review", cause=cause),
             "candidate": None,
@@ -319,6 +320,7 @@ def _eval_select_reviewer(
         "rc": 2,
         "kind": "stop",
         "lines": lines,
+        "approval_kind": None if reasons["exhausted"] or reasons.get("self_excluded") else "no-tier",
         "action": ("no independent reviewer available; rerun select --role reviewer with a different model in --available"
                    if reasons["exhausted"] or reasons.get("self_excluded")
                    else core._stop_action_text(rc=2, resume_iso=None, notes=notes)),

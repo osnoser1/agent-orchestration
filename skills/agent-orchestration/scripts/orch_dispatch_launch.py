@@ -404,7 +404,6 @@ def _finish_launch_dispatch(
         risk=risk, deg_line=deg_header,
         thresholds=(core._escalation_prefs(assets)["findings"], core._orchestrator_prefs(assets)[0]["unflagged_findings"]),
     )
-    header_lines = core._sibling_module("orch_coordinator_routing").route_lines(core, a, header_lines)
     if role == "implementer" and not parsed["compiled"]:
         mode = core._worker_self_review(core._map(assets), policy)
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
