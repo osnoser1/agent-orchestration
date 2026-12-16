@@ -263,6 +263,8 @@ sys.setprofile(observe)""")
         replies = self.serve(self.log("a", "KA"), self.log("b", "KB"))
         self.assertEqual([r["result"]["status"] for r in replies], [0, 0])
         archive = next(self.ledger.parent.glob("ledger.archive-*"))
+        calls = (self.home / "fsync.log").read_text().splitlines()
+        self.assertEqual(calls.count("%s %s ok" % self.inode(archive)), 2)
         self.assertLessEqual({self.inode(p) for p in (archive, self.ledger, self.ledger.parent)}, self.synced())
 
     def test_local_on_replays_recorded_stream(self):

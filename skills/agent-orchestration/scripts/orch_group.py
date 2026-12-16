@@ -6,7 +6,7 @@ import re
 import tempfile
 
 
-class ReplayError(ValueError):
+class DurableReplayError(ValueError):
     durable = True
 
 
@@ -167,12 +167,12 @@ def sync_replay(ledger, path, receipt, data, command):
     streams = data.get("streams")
     if streams is None:
         if command != "log":
-            raise ReplayError("inspect the original receipt and local state before relying on this result")
+            raise DurableReplayError("inspect the original receipt and local state before relying on this result")
         streams = [path]
     files = data.get("files", [])
     if not all(isinstance(names, list) and all(isinstance(p, str) and os.path.isabs(p) for p in names)
                for names in (streams, files)):
-        raise ReplayError("inspect the invalid idempotency receipt before retrying the mutation")
+        raise DurableReplayError("inspect the invalid idempotency receipt before retrying the mutation")
     try:
         if streams and (os.path.realpath(path) != path or
                         not set(streams) <= {path, path + ".usage.jsonl", path + ".order"}):
@@ -197,5 +197,5 @@ def sync_replay(ledger, path, receipt, data, command):
                 _sync(folder, directory=True)
     except OSError as exc:
         if ledger._group is None or "result" not in data:
-            raise ReplayError("restore storage access and retry with the same idempotency key") from exc
+            raise DurableReplayError("restore storage access and retry with the same idempotency key") from exc
         ledger._group.replay_errors.append(data["result"])

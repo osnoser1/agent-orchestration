@@ -169,6 +169,9 @@ if operation in ("status", "queue"):
         self.assertEqual([path.suffix for path in self.root.glob(f"{self.receipt.name}.queue-*")], [".lock"])
         self.assertEqual(bridge(), first)
         self.assertEqual([bridge("--serve", frame="null\t"), bridge("--serve", "--durable", frame="1\tnull\t")], [first] * 2)
+        self.receipt.unlink()
+        self.assertIn("action: restore", bridge("--serve", "--durable", frame="1\tnull\t")["error"]["message"])
+        self.assertEqual(bridge("--serve", frame="null\t"), first)
         self.assertEqual(self.operations().count("queue"), 1)
 
     def test_receipt_lock_survives_admission_and_is_documented(self):
