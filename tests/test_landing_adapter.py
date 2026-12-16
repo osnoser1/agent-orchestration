@@ -170,7 +170,11 @@ if operation in ("status", "queue"):
         self.assertEqual(bridge(), first)
         self.assertEqual([bridge("--serve", frame="null\t"), bridge("--serve", "--durable", frame="1\tnull\t")], [first] * 2)
         self.receipt.unlink()
-        self.assertIn("action: restore", bridge("--serve", "--durable", frame="1\tnull\t")["error"]["message"])
+        self.assertEqual(bridge("--serve", "--durable", frame="1\tnull\t"), first)
+        receipts = list(self.root.rglob(".idempotency/*.json"))
+        outputs = [item for path in receipts for item in json.loads(path.read_text()).get("files", [])]
+        self.assertIn({"path": str(self.receipt), "transient": True}, outputs)
+        self.assertTrue(any(item["path"].startswith(f"{self.receipt}.queue-") and item["transient"] for item in outputs))
         self.assertEqual(bridge("--serve", frame="null\t"), first)
         self.assertEqual(self.operations().count("queue"), 1)
 

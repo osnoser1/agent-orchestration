@@ -40,7 +40,7 @@ MAIN_ERROR = "Command could not complete; check inputs and local state"
 
 class DurableWorker(unittest.TestCase):
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp(prefix="ao-durable-"))
+        self.home = Path(tempfile.mkdtemp(prefix="ao-durable-", suffix="-repo"))
         self.addCleanup(shutil.rmtree, self.home)
         (self.home / "tracer.py").write_text(TRACER)
         self.ledger = self.home / "led/ledger"
@@ -86,6 +86,149 @@ class DurableWorker(unittest.TestCase):
     def inode(self, path):
         stat = os.stat(path)
         return stat.st_dev, stat.st_ino
+
+    def test_external_unsynced_rotation_between_writers_preserves_first_pin(self):
+        """Run ledger-check in a second installation with the pre-barrier rotation behavior."""
+        cli = BRIDGE.parents[1] / "skills/agent-orchestration/scripts/orch.py"
+        rotator = self.home / "rotate.py"
+        rotator.write_text(f"""import os, runpy, sys
+os.fsync = lambda fd: None
+sys.argv = [{str(cli)!r}, 'ledger-check', '--ledger', {str(self.ledger)!r}]
+runpy.run_path(sys.argv[0], run_name='__main__')
+""")
+        self.assets("preferences:\n  ledger:\n    rotate_bytes: 1\n")
+        tracer = TRACER.replace("os.fsync = fsync", f"""os.fsync = fsync
+def rotate(frame, event, arg):
+    if event == 'return' and frame.f_code.co_name == 'execute' and frame.f_code.co_filename.endswith('orch_idempotency.py'):
+        sys.setprofile(None)
+        import subprocess
+        result = subprocess.run([sys.executable, '-I', {str(rotator)!r}], capture_output=True, text=True, timeout=30)
+        assert 'rotated' in result.stdout, result
+sys.setprofile(rotate)""")
+        (self.home / "tracer.py").write_text(tracer)
+        replies = self.serve(self.log("a", "KA"), self.log("b", "KB"))
+        archive = next(self.ledger.parent.glob("ledger.archive-*"))
+        self.assertEqual([json.loads(p.read_text())["ref"] for p in (archive, self.ledger)], ["a", "b"])
+        self.assertEqual([r["result"]["status"] for r in replies], [0, 0])
+        self.assertLessEqual({self.inode(archive), self.inode(self.ledger)}, self.synced())
+
+    def cli_result(self, request):
+        params = json.loads(request)["params"]
+        cli = BRIDGE.parents[1] / "skills/agent-orchestration/scripts/orch.py"
+        return run_cli(self.home / "tracer.py", str(cli), params["command"], *params["argv"],
+                       cwd=self.home, env=self.env, capture_output=True, text=True, timeout=30)
+
+    def test_off_replay_with_unreadable_assets(self):
+        request = self.log("a", "K1")
+        first = self.local(request)
+        self.assertEqual(first["result"]["status"], 0)
+        self.synced()
+        self.fail_sync(self.ledger)
+        assets = self.home / "assets.yaml"
+        for data in (b"\xff", b"- one\n- two\n", b"scalar\n", None):
+            if data is None:
+                assets.unlink()
+                assets.mkdir()
+            else:
+                assets.write_bytes(data)
+            with self.subTest(data=data, route="rpc"):
+                self.assertEqual(self.local(request), first)
+            with self.subTest(data=data, route="cli"):
+                proc = self.cli_result(request)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, first["result"]["stdout"], ""))
+        self.assertEqual((self.home / "fsync.log").read_text(), "")
+
+    def failure_request(self):
+        (self.home / "R").mkdir()
+        return self.request("failure", "context length exceeded", "--ref", "item-1", "--role", "implementer",
+                            "--repo", "R", "--ledger", str(self.ledger), "--now", "2026-12-16T00:00:00Z",
+                            "--idempotency-key", "NL1")
+
+    def nonlog_replay(self, *, local=False, legacy=False):
+        request = self.failure_request()
+        if local:
+            self.assets("preferences:\n  daemon:\n    durability: on\n")
+            initial = self.cli_result(request)
+            self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+        else:
+            first = self.serve(request, durable=False)[0]
+            self.assertEqual(first["result"]["status"], 0)
+        path = next((self.home / ".idempotency").glob("*.json"))
+        receipt = json.loads(path.read_text())
+        if legacy:
+            path.write_text(json.dumps({k: receipt[k] for k in ("fingerprint", "result")}))
+        else:
+            self.assertEqual(receipt["ledger"], str(self.ledger.resolve()))
+            self.assertIn(str(self.ledger.resolve()), receipt["streams"])
+            self.assertIsInstance(receipt["files"], list)
+        before = self.ledger.read_bytes()
+        self.assets("preferences:\n  daemon:\n    durability: on\n")
+        self.fail_sync(self.ledger)
+        self.assertIn("error", self.serve(request)[0])
+        self.fail_sync()
+        for route in ("worker", "local", "cli"):
+            with self.subTest(route=route):
+                self.synced()
+                if route == "cli":
+                    proc = self.cli_result(request)
+                    self.assertEqual((proc.returncode, proc.stdout), (0, receipt["result"]["stdout"]))
+                else:
+                    reply = self.serve(request)[0] if route == "worker" else self.local(request)
+                    self.assertEqual(reply.get("result"), receipt["result"], reply)
+                self.assertLessEqual({self.inode(self.ledger), self.inode(path)}, self.synced())
+                self.assertEqual(before, self.ledger.read_bytes())
+
+    def test_nonlog_off_receipt_replays_on(self):
+        self.nonlog_replay()
+
+    def test_nonlog_local_receipt_replays_on(self):
+        self.nonlog_replay(local=True)
+
+    def test_legacy_nonlog_syncs_current_stream_before_replay(self):
+        self.nonlog_replay(legacy=True)
+
+    def test_local_on_barrier_before_success(self):
+        self.assets("preferences:\n  daemon:\n    durability: on\n")
+        for route in ("cli", "rpc"):
+            with self.subTest(route=route):
+                request = self.log(route, route)
+                self.fail_sync(self.ledger)
+                if route == "cli":
+                    proc = self.cli_result(request)
+                    self.assertEqual(proc.returncode, 1, proc.stdout)
+                    self.assertIn(SYNC_ERROR, proc.stdout)
+                else:
+                    self.assertIn(SYNC_ERROR, self.local(request)["error"]["message"])
+                self.fail_sync()
+                self.synced()
+                self.assertEqual(self.local(request)["result"]["status"], 0)
+                self.assertIn(self.inode(self.ledger), self.synced())
+
+    def test_recorded_parent_replaced_by_link_blocks_replay(self):
+        request = self.log("a", "KA")
+        first = self.serve(request)[0]
+        self.ledger.parent.rename(self.home / "original")
+        other = self.home / "other"
+        other.mkdir()
+        self.ledger.parent.symlink_to(other, target_is_directory=True)
+        self.local(self.log("b"))
+        self.synced()
+        self.assertIn("action: restore", self.serve(request)[0]["error"]["message"])
+        self.assertNotIn(self.inode(self.ledger), self.synced())
+        self.assertEqual(self.serve(request, durable=False)[0], first)
+
+    def test_host_id_directory_is_synced_and_recorded(self):
+        self.env.pop("AO_HOST_ID", None)
+        self.env["XDG_STATE_HOME"] = str(self.home / "state")
+        target = self.home / "state/agent-orchestration/host-id"
+        request = self.log("a", "KA")
+        self.fail_sync(target.parent)
+        self.assertIn("error", self.serve(request)[0])
+        receipt = next((self.home / ".idempotency").glob("*.json"))
+        self.assertIn({"path": str(target.resolve()), "transient": False}, json.loads(receipt.read_text())["files"])
+        self.assertIn("error", self.serve(request)[0])
+        self.fail_sync()
+        self.assertEqual(self.serve(request)[0]["result"]["status"], 0)
 
     def retarget(self, *, durable=False, legacy=False):
         original, other = self.home / "original", self.home / "other"
@@ -141,24 +284,41 @@ class DurableWorker(unittest.TestCase):
             self.assertEqual(proc.stdout, first["result"]["stdout"])
         self.assertEqual((self.home / "fsync.log").read_text(), "")
 
-    def test_node_rpc_and_cli_off_replay_without_sync(self):
+    def node_fixture(self):
         node = BRIDGE.parent / "node_modules/.bin/node"
         if not node.is_file():
             self.skipTest("pinned engine Node is unavailable")
-        self.assets("preferences:\n  daemon:\n    mode: on\n    durability: off\n")
-        request = self.log("a", "KA")
-        first = self.serve(request)[0]
-        self.synced()
-        self.fail_sync(self.ledger)
         engine = self.home / "engine"
         shutil.copytree(BRIDGE.parent / "src", engine / "src", ignore=shutil.ignore_patterns("regex-fixture-*"))
         shutil.copytree(BRIDGE.parent / "contracts", engine / "contracts")
         shutil.copyfile(BRIDGE.parent / "package.json", engine / "package.json")
         (self.home / "skills").symlink_to(BRIDGE.parents[1] / "skills", target_is_directory=True)
         (engine / "bridge.py").write_text(TRACER.split("sys.argv =")[0] + BRIDGE.read_text())
+        return [str(node), str(engine / "src/cli.ts")]
+
+    def test_node_on_direct_and_daemon_down_barriers(self):
+        cli = self.node_fixture()
+        self.assets("preferences:\n  daemon:\n    mode: on\n    durability: on\n")
+        self.env["XDG_RUNTIME_DIR"] = str(self.home)
+        self.fail_sync(self.ledger)
+        for flag in ("1", "0"):
+            with self.subTest(no_daemon=flag):
+                request = self.log("node" + flag, "node" + flag)
+                result = subprocess.run([*cli, "--rpc"], input=request, cwd=self.home, env=dict(self.env, AO_NO_DAEMON=flag),
+                                        capture_output=True, text=True, timeout=30)
+                self.assertIn(SYNC_ERROR, json.loads(result.stdout)["error"]["message"])
+        self.assertEqual(len(self.ledger.read_text().splitlines()), 2)
+
+    def test_node_rpc_and_cli_off_replay_without_sync(self):
+        cli = self.node_fixture()
+        self.assets("preferences:\n  daemon:\n    mode: on\n    durability: off\n")
+        request = self.log("a", "KA")
+        first = self.serve(request)[0]
+        self.synced()
+        self.fail_sync(self.ledger)
         for args in (["--rpc"], ["log", *json.loads(request)["params"]["argv"]]):
             with self.subTest(route=args[0]):
-                result = subprocess.run([str(node), str(engine / "src/cli.ts"), *args], cwd=self.home, env=self.env,
+                result = subprocess.run([*cli, *args], cwd=self.home, env=self.env,
                                         input=request, capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 if args[0] == "--rpc":
@@ -184,9 +344,9 @@ class DurableWorker(unittest.TestCase):
         receipt = next((self.home / ".idempotency").glob("*.json"))
         state = self.home / "state"
         data = json.loads(receipt.read_text())
-        data["files"] = [str(state)]
+        data["files"] = [{"path": str(state), "transient": False}]
         receipt.write_text(json.dumps(data))
-        self.assertIn("action: restore", self.serve(request)[0]["error"]["message"])
+        self.assertIn(f"action: restore {state}", self.serve(request)[0]["error"]["message"])
         self.assertEqual(self.serve(request, durable=False)[0], first)
         state.write_text("restored")
         self.assertEqual(self.serve(request)[0], first)
