@@ -14,6 +14,8 @@ from urllib.parse import quote_from_bytes
 
 
 _SUMMARY_TTL_SECONDS = 3600
+_SUMMARY_MAX_BYTES = 64 * 1024
+_REFRESH_SUMMARY = 'refresh worktree eligibility from the repository checkout with orch.py worktrees'
 _OPERATION_MARKERS = frozenset(('rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD',
                                 'REVERT_HEAD', 'sequencer', 'BISECT_LOG', 'BISECT_START'))
 
@@ -207,14 +209,60 @@ def _worktree_summary_location(repo, assets_path):
     return Path(assets_path).expanduser().resolve().parent / f'.worktrees-{identity}.json', identity
 
 
-def _save_worktree_summary(core, repo, assets_path, hours, count):
+def _worktree_path_key(path):
+    return hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+
+
+def _save_worktree_summary(core, repo, assets_path, hours, remaining):
     try:
         path, identity = _worktree_summary_location(repo, assets_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = {'repo': identity, 'at': time.time(), 'min_idle_hours': hours, 'count': count}
-        core._atomic_text(path, json.dumps(data) + '\n', mode=0o600, transient=True)
-    except (OSError, subprocess.SubprocessError, ValueError):
+        eligible = sorted(_worktree_path_key(checkout.resolve()) for checkout in remaining)
+        data = {'repo': identity, 'at': time.time(), 'min_idle_hours': hours,
+                'count': len(eligible), 'eligible': eligible}
+        payload = json.dumps(data, separators=(',', ':')) + '\n'
+        if len(payload) <= _SUMMARY_MAX_BYTES:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            core._atomic_text(path, payload, mode=0o600, transient=True)
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         pass
+
+
+def _safe_summary_file(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= _SUMMARY_MAX_BYTES
+            and info.st_uid == os.getuid() and not info.st_mode & 0o077)
+
+
+def _read_worktree_summary(path):
+    if not _safe_summary_file(path.lstat()):
+        return None
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as cache:
+        if not _safe_summary_file(os.fstat(cache.fileno())):
+            return None
+        payload = cache.read(_SUMMARY_MAX_BYTES + 1)
+        return json.loads(payload) if len(payload) <= _SUMMARY_MAX_BYTES else None
+
+
+def _summary_advice(data, identity, cfg):
+    if not isinstance(data, dict) or data.get('repo') != identity:
+        return None
+    count = data.get('count')
+    if type(count) is not int or count <= 0:
+        return None
+    eligible = data.get('eligible')
+    if not isinstance(eligible, list) or len(eligible) != count:
+        return _REFRESH_SUMMARY
+    eligible = set(eligible)
+    cwd = Path.cwd().resolve()
+    if any(_worktree_path_key(folder) in eligible for folder in (cwd, *cwd.parents)):
+        count -= 1
+    if count == 0:
+        return None
+    if data['min_idle_hours'] != cfg['min_idle_hours'] or not 0 <= time.time() - data['at'] < _SUMMARY_TTL_SECONDS:
+        return _REFRESH_SUMMARY
+    if count > cfg['advise_over']:
+        return f'{count} worktrees can be retired; from the repository checkout run orch.py worktrees --retire'
+    return None
 
 
 def worktree_advisory(core, repo, assets, policy, assets_path=None):
@@ -226,21 +274,11 @@ def worktree_advisory(core, repo, assets, policy, assets_path=None):
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     try:
-        with path.open('rb') as cache:
-            data = json.loads(cache.read(1024))
-        count = data['count']
-        age = time.time() - data['at']
-        if (data['repo'] == identity and data['min_idle_hours'] == cfg['min_idle_hours']
-                and 0 <= age < _SUMMARY_TTL_SECONDS and type(count) is int and count >= 0):
-            if count > cfg['advise_over']:
-                return f'{count} worktrees can be retired; from the repository checkout run orch.py worktrees --retire'
-            return None
+        return _summary_advice(_read_worktree_summary(path), identity, cfg)
     except FileNotFoundError:
-        if not repo:
-            return None
-    except (OSError, KeyError, TypeError, ValueError):
-        pass
-    return 'refresh worktree eligibility from the repository checkout with orch.py worktrees'
+        return _REFRESH_SUMMARY if repo else None
+    except (OSError, KeyError, RuntimeError, TypeError, ValueError):
+        return None
 
 
 def checked_policy(core, repo):
@@ -267,12 +305,14 @@ def worktrees_cmd(core, a):
         core._action('fix preferences.worktrees or Worktrees policy and rerun')
         return 1
     if a.retire and cfg['retire'] == 'off':
-        core._action('retirement disabled; set preferences.worktrees.retire or the Worktrees.retire override to advise to enable it')
+        setting = ('preferences.worktrees.retire' if core._preference(assets, 'worktrees.retire', 'advise') == 'off'
+                   else 'the Worktrees.retire override')
+        core._action(f'retirement disabled; set {setting} to advise to enable it')
         return 0
     try:
         adapter = (lambda branch: _github(repo, branch)) if a.adapter == 'github' else None
         entries = inspect_worktrees(repo, min_idle_hours=cfg['min_idle_hours'], pr_state=adapter, branch_filter=a.branch)
-        count = sum(item.branch is None and item.reason is None for item in entries)
+        remaining = {item.path for item in entries if item.branch is None and item.reason is None}
         failed = False
         for item in entries:
             name = item.identifier
@@ -281,7 +321,6 @@ def worktrees_cmd(core, a):
             elif not a.retire:
                 print(f'retire {name}')
             else:
-                count -= int(item.branch is None)
                 current = inspect_worktrees(repo, min_idle_hours=cfg['min_idle_hours'], pr_state=adapter, branch_filter=item.branch, path_filter=item.path)
                 checked = next((entry for entry in current if entry.path == item.path), None)
                 if checked is None or checked.reason is not None or checked.branch != item.branch:
@@ -290,15 +329,16 @@ def worktrees_cmd(core, a):
                     continue
                 try:
                     _worktree_git(repo, 'worktree', 'remove', str(item.path))
+                    remaining.discard(item.path)
                     print(f'retire {name}')
                 except subprocess.SubprocessError:
                     print(f'keep {name} remove-failed')
                     failed = True
-        _save_worktree_summary(core, repo, assets_path, cfg['min_idle_hours'], None if a.branch else count)
+        if a.branch is None:
+            _save_worktree_summary(core, repo, assets_path, cfg['min_idle_hours'], remaining)
         core._action('inspect worktrees and retry failed removals' if failed else 'ok')
         return int(failed)
     except (OSError, subprocess.SubprocessError, ValueError):
-        _save_worktree_summary(core, repo, assets_path, cfg['min_idle_hours'], None)
         core._action('restore access to the repository and rerun worktrees')
         return 1
 

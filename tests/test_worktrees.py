@@ -30,6 +30,9 @@ def fake_core(**kwargs):
 
 class WorktreeSafetyTests(unittest.TestCase):
     def setUp(self):
+        stdout = patch('sys.stdout', new_callable=StringIO)
+        stdout.start()
+        self.addCleanup(stdout.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.repo = self.root / 'main'
@@ -107,6 +110,75 @@ class WorktreeSafetyTests(unittest.TestCase):
                                      - {('rev-parse', '--path-format=absolute', '--git-common-dir')}, set())
                     self.assertEqual('1 worktrees can be retired' in output.getvalue(), state == 'fresh')
 
+    def advisory(self, *, cwd=None, advise_over=0):
+        core = fake_core(_preference=lambda assets, key, default: default,
+                         def_assets=lambda: str(self.root / 'assets.yaml'))
+        with patch.object(Path, 'cwd', return_value=self.repo if cwd is None else cwd):
+            return self.mod.worktree_advisory(core, self.repo, {}, {'Worktrees': {'advise_over': advise_over}})
+
+    def test_branch_runs_leave_full_summary_and_board_silent(self):
+        from tests._orch_test_support import orch
+
+        self.assertEqual(self.run_retire(None, branch=None, adapter=None, retire=False), 0)
+        assets = self.root / 'assets.yaml'
+        summary, _ = self.mod._worktree_summary_location(self.repo, assets)
+        original = summary.read_bytes()
+        for retire in (False, True):
+            with self.subTest(retire=retire):
+                self.assertEqual(self.run_retire('merged', retire=retire), 0)
+                self.assertEqual(summary.read_bytes(), original)
+        plans = self.root / 'plans'
+        plans.mkdir()
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(orch.main(['board', '--repo-dir', str(self.repo),
+                                        '--assets', str(assets), '--plans-dir', str(plans)]), 0)
+        self.assertNotIn('worktree eligibility', output.getvalue())
+
+    def test_expired_empty_summary_stays_quiet(self):
+        self.assertEqual(self.run_retire(None, branch=None, adapter=None, retire=False), 0)
+        expired = time.time() + 48 * 3600
+        with patch.object(self.mod.time, 'time', return_value=expired):
+            self.assertIsNone(self.advisory())
+
+    def test_missing_and_expired_positive_summaries_suggest_refresh(self):
+        self.assertIn('orch.py worktrees', self.advisory())
+        self.git(self.wt, 'checkout', '--detach')
+        self.age()
+        self.assertEqual(self.run_retire(None, branch=None, adapter=None, retire=False), 0)
+        expired = time.time() + 48 * 3600
+        with patch.object(self.mod.time, 'time', return_value=expired):
+            self.assertIn('orch.py worktrees', self.advisory())
+
+    def test_summary_fifo_is_not_read(self):
+        summary, _ = self.mod._worktree_summary_location(self.repo, self.root / 'assets.yaml')
+        os.mkfifo(summary, 0o600)
+        with patch.object(Path, 'open', side_effect=AssertionError('opened summary FIFO')):
+            self.assertIsNone(self.advisory())
+
+    def test_failed_removal_remains_in_summary(self):
+        self.git(self.wt, 'checkout', '--detach')
+        self.age()
+        git = self.mod._worktree_git
+
+        def reject_remove(repo, *args):
+            if args[:2] == ('worktree', 'remove'):
+                raise subprocess.CalledProcessError(1, ['git', *args])
+            return git(repo, *args)
+
+        with patch.object(self.mod, '_worktree_git', side_effect=reject_remove):
+            self.assertEqual(self.run_retire(None, branch=None, adapter=None), 1)
+        self.assertTrue(self.wt.exists())
+        self.assertIn('1 worktrees can be retired', self.advisory() or '')
+
+    def test_advisory_excludes_callers_eligible_worktree(self):
+        self.git(self.wt, 'checkout', '--detach')
+        folder = self.wt / 'subdir'
+        folder.mkdir()
+        self.age()
+        self.assertEqual(self.run_retire(None, branch=None, adapter=None, retire=False), 0)
+        self.assertIn('1 worktrees can be retired', self.advisory() or '')
+        self.assertIsNone(self.advisory(cwd=folder))
+
     def test_worktree_refs_require_remote_history(self):
         self.git(self.wt, 'checkout', '--detach')
         (self.wt / 'file').write_text('local commit')
@@ -159,7 +231,11 @@ class WorktreeSafetyTests(unittest.TestCase):
             self.assertEqual(self.run_retire('merged', **options), 0)
         self.assertTrue(self.wt.exists())
         self.assertIn('action: retirement disabled', output.getvalue())
-        self.assertIn('preferences.worktrees.retire', output.getvalue())
+        if options.get('mode') == 'off':
+            self.assertIn('preferences.worktrees.retire', output.getvalue())
+            self.assertNotIn('Worktrees.retire', output.getvalue())
+        else:
+            self.assertIn('Worktrees.retire', output.getvalue())
 
     def test_assets_off_disables_retirement(self):
         self.assert_retirement_off(mode='off')
@@ -318,8 +394,12 @@ class WorktreeSafetyTests(unittest.TestCase):
 
     def run_retire(self, state, *, branch='child', adapter='github', policy=None, mode='advise', retire=True):
         head = self.git(self.wt, 'rev-parse', 'HEAD')
+        def write_summary(path, data, *, mode, transient):
+            path.write_text(data)
+            path.chmod(mode)
+
         core = fake_core(_begin=lambda args: None, def_assets=lambda: str(self.root / 'assets.yaml'),
-                               _atomic_text=lambda path, data, **kwargs: path.write_text(data),
+                               _atomic_text=write_summary,
                                _assets_at=lambda path: {}, _project_options=lambda path: {},
                                _opt_str=lambda args, key: getattr(args, key, None),
                                _preference=lambda assets, key, default: mode if key == 'worktrees.retire' else default,
