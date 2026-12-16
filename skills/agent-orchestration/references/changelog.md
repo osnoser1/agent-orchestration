@@ -1,5 +1,15 @@
 # Orchestrator changelog
 
+## 0.105.0
+
+- Use cached issue factors and backlog scores to advise priority updates and apply retro cap exemptions.
+- Keep worktree eligibility summaries stable across branch-specific commands and exclude the invoking checkout from supervision advice.
+- Skip unsafe summary files and retain candidates when removal fails.
+- Changed: undeclared nonexistent retro dispatch paths hold; declare new paths with `--new-path`.
+- Derive dispatch paths from a committed diff and classify all affected paths.
+- Added: a dry-run slice runtime resolver for release exclusions and target availability.
+- Fixed: mapped usage captures buffer observations in memory up to 16 MiB before spilling to a temporary file.
+
 ## 0.104.0
 
 - Inspect linked worktrees and retire clean, idle checkouts when their history is verified.
