@@ -140,12 +140,12 @@ def _report_github_landing_ci(core, replay, prepared):
         _report_forge_ci(state, landing_advisory=True)
 
 
-def _review_forge_ci(core, path, ref, head, *, emit):
+def _review_forge_ci(core, path, ref, head, *, emit, snapshot=None):
     if path is None:
         return [], [], None
     try:
         try:
-            state = core._read_json(os.path.expanduser(path))
+            state = snapshot if snapshot is not None else core._read_json(os.path.expanduser(path))
         except OSError:
             raise ValueError(f"unreadable file {path!r}") from None
         except (ValueError, RecursionError):
@@ -158,6 +158,8 @@ def _review_forge_ci(core, path, ref, head, *, emit):
             raise ValueError(f"head {state.get('head')!r} does not match reviewed head {head}")
         if state.get("target") != ref:
             raise ValueError(f"target {state.get('target')!r} does not match reviewed ref {ref!r}")
+        if (item := core.ForgeItem.parse(ref)) and state.get("repo", item.repo) != item.repo:
+            raise ValueError("forge repository differs from the reviewed ref")
         checks = state.get("checks")
         if not isinstance(checks, list):
             raise ValueError(f"checks value {checks!r} is not a list")
@@ -178,9 +180,7 @@ def _landing_checkout(core, root, repo):
 
 
 def _landing_merge_base(core, root, tip, head):
-    rc, out = core._git(root, "--no-replace-objects", "merge-base", "--all", tip, head)
-    base = out.strip()
-    return base if rc == 0 and core.COMMIT_SHA.fullmatch(base) else None
+    return core._sibling_module("orch_review_version").common_base(core, root, tip, head)[0]
 
 
 def _fetched_default_tips(core, root, item):
@@ -204,10 +204,11 @@ class ReviewBase(NamedTuple):
     on_target: bool
 
 
-def resolve_review_base(core, root, head, *, supplied=None, target_tip=None, discover_ref=None):
+def resolve_review_base(core, root, head, *, supplied=None, target_tip=None, discover_ref=None, span=None):
     """Resolve a review base and verify ancestry before substituting a supplied base."""
     start = supplied or target_tip
-    merge_base = _landing_merge_base(core, root, start, head) if start and head else None
+    merge_base = (span.base if span and (span.supplied, span.head) == (start, head)
+                  else _landing_merge_base(core, root, start, head) if start and head else None)
     if target_tip is None and discover_ref is not None and merge_base == supplied:
         return ReviewBase(merge_base, merge_base, None, False)
     if target_tip is None and discover_ref is not None:
@@ -332,6 +333,26 @@ def _read_landing_range(core, a, repo_dir, one_call):
     return item, current
 
 
+def _forge_range_recovery(core, a, root, item, current):
+    base, branch, head = current["base"], current["base_ref"], current["head"]
+    remote = next(core._checkout_forge_remotes(root, item.repo), None)
+    source = "refs/heads/" + branch
+    refs = []
+    if remote and not core._git(root, "check-ref-format", source)[0]:
+        refs.append(f"{source}:refs/remotes/{remote}/{branch}")
+    if remote and a.adapter == "github":
+        refs.append(f"refs/pull/{item.item_id}/head")
+    reason = f"fetch both forge commits {base} and {head} into {core.shlex.quote(root)}"
+    if refs:
+        shallow = core._git(root, "rev-parse", "--is-shallow-repository") == (0, "true\n")
+        flags = ("--unshallow",) if shallow else ()
+        fetch = core.shlex.join(("git", "-C", root, "fetch", *flags, remote, *refs))
+        reason += f"; run {fetch}"
+        if _one_call(a):
+            a._landing_recovery = fetch
+    return reason + "; supply a complete checkout containing the PR head and retry land-check"
+
+
 def _prepare_landing(core, a, repo_dir):
     one_call = _one_call(a)
     if one_call and not (a.adapter and a.target):
@@ -366,14 +387,12 @@ def _prepare_landing(core, a, repo_dir):
     if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()
                                  if key != "base_tip" or saved.get("queue") is not True):
         raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
-    base = resolve_review_base(core, repo_dir, current["head"], target_tip=current["base"]).base
+    versions = core._sibling_module("orch_review_version")
+    base, error = versions.common_base(core, repo_dir, current["base"], current["head"])
     if not base:
-        if one_call:
-            remote = next(core._checkout_forge_remotes(repo_dir, item.repo), "origin")
-            refs = ((current["base"], f"refs/pull/{item.item_id}/head")
-                    if a.adapter == "github" and vars(a).get("_observed_landing") else ())
-            a._landing_recovery = core.shlex.join(("git", "-C", repo_dir, "fetch", remote, *refs))
-        raise ValueError("fetch both forge commits and ensure they have a unique merge base")
+        if error == "multiple merge bases":
+            raise ValueError("resolve the multiple merge bases of the forge range and retry land-check")
+        raise ValueError(_forge_range_recovery(core, a, repo_dir, item, current))
     if any(value is not None and value.lower() != live for value, live in
            ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):
         command = core._land_check_command(a, "--base", base, "--head", current["head"], omit=("base", "head"))

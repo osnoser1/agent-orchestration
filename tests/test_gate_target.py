@@ -210,7 +210,8 @@ class Totality(unittest.TestCase):
                                          f'test "$(git -C /repo rev-parse --verify "$commit^{{tree}}")" = {tree} && '
                                          'echo "$commit")')
         fetch = gate.project_head("origin", "/repo", absent, "absent")
-        self.assertEqual((fetch.fix, fetch.resolve), (f"git -C /repo fetch origin {absent}", ""))
+        self.assertEqual((fetch.fix, fetch.resolve), ("", ""))
+        self.assertIn("from a ref containing it", fetch.ask)
         other = gate.project_head("origin", "/repo", "topic", "other")
         self.assertEqual(other.resolve,
                          "REVIEW_HEAD=$(git -C /repo rev-parse --verify --end-of-options 'topic^{commit}')")
@@ -223,7 +224,7 @@ class Totality(unittest.TestCase):
 
     def test_gather_turns_a_failure_into_an_unknown_target(self):
         a = argparse.Namespace(head="f" * 40, base=None, ref="EX-7", forge_state=None, text_only=False)
-        failing = Core(_review_commit=lambda root, value: (_ for _ in ()).throw(TypeError("expected str, not NoneType")))
+        failing = Core(_git=lambda *args: (_ for _ in ()).throw(TypeError("expected str, not NoneType")))
         target = gate.gather(failing, a, "/nonexistent", {})
         self.assertEqual((target.kind, target.fresh, target.tip, target.remote), ("unreadable", False, None, None))
         self.assertIn("target facts are unreadable (TypeError: expected str, not NoneType)", target.warnings[0])
@@ -372,8 +373,7 @@ class PrintedRetries(unittest.TestCase):
                     with self.subTest(head=name, run=how):
                         self.assertNotEqual(rc, 0, output)
                         self.assertNotIn("land now", output)
-                        if not (name == "unfetched" and how != "instructed"):  # That retry names the reviewed SHA.
-                            self.assertNotIn("hold landing", output)  # land-check never ran.
+                        self.assertNotIn("hold landing", output)  # land-check never ran.
 
             for name, (where, (setup, retry)) in holds.items():
                 check(name, where, setup, retry)
@@ -429,9 +429,8 @@ class Consumers(unittest.TestCase):
         root, parser = Path(__file__).resolve().parents[1], orch.build_parser()
         asked = "${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}"
         heads = {"head-tree": asked, "head-blob": asked, "head-missing-ref": asked, "head-empty": asked,
-                 "head-unfetched": "f" * 40, "non-utf8-path": None}
-        setups = {"head-tree": "REVIEW_HEAD=$(commit=$(git -C", "head-missing-ref": "REVIEW_HEAD=$(git -C",
-                  "head-unfetched": "fetch origin"}
+                 "head-unfetched": asked, "non-utf8-path": None}
+        setups = {"head-tree": "REVIEW_HEAD=$(commit=$(git -C", "head-missing-ref": "REVIEW_HEAD=$(git -C"}
         for name, head in heads.items():
             story = json.loads((root / gate_diff.STORIES / f"input-{name}.json").read_text())
             rows = gate_diff.replay_story(root, root, story, invoke=run_cli)

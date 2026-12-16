@@ -206,7 +206,7 @@ class HotPathCost(unittest.TestCase):
                 {"event": "identity-correction", "row_digest": "0" * 64, "identity": {}},
                 {**pinned, "event": "review-round", "run_id": "fix", "result": "clean",
                  "patch_id": "c" * 40 + ":" + "d" * 64, "preserved_from": "a" * 40 + ":" + "b" * 64,
-                 "delta_from": "e" * 40},
+                 "delta_from": "e" * 40, "independent_patch": False},
                 {**pinned, "event": "review-cap", "decision": "final-review", "worker_run": "final",
                  "cycle": "review-cycle", "selection": "pick", "exact_run": True},
                 {**pinned, "event": "review-round", "run_id": "final", "result": "clean", "cap_decision": "land"},

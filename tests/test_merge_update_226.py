@@ -307,6 +307,8 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         out = self.record("rebased", updated, "--rebase-from", f"{base}..{fixed}", rc=1)
         self.assertIn("unmatched new commits", out)
         self.record("full-retarget", updated)
+        self.assertIn("full current merge base", self.land(rc=3))
+        self.git("update-ref", "refs/remotes/origin/main", previous)
         self.assertIn("action: land now", self.land())
 
     def test_findings_then_merge_then_fix_with_automatic_chaining_disabled(self):

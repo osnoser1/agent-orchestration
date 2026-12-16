@@ -6,6 +6,6 @@
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "select", "harness": "t3", "head_input": "unfetched", "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["is not a commit in this checkout"]}, "messages": ["is not a commit in this checkout"]},
     {"event": "report", "harness": "t3", "head_input": "unfetched", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "text": "--head 'ffffffffffffffffffffffffffffffffffffffff': commit unavailable; point --repo-dir at a checkout containing 'ffffffffffffffffffffffffffffffffffffffff' and rerun review-round", "messages": ["is not a commit in this checkout"]}, "messages": ["is not a commit in this checkout"]},
-    {"event": "land-check", "harness": "t3", "head_input": "unfetched", "expect": {"rc": 3, "messages": ["is not a commit in this checkout", "fetch origin ffffffffffffffffffffffffffffffffffffffff"]}, "messages": ["is not a commit in this checkout", "fetch origin ffffffffffffffffffffffffffffffffffffffff"]}
+    {"event": "land-check", "harness": "t3", "head_input": "unfetched", "expect": {"rc": 3, "messages": ["is not a commit in this checkout", "from a ref containing it"]}, "messages": ["is not a commit in this checkout", "from a ref containing it"]}
   ]
 }

@@ -505,6 +505,12 @@ def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited
 def _landing_review_approval(
     core, a, preflight: _LandingInputs, policy: _LandingPolicy, evidence: _LandingReviewEvidence, cap_recovery=None,
 ) -> _LandingReviewApproval | int:
+    target = getattr(a, "_review_target", None)
+    if target and target.span and (not target.current_base or target.span.base != target.current_base):
+        retry = core._land_check_command(preflight.replay, "--repo", preflight.repo_dir, omit=("repo", "base"))
+        detail = target.range_error or (f"the full current merge base is {target.current_base}" if target.current_base
+                                        else "restore the current target and head with a unique merge base")
+        return preflight.gate.hold("review-range", f"hold landing; {detail}; run {retry}")
     gate, item = preflight.gate, preflight.item
     ap, cpath = preflight.assets_path, preflight.catalog_path
     assets, signal, required = policy.assets, policy.signal, policy.required

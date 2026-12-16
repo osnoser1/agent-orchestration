@@ -17,7 +17,6 @@
       "model": "engine-b"
     }
   ],
-  "known_failure": "#909",
   "events": [
     {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
     {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings", "mode": "full"}},
@@ -25,6 +24,6 @@
     {"event": "dispatch", "run": "final", "expect": {"rc": 0, "action": "record the unverified settings in the report", "worker_run": "final"}},
     {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0, "action": "land-check"}},
     {"event": "rebase", "base": "B1", "head": "H1", "expect": {"rc": 0, "action": "ok", "range": "{B1}..{H1}"}},
-    {"event": "select", "expect": {"rc": 0, "action": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now"}, "known_actual": {"rc": 3, "action": "save offers including an independent reviewer in available-models.txt and run orch.py select --role reviewer --final-review --repo checkout --repo-dir <workspace>/checkout --ref EX-7 --available @available-models.txt --base {B1} --head {H1} --implementer engine-a --complexity hard --risk low --run-id pick --catalog catalog.yaml --ledger ledger.jsonl"}}
+    {"event": "select", "expect": {"rc": 0, "action": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now"}}
   ]
 }

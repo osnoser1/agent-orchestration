@@ -212,9 +212,10 @@ class GateBoundary(unittest.TestCase):
     def test_target_functions_they_call_reach_no_landing_helper(self):
         sources = Sources()
         names = entries(sources)
-        self.assertLessEqual({"review", "promote", "round_target", "merge_base"}, names)
+        self.assertLessEqual({"review", "promote", "round_target"}, names)
         found = reached(sources, TARGET, names)
         self.assertIn((TARGET, "gather"), found)
+        self.assertIn((TARGET, "merge_base"), found)
         self.assertIn(("orch_risk_paths", "diff_matches"), found)
         self.assertEqual(target_violations(sources), [])
 

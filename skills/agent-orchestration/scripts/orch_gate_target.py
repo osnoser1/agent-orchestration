@@ -18,7 +18,10 @@ import os
 import re
 import shlex
 import subprocess
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from orch_review_version import Span
 
 
 class Facts(NamedTuple):
@@ -36,6 +39,7 @@ class Facts(NamedTuple):
     error: str = ""
     local: str | None = None
     authority: str | None = None
+    current_base: str | None = None
     refetch: str = ""  # Restores the tip's tree or policy file when Git cannot read them.
 
     @property
@@ -62,6 +66,8 @@ class Target(NamedTuple):
     adapter: bool = False
     resolve: str = ""  # Sets REVIEW_HEAD to the commit to pass as --head, or fails.
     ask: str = ""  # What the agent must supply before the retry when no command can find it.
+    span: Span | None = None
+    current_base: str | None = None
     range_error: str = ""  # Why Git cannot verify the reviewed range from an explicit --base.
 
     @property
@@ -98,7 +104,7 @@ def _git_fix(root, *args):
 def project_target(facts, head, root):
     """Decide whether one remote's facts name a fresh target; never look at other branches."""
     remote, branch = facts.remote, facts.branch
-    target = Target(remote, head, facts.base, branch=branch, moved=facts.moved)
+    target = Target(remote, head, facts.base, branch=branch, moved=facts.moved, current_base=facts.current_base)
     set_head = _git_fix(root, "remote", "set-head", remote, "--auto")
     if not branch:
         fix = f"{_git_fix(root, 'fetch', remote)} && {set_head}"
@@ -111,6 +117,9 @@ def project_target(facts, head, root):
     fetch = _git_fix(root, "fetch", remote, branch)
     if not facts.tip:
         reason = f"target {ref} is not fetched"
+        if facts.authority:
+            reason += f" at {facts.authority}"
+            fetch = _git_fix(root, "fetch", remote, f"refs/heads/{branch}:refs/remotes/{ref}")
         return target._replace(kind="fetch", reason=reason, fix=fetch, setup=fetch, warnings=(f"{reason}; run {fetch}",))
     if facts.contains_head:
         # Clarification 9.1: a tip that contains H is unknown; refetching the same branch cannot fix it.
@@ -167,7 +176,8 @@ def project_head(remote, root, value, shape):
         return target._replace(ask="commit that tree", resolve=f'REVIEW_HEAD=$(commit=$({commit}) && '
                                                               f'test "$({tree})" = {shlex.quote(value)} && echo "$commit")')
     if shape == "absent":
-        return target._replace(fix=_git_fix(root, "fetch", remote, value))
+        ask = f"restore {value} in {shlex.quote(root)} from a ref containing it or use a complete checkout"
+        return target._replace(ask=ask, warnings=(f"target unknown: {reason}; {ask} and retry",))
     if shape == "other":
         commit = _git_fix(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
         return target._replace(resolve=f"REVIEW_HEAD=$({commit})")
@@ -307,13 +317,11 @@ def _ancestor(core, root, older, newer):
     return older == newer or not core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", older, newer)[0]
 
 
-def merge_base(core, root, left, right):
-    """Return the unique merge base of two commits, else None."""
-    if not (left and right):
-        return None
-    rc, out = core._git(root, "--no-replace-objects", "merge-base", "--all", left, right)
-    base = out.strip()
-    return base if rc == 0 and core.COMMIT_SHA.fullmatch(base) else None
+def merge_base(core, root, cache, left, right):
+    key = left, right
+    if key not in cache:
+        cache[key] = core._sibling_module("orch_review_version").common_base(core, root, left, right)
+    return cache[key]
 
 
 def _head_shape(core, root, value):
@@ -330,17 +338,22 @@ def _head_shape(core, root, value):
     return sha, kind if kind in ("tree", "blob") else "other"
 
 
-def _range_error(core, root, supplied, base, head):
+def _range_error(core, root, supplied, base, head, resolved, error):
     """Say why Git cannot verify the reviewed range from an explicit --base, else return ''."""
     if not supplied:
         return "--base is empty"
     if not base:
-        return f"--base {supplied} is not a commit in this checkout"
-    if merge_base(core, root, base, head):
+        return (f"--base {supplied} is not a commit in this checkout; restore a complete checkout "
+                f"at {shlex.quote(root)} and retry")
+    if resolved:
         return ""
     reason = f"--base {base} and --head {head} have no unique merge base"
+    if error == "multiple merge bases":
+        return reason + "; resolve the multiple merge bases and retry with a unique reviewed range"
     rc, shallow = core._git(root, "rev-parse", "--is-shallow-repository")
-    return reason + (f"; run {_git_fix(root, 'fetch', '--unshallow')}" if rc == 0 and shallow.strip() == "true" else "")
+    if rc == 0 and shallow.strip() == "true":
+        return reason + f"; run {_git_fix(root, 'fetch', '--unshallow')} with the source remote and reviewed ref"
+    return reason + f"; restore a complete checkout at {shlex.quote(root)} and retry"
 
 
 def _remote_names(root):
@@ -363,7 +376,7 @@ def _refetch(core, root, remote, branch):
     return _git_fix(root, *unfiltered, "fetch", "--refetch", remote, branch)
 
 
-def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=False):
+def _gather(core, root, cache, remote, head, base, base_ref, authority=None, *, detail=False):
     """Read one remote's target facts; `authority` is the forge base SHA for `base_ref`, if any."""
     prefix = f"refs/remotes/{remote}/"
     branch = base_ref
@@ -379,16 +392,20 @@ def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=
     rc, out = core._git(root, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "--end-of-options",
                         prefix + branch + "^{commit}")
     local = out.strip() if rc == 0 and core.COMMIT_SHA.fullmatch(out.strip()) else None
-    tip = (authority and core._review_commit(root, authority)) or local
+    tip = core._review_commit(root, authority) if authority else local
+    if not tip and not base_ref:
+        tip = local
     facts = Facts(remote, branch, bool(base_ref), tip, base, local=local, authority=authority)
     if not tip:
         return facts
     if base:
-        contains, on_head = _ancestor(core, root, base, tip), not head or _ancestor(core, root, base, head)
+        contains = _ancestor(core, root, base, tip)
+        on_head = contains or not head or _ancestor(core, root, base, head)
+        current = merge_base(core, root, cache, tip, head)[0] if contains else None
     else:
-        base = merge_base(core, root, tip, head)
+        current = base = merge_base(core, root, cache, tip, head)[0]
         contains, on_head = bool(base), True
-    facts = facts._replace(base=base, contains_base=contains, base_on_head=on_head,
+    facts = facts._replace(base=base, current_base=current, contains_base=contains, base_on_head=on_head,
                            contains_head=bool(head) and _ancestor(core, root, head, tip))
     try:
         policy, error = _policy(core, root, tip, detail=detail)
@@ -405,8 +422,12 @@ def _review_state(core, a, head, ref):
         data = core._read_json(os.path.expanduser(path))
     except (ValueError, OSError, RecursionError):
         return {}
-    if (isinstance(data, dict) and data.get("head") == head and data.get("target") == ref
+    item = core.ForgeItem.parse(ref)
+    if (item and isinstance(data, dict) and data.get("repo") == item.repo and data.get("target") == ref
+            and isinstance(data.get("head"), str) and core.COMMIT_SHA.fullmatch(data["head"])
+            and _forge_base(core, data) and (head is None or data.get("head") == head)
             and isinstance(data.get("base_ref"), str) and data["base_ref"]):
+        a._review_snapshot = data
         return data
     return {}
 
@@ -422,22 +443,48 @@ def gather(core, a, root, assets, *, state=None):
         return _resolve_target(core, a, root, assets, state)
     except Exception as exc:  # Clarification 11: only land-check may hold on target facts.
         reason = f"target facts are unreadable ({type(exc).__name__}: {core._shown(str(exc), 120)})"
+        reason += f"; restore a complete checkout at {shlex.quote(root)} and retry"
         return Target(None, None, None, kind="unreadable", reason=reason,
                       warnings=(f"target unknown: {reason}, so the checkout policy applies",))
 
 
+def _bound_head(core, path, item):
+    """An exact manual item binding, never an observation of the live forge."""
+    latest = None
+    history = core._sibling_module("orch_selection_history")
+    for _, row in history.ranking_rows(core, path, strict=True, cache_writes=False):
+        if row.get("event") not in ("review-round", "review-cap"):
+            continue
+        proof = core._map(core._map(row.get("ref_identity")).get("proof"))
+        if row.get("ref") == item.ref or (row.get("ref") == core._ledger_ref_key(item.ref) and proof.get("fetch") == item.repo):
+            latest = row.get("head")
+    return latest
+
+
 def _resolve_target(core, a, root, assets, state):
+    versions = core._sibling_module("orch_review_version")
     value = core._opt_str(a, "head")
-    value = "HEAD" if value is None else value
-    head = core._review_commit(root, value) if value else None  # An empty --head is not HEAD.
+    ref = core._opt_str(a, "ref") or ""
+    cache = {}
+    if state is not None:
+        cache[state["base"], state["head"]] = (a.base, "")
+    else:
+        state = _review_state(core, a, value, ref)
+    item = core.ForgeItem.parse(state.get("target") or ref)
     supplied = core._opt_str(a, "base")
     explicit = supplied is not None and supplied != "HEAD"
     base = core._review_commit(root, supplied) if explicit and supplied else None
-    ref = core._opt_str(a, "ref") or ""
-    state = state or _review_state(core, a, head, ref)
-    item = core.ForgeItem.parse(state.get("target") or ref)
     names = _remote_names(root)
     matches = tuple(core._checkout_forge_remotes(root, item.repo, "\n".join(names))) if item else ()
+    bound = None
+    if value is None:
+        value = state.get("head") or ("" if item else "HEAD")
+        if item and matches and not value and (path := getattr(a, "_manual_review_ledger", None)):
+            bound = _bound_head(core, path, item)
+            value = "HEAD" if bound else ""
+    head, tree = versions.commit_tree(core, root, value)
+    if bound and bound not in (head, tree):
+        value, head, tree = "", None, None
     preferred = core._preference(assets, "prod_remote")
     detail = core._opt_bool(a, "text_only")
     unresolved = None if head else _head_shape(core, root, value)
@@ -446,17 +493,23 @@ def _resolve_target(core, a, root, assets, state):
         decision = project_remote(names, preferred, matches, facts, head, root, item.repo if item else None, unresolved)
         if isinstance(decision, Target):
             break
-        facts[decision] = _gather(core, root, decision, head, base, state.get("base_ref"), _forge_base(core, state),
+        facts[decision] = _gather(core, root, cache, decision, head, base, state.get("base_ref"), _forge_base(core, state),
                                   detail=detail)
     # An explicit --base that Git cannot relate to --head is not an omitted one (#1012 review r1, F14).
-    if explicit and head and (error := _range_error(core, root, supplied, base, head)):
-        decision = decision._replace(range_error=error)
-    return decision
+    resolved, error = decision.base, ""
+    if explicit:
+        resolved, error = merge_base(core, root, cache, base, head)
+        if head:
+            decision = decision._replace(range_error=_range_error(core, root, supplied, base, head, resolved, error))
+    return decision._replace(span=versions.Span(base, resolved, head, tree, error))
 
 
 def review(core, a, root, assets):
     """Non-admitting commands warn on missing target facts and keep the checkout policy."""
+    a._review_snapshot = None
     target = gather(core, a, root, assets)
+    if a._review_snapshot and target.head and core._opt_str(a, "head") is None:
+        a.head = target.head
     for warning in target.warnings:
         print(f"warning: {warning}")
     if target.range_error:

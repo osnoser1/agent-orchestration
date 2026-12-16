@@ -67,7 +67,7 @@ def review_advisory(core, gate, a, error):
 
 def _checkout_range(core, a, root):
     base = core._review_commit(root, core._opt_str(a, "base"))
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    head = core._review_commit(root, core._opt_str(a, "head"))
     return (base, head) if base and head else None
 
 

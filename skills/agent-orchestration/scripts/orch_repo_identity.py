@@ -23,12 +23,20 @@ def alias_closure(aliases):
     return result
 
 
+def repository_anchor(core, root):
+    """For rangeless reports only, use a unique fetched default tip independent of the current branch."""
+    rc, output = core._git(root, "--no-replace-objects", "for-each-ref", "--format=%(objectname)",
+                           "refs/remotes/*/HEAD")
+    tips = set(output.splitlines()) if not rc else set()
+    return tips.pop() if len(tips) == 1 else None
+
+
 def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
     """Expand identity from rows whose full commit IDs exist in this object store."""
     import os
     import subprocess
 
-    fields = ("base", "head", "delta_from", "old_base", "old_head", "checkout_head")
+    fields = ("base", "head", "delta_from", "old_base", "old_head", "repository_anchor")
     rows = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=strict)
             if (events is None or row.get("event") in events)
             and any(isinstance(value := row.get(field), str) and core.COMMIT_SHA.fullmatch(value) for field in fields)

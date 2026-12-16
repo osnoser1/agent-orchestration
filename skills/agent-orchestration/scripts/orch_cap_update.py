@@ -62,7 +62,7 @@ def authors(core, root, path, repo, ref, aliases, final, base, head, *, a=None):
     scoped = {}
     for row in rows:
         event = row["event"]
-        anchor = row.get("head") or row.get("checkout_head")
+        anchor = row.get("head")
         if not isinstance(anchor, str) or anchor not in commits:
             continue
         if event == "implementation" and row.get("model") and row.get("role") in ("implementer", "orchestrator"):
