@@ -152,6 +152,9 @@ to the worker. Replaying a key returns its stored result without a sync,
 even if a previous run used `on`. This applies to the daemon, local
 `--rpc`, `AO_NO_DAEMON=1` and the CLI. Ledger maintenance, including
 migration and rotation, syncs its own output in either mode.
+If `ledger-check --migrate` reports unconfirmed durability after replacing
+segments, restore directory access and rerun the command. It retries the
+directory sync even when all aliases have already been applied.
 
 Set `preferences.daemon.durability: on` to wait for a group sync before
 the daemon acknowledges keyed mutations. Start the daemon with
