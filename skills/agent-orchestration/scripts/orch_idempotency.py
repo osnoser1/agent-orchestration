@@ -78,23 +78,11 @@ def _read_durability(core, assets):
 
 
 def _may_say_on(text):
-    """Keep off as cheap as main: parse assets only when a durability key's value is not plainly off.
-
-    Prose without a colon after the word never counts.
-    """
-    for after in text.split(b"durability")[1:]:
-        rest = after[1:] if after[:1] in (b'"', b"'") else after
-        rest = rest.lstrip(b" \t")
-        if not rest.startswith(b":"):
-            continue
-        value = rest[1:].lstrip(b" \t")
-        if not any(value.startswith(word) and value[len(word):len(word) + 1] in _VALUE_ENDS
-                   for word in (b"off", b"'off'", b'"off"')):
-            return True
-    return False
-
-
-_VALUE_ENDS = (b"", b" ", b"\t", b",", b"}", b"]", b"#", b"\r", b"\n")
+    """Only full-line comments can safely hide the key from the YAML reader."""
+    return b"durability" in text and any(
+        "durability" in line and not line.lstrip(" \t").startswith("#")
+        for line in text.decode("utf-8").splitlines()
+    )
 
 
 def _grouped_mutation(core, args, invoke, path, receipt, group):
