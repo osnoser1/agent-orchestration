@@ -318,7 +318,8 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
     def action(decision):
         for note in core._capped(grant_notes):
             print(note)
-        core._action(decision)
+        routing = core._sibling_module("orch_coordinator_routing")
+        core._action(routing.route_approval(decision, routing.coordinator(core, a)))
 
     avail = inputs.avail
     cur = inputs.cur

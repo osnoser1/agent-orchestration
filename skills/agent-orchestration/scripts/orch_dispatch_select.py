@@ -549,6 +549,10 @@ def select(core, a):
             return 1
     if rule := core._opt_str(a, "surface_rule"):
         print(f"surface: {core._rule_surface(rule)} ({rule})")
+    routing = core._sibling_module("orch_coordinator_routing")
+    coordinator = routing.coordinator(core, a)
+    res["action"] = routing.route_approval(res["action"], coordinator)
+    res["lines"] = [routing.route_approval(line, coordinator) for line in res["lines"]]
     pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
     pacing_shown = False
     for line in res["lines"]:
