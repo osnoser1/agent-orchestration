@@ -1,6 +1,8 @@
 """Action-trace evaluation for the agent-orchestration skill."""
 
+from functools import lru_cache
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 
 SKILL_PATH = "skills/agent-orchestration"
@@ -20,6 +23,12 @@ BUDGETS = "tools/happy-path-budgets.json"
 CLOCK = "2026-11-20T21:00:00Z"
 GIT_COMMAND_TIMEOUT = 10
 ORCH_COMMAND_TIMEOUT = 10
+FIXTURE_POLICY = Path(".agents/orchestration.md")
+FIXTURE_GIT_ENV = {
+    "GIT_CONFIG_NOSYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
+    "GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT",
+}
 
 
 def decode_json(text, source, *, diagnostic="fix JSON in"):
@@ -130,6 +139,53 @@ def fixture_git(cwd, env, *argv):
 
 
 def fixture_checkout(cwd, env, *, hook_change=False):
+    """Copy a reusable synthetic history for empty and policy-only checkouts."""
+    home = Path(env["HOME"])
+    xdg = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+    git_env = {key: value for key, value in env.items() if key.startswith("GIT_")}
+    if (git_env.keys() - FIXTURE_GIT_ENV or env.get("GIT_CONFIG_NOSYSTEM") != "1"
+            or (home / ".gitconfig").exists() or (xdg / "git/config").exists()):
+        return _build_fixture_checkout(cwd, env, hook_change)
+
+    policy = cwd / FIXTURE_POLICY
+    entries = list(cwd.iterdir())
+    seed_policy = None
+    if entries:
+        if (entries != [policy.parent] or policy.parent.is_symlink()
+                or policy.is_symlink() or not policy.is_file() or policy.stat().st_mode & 0o111
+                or list(policy.parent.iterdir()) != [policy]):
+            return _build_fixture_checkout(cwd, env, hook_change)
+        seed_policy = policy.read_bytes()
+
+    archive, base, head = _fixture_checkout_template(env["PATH"], tuple(sorted(git_env.items())), hook_change, seed_policy)
+    with ZipFile(BytesIO(archive)) as template:
+        template.extractall(cwd)
+    return base, head
+
+
+@lru_cache(maxsize=8)
+def _fixture_checkout_template(path_env, git_env, hook_change, seed_policy):
+    """Store one immutable snapshot for each reusable synthetic Git history."""
+    with tempfile.TemporaryDirectory(prefix="ao-git-template-") as folder:
+        root = Path(folder)
+        checkout = root / "checkout"
+        checkout.mkdir()
+        if seed_policy is not None:
+            policy = checkout / FIXTURE_POLICY
+            policy.parent.mkdir()
+            policy.write_bytes(seed_policy)
+        env = {**fixture_env(root), **dict(git_env), "PATH": path_env}
+        base, head = _build_fixture_checkout(checkout, env, hook_change)
+        archive = BytesIO()
+        with ZipFile(archive, "w") as template:
+            for path in sorted(checkout.rglob("*")):
+                relative = path.relative_to(checkout)
+                if relative != FIXTURE_POLICY:
+                    template.write(path, relative)
+        return archive.getvalue(), base, head
+
+
+def _build_fixture_checkout(cwd, env, hook_change):
     fixture_git(cwd, env, "init", "--quiet", "--object-format=sha1", "--template=")
     (cwd / "index.txt").write_text("before\n", encoding="utf-8")
     fixture_git(cwd, env, "add", ".")

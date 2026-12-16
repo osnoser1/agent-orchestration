@@ -67,6 +67,8 @@ def isolate_module():
     import unittest
     from unittest.mock import patch
 
+    from tools.test_scratch import test_scratch
+
     original_home = Path.home()
     config_dirs = [original_home / ".config/agent-orchestration"]
     if xdg := os.environ.get("XDG_CONFIG_HOME"):
@@ -82,6 +84,7 @@ def isolate_module():
 
     stack = ExitStack()
     unittest.addModuleCleanup(stack.close)
+    stack.enter_context(test_scratch())
     home = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ao-test-home-")))
     config = home / ".config"
     state = config / "agent-orchestration"
@@ -98,6 +101,8 @@ def _cli_env(env):
     child_env = dict(os.environ if env is None else env)
     for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
         child_env.setdefault(key, os.environ[key])
+    if "TMPDIR" in os.environ:
+        child_env.setdefault("TMPDIR", os.environ["TMPDIR"])
     child_env["USERPROFILE"] = child_env["HOME"]
     return child_env
 
