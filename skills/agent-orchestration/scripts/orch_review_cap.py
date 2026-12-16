@@ -306,13 +306,14 @@ def _resume_regular_review(core, a, root, repo, ref, count, maximum):
 
 def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options):
     rounds, decision, final = history(core, path, row["repo"], row["ref"], assets)
-    target = getattr(command_args, "_review_target", None)
-    record_patch(core, repo_dir, row, rounds if not decision else (), target.span if target else None)
     if not decision:
-        if ordinary_rounds(rounds, options) >= options["max_rounds"]:
+        if cap_reached(rounds, decision, options):
             ref = recorded_ref(rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
+        target = getattr(command_args, "_review_target", None)
+        record_patch(core, repo_dir, row, rounds, target.span if target else None)
         return rounds, decision, final
+    _cap_patch(core, repo_dir, row, rounds)
     if final.get("cap_decision") == "land":
         check_cap_rebase(core, command_args, row, final, rounds, repo_dir)
         if not selected_review(core, path, aliases, row, final, repo_dir, command_args, assets, options):
@@ -348,6 +349,21 @@ def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, opt
 
 def cap_rebase_receipt(row):
     return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
+
+
+def _cap_patch(core, root, row, earlier):
+    """Final and update receipts keep main's patch identity and carry until #910."""
+    if row.get("dirty") is not False or not row.get("base") or not row.get("head"):
+        return
+    base = core._landing_preflight._landing_merge_base(core, root, row["base"], row["head"])
+    if not base or not (patch := core._review_patch_id(root, base, row["head"])):
+        return
+    row["patch_id"] = patch[0].decode("ascii") + ":" + patch[1].hex()
+    prior = next((r for r in reversed(earlier) if not r.get("cap_decision")), {})
+    if (prior.get("patch_id") and prior.get("base") and prior.get("head") and prior["base"] != base
+            and prior["patch_id"] != row["patch_id"]
+            and core._sibling_module("orch_cap_update")._matches_clean_update(core, root, prior, base, row["head"])):
+        row["preserved_from"] = prior["patch_id"]
 
 
 def _unknown_patch(reason, action="Follow the recovery steps from land-check."):
