@@ -7,8 +7,8 @@
   "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high", "git fetch origin"]}, "messages": ["risk promoted to high", "git fetch origin"], "known_actual": {"messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["risk promoted to high", "git fetch origin"]}, "messages": ["risk promoted to high", "git fetch origin"], "known_actual": {"messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["target stale: run git fetch origin"]}, "messages": ["target stale: run git fetch origin"], "known_actual": {"messages": []}}
+    {"event": "select", "expect": {"rc": 0, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"]}, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"]}, "messages": ["git -C", "risk promoted to high", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["target stale", "git -C", "checkout fetch origin", "then run orch.py"]}, "messages": ["target stale", "git -C", "checkout fetch origin", "then run orch.py"], "known_actual": {"messages": ["git -C", "checkout fetch origin", "then run orch.py"]}}
   ]
 }

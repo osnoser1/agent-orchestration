@@ -5,8 +5,8 @@
   "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 0, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"], "known_actual": {"messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"], "known_actual": {"messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"]}
+    {"event": "select", "expect": {"rc": 0, "messages": ["git -C", "checkout fetch origin"]}, "messages": ["git -C", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["git -C", "checkout fetch origin"]}, "messages": ["git -C", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["cd ", "checkout && git fetch origin && git remote set-head origin --auto", "retry: orch.py"]}, "messages": ["cd ", "checkout && git fetch origin && git remote set-head origin --auto", "retry: orch.py"]}
   ]
 }
