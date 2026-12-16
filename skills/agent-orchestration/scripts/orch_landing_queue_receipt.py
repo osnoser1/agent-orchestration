@@ -146,7 +146,8 @@ def queue_status(core, a):
         if status == "merged" and isinstance(result.get("sha"), str) and core.COMMIT_SHA.fullmatch(result["sha"]):
             sha = result["sha"]
             command = core.shlex.join(("git", "-C", root, "fetch", "--all"))
-            core._action(f"merged at {sha}; {command}")
+            advice = core._sibling_module("orch_worktrees").landing_advice(core, a, state["head"])
+            core._action(f"merged at {sha}; {command}" + advice)
         elif status == "not admitted":
             module = core._sibling_module("orch_landing")
             reason = module._forge_message(result.get("reason")) if isinstance(result.get("reason"), str) else ""

@@ -26,6 +26,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Surface` | JSON object with optional [surface settings](#surface-settings) | Configure [surface settings](#surface-settings). |
 | `Supervision` | JSON object with optional `report_progress` (`on-state-change` or `always`) and `child_health` (`off` or a map of positive integer `window_hours`, `cap_closures`, and `escalations`, and integer `repeat_friction` ≥ 2) | Use [completion notices](supervision.md#completion-notices) and [child health](supervision.md#durable-orchestration-state). |
 | `Release` | JSON object with optional `notify` (`active-only`, `all`, or `none`) | Choose who receives release notices. |
+| `Worktrees` | JSON object with optional retirement mode and thresholds | See [worktrees](#worktrees). |
 | `Board` | JSON object with the optional [board settings](#board-settings) below | Configure [board settings](#board-settings). |
 | `Review-options` | JSON object with optional positive integer `max_rounds`, booleans `stop_on_regression` and `block_followups_before_cap`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Set `followup_target` to a non-empty single-line aggregate target for minor review findings (default unset; overrides `preferences.review.followup_target`). Include `cross_family_high_risk` or `allow_authorized_exception` as booleans, or scope the reviewer requirement with `by_harness: {"harness-id": {"cross_family_high_risk": true}}`. Override `preferences.review.round_counting` with `round_counting` set to [`patch` (default) or `review`](review.md#re-reviews-and-evidence-packs). Set `on_cap` to `final-review` (default), `close-and-redesign`, or `ask` to override `preferences.review.on_cap`. Set `chain_automatic_merges` to `false` to disable chaining (default `true`). This setting applies only [before the cap](review.md#re-reviews-and-evidence-packs). Use `reviewer_runs_ci_suites`, `text_only_paths`, and `changelog_fragment_dir` for [verification and text-only deltas](review.md#re-reviews-and-evidence-packs). See [harness precedence](harness-settings.md#review-requirement). |
 | `Refusal` | JSON object with optional nonnegative integer `retries`, boolean `reword_first`, and positive integer `max_families` | Use [failure classification](supervision.md#failure-mode-retries). |
@@ -278,3 +279,11 @@ Repository policy for the agent-orchestration skill; it overrides the skill's de
 - Retro lanes: {"default": "reviewed-pr", "db/migrations/**": "owner-decision"}
 - Retro land: `make retro-verify`
 ```
+
+## Worktrees
+
+Set `Worktrees: {"retire":"advise","min_idle_hours":24,"advise_over":20}` to override `preferences.worktrees`. Both thresholds are non-negative integers. Board and tick use the last full `orch.py worktrees` summary to advise when the locally eligible detached count exceeds `advise_over`. Run `orch.py worktrees` to refresh the count. Summaries expire after one hour.
+
+- **`advise` (default)**: follow the retirement command after merge.
+- **`auto`**: a confirmed merge attempts retirement when the head branch is unique and GitHub evidence is available. Follow the printed command when a manual step remains.
+- **`off`**: retirement is disabled, including explicit `--retire` calls. A user preference of `off` takes precedence over repository policy.

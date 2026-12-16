@@ -64,6 +64,7 @@ Optional dependency-free helper (Python 3.10+). Output caps lists at 10 by defau
 
 
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
+    "worktrees": "worktrees --retire --branch feature",
     "severity": "severity",
     "hook": "hook probe",
     "check": "check --available claude:claude-opus-5-5",
@@ -557,6 +558,11 @@ def _build_command(ap, sub, n, core):
     p._core = core
     p._command = n
     p._validating_example = ap._validating_example
+    if n == "worktrees":
+        p.add_argument("--repo", metavar="DIR")
+        p.add_argument("--retire", action="store_true")
+        p.add_argument("--branch")
+        p.add_argument("--adapter", choices=("github",))
     if n == "hook":
         p.add_argument("operation", choices=("probe",))
         return
