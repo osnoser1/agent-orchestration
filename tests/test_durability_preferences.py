@@ -70,8 +70,14 @@ class LocalBatch(worker.BridgeCase):
                         self.assertEqual(self.count(), 0)
 
     def test_random_batches_match_individual_requests(self):
-        # Freeze the store's random row identifier so even the serialized bytes must match.
-        (self.home / "tracer.py").write_text("import uuid\nuuid.uuid4 = lambda: uuid.UUID(int=1)\n" + worker.TRACER)
+        """Freeze the random row identifier so the serialized bytes must match."""
+        ids = f"""
+import uuid
+from pathlib import Path
+ledger = Path({str(self.ledger)!r})
+uuid.uuid4 = lambda: uuid.UUID(int=1 + (ledger.stat().st_size if ledger.exists() else 0))
+"""
+        (self.home / "tracer.py").write_text(ids + worker.TRACER)
         rng = random.Random(1009)
         for trial in range(12):
             mode = rng.choice(["on", "off"])
@@ -85,6 +91,7 @@ class LocalBatch(worker.BridgeCase):
                 for reply in replies:
                     self.assertEqual(reply["result"]["status"], 0)
                 expected = replies, self.count(), self.ledger.read_bytes()
+                self.assertEqual(len(expected[2].splitlines()), len(set(keys) - {None}))
                 self.reset(mode)
                 actual = self.local(json.dumps(batch)), self.count(), self.ledger.read_bytes()
                 self.assertEqual(actual, expected)

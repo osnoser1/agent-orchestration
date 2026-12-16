@@ -321,6 +321,8 @@ def self_test_cases():
                     _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false")), None),
         ("unused documented preference", "knobs",
          lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false"), None),
+        ("commented opt-in preference with inline help", None,
+         lambda r: _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3", "    # limit: 3  # Enable a limit"), None),
         ("preference example ignores prose comments", None,
          lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n  # note: prose"), None),
         ("policy reference ignores fenced tables", None,
