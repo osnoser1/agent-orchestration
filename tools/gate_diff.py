@@ -83,10 +83,26 @@ class History:
                 stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
         self.repo = cwd / "checkout"
         shutil.copytree(inputs / "checkout", self.repo)
+        policy = self.repo / ".agents/orchestration.md"
+        if "target_policy" in story:
+            policy.write_text(story["target_policy"], encoding="utf-8")
         self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
+        if "ancestor_policy" in story:
+            policy.write_text(story["ancestor_policy"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md")
+            ancestor = self.git("commit-tree", self.git("write-tree"), "-m", "ancestor")
+            self.base = self.git("commit-tree", self.base + "^{tree}", "-p", ancestor, "-m", "base")
+            self.head = self.git("commit-tree", self.head + "^{tree}", "-p", self.base, "-m", "head")
+            self.git("checkout", "--force", "--detach", self.head)
+        if "head_policy" in story:
+            policy.write_text(story["head_policy"], encoding="utf-8")
+            self.git("commit", "--amend", "--no-edit", "-a")
+            self.head = self.git("rev-parse", "HEAD")
         behaviour.fixture_target(self.repo, self.env, self.base)
         topology = story["topology"]
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
+        if "ancestor_policy" in story:
+            self.names["A"] = ancestor
         self.ref = story["ref"]
         self.risk = story.get("risk", "low")
         for remote, url in topology.get("remotes", {}).items():
@@ -102,9 +118,28 @@ class History:
             self.names[sibling] = self.git("commit-tree", tree, "-p", self.base, "-m", "Sibling")
         self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
+        for name, spec in topology.get("commits", {}).items():
+            parent = self.names.get(spec.get("parent"))
+            self.git("checkout", "--detach", parent or self.base)
+            policy.write_text(spec["policy"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md")
+            tree = self.git("write-tree")
+            self.names[name] = self.git("commit-tree", tree, *(("-p", parent) if parent else ()), "-m", name)
+            self.git("restore", "--staged", "--worktree", ".agents/orchestration.md")
+            self.git("checkout", "--detach", self.head)
+        for ref, name in topology.get("branches", {}).items():
+            if not ref.startswith("refs/remotes/"):
+                raise ValueError("set topology branches to remote-tracking refs such as refs/remotes/origin/parent")
+            if name is None:
+                self.git("update-ref", "--no-deref", "-d", ref)
+            elif name.startswith("refs/remotes/"):
+                self.git("symbolic-ref", ref, name)
+            else:
+                self.git("update-ref", ref, self.names[name])
         if rows := story.get("initial_rows"):
             (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
+        self.follow_dir = None
         self.cycles = {}
 
     def git(self, *args):
@@ -174,6 +209,9 @@ class History:
         if kind == "scope":
             args = ["scope", *checkout, "--author", "pool-a:engine-a@high",
                     "--author-role", "orchestrator", *span]
+        elif kind == "select":
+            args = ["select", *repo, *span, "--role", "reviewer", "--implementer", "engine-a",
+                    "--available", "pool-b:engine-b", "--complexity", "hard", "--risk", self.risk, "--run-id", "pick"]
         elif kind == "report":
             if "report" in event:
                 (self.cwd / "report.txt").write_text(event["report"], encoding="utf-8")
@@ -197,6 +235,8 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
+            if event.get("infer_base"):
+                span = span[2:]
             args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
@@ -205,6 +245,15 @@ class History:
                     args += ["--operation", "merge"]
         else:
             raise ValueError(f"unknown event {kind}")
+        if harness := event.get("harness"):
+            args = ["--harness", harness, *args]
+        if branch := event.get("forge_branch"):
+            state = dict(repo=self.ref.split("#")[0], target=self.ref, base_ref=branch,
+                         base=base, head=self.head, checks=[])
+            (self.cwd / "state.json").write_text(json.dumps(state))
+            args += ["--forge-state", up + "state.json"]
+            if kind == "land-check":
+                args += ["--target", self.ref, "--write-receipt", "receipt.json"]
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
 
     def follow(self, event):
@@ -261,7 +310,8 @@ class History:
                 args = self.base_arguments(script, args, required, existing)
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
-        result = self.invoke(script, args, self.repo if self.inside(event) else None)
+        where = self.follow_dir if event["event"] == "follow" else self.repo if self.inside(event) else None
+        result = self.invoke(script, args, where)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
         if not actions and event.get("forge_target"):
@@ -273,6 +323,7 @@ class History:
             raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()
+            self.follow_dir = where
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
         if args[0] == "review-round" and "--cap" in args:
             for row in rows:
@@ -280,6 +331,8 @@ class History:
                 if row["event"] == "review-cap" and isinstance(cycle, str) and GENERATED_CYCLE.fullmatch(cycle):
                     self.cycles.setdefault(cycle, f"{{cycle-{len(self.cycles) + 1}}}")
         decision = observe(result.returncode, output, actions[-1], rows)
+        if "messages" in event:
+            decision["messages"] = [message for message in event["messages"] if message in output]
         self.actions.update(decision["next"])
         encoded = json.dumps(decision).replace(str(self.cwd.resolve()), "<workspace>")
         encoded = encoded.replace(str(script.parents[3]), "<tree>")
