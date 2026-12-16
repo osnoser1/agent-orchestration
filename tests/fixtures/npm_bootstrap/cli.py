@@ -122,7 +122,7 @@ elif args[:2] == ["trust", "list"]:
             print(json.dumps(entry, indent=2))
 elif args[:1] == ["publish"]:
     assert sys.stdin.isatty() and sys.stdout.isatty()
-    assert {"--access", "public", "--ignore-scripts", "--tag"} <= set(args)
+    assert {"--access", "public", "--ignore-scripts", "--tag=latest"} <= set(args)
     directory = Path.cwd()
     package = json.loads((directory / "package.json").read_text())
     name = package["name"]
@@ -139,7 +139,7 @@ elif args[:1] == ["publish"]:
     assert "reserved" in readme
     assert "https://github.com/swarm-ax/agent-orchestration/releases" in readme
     state.setdefault("published", {})[name] = datetime.now(timezone.utc).isoformat()
-    state.setdefault("published_tags", {})[name] = args[args.index("--tag") + 1]
+    state.setdefault("published_tags", {})[name] = "latest"
     if state["published_tags"][name] == "latest":
         state.setdefault("latest", {})[name] = "0.0.0"
     state["reservations"][name] = package

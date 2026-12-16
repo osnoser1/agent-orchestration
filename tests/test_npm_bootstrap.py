@@ -116,7 +116,9 @@ class BootstrapTests(unittest.TestCase):
         result = self.bootstrap("--apply")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.calls, [["npm", "whoami", "--json"]])
-        self.assertEqual(result.stdout.strip(), "need: npm login --auth-type=web")
+        self.assertEqual(result.stdout.strip(), "need: npm login --auth-type=web "
+                         "--registry=https://registry.npmjs.org/ "
+                         "--@swarm-ax:registry=https://registry.npmjs.org/")
 
     def test_invalid_npm_command_stops_before_authentication(self):
         result = self.bootstrap("--apply", npm_command="'unclosed")
