@@ -512,14 +512,15 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
 def _selection_hold(core, a, gate, ref, history):
     target = None
-    promoted = False
+    matched = False
     if core._opt_str(a, "base") or core._opt_str(a, "head"):
         reader = core._sibling_module("orch_gate_target")
         root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
         assets = core._assets_at(gate.ap)
         target = reader.review(core, a, root, assets)
         base = target.base and core._landing_preflight._landing_merge_base(core, root, target.base, target.head)
-        promoted = a.risk != "high" and reader.promote(core, a, root, target, base, target.head)
+        # Evaluate the target's High risk rules even when --risk high was passed, as a printed retry does.
+        matched = reader.promote(core, a, root, target, base, target.head)
     if core._opt_bool(a, "final_review"):
         core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
     if ref:
@@ -530,7 +531,7 @@ def _selection_hold(core, a, gate, ref, history):
             if hold:
                 return hold
     # Row 2: a fresh target's High risk rules require an independent reviewer; stale targets only promote.
-    if (promoted and target.fresh and core._opt_str(a, "implementer")
+    if (matched and target.fresh and core._opt_str(a, "implementer")
             and core._opt_str(a, "available") and not core._opt_str(a, "review_discovery")):
         repo = core._log_repo(a, core._repo_aliases(assets), root)
         cap = core._sibling_module("orch_review_cap")

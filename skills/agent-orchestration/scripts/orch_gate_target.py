@@ -1,8 +1,10 @@
 """Resolve the review target once for select, review-round and land-check.
 
 The target is the known base_ref of the forge item, else the chosen remote's default branch.
-Other fetched branches are never consulted (#991 amendment 8). `_gather` reads Git; the
-decisions in `remote_choice`, `project_target` and `project_remote` are pure.
+Other fetched branches are never consulted (#991 amendment 8). An authoritative SHA from forge
+state or the remote's advertised default overrides the local remote-tracking ref (clarification
+10). `_gather` reads Git; the decisions in `remote_choice`, `project_target` and `project_remote`
+are pure.
 """
 
 from __future__ import annotations
@@ -27,6 +29,13 @@ class Facts(NamedTuple):
     base_on_head: bool = True
     policy: str = "{}"
     error: str = ""
+    local: str | None = None
+    authority: str | None = None
+
+    @property
+    def moved(self):
+        """The local remote-tracking ref is missing or differs from the authoritative SHA."""
+        return self.authority is not None and (self.local or "").lower() != self.authority.lower()
 
 
 class Target(NamedTuple):
@@ -43,6 +52,8 @@ class Target(NamedTuple):
     fix: str = ""
     setup: str = ""
     kind: str = ""
+    moved: bool = False
+    adapter: bool = False
 
     @property
     def policy(self):
@@ -85,15 +96,28 @@ def project_target(facts, head, root):
         reason = f"target {ref} is not fetched"
         return target._replace(kind="fetch", reason=reason, fix=fetch, setup=fetch, warnings=(f"{reason}; run {fetch}",))
     if facts.contains_head:
-        fix = fetch if facts.named else f"{_git_fix(root, 'fetch', remote)} && {set_head}"
+        # Clarification 9.1: a tip that contains H is unknown; refetching the same branch cannot fix it.
         reason = f"head already in target {branch} of {remote}"
-        return target._replace(kind="head", reason=reason, fix=fix, warnings=(f"{reason}; run {fix}",))
+        if facts.moved:
+            return target._replace(kind="head", reason=reason, fix=fetch, warnings=(f"{reason}; run {fetch}",))
+        if facts.named:
+            hint = "rerun with --adapter github to read the live base branch"
+            return target._replace(kind="head", reason=reason, adapter=True, warnings=(f"{reason}; {hint}",))
+        fix = f"{_git_fix(root, 'fetch', remote)} && {set_head}"
+        return target._replace(kind="head", reason=reason, fix=fix, adapter=True,
+                               warnings=(f"{reason}; run {fix}, or rerun with --adapter github",))
     target = target._replace(tip=facts.tip, effective=facts.policy, error=facts.error,
                              warnings=(facts.error,) if facts.error else ())
     if not facts.contains_base:
         reason = f"target {ref} does not contain the review base"
         warnings = target.warnings + ((f"{reason}; run {fetch}",) if facts.base_on_head else ())
         return target._replace(kind="stale", reason=reason, fix=fetch, warnings=warnings)
+    if facts.moved:
+        # Review reads the authoritative tip when it is local; landing waits for the fetched ref.
+        reason = (f"local {ref} differs from the target tip {facts.authority[:12]}" if facts.local
+                  else f"target {ref} is not fetched")
+        return target._replace(fresh=True, moved=True, kind="moved", reason=reason, fix=fetch,
+                               warnings=target.warnings + (f"{reason}; run {fetch}",))
     return target._replace(fresh=True)
 
 
@@ -109,7 +133,9 @@ def project_remote(names, preferred, matches, facts, head, root, repo=None):
             url = shlex.quote("https://" + repo + ".git")
             setup = (f"cd {shlex.quote(root)} && git remote add forge {url} && git fetch forge"
                      " && git remote set-head forge --auto")
-        return Target(None, head, None, warnings=warnings, setup=setup, kind="no-remote",
+        unknown = ("target unknown: the checkout has no remote, so the checkout policy applies; "
+                   "add the target repository as a remote or use a forge adapter")
+        return Target(None, head, None, warnings=warnings + (unknown,), setup=setup, kind="no-remote",
                       reason="determine the target tip: add a matching remote or use a forge adapter")
     if not remote:
         reason = "set preferences.prod_remote to one of " + ", ".join(matches or names)
@@ -144,7 +170,8 @@ def _advertised(core, root, remote):
         return None, None
     lines = result.stdout.splitlines()
     if len(lines) == 2 and lines[0].startswith("ref: refs/heads/"):
-        return lines[0].split("\t")[0].removeprefix("ref: refs/heads/"), core._review_commit(root, lines[1].split("\t")[0])
+        sha = lines[1].split("\t")[0].lower()
+        return lines[0].split("\t")[0].removeprefix("ref: refs/heads/"), sha if core.COMMIT_SHA.fullmatch(sha) else None
     return None, None
 
 
@@ -166,21 +193,24 @@ def _ancestor(core, root, older, newer):
     return older == newer or not core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", older, newer)[0]
 
 
-def _gather(core, root, remote, head, base, base_ref, *, detail=False):
+def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=False):
+    """Read one remote's target facts; `authority` is the forge base SHA for `base_ref`, if any."""
     prefix = f"refs/remotes/{remote}/"
-    branch, advertised = base_ref, None
+    branch = base_ref
     if not branch:
+        authority = None
         rc, sym = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
         sym = sym.strip()
         branch = sym.removeprefix(prefix) if not rc and sym.startswith(prefix) else None
     if not branch:
-        branch, advertised = _advertised(core, root, remote)
+        branch, authority = _advertised(core, root, remote)
     if not branch:
         return Facts(remote, base=base)
     rc, out = core._git(root, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "--end-of-options",
                         prefix + branch + "^{commit}")
-    tip = out.strip() if rc == 0 and core.COMMIT_SHA.fullmatch(out.strip()) else advertised
-    facts = Facts(remote, branch, bool(base_ref), tip, base)
+    local = out.strip() if rc == 0 and core.COMMIT_SHA.fullmatch(out.strip()) else None
+    tip = (authority and core._review_commit(root, authority)) or local
+    facts = Facts(remote, branch, bool(base_ref), tip, base, local=local, authority=authority)
     if not tip:
         return facts
     if base:
@@ -207,6 +237,11 @@ def _review_state(core, a, head, ref):
     return {}
 
 
+def _forge_base(core, state):
+    base = state.get("base") if state.get("base_ref") else None
+    return base.lower() if isinstance(base, str) and core.COMMIT_SHA.fullmatch(base.lower()) else None
+
+
 def resolve_target(core, a, root, assets, *, state=None):
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     supplied = core._opt_str(a, "base")
@@ -224,7 +259,8 @@ def resolve_target(core, a, root, assets, *, state=None):
         decision = project_remote(names, preferred, matches, facts, head, root, item.repo if item else None)
         if isinstance(decision, Target):
             return decision
-        facts[decision] = _gather(core, root, decision, head, base, state.get("base_ref"), detail=detail)
+        facts[decision] = _gather(core, root, decision, head, base, state.get("base_ref"), _forge_base(core, state),
+                                  detail=detail)
 
 
 def review(core, a, root, assets):
@@ -239,15 +275,15 @@ def review(core, a, root, assets):
 
 
 def promote(core, a, root, target, base, head):
-    """Raise risk when a known target tip's High risk rules match the reviewed diff."""
+    """Return whether a known target tip's High risk rules match the reviewed diff, and raise risk if so."""
     if not (base and head and target and target.tip):
         return False
-    if core._landing_check._landing_high_risk(core, a, root, target.policy, reviewed=(base, head)):
-        if core._opt_str(a, "risk") != "high":
-            print("risk promoted to high by target High risk rules")
-        a.risk = "high"
-        return True
-    return False
+    if not core._landing_check.high_risk_diff(core, root, target.policy, base, head):
+        return False
+    if core._opt_str(a, "risk") != "high":
+        print("risk promoted to high by target High risk rules")
+    a.risk = "high"
+    return True
 
 
 def round_target(core, a, root, assets):

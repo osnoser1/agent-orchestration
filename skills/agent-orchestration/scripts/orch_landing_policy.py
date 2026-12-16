@@ -68,8 +68,10 @@ def _target_hold(core, a, target, gate, replay, repo_dir):
         if not target.setup:
             return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
                              f"and fetch its default branch, then {retry}")
-    elif target.kind in ("remote", "head"):
+    elif target.kind in ("remote", "head", "moved"):
         fix = f"; run {target.fix}, then run {retry}" if target.fix else ""
+        if target.adapter:
+            fix += ", or rerun with --adapter github" if fix else "; rerun with --adapter github to read the live base branch"
         return gate.hold("target-tip-unknown", f"hold landing; {target.reason}{fix}")
     elif target.kind == "default":
         print("hold landing; determine the target tip by fetching the default branch, or rerun with --adapter github")
@@ -123,7 +125,7 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
             core, a, repo_dir, view, state=prepared.state if prepared else None)
         if infer and target.tip and not target.base:
             raise ValueError("pass --base and a checkout containing the head and a unique merge base")
-        if not target.fresh:
+        if not target.fresh or target.moved:
             return _target_hold(core, a, target, gate, replay, repo_dir)
         for warning in target.warnings:
             print(f"warning: {warning}")
@@ -294,19 +296,23 @@ def risk_path_matcher(core, policy):
     return matches
 
 
-def _landing_high_risk(core, a, root, policy, *, reviewed=None):
-    if core._opt_str(a, "risk") == "high":
+def _landing_high_risk(core, a, root, policy):
+    if a.risk == "high":
         return True
     matches = risk_path_matcher(core, policy)
     if not matches:
         return False
-    if reviewed:
-        return _matches_diff(core, root, matches, *reviewed)
     base = core._review_commit(root, core._opt_str(a, "base"))
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
     return _matches_diff(core, root, matches, base, head)
+
+
+def high_risk_diff(core, root, policy, base, head):
+    """Return whether the policy's High risk rules match the committed diff, whatever risk was passed."""
+    matches = risk_path_matcher(core, policy)
+    return bool(matches) and _matches_diff(core, root, matches, base, head)
 
 
 def _matches_diff(core, root, matches, base, head):
