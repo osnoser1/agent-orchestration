@@ -139,6 +139,11 @@ class _CompactHelp(_ArgumentHelp):
         return super().format_help().replace("\n\noptions:", "\noptions:", 1).replace("\n\nexample:", "\nexample:", 1)
 
 
+class _RetroHelp(_CompactHelp):
+    def format_help(self):
+        return super().format_help().replace("\noptions:\n", "\n", 1)
+
+
 def _recover_checkout(expanded, normalized):
     """Cancel missing directory components while respecting existing links and their parents."""
     if not os.path.isdir(normalized):
@@ -551,7 +556,7 @@ def _build_command(ap, sub, n, core):
     p = sub.add_parser(
         n,
         usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-        formatter_class=_CompactHelp if n in ("exhaust", "followups", "history", "review-round", "select", "dispatch-check", "land-check") else _ArgumentHelp,
+        formatter_class=_RetroHelp if n == "retro-check" else _CompactHelp if n in ("exhaust", "followups", "history", "review-round", "select", "dispatch-check", "land-check") else _ArgumentHelp,
         epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
     )
     p._parent_parser = ap

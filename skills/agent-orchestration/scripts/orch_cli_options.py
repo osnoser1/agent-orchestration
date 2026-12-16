@@ -551,8 +551,11 @@ def _ledger_and_policy_options(core, n, p):
         modes.add_argument("--upstream", metavar="TRACKING-ISSUE", help=argparse.SUPPRESS)
         p.add_argument("--target-repo", metavar="OWNER/REPO", help=argparse.SUPPRESS)
         p.add_argument("--upstream-issue", metavar="URL", help=argparse.SUPPRESS)
-        p.add_argument("--base", help="full SHA of the fetched target base for --landing-lane")
+        p.add_argument("--base", help="base revision for --dispatch deletions or fetched target SHA for --landing-lane")
         p.add_argument("--head", help="full SHA of the final PR head for --landing-lane")
+        p.add_argument("--diff-base", metavar="REF", help="derive dispatch paths from REF...HEAD")
+        p.add_argument("--new-path", action="append", default=[], metavar="PATH", help="declare a new dispatch path (repeatable)")
+        p.add_argument("--deleted-path", action="append", default=[], metavar="PATH", help="declare a deleted dispatch path (repeatable)")
         p.add_argument("--paths", action="extend", nargs="*", metavar="PATH", help="repo-relative finding paths for --dispatch (empty for pathless findings)")
         p.add_argument("--issue-body", metavar="FILE", help="Markdown for --dispatch or --upstream (see references/improvement.md)")
         p.add_argument("--owner-approved", metavar="EVIDENCE-REF",

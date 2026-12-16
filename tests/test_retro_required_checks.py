@@ -26,7 +26,7 @@ class TestRetroRequiredChecks(_OrchCliFixture):
         self.git("commit", "--allow-empty", "-qm", "Final")
         head = self.git("rev-parse", "HEAD")
         common = ("--harness", "codex", "retro-check", "--repo", "demo-app", "--repo-dir", str(self.root))
-        dispatch = self.cli(*common, "--dispatch", "#21", "--paths", "docs/a.md")
+        dispatch = self.cli(*common, "--dispatch", "#21", "--paths", "docs/a.md", "--new-path", "docs/a.md")
         self.assertIn("required checks on the final head verify landing; retro-check --landing-lane", dispatch)
         self.assertNotIn("land-check", dispatch)
         landing = self.cli(*common, "--landing-lane", "direct", "--base", base, "--head", head)

@@ -638,7 +638,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         args = self.policy({"default": "direct", ".github/workflows/**": "owner-decision"})
         self.git("init", "-q")
         base = self.commit_policy()
-        self.assertIn("lane direct", self.cli(*args, "--paths", "docs/a.md"))
+        self.assertIn("lane direct", self.cli(*args, "--paths", "docs/a.md", "--new-path", "docs/a.md"))
         original = self.ledger.read_bytes()
         self.policy({"default": "direct"}, verifier="make untrusted")
         path = self.root / ".github/workflows/ci.yml"
