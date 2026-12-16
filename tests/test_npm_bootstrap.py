@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -48,9 +49,11 @@ class BootstrapTests(unittest.TestCase):
         calls_path = self.home / "calls.jsonl"
         self.invocations = [json.loads(line) for line in calls_path.read_text().splitlines()] \
             if calls_path.exists() else []
-        self.calls = [["npm", *cmd[3:]] if cmd[0] == "npx" else cmd for cmd in self.invocations]
+        self.calls = [[arg for arg in (["npm", *cmd[3:]] if cmd[0] == "npx" else cmd)
+                       if not arg.startswith(("--registry=", "--@"))] for cmd in self.invocations]
         self.writes = [cmd for cmd in self.calls if cmd[:2] == ["npm", "publish"]
-                       or cmd[:3] == ["npm", "trust", "github"]
+                       or cmd[:2] == ["npm", "deprecate"]
+                       or cmd[:3] in (["npm", "trust", "github"], ["npm", "trust", "revoke"])
                        or (cmd[0] == "gh" and "--method" in cmd)]
         self.state = json.loads(self.registry.read_text())
         self.plan = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
@@ -60,13 +63,18 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_fresh(self):
-        self.assert_ok(self.bootstrap("--apply", npm_command=None))
+        result = self.bootstrap("--apply", npm_command=None)
+        self.assert_ok(result)
+        for name in NAMES:
+            self.assertIn(f"latest: {name} 0.0.0", result.stdout)
         self.assertTrue(all(cmd[:3] == ["npx", "-y", "npm@latest"]
                             for cmd in self.invocations if cmd[0] != "gh"))
         self.assertEqual(list(self.state["reservations"]), list(NAMES))
         self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, [TRUST]))
         self.assertTrue(self.state["environment"])
-        self.assertEqual(len(self.writes), 15)
+        self.assertEqual(self.state["policies"], [{"name": "v*", "type": "tag"}])
+        self.assertEqual(self.state["deprecated"], dict.fromkeys(NAMES, "reserved; not yet released"))
+        self.assertEqual(len(self.writes), 23)
         self.assertEqual([c[3] for c in self.calls if c[:3] == ["npm", "trust", "list"]],
                          list(NAMES))
         for name, target in zip(NAMES, (None, *TARGETS)):
@@ -84,25 +92,30 @@ class BootstrapTests(unittest.TestCase):
         self.assert_ok(self.bootstrap("--apply"))
         self.assertEqual(list(self.state["reservations"]), list(NAMES[3:]))
         self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, [TRUST]))
-        self.assertEqual(len(self.writes), 10)
+        self.assertEqual(len(self.writes), 14)
         (self.home / "calls.jsonl").unlink()
         self.assert_ok(self.bootstrap("--apply"))
         self.assertEqual(self.writes, [])
 
     def test_mismatch(self):
-        self.set_registry({NAMES[-1]: [{**TRUST, "environment": "other"}]})
-        result = self.bootstrap("--apply")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.writes, [])
-        self.assertEqual(self.plan[-1]["trusted_publisher"], "mismatch")
-        self.assertIn("hold", self.plan[-1]["action"])
-        self.assertIn(f"npm trust list {NAMES[-1]}", result.stdout.splitlines()[-1])
+        for key, value in {"environment": "other", "repository": "other/repo",
+                           "file": "other.yml", "permissions": ["createStagedPackage"],
+                           "type": "gitlab"}.items():
+            with self.subTest(key=key):
+                (self.home / "calls.jsonl").unlink(missing_ok=True)
+                self.set_registry({NAMES[0]: [{**TRUST, key: value}]})
+                result = self.bootstrap("--renew-trust")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.writes, [])
+                self.assertEqual(self.plan[0]["trusted_publisher"], "mismatch")
+                self.assertEqual(self.plan[0]["action"], "hold")
+                self.assertIn(f"npm trust list {NAMES[0]}", result.stdout.splitlines()[-1])
 
     def test_logged_out(self):
         self.set_registry(logged_out=True)
         result = self.bootstrap("--apply")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.invocations, [["npm", "whoami", "--json"]])
+        self.assertEqual(self.calls, [["npm", "whoami", "--json"]])
         self.assertEqual(result.stdout.strip(), "need: npm login --auth-type=web")
 
     def test_invalid_npm_command_stops_before_authentication(self):
@@ -124,7 +137,8 @@ class BootstrapTests(unittest.TestCase):
         self.assert_ok(self.bootstrap())
         self.assertEqual(self.writes, [])
         self.assertEqual(self.plan, [
-            {"name": name, "exists_on_npm": i < 2,
+            {"name": name, "registry": "https://registry.npmjs.org/",
+             "latest_is_placeholder": False, "exists_on_npm": i < 2,
              "trusted_publisher": "present" if i == 0 else "absent",
              "action": ["skip", "configure-trust"][i] if i < 2
              else "publish-placeholder-and-configure-trust"}
@@ -145,3 +159,105 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("need: gh api repos/swarm-ax/agent-orchestration/environments/npm-release "
                       "--method PUT", result.stdout)
+
+    def test_latest_view_forms(self):
+        for version in ("0.0.0", ["0.0.0"]):
+            with self.subTest(version=version):
+                self.set_registry({BASE: [TRUST]}, latest={BASE: version})
+                result = self.bootstrap()
+                self.assert_ok(result)
+                self.assertTrue(self.plan[0]["latest_is_placeholder"])
+                self.assertFalse(self.plan[1]["latest_is_placeholder"])
+
+    def test_classic_otp(self):
+        self.set_registry(otp=True, environment=True)
+        result = self.bootstrap("--apply")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("need: npm-2fa otp", result.stdout)
+        self.assertIn("interactive terminal", result.stdout)
+        self.assertFalse(self.state["reservations"])
+
+    def test_trust_list_web_2fa(self):
+        self.set_registry({BASE: [TRUST]}, trust_2fa=True)
+        result = self.bootstrap()
+        self.assert_ok(result)
+        self.assertIn("need: npm-2fa https://www.npmjs.com/auth/otp/test-challenge", result.stdout)
+        self.assertEqual(self.plan[0]["trusted_publisher"], "present")
+
+    def test_registry_overrides_npmrc(self):
+        (self.home / ".npmrc").write_text("registry=http://127.0.0.1:8/\n"
+                                         "@swarm-ax:registry=http://127.0.0.1:9/\n"
+                                         "@fixture:registry=http://127.0.0.1:10/\n")
+        data = json.loads(MANIFEST.read_text())
+        data["registry"] = "http://127.0.0.1:19/"
+        data["platforms"][0]["name"] = "@fixture/orch-test"
+        path = self.home / "other.json"
+        path.write_text(json.dumps(data))
+        self.set_registry({BASE: [TRUST], **dict.fromkeys(NAMES[2:], [TRUST])},
+                          environment=True, enforced_registry=data["registry"],
+                          scopes=["swarm-ax", "fixture"])
+        self.assert_ok(self.bootstrap("--apply", "--manifest", str(path)))
+        self.assertTrue(all(row["registry"] == data["registry"] for row in self.plan))
+        self.assertIn("@fixture/orch-test", self.state["reservations"])
+
+    def test_renew_replaces_only_matching_trust(self):
+        self.set_registry({**dict.fromkeys(NAMES, [TRUST]), BASE: [{**TRUST, "id": "expired"}]},
+                          environment=True, **self.placeholder_state(37))
+        result = self.bootstrap("--apply", "--renew-trust")
+        self.assert_ok(result)
+        self.assertEqual([cmd[3] for cmd in self.writes if cmd[:3] == ["npm", "trust", "revoke"]],
+                         list(NAMES))
+        self.assertIn("expired", self.writes[0])
+        self.assertEqual(self.state["packages"][BASE], [TRUST])
+
+    def test_skip_trust(self):
+        self.set_registry(dict.fromkeys(NAMES[1:], []))
+        result = self.bootstrap("--apply", "--skip-trust")
+        self.assert_ok(result)
+        self.assertEqual(self.state["policies"], [{"name": "v*", "type": "tag"}])
+        self.assertEqual(list(self.state["reservations"]), [BASE])
+        self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, []))
+        self.assertFalse(any(cmd[:2] == ["npm", "trust"] for cmd in self.calls))
+
+    @staticmethod
+    def placeholder_state(age):
+        published = datetime.now(timezone.utc) - timedelta(hours=age)
+        return {"published": {BASE: published.isoformat()},
+                "deprecated": {BASE: "reserved; not yet released"}}
+
+    def test_old_placeholder_requires_renewal(self):
+        for proof in ({}, {"version": "0.0.1-reserved.0",
+                           "dist.attestations": {"url": "https://example.test/attestations"}}):
+            with self.subTest(proof=proof):
+                self.set_registry({BASE: [TRUST]}, oidc={BASE: proof}, **self.placeholder_state(37))
+                result = self.bootstrap()
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(self.plan[0]["action"], "renew-trust")
+                self.assertIn(f"action: renew trust (--renew-trust) | packages: {BASE}",
+                              result.stdout.splitlines()[-1])
+                self.assertEqual(self.writes, [])
+
+    def test_recent_placeholder_does_not_require_renewal(self):
+        self.set_registry({BASE: [TRUST]}, **self.placeholder_state(35))
+        self.assert_ok(self.bootstrap())
+        self.assertEqual(self.plan[0]["action"], "skip")
+
+    def test_provenanced_marker_clears_guard(self):
+        self.set_registry({BASE: [TRUST]}, oidc={BASE: {
+            "version": "0.0.1-reserved.0",
+            "dist.attestations": {"provenance": {"predicateType": "https://slsa.dev/provenance/v1"}},
+        }}, **self.placeholder_state(37))
+        self.assert_ok(self.bootstrap())
+        self.assertEqual(self.plan[0]["action"], "skip")
+
+    def test_environment_policy_retry(self):
+        self.set_registry(dict.fromkeys(NAMES, [TRUST]), deny_policy=True)
+        first = self.bootstrap("--apply")
+        self.assertEqual(first.returncode, 1)
+        self.assertIn("--method POST -f 'name=v*' -f type=tag", first.stdout)
+        self.state["deny_policy"] = False
+        self.registry.write_text(json.dumps(self.state))
+        (self.home / "calls.jsonl").unlink()
+        self.assert_ok(self.bootstrap("--apply"))
+        self.assertEqual(self.state["policies"], [{"name": "v*", "type": "tag"}])
+        self.assertEqual(len(self.writes), 1)

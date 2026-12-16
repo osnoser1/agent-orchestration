@@ -1,5 +1,6 @@
 """Fake npm and gh. All effects stay in the test's temporary HOME."""
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,17 @@ with state_path.with_name("calls.jsonl").open("a") as log:
     log.write(json.dumps([*prefix, *args]) + "\n")
 
 
+registry = {arg.split("=", 1)[0]: arg.split("=", 1)[1] for arg in args
+            if arg.startswith(("--registry=", "--@"))}
+args = [arg for arg in args if not arg.startswith(("--registry=", "--@"))]
+if tool == "npm" and state.get("enforced_registry"):
+    local_config = dict(line.split("=", 1)
+                        for line in state_path.with_name(".npmrc").read_text().splitlines())
+    expected = state["enforced_registry"]
+    for key in ["registry", *(f"@{scope}:registry" for scope in state["scopes"])]:
+        assert registry.get("--" + key, local_config[key]) == expected
+
+
 def save():
     state_path.write_text(json.dumps(state))
 
@@ -31,43 +43,119 @@ def fail(code):
     raise SystemExit(1)
 
 
+def challenge():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        fail("EOTP")
+    print("Authenticate your account at:", flush=True)
+    print("https://www.npmjs.com/auth/otp/test-challenge", flush=True)
+
+
 if tool == "gh":
-    if "--method" in args:
+    if args[1].endswith("/deployment-branch-policies"):
+        if "--method" in args:
+            if state.get("deny_policy"):
+                print("gh: Forbidden (HTTP 403)", file=sys.stderr)
+                raise SystemExit(1)
+            assert args[args.index("--method") + 1] == "POST"
+            assert {"name=v*", "type=tag"} <= set(args)
+            state["policies"] = [{"name": "v*", "type": "tag"}]
+            save()
+        else:
+            print(json.dumps({"branch_policies": state.get("policies", [{"name": "v*", "type": "tag"}])}))
+    elif "--method" in args:
         if state.get("deny_environment"):
             print("gh: Forbidden (HTTP 403)", file=sys.stderr)
             raise SystemExit(1)
+        assert {"deployment_branch_policy[protected_branches]=false",
+                "deployment_branch_policy[custom_branch_policies]=true"} <= set(args)
         state["environment"] = True
+        state["policies"] = []
         save()
     elif not state.get("environment"):
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
         raise SystemExit(1)
+    else:
+        print(json.dumps({"deployment_branch_policy": {"custom_branch_policies": True,
+                                                       "protected_branches": False}}))
 elif args[:1] == ["whoami"]:
     if state.get("logged_out"):
         fail("ENEEDAUTH")
 elif args[:1] == ["view"]:
-    if args[1] not in state["packages"]:
+    name, _, selector = args[1][1:].partition("@")
+    name = "@" + name
+    if name not in state["packages"]:
         fail("E404")
-    if args[1] not in state.get("reservations", {}):
-        print('"1.0.0"')
+    if selector == "reserved":
+        marker = state.get("oidc", {}).get(name)
+        if not marker:
+            fail("E404")
+        print(json.dumps(marker))
+    elif "time" in args:
+        when = state.get("published", {}).get(name)
+        if selector == "0.0.0" and not when:
+            fail("E404")
+        print(json.dumps({"time": {"0.0.0": when} if when else {},
+                          "deprecated": state.get("deprecated", {}).get(name)}))
+    else:
+        version = state.get("latest", {}).get(name, "1.0.0")
+        print(json.dumps(version))
 elif args[:2] == ["dist-tag", "ls"]:
-    print("reserved: 0.0.0")
+    name = args[2]
+    tag = state.get("published_tags", {}).get(name, "latest")
+    print(f"{tag}: 0.0.0")
 elif args[:2] == ["trust", "list"]:
-    for entry in state["packages"][args[2]]:
-        print(json.dumps(entry, indent=2))
+    if state.get("trust_2fa"):
+        challenge()
+    entries = state["packages"][args[2]]
+    if "--no-json" in args:
+        if not entries:
+            print(f"No trust configurations found for package ({args[2]})")
+        for entry in entries:
+            for key, value in entry.items():
+                if key == "permissions":
+                    value = ", ".join({"createPackage": "publish",
+                                       "createStagedPackage": "stage publish"}.get(p, p) for p in value)
+                print(f"{key}: {value}")
+            print()
+    else:
+        for entry in entries:
+            print(json.dumps(entry, indent=2))
 elif args[:1] == ["publish"]:
     assert sys.stdin.isatty() and sys.stdout.isatty()
-    assert {"--access", "public", "--ignore-scripts", "--tag", "reserved"} <= set(args)
+    assert {"--access", "public", "--ignore-scripts", "--tag"} <= set(args)
     directory = Path.cwd()
     package = json.loads((directory / "package.json").read_text())
     name = package["name"]
     if name in state["packages"]:
         fail("EPUBLISHCONFLICT")
     if state.get("two_factor") and not state["packages"]:
-        print("Authenticate your account at:", flush=True)
-        print("https://www.npmjs.com/auth/otp/test-challenge", flush=True)
-    assert "reserved" in (directory / "README.md").read_text()
+        challenge()
+    if state.get("otp"):
+        print("Enter OTP:", flush=True)
+        sys.stdin.read(1)
+        raise AssertionError("non-interactive OTP must stop")
+    assert set(p.name for p in directory.iterdir()) == {"package.json", "README.md"}
+    readme = (directory / "README.md").read_text()
+    assert "reserved" in readme
+    assert "https://github.com/swarm-ax/agent-orchestration/releases" in readme
+    state.setdefault("published", {})[name] = datetime.now(timezone.utc).isoformat()
+    state.setdefault("published_tags", {})[name] = args[args.index("--tag") + 1]
+    if state["published_tags"][name] == "latest":
+        state.setdefault("latest", {})[name] = "0.0.0"
     state["reservations"][name] = package
     state["packages"][name] = []
+    save()
+elif args[:1] == ["deprecate"]:
+    name, version = args[1].rsplit("@", 1)
+    assert version == "0.0.0" and args[2] == "reserved; not yet released"
+    assert name in state["published"] and name not in state.get("deprecated", {})
+    state.setdefault("deprecated", {})[name] = args[2]
+    save()
+elif args[:2] == ["trust", "revoke"]:
+    identifier = args[args.index("--id") + 1]
+    entries = state["packages"][args[2]]
+    assert any(entry.get("id") == identifier for entry in entries)
+    state["packages"][args[2]] = [entry for entry in entries if entry.get("id") != identifier]
     save()
 elif args[:2] == ["trust", "github"]:
     assert "--allow-publish" in args and "--yes" in args
