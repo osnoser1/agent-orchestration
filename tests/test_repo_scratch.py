@@ -2,6 +2,10 @@
 
 import os
 from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +14,45 @@ from tools import behaviour, test_scratch
 
 
 class RepoScratchTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires POSIX signal delivery")
+    def test_sigterm_cleans_the_private_directory(self):
+        script = """
+import os
+import signal
+import sys
+from pathlib import Path
+from tools import test_scratch
+
+test_scratch.FAST_TEMP_ROOT = sys.argv[1]
+try:
+    with test_scratch.test_scratch():
+        scratch = Path(os.environ["TMPDIR"])
+        (scratch / "fixture").touch()
+        print(scratch, flush=True)
+        while True:
+            signal.pause()
+except SystemExit:
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    raise
+"""
+        with tempfile.TemporaryDirectory() as root:
+            env = os.environ.copy()
+            env.pop("TMPDIR", None)
+            with subprocess.Popen([sys.executable, "-c", script, root], env=env, cwd=Path(__file__).resolve().parents[1],
+                                  stdout=subprocess.PIPE, text=True) as child:
+                try:
+                    ready, _, _ = select.select([child.stdout], [], [], 10)
+                    self.assertTrue(ready, "scratch subprocess never signaled readiness")
+                    path = Path(child.stdout.readline().strip())
+                    self.assertEqual(path.parent, Path(root))
+                    self.assertTrue((path / "fixture").is_file())
+                    child.terminate()
+                    self.assertEqual(child.wait(timeout=10), 128 + signal.SIGTERM)
+                    self.assertEqual(list(Path(root).iterdir()), [])
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
     def test_private_directory_is_cleaned_after_failure(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ):
             os.environ.pop("TMPDIR", None)
@@ -41,6 +84,10 @@ class RepoScratchTests(unittest.TestCase):
                         self.assertEqual(tempfile.gettempdir(), expected)
                         self.assertNotIn("TMPDIR", os.environ)
             with patch.object(test_scratch, "FAST_TEMP_ROOT", root), patch.object(tempfile, "tempdir", None):
+                os.environ["TMPDIR"] = ""
+                with test_scratch.test_scratch():
+                    self.assertEqual(Path(tempfile.gettempdir()).parent, Path(root))
+                self.assertEqual(os.environ["TMPDIR"], "")
                 os.environ["TMPDIR"] = root
                 with test_scratch.test_scratch():
                     self.assertEqual(tempfile.gettempdir(), root)
