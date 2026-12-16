@@ -138,6 +138,8 @@ class History:
                 self.git("symbolic-ref", ref, name)
             else:
                 self.git("update-ref", ref, self.names[name])
+        for remote, name in topology.get("advertised", {}).items():
+            self.advertise(remote, name)
         if rows := story.get("initial_rows"):
             (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
@@ -146,6 +148,18 @@ class History:
 
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
+
+    def advertise(self, remote, name):
+        """Point a remote at a local bare repository whose HEAD advertises main at a story commit."""
+        if name not in self.names:
+            raise ValueError(f"set topology.advertised.{remote} to a known commit")
+        bare = self.cwd / f"{remote}.git"
+        behaviour.fixture_git(self.cwd, self.env, "init", "--quiet", "--bare", str(bare))
+        (bare / "objects/info/alternates").write_text(str(self.repo / ".git/objects") + "\n", encoding="utf-8")
+        behaviour.fixture_git(bare, self.env, "update-ref", "refs/heads/main", self.names[name])
+        behaviour.fixture_git(bare, self.env, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("remote", "set-url", remote, str(bare))
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"  # Only local paths; other transports stay disabled.
 
     def advance(self, event):
         kind = event["event"]
@@ -249,14 +263,19 @@ class History:
             raise ValueError(f"unknown event {kind}")
         if harness := event.get("harness"):
             args = ["--harness", harness, *args]
-        if branch := event.get("forge_branch"):
-            state = dict(repo=self.ref.split("#")[0], target=self.ref, base_ref=branch,
-                         base=base, head=self.head, checks=[])
-            (self.cwd / "state.json").write_text(json.dumps(state))
-            args += ["--forge-state", up + "state.json"]
-            if kind == "land-check":
-                args += ["--target", self.ref, "--write-receipt", "receipt.json"]
+        if event.get("forge_branch"):
+            args += self.forge_state(event, kind, up)
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
+
+    def forge_state(self, event, kind, up):
+        """Write offline forge state; its base SHA is the forge's base-branch tip, not the review base."""
+        if event.get("forge_base") not in self.names:
+            raise ValueError("set forge_base to a known commit: the forge base SHA is independent of the review base")
+        state = dict(repo=self.ref.split("#")[0], target=self.ref, base_ref=event["forge_branch"],
+                     base=self.names[event["forge_base"]], head=self.head, checks=[])
+        (self.cwd / "state.json").write_text(json.dumps(state))
+        args = ["--forge-state", up + "state.json"]
+        return args + (["--target", self.ref, "--write-receipt", "receipt.json"] if kind == "land-check" else [])
 
     def follow(self, event):
         """Supply synthetic harness results to the CLI's own next command."""
