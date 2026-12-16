@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "child-approval-routing": 2,
     "record-blocking-review-report": 2,
     "verified-handback": 4,
     "compiled-brief-default": 2,
@@ -38,6 +39,7 @@
     "retro-critical-filing-dispatch": 3
   },
   "notes": {
+    "child-approval-routing": "Compares coordinator routing with the unchanged owner route.",
     "escalate-and-verify-switch": "Counts escalation and verification of the switched turn. The fixture names the receipt with the optional --run-id.",
     "prepare-rebase-fix-review": "Records both scopes from Git objects and the original review before the combined report.",
     "land-rebase-with-reviewed-fix": "Records the combined report and checks landing in two commands.",

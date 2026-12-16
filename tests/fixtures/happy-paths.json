@@ -1,6 +1,65 @@
 {
   "workflows": [
     {
+      "thread": "child-1",
+      "steps": {
+        "child-approval-routing": [
+          {
+            "orch": [
+              "escalate",
+              "--role",
+              "implementer",
+              "--ref",
+              "item",
+              "--current",
+              "pool-b:engine-b@high",
+              "--cause",
+              "rework",
+              "--available",
+              "pool-b:engine-b",
+              "--complexity",
+              "standard",
+              "--risk",
+              "low",
+              "--dry-run",
+              "--catalog",
+              "coordinator-routing/catalog.yaml",
+              "--assets",
+              "coordinator-routing/child/pools.yaml"
+            ],
+            "rc": 3,
+            "response": "action: ask coordinator coord-1: approve emergency pool-b:engine-b@max; default: highest tier active grants allow; record in plan; keep working; hold irreversible or outward-facing actions; after approval rerun escalate --approved --to pool-b:engine-b@max"
+          },
+          {
+            "orch": [
+              "escalate",
+              "--role",
+              "implementer",
+              "--ref",
+              "item",
+              "--current",
+              "pool-b:engine-b@high",
+              "--cause",
+              "rework",
+              "--available",
+              "pool-b:engine-b",
+              "--complexity",
+              "standard",
+              "--risk",
+              "low",
+              "--dry-run",
+              "--catalog",
+              "coordinator-routing/catalog.yaml",
+              "--assets",
+              "coordinator-routing/root/pools.yaml"
+            ],
+            "rc": 3,
+            "response": "action: ask the user once (only emergency models or efforts are higher: pool-b:engine-b@max); once approved, ensure preferences.approved_emergency includes an active grant for engine-b@max, rerun this escalate with --approved --to pool-b:engine-b@max, then verify the switch with dispatch-check --selection using the printed ID"
+          }
+        ]
+      }
+    },
+    {
       "git": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
       "steps": {

@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 from tests._isolation import isolate_module
 from tests._orch_test_support import CATALOG_PATH, _DeferExhaustFixture, orch
@@ -7,6 +9,16 @@ setUpModule = isolate_module
 
 
 class TestDeferGate(_DeferExhaustFixture, unittest.TestCase):
+    def test_child_defer_routes_provider_switch_to_coordinator(self):
+        ap = self._write_assets("version: 1\nproviders:\n  - id: antigravity\n  - id: claudeAgent\n")
+        self._write_assets("# Plan\nOwner thread: child-1\nReports to: coord-1\n\n## Current state\nWorking.\n", "child.md")
+        with patch.object(orch, "_CURRENT_HARNESS", "t3"), patch.dict(os.environ, {"T3CODE_THREAD_ID": "child-1"}):
+            rc, out = self._defer(ap, role="orchestrator", complexity=None, risk=None, coordination=2,
+                                  plans_dir=self.tmp.name, available="antigravity:gemini-4-neon,claudeAgent:claude-opus-5-5")
+        self.assertEqual(rc, 5, out)
+        self.assertIn("coordinator coord-1", out.splitlines()[-1])
+        self.assertIn("current provider", out.splitlines()[-1])
+
     def test_defer_excludes_avoided_group(self):
         ap = self._write_assets(
             "providers:\n  - id: codex\n    groups: [{name: blocked, models: [gpt-6-2-sol], policy: avoid}]\n"

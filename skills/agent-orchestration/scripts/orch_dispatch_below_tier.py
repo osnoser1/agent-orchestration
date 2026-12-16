@@ -170,6 +170,7 @@ def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, reco
         return {
             "rc": 3,
             "kind": "ask" if cause == "ask" else "stop",
+            "approval_kind": "spend" if cause == "ask" else None,
             "lines": lines,
             "action": core._stop_action_text(rc=3, resume_iso=None, who="", cause=cause),
             "candidate": None,
@@ -182,6 +183,7 @@ def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, reco
         "rc": 2,
         "kind": "stop",
         "lines": lines,
+        "approval_kind": "no-tier",
         "action": core._stop_action_text(rc=2, resume_iso=None, notes=notes),
         "candidate": None,
         "provider": None,

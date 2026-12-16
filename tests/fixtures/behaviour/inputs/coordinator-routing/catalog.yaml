@@ -1,0 +1,10 @@
+version: 1
+emergency_efforts: [max]
+models:
+  - id: engine-b
+    name: Engine B
+    family: family-b
+    rating: rated
+    cost: normal
+    scores: {high: 45, max: 85}
+    strengths: [general-coding]

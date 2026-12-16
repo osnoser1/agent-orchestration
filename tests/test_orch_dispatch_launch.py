@@ -44,6 +44,20 @@ class TestLaunchSpec(unittest.TestCase):
         args.spec = spec_path
         return _run(orch.launch_cmd, args)
 
+    def test_child_launcher_preserves_grandchild_provider_switch_header(self):
+        routing = orch._sibling_module("orch_coordinator_routing")
+        spec = ("role: orchestrator\nbrief: brief.md\n"
+                "rubric: {size: 2, uncertainty: 1, deps: 2, consequences: 1, verification: 1, coordination: 2}\n"
+                "ladder: auto\navailable: [codex:gpt-6.2-sol, claudeAgent:claude-opus-5-5]\n")
+        with mock.patch.object(routing, "coordinator", return_value="grandparent"):
+            rc, out = self._launch(spec)
+        self.assertEqual(rc, 0, out)
+        with open(os.path.join(self.tmp.name, "task.payload.json"), encoding="utf-8") as fh:
+            message = json.load(fh)["message"]
+        switch = next(line for line in message.splitlines() if line.startswith("provider switch ("))
+        self.assertIn("ask the user first", switch)
+        self.assertLessEqual(len(switch), 200)
+
     def test_capacity_blocks_launch_and_reports_remaining_time(self):
         ledger = os.path.join(self.tmp.name, "ledger.jsonl")
         orch._append_ledger(ledger, {"event": "capacity", "ts": "2026-11-20T21:00:00+00:00", "provider": "codex",

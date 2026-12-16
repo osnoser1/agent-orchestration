@@ -5,7 +5,7 @@
     "plan": "batch-example.md"
   },
   "passages": [
-    ["references/supervision.md", "**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line", "4104fa3e4eebed2d54e961ca466655d1fbb0aea511ade7496f581b630fb2463f"]
+    ["references/supervision.md", "**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line", "49d90dc7cabfdaddf7f50140df4063d2c19b1b7bd724bb7901daf1da2d07a355"]
   ],
   "replay": [
     {"call": {"action": "item_handoff", "plan": "batch-example.md"}, "response": "handoff: batch-example.md; verified head: unrecorded\nactive: EX-31 Parser\nblocked: EX-32: blocked by EX-31\naction: resume EX-31 Parser through the existing gates", "orch": ["item", "handoff", "batch-example.md", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},

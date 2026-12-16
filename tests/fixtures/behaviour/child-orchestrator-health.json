@@ -7,8 +7,8 @@
   "passages": [
     [
       "references/supervision.md",
-      "For a child orchestrator, record its owner ID",
-      "4104fa3e4eebed2d54e961ca466655d1fbb0aea511ade7496f581b630fb2463f"
+      "For a child orchestrator, set `Reports to` in its plan",
+      "49d90dc7cabfdaddf7f50140df4063d2c19b1b7bd724bb7901daf1da2d07a355"
     ]
   ],
   "replay": [

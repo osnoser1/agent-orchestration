@@ -276,7 +276,11 @@ def _capacity_wait(end, now):
     return f"wait for capacity backoff until {end.isoformat(timespec='seconds')} ({minutes}m remaining), then rerun escalate"
 
 
-def _emergency_route(rung, grant):
+def _emergency_route(rung, grant, target=None):
+    if target:
+        return (f"ask coordinator {target}: approve emergency {rung}; default: highest tier active grants allow; "
+                f"record in plan; keep working; hold irreversible or outward-facing actions; "
+                f"after approval rerun escalate --approved --to {shlex.quote(rung)}")
     return (f"ask the user once (only emergency models or efforts are higher: {rung}); "
             f"once approved, ensure preferences.approved_emergency includes an active grant for {grant}, "
             f"rerun this escalate with --approved --to {shlex.quote(rung)}, "
@@ -295,7 +299,7 @@ def _record_switch(core, a, assets, now, repo, path, entry, target):
                               preserve=("assets", "catalog", "ledger"))
 
 
-def _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, emergency_target):
+def _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, emergency_target, target):
     core._print_notes([note for note in notes if "capacity backoff (" not in note])
     capacity = core._sibling_module("orch_capacity")
     ends = [end for pair in avail if (end := capacity.remaining(core, assets, catalog, pair, now))]
@@ -303,10 +307,11 @@ def _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, e
         action(_capacity_wait(min(ends), now))
         return 3
     if cur_sc is None:
-        action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven); "
-               "once approved, rerun this escalate with --approved --to <P:M@E>")
+        original = (f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven); "
+                    "once approved, rerun this escalate with --approved --to <P:M@E>")
+        action(core._sibling_module("orch_coordinator_routing").approval(target, f"resolve unrated rung {here}", "move to the next item") if target else original)
     elif ask := emergency_target(avail):
-        action(_emergency_route(*ask))
+        action(_emergency_route(*ask, target=target))
     else:
         action(f"no non-emergency escalation; keep {here}")
         return 2
@@ -320,6 +325,8 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             print(note)
         core._action(decision)
 
+    routing = core._sibling_module("orch_coordinator_routing")
+    coordinator = routing.coordinator(core, a)
     avail = inputs.avail
     cur = inputs.cur
     m_cur = inputs.m_cur
@@ -341,7 +348,7 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             if cause == "findings" and cur_sc is not None and (target is None or cross):
                 own = [pair for pair in avail if core.norm(pair.partition(":")[0]) == core.norm(cur[0])]
                 if ask := emergency_target(own):
-                    action(_emergency_route(*ask))
+                    action(_emergency_route(*ask, target=coordinator))
                     return 3
                 action(f"no same-provider rung above {here}: continue on it "
                         "(the findings trigger asks for a provider switch only when the user requests one)")
@@ -358,10 +365,11 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
                                           and core.EFFORT_ORDER.get(target["effort"], 99) > core.EFFORT_ORDER.get(cur[2], 99)), "escalate never steps down"
             if cross:
                 target_canon = core._canon_pme(f"{target['pair']}@{target['effort']}", catalog)
-                action(f"ask the user once before switching the orchestrator's provider to {core._cand_ref(target)} (phase boundary only){rerun}{target_canon}")
+                original = f"ask the user once before switching the orchestrator's provider to {core._cand_ref(target)} (phase boundary only){rerun}{target_canon}"
+                action(routing.approval(coordinator, f"approve provider switch to {core._cand_ref(target)}", "stay on the current provider") + f"; after approval rerun escalate --approved --to {target_canon}" if coordinator else original)
                 return 3
         else:
-            return _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, emergency_target)
+            return _no_target(core, catalog, assets, avail, now, cur_sc, here, notes, action, emergency_target, coordinator)
     target_ref = core._cand_ref(target)
     target_canon = core._canon_pme(f"{target['pair']}@{target['effort']}", catalog)
     if target["service_tier"] != "default" or core._has_conditional_fast_grant(assets, target["provider"]):
