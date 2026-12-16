@@ -571,15 +571,9 @@ def admit(core, a, target, gate, replay, repo_dir):
     """
     if target.fresh and not target.moved:
         return None
-    retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
     if target.kind == "unresolved":
-        if target.resolve or target.ask:
-            mode = ("--plan",) if core._opt_bool(a, "plan") else ()
-            retry = core._land_check_command(replay, *mode, "--repo", repo_dir, omit=("repo", "head")) + f" --head {REVIEW_HEAD}"
-        # Only an omitted --head without a usable binding asks for the PR head; other causes stay target-tip-unknown.
-        missing = core._opt_str(replay, "head") is None and target.reason.startswith("--head omitted")
-        return _hold_steps(gate, target.reason, target.resolve or target.fix, retry, ask=target.ask,
-                           code="current-head-required" if missing else "target-tip-unknown")
+        return _head_hold(core, a, target, gate, replay, repo_dir)
+    retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
     if target.kind == "unreadable":
         if target.fix:
             return _hold_steps(gate, target.reason, target.fix, retry)
@@ -614,6 +608,22 @@ def admit(core, a, target, gate, replay, repo_dir):
         print(f"retry: {retry}")
         action = "run the setup command above, then the retry command above"
     return gate.hold("target-tip-unknown", action)
+
+
+def hold_unbound(core, a, target, gate, replay, repo_dir):
+    """land-check's hold, outside the review cap, for an omitted --head that matches no manual binding."""
+    return _head_hold(core, a, target.held, gate, replay, repo_dir)
+
+
+def _head_hold(core, a, target, gate, replay, repo_dir):
+    retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
+    if target.resolve or target.ask:
+        mode = ("--plan",) if core._opt_bool(a, "plan") else ()
+        retry = core._land_check_command(replay, *mode, "--repo", repo_dir, omit=("repo", "head")) + f" --head {REVIEW_HEAD}"
+    # Only an omitted --head without a usable binding asks for the PR head; other causes stay target-tip-unknown.
+    missing = core._opt_str(replay, "head") is None and target.reason.startswith("--head omitted")
+    return _hold_steps(gate, target.reason, target.resolve or target.fix, retry, ask=target.ask,
+                       code="current-head-required" if missing else "target-tip-unknown")
 
 
 def _hold_steps(gate, reason, setup, retry, *, ask="", code="target-tip-unknown"):

@@ -231,8 +231,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     )
     target = getattr(a, "_review_target", None)
     if target and target.held and not _cap_applies(core, result):
-        return core._sibling_module("orch_gate_target").admit(core, a, target.held, gate, preflight.replay,
-                                                              preflight.repo_dir)
+        return core._sibling_module("orch_gate_target").hold_unbound(core, a, target, gate, preflight.replay,
+                                                                     preflight.repo_dir)
     return result
 
 

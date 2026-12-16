@@ -19,7 +19,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / ORCH_SCRIPTS
 TARGET = "orch_gate_target"
 COMMANDS = ("orch_dispatch_select", "orch_review_rounds")
 LANDING = re.compile(r"(?:^|_)landing_|^_?land_check|^orch_landing")
-LANDING_ONLY = {"admit", "_target_hold", "high_risk_diff", "_matches_diff", "resolve_review_base"}
+LANDING_ONLY = {"admit", "hold_unbound", "_target_hold", "high_risk_diff", "_matches_diff", "resolve_review_base"}
 # Review helpers that main already reads from the landing preflight module.
 SHARED = {("_landing_preflight", "_review_forge_ci")}
 LOADERS = {"_sibling_module", "import_module", "__import__"}
