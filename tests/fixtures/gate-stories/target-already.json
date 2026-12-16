@@ -2,8 +2,7 @@
   "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "branches": {"refs/remotes/origin/main": "H"}},
   "ref": "forge.example/test/checkout#41",
   "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
-  "known_failure": "#991",
   "events": [
-    {"event": "land-check", "forge_branch": "main", "expect": {"rc": 3, "messages": ["head already in target main"]}, "messages": ["head already in target main"], "known_actual": {"messages": []}}
+    {"event": "land-check", "forge_branch": "main", "expect": {"rc": 3, "messages": ["head already in target main"]}, "messages": ["head already in target main"]}
   ]
 }

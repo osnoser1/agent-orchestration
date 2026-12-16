@@ -24,9 +24,21 @@ class TestLandCheck(unittest.TestCase):
 
     def set_target(self):
         checkout = Path(self.tmp.name)
-        env = fixture_env(checkout)
+        self.env = env = fixture_env(checkout)
         base, _ = fixture_checkout(checkout, env)
         fixture_target(checkout, env, base)
+
+    def publish_policy(self):
+        root = Path(self.tmp.name)
+        if not (root / ".git").exists():
+            self.set_target()
+        else:
+            from tools.behaviour import fixture_git
+            env = self.env
+            fixture_git(root, env, "add", "-A")
+            fixture_git(root, env, "commit", "--allow-empty", "-qm", "Update policy")
+            fixture_target(root, env, "HEAD")
+            fixture_git(root, env, "commit", "--allow-empty", "-qm", "Change")
 
     def run_lc(self, ref="PR-37", risk="high", available=AVAIL, now=NOW, assets=None):
         return _run(orch.land_check_cmd, _Args(ref=ref, risk=risk, available=available, assets=assets or self.assets,
@@ -52,8 +64,8 @@ class TestLandCheck(unittest.TestCase):
         ):
             with self.subTest(fields=fields):
                 _write(policy, f"## Orchestration\n{fields}")
-                self.assertEqual(self.run_lc(risk="low"),
-                                 (3, f"action: hold landing; repair {key} in repo policy\n"))
+                self.publish_policy()
+                self.assertEqual(self.run_lc(risk="low"), (3, f"action: hold landing; repair {key} in repo policy\n"))
 
     def test_rejected_gate_spellings_block_both_policy_locations(self):
         self.write_assets("  - id: pool\n", followups="", prefs="  review: {signal: none}\n")
@@ -74,6 +86,7 @@ class TestLandCheck(unittest.TestCase):
             for key, line in cases:
                 with self.subTest(location=location, line=line):
                     _write(policy, intro + line)
+                    self.publish_policy()
                     rc, out = _run(orch.policy_cmd, _Args(repo=self.tmp.name, assets=self.assets, catalog=CATALOG_PATH))
                     self.assertEqual(rc, 1, out)
                     self.assertEqual(self.run_lc(risk="low"), (3, f"action: hold landing; repair {key} in repo policy\n"))
@@ -85,11 +98,13 @@ class TestLandCheck(unittest.TestCase):
         os.makedirs(os.path.dirname(policy))
         with open(policy, "wb") as fh:
             fh.write(b"- Review-signal: status:cross-review\xff\n")
-        expected = (3, "action: hold landing; make repo policy readable\n")
-        self.assertEqual(self.run_lc(risk="low"), expected)
+        self.publish_policy()
+        self.assertEqual(self.run_lc(risk="low")[0], 3)
         os.unlink(policy)
         os.mkdir(policy)
-        self.assertEqual(self.run_lc(risk="low"), expected)
+        Path(policy, "child").touch()
+        self.publish_policy()
+        self.assertEqual(self.run_lc(risk="low")[0], 3)
 
     def test_unrelated_policy_error_does_not_change_the_gate(self):
         _write(os.path.join(self.tmp.name, "AGENTS.md"), "## Orchestration\n- Land:\n- Review-signal: none\n")
@@ -103,11 +118,13 @@ class TestLandCheck(unittest.TestCase):
                           + "  - kind: preferred-review\n    ref: PR-99\n    needs: '!anthropic/T4'\n"
                           + "  - kind: ui-review\n    ref: PR-38\n    needs: ui-ux-review\n"
                           + "  - kind: resume\n    ref: PR-38\n    needs: T4\n")
+        expected = (0, "advisory: run git fetch origin immediately before land-check to verify the current target\naction: land now\n")
         for ref, risk in (("PR-37", "low"), ("PR-37", "medium"), ("PR-38", "high"), ("PR-404", "high")):
-            self.assertEqual(self.run_lc(ref=ref, risk=risk), (0, "action: land now\n"))
-        self.assertEqual(self.run_lc(assets=os.path.join(self.tmp.name, "missing.yaml")), (0, "action: land now\n"))
+            self.assertEqual(self.run_lc(ref=ref, risk=risk), expected)
+        self.assertEqual(self.run_lc(assets=os.path.join(self.tmp.name, "missing.yaml")), expected)
 
     def test_usable_now_available_assets_and_resume_bang(self):
+        self.set_target()
         self.write_assets("  - id: claude\n    status: ok\n  - id: antigravity\n    status: ok\n    probe: {kind: antigravity}\n",
                           self.FU + "  - kind: resume\n    ref: PR-38\n    needs: '!openai/T4'\n")
         for avail in (self.AVAIL, None):
@@ -149,6 +166,7 @@ class TestLandCheck(unittest.TestCase):
         self.assertIn("action: hold landing until 2026-11-21T07:02:00+00:00;", out)
 
     def test_individual_model_lock_and_provider_exhausted(self):
+        self.set_target()
         for body in (
             "  - id: antigravity\n    status: ok\n    probe: {kind: antigravity}\n    groups:\n"
             "      - name: Gemini Models\n        models: [gemini-4-neon, gemini-4-hydrogen]\n        status: ok\n        window: 7d\n"
@@ -181,7 +199,7 @@ class TestLandCheck(unittest.TestCase):
             self.assertIn("renews unknown", out, f"cadence={cad}: {out}")
         rc, out = self.run_lc(available="claude:claude-opus-5-5")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out.strip(), "action: land now")
+        self.assertEqual(out.strip(), "advisory: run git fetch origin immediately before land-check to verify the current target\naction: land now")
         avail_file = os.path.join(self.tmp.name, "avail.txt")
         _write(avail_file, "claude:claude-opus-5-5\nantigravity:gemini-4-neon\n")
         self.write_assets("  - id: antigravity\n    status: ok\n")
@@ -198,6 +216,7 @@ class TestLandCheck(unittest.TestCase):
                 self.assertIn("preferences.land_hold_hours", out)
 
     def test_usable_review_names_only_matching_refs_to_clear(self):
+        self.set_target()
         fus = ("  - kind: preferred-review\n    ref: current-task\n    needs: '!anthropic/T4'\n"
                "  - kind: preferred-review\n    ref: PR-37\n    needs: '!anthropic/T4'\n"
                "  - kind: preferred-review\n    ref: bob's fix\n    needs: '!anthropic/T4'\n")

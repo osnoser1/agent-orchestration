@@ -31,7 +31,7 @@ class ExplicitLandingBase(ReceiptFixture, unittest.TestCase):
         head = self.advance("Follow-up")
         self.record("follow-up", head, "--finding-class", "follow-up")
         self.git("branch", "target", tip)
-        self.git("remote", "add", "origin", ".")
+        self.git("remote", "set-url", "origin", ".")
         self.git("config", "remote.origin.fetch", "+refs/heads/target:refs/remotes/origin/main")
         for mode, rc in (((), 3), (("--plan",), 1)):
             with self.subTest(mode=mode):

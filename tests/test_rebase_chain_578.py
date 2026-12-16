@@ -73,6 +73,7 @@ class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
         self.git("branch", "old", self.head)
         self.git("clone", "-q", "--no-single-branch", "--depth=4", self.checkout.as_uri(), str(shallow))
         self.checkout = shallow
+        self.git("update-ref", "refs/remotes/origin/main", self.range[1])
         self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
         self.assertIn("action: land now", self.land())
 

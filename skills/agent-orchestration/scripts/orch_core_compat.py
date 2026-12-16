@@ -626,7 +626,6 @@ _EXPORTS = (
         'DEFAULT_GITHUB_MERGE_METHOD',
     ), (
         '_local_default_branch_hint',
-        '_local_landing_range',
         '_landing_forge_call',
         '_prepare_landing',
         '_finish_landing',

@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from tests._target_fixture import TargetFixture
 from tests._isolation import isolate_module, run_cli
 from tests.test_behaviour import INPUTS, SKILL, behaviour
 
@@ -25,7 +26,7 @@ class ForgePolicyScope(unittest.TestCase):
         self.assertEqual(ref_key.call_args_list, [mock.call(legacy_ref), mock.call(item.ref)])
 
 
-class ReceiptFixture:
+class ReceiptFixture(TargetFixture):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -33,8 +34,6 @@ class ReceiptFixture:
         self.env = behaviour.fixture_env(self.root)
         (self.root / "checkout").mkdir()
         self.checkout = self.root / "checkout"
-        self.base, self.head = behaviour.fixture_checkout(self.checkout, self.env)
-        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.policy = self.checkout / ".agents/orchestration.md"
         self.policy.parent.mkdir()
         self.policy.write_text(
@@ -42,6 +41,8 @@ class ReceiptFixture:
             '- Review-options: {"cross_family_high_risk": true}\n'
             '- Surface: {"delegate_high_risk": true}\n'
         )
+        self.base, self.head = behaviour.fixture_checkout(self.checkout, self.env)
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.ledger = self.root / "ledger.jsonl"
         self.catalog = INPUTS / "catalog.yaml"
         self.range = ["--base", self.base, "--head", self.head]
@@ -71,12 +72,6 @@ class ReceiptFixture:
     def land(self, *options, risk="high", rc=0):
         return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
                         "--risk", risk, *self.range, *options, rc=rc)
-
-    def git(self, *args):
-        from subprocess import run
-
-        return run(["git", "-C", str(self.checkout), *args], env=self.env,
-                   capture_output=True, text=True, check=True).stdout.strip()
 
     def record(self, run, head, *options, base=None, result="clean", reviewer="pool-b:engine-b@high", rc=0):
         return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
@@ -113,7 +108,7 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
                       self.cli("history", "--gates"))
 
     def test_discovery_does_not_require_a_different_family(self):
-        self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
+        self.configure_target("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
         self.review("same", "pool-a", "engine-z")
@@ -146,12 +141,14 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
                 self.assertIn("or rerun on quota recovery", self.land(rc=3))
 
     def test_default_allows_low_risk_same_family_and_reports_receipt(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.scope()
         self.review("same", "pool-a", "engine-z")
         self.assertIn("review receipt: same-family", self.land(risk="low"))
 
     def test_exception_must_be_enabled_and_bound_to_this_exact_range(self):
+        self.configure_target('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         self.scope()
         self.review("same", "pool-c", "engine-z")
         approval = {
@@ -167,23 +164,22 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         discovery = ("--available", "pool-a:engine-a,pool-b:engine-b")
         owner_action = "ask the owner to record an authorized exception for this range"
         write_approval(approval)
+        self.advance_policy('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true}\n')
         self.assertNotIn(owner_action, self.land(*discovery, rc=3))
-        self.policy.write_text('- Repo-name: example\n'
-                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.assertIn("review receipt: authorized exception https://example.invalid/approval/7", self.land())
         self.assertIn('"reason":"resolved-exception"', self.ledger.read_text())
         write_approval({**approval, "head": self.base})
         self.assertIn(owner_action, self.land(*discovery, rc=3))
         write_approval(approval)
-        with self.policy.open("a") as output:
-            output.write("- Review-signal: status:example-review\n")
+        self.advance_policy(self.policy.read_text() + "- Review-signal: status:example-review\n")
         self.assertIn("verify the cross-family review attestation", self.land(rc=3))
 
     def test_exception_matches_a_repository_alias(self):
+        self.configure_target('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         self.scope()
         self.review("same", "pool-a", "engine-z")
-        self.policy.write_text('- Repo-name: example\n'
-                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         approval = {
             "repo": "former-name", "ref": self.ref, "base": self.base,
             "head": self.head, "approval": "https://example.invalid/approval/7",
@@ -245,12 +241,13 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "policy")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         (self.checkout / "change.txt").write_text("change\n")
         self.git("add", "-A")
         self.git("commit", "-qm", "change")
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
-        self.git("remote", "add", "origin", "git@forge.example:team/example.git")
+        self.git("remote", "set-url", "origin", "git@forge.example:team/example.git")
         for role, pool, model in (("implementer", "pool-a", "engine-a"), ("reviewer", "pool-b", "engine-b")):
             effective = f"{pool}:{model}@high"
             self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--repo", "example",
@@ -282,7 +279,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.review_limit(12)
 
     def test_inferred_only_rows_do_not_shift_trusted_rounds(self):
-        self.policy.write_text(self.policy.read_text().replace(
+        self.configure_target(self.policy.read_text().replace(
             '"cross_family_high_risk": true',
             '"cross_family_high_risk": true, "max_rounds": 5, "block_followups_before_cap": true'))
         self.scope()
@@ -377,7 +374,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("late", original, "--finding-class", "security", result="findings")
         self.record("full-current", current, "--finding-class", "follow-up", result="findings")
         self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"round_counting": "review"}\n')
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 5, round_counting: review}}\n")
         self.assertIn("action: land now", self.land())
         self.review_limit(6)
         self.record("later", original, "--finding-class", "security", result="findings")
@@ -401,7 +398,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
                 self.assertIn(hold, self.land(rc=3))
 
     def test_follow_ups_can_hold_through_inheritance_before_the_cap(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 10, "block_followups_before_cap": true}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"max_rounds": 10, "block_followups_before_cap": true}\n')
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
@@ -411,13 +408,13 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"review findings: late-follow-up on {self.base}..{original}", self.land(risk="low", rc=3))
 
     def test_corrupted_range_key_refuses_landing(self):
+        self.configure_target("- Repo-name: example\n")
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
         self.record("delta", current, "--delta-from", original)
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         review = next(row for row in rows if row.get("run_id") == "original")
-        self.policy.write_text("- Repo-name: example\n")
         for key in ("base", "head", "delta_from"):
             with self.subTest(key=key):
                 self.ledger.write_text("".join(json.dumps({**row, key: [original]} if row is review else row) + "\n"

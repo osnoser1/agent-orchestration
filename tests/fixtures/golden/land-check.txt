@@ -1,20 +1,26 @@
 === land-check --ref PR-37 --risk low --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-37 --risk low --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-37 --risk medium --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-37 --risk medium --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-99 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-99 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
@@ -27,10 +33,12 @@ action: hold landing until 2026-11-20T21:32:00+00:00; schedule a wakeup, run the
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T11:00:00Z
 rc: 0
 followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now; schedule a wakeup at 2026-11-20T21:32:00+00:00 to run the cross-family review (needs !anthropic/T4), fix forward on its findings, then orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T11:00:00Z --full
 rc: 0
 followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now; schedule a wakeup at 2026-11-20T21:32:00+00:00 to run the cross-family review (needs !anthropic/T4), fix forward on its findings, then orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:00:00Z
 rc: 3
@@ -44,9 +52,11 @@ run: orch.py select --role reviewer --ref PR-37 --complexity '<complexity>' --ri
 action: hold landing; run the cross-family review, then clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --ref PR-37 --risk high --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
@@ -78,17 +88,21 @@ review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
 action: hold landing; re-review the delta <REVIEW_PRIOR>..<REVIEW_HEAD> and record with orch.py review-round --repo-dir <TMP>/review-tree --repo review-tree --ref PR-2 --base <REVIEW_BASE> --head <REVIEW_HEAD> --delta-from <REVIEW_PRIOR> --ledger <TMP>/evidence.jsonl --from-report "$REVIEW_REPORT_FILE" --run-id "$REVIEW_RUN_ID" --evidence "$REVIEW_EVIDENCE" --reviewer "$REVIEWER" --implementer "$IMPLEMENTER"
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR>
 rc: 3
+target stale: run git fetch origin
 action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <TMP>/review-tree fetch origin, then run orch.py land-check --ref PR-2 --risk low --repo <TMP>/review-tree --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR> --full
 rc: 3
+target stale: run git fetch origin
 action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <TMP>/review-tree fetch origin, then run orch.py land-check --ref PR-2 --risk low --repo <TMP>/review-tree --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR>
 rc: 0
 advisory: PR-2 (checkout) current=same shadow=unresolved
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR> --full
 rc: 0
 advisory: PR-2 (checkout) current=same shadow=unresolved
+advisory: run git fetch origin immediately before land-check to verify the current target
 action: land now
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR> --risk high --assets <REPO>/tests/fixtures/behaviour/inputs/receipts.yaml
 rc: 3

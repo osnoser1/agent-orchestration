@@ -3,11 +3,10 @@
   "ref": "EX-7",
   "target_policy": "- Repo-name: checkout\n- Review-options: invalid\n",
   "head_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
-  "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 1, "messages": ["repair Review-options"]}, "messages": ["repair Review-options"], "known_actual": {"rc": 0, "messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "messages": ["repair Review-options"]}, "messages": ["repair Review-options"], "known_actual": {"rc": 0, "messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["repair Review-options"]}, "messages": ["repair Review-options"], "known_actual": {"rc": 0, "messages": []}}
+    {"event": "select", "expect": {"rc": 1, "messages": ["repair Review-options"]}, "messages": ["repair Review-options"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "messages": ["repair Review-options"]}, "messages": ["repair Review-options"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["repair Review-options"]}, "messages": ["repair Review-options"]}
   ]
 }

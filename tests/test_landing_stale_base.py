@@ -17,7 +17,6 @@ from unittest.mock import patch
 
 from tests._landing_adapter_fixture import LandingAdapterFixture
 from tests._isolation import isolate_module, run_cli
-from tests._output_contract import LINE_CHARS
 from tests.test_behaviour import SKILL
 
 setUpModule = isolate_module
@@ -146,12 +145,9 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("merge --no-edit --no-ff", result)
         self.assertIn(self.target["base"], result)
 
-    def test_explicit_review_base_without_target_tip_holds(self):
+    def test_explicit_review_base_without_symref_uses_the_unique_branch(self):
         self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
-        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
-                          "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
-        self.assertIn("remote set-head origin --auto", result)
-        self.assertLessEqual(len(result.splitlines()[-1]), LINE_CHARS)
+        self.assertIn("action: land now", self.land())
         self.assertIn("pass the receipt", self.prepare())
 
     def test_tip_as_review_base_does_not_hide_stale_head(self):
@@ -222,28 +218,17 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
         self.assertIn("merged-result: signal 9", self.prepare(rc=3))
 
-    def test_unknown_target_without_matching_remote_has_setup_before_retry(self):
-        for remove in (False, True):
-            with self.subTest(no_remotes=remove):
-                if remove:
-                    self.git("remote", "remove", "origin")
-                else:
-                    self.git("remote", "set-url", "origin", "https://other.example/team/example.git")
-                result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
-                                  "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
-                action = result.splitlines()[-1]
-                self.assertLessEqual(len(action), LINE_CHARS, action)
-                self.assertIn("remote add forge https://forge.example/team/example.git", result)
-                self.assertIn("fetch forge", result)
-                self.assertIn("set-head forge --auto", result)
-                self.assertIn("land-check", result)
-                self.assertTrue("&&" in action or "setup command above, then the retry" in action)
+    def test_canonical_ref_falls_back_to_origin_but_requires_a_remote(self):
+        self.git("remote", "set-url", "origin", "https://other.example/team/example.git")
+        self.assertIn("land now", self.land())
+        self.git("remote", "remove", "origin")
+        self.assertIn("git remote add origin", self.land(rc=3))
 
     def test_noncanonical_ref_without_origin_has_exact_action(self):
-        self.git("remote", "remove", "origin")
         self.ref = "PR-2"
         self.scope()
         self.review("noncanonical", "pool-b", "engine-b")
+        self.git("remote", "remove", "origin")
         result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
                           "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
         retry = shlex.join(["orch.py", "land-check", "--repo", str(self.checkout), "--ref", self.ref,

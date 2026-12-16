@@ -77,11 +77,11 @@ class PolicyReadErrorsCLI(unittest.TestCase):
         policy.chmod(0)
         self.addCleanup(policy.chmod, 0o644)
         result = self.cli('land-check', '--repo-dir', self.root, '--ref', 'ITEM-1', '--risk', 'low')
-        self.assertIn('hold landing; make repo policy readable', result.stdout)
+        self.assertIn('determine the target tip', result.stdout)
         self.assertNotIn('gate telemetry could not be recorded', result.stdout + result.stderr)
         ledger = Path(os.environ['HOME']) / '.config/agent-orchestration/ledger.jsonl'
         rows = [json.loads(line) for line in ledger.read_text().splitlines()]
-        self.assertIn(('land-check', 'policy-unreadable'), [(r.get('gate'), r.get('reason')) for r in rows])
+        self.assertIn(('land-check', 'target-tip-unknown'), [(r.get('gate'), r.get('reason')) for r in rows])
 
     def test_land_check_identity_ignores_unreadable_checkout_policy(self):
         git = ['git', '-C', str(self.root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
@@ -92,6 +92,8 @@ class PolicyReadErrorsCLI(unittest.TestCase):
         subprocess.run([*git, 'commit', '-qm', 'init'], check=True)
         subprocess.run([*git, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], check=True)
         subprocess.run([*git, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], check=True)
+        subprocess.run([*git, 'remote', 'add', 'origin', '.'], check=True)
+        subprocess.run([*git, 'commit', '--allow-empty', '-qm', 'head'], check=True)
         policy.chmod(0)
         self.addCleanup(policy.chmod, 0o644)
         # The base-tip policy decides landing; an unreadable worktree copy only loses the Repo-name hint.

@@ -21,7 +21,7 @@ class LandingAdapterFixture(ReceiptFixture):
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
         self.ref = "forge.example/team/example#7"
-        self.git("remote", "add", "origin", "git@forge.example:team/example.git")
+        self.git("remote", "set-url", "origin", "git@forge.example:team/example.git")
         self.target = dict(repo="forge.example/team/example", target=self.ref, base=self.base, base_ref="main", head=self.head)
         self.forge = self.root / "forge.json"
         self.calls = self.root / "calls.jsonl"
@@ -63,7 +63,10 @@ else:
         self.review("cross", "pool-b", "engine-b")
 
     def set_forge(self, **fields):
-        self.forge.write_text(json.dumps({**self.target, **fields}))
+        state = {**self.target, **fields}
+        if state["base"] in (self.base, self.target["base"]) or "base_ref" in fields:
+            self.git("update-ref", "refs/remotes/origin/" + state["base_ref"], state["base"])
+        self.forge.write_text(json.dumps(state))
 
     def set_base_policy(self, text, path=".agents/orchestration.md", *, mode="100644", tree=None, fallback=False):
         """Build a commit on the base side without changing the candidate or its index."""
@@ -81,6 +84,7 @@ else:
             tip = self.git("commit-tree", tree, "-p", self.base, "-m", "base policy")
         finally:
             self.env = base_env
+        self.git("update-ref", "refs/remotes/origin/main", tip)
         self.target["base"] = tip
         state = json.loads(self.forge.read_text())
         self.forge.write_text(json.dumps(dict(state, base=tip)))
@@ -113,6 +117,7 @@ else:
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
         self.target["base"] = self.base
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.set_forge(head=self.head)
         self.scope()
 

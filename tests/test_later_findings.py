@@ -52,9 +52,11 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.parent = self.head
         self.advance("Final")
         self.record("first", self.head)
+        self.git("update-ref", "refs/remotes/origin/main", middle)
         self.finding(base=middle)
         self.assertIn(f"--base {self.base} --head {self.head}", self.land(risk="low", rc=3))
         self.record("verified", self.parent, base=middle)
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_delta_with_explicit_resolution(self):
@@ -67,7 +69,9 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.review_limit(5)
         self.record("first", self.head)
         self.finding()
+        self.git("update-ref", "refs/remotes/origin/main", self.parent)
         self.record("suffix", self.head, base=self.parent)
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.assertIn("--resolves late", self.land(risk="low", rc=3))
 
     def test_follow_up_is_not_a_blocker(self):
@@ -138,7 +142,7 @@ class ContainmentChains(ReceiptFixture, unittest.TestCase):
         self.held()
 
     def test_configured_follow_up_before_cap(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        (self.root / "pools.yaml").write_text("preferences: {review: {block_followups_before_cap: true}}\n")
         self.finding("follow-up")
         self.held()
 

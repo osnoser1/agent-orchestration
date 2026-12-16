@@ -98,14 +98,14 @@ class History:
             policy.write_text(story["head_policy"], encoding="utf-8")
             self.git("commit", "--amend", "--no-edit", "-a")
             self.head = self.git("rev-parse", "HEAD")
-        behaviour.fixture_target(self.repo, self.env, self.base)
+        behaviour.fixture_target(self.repo, self.env, self.base, configure=False)
         topology = story["topology"]
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
         if "ancestor_policy" in story:
             self.names["A"] = ancestor
         self.ref = story["ref"]
         self.risk = story.get("risk", "low")
-        for remote, url in topology.get("remotes", {}).items():
+        for remote, url in topology.get("remotes", {"origin": "."}).items():
             self.git("remote", "add", remote, url)
             self.git("update-ref", f"refs/remotes/{remote}/main", self.base)
             self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")

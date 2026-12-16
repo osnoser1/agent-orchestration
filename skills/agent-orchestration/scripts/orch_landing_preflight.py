@@ -190,20 +190,6 @@ def _local_default_branch_hint(core, root, remote="origin"):
     return None
 
 
-def _fetched_default_tips(core, root, item):
-    remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
-    tips = {}
-    for remote in remotes:
-        prefix = f"refs/remotes/{remote}/"
-        rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
-        if rc or not ref.strip().startswith(prefix):
-            continue
-        rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
-        if rc == 0 and core.COMMIT_SHA.fullmatch(tip.strip()):
-            tips.setdefault(tip.strip(), remote)
-    return remotes, tips
-
-
 class ReviewBase(NamedTuple):
     base: str | None
     merge_base: str | None
@@ -211,54 +197,15 @@ class ReviewBase(NamedTuple):
     on_target: bool
 
 
-def resolve_review_base(core, root, head, *, supplied=None, target_tip=None, discover_ref=None):
+def resolve_review_base(core, root, head, *, supplied=None, target_tip=None):
     """Resolve a review base and verify ancestry before substituting a supplied base."""
     start = supplied or target_tip
     merge_base = _landing_merge_base(core, root, start, head) if start and head else None
-    if target_tip is None and discover_ref is not None and merge_base == supplied:
-        return ReviewBase(merge_base, merge_base, None, False)
-    if target_tip is None and discover_ref is not None:
-        _, tips = _fetched_default_tips(core, root, core.ForgeItem.parse(discover_ref))
-        if len(tips) == 1:
-            target_tip = next(iter(tips))
     on_target = bool(target_tip and (not supplied or supplied == target_tip or not core._git(
         root, "--no-replace-objects", "merge-base", "--is-ancestor", supplied, target_tip,
     )[0]))
     base = merge_base if on_target or merge_base == supplied else None
     return ReviewBase(base, merge_base, target_tip, on_target)
-
-
-def _local_landing_range(core, a, root, *, optional=False):
-    """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
-    item = core.ForgeItem.parse(a.ref)
-    remotes, tips = _fetched_default_tips(core, root, item)
-    if len(tips) != 1:
-        if not tips and optional:
-            return None, None
-        if not tips and remotes and item:
-            hint = _local_default_branch_hint(core, root, remotes[0])
-            if hint:
-                raise ValueError(hint.removesuffix(", or pass --base"))
-        if item or tips:
-            raise ValueError("use a matching remote with a unique fetched default branch or supply --forge-state")
-        return None, None
-    tip, remote = next(iter(tips.items()))
-    if optional:
-        base = core._opt_str(a, "base")
-        # _landing_review rejects HEAD and unresolved bases with their own recovery instructions.
-        if base not in (tip, "HEAD") and (commit := core._review_commit(root, base)):
-            if not resolve_review_base(core, root, None, supplied=commit, target_tip=tip).on_target:
-                fetch = core.shlex.join(("git", "-C", root, "fetch", remote))
-                mode = ("--plan",) if core._opt_bool(a, "plan") else ()
-                retry = core._land_check_command(a, *mode, omit=("base",))
-                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {fetch}, then run {retry}")
-        return tip, remote
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-    base = resolve_review_base(core, root, head, target_tip=tip).base
-    if not base:
-        raise ValueError("pass --base and a checkout containing the head and a unique merge base")
-    a.base, a.head = base, head
-    return tip, remote
 
 
 def _landing_forge_call(core, a, operation, current=None, *, attestation=None, recover_queue=False):
@@ -413,7 +360,9 @@ def _prepare_landing(core, a, repo_dir):
             refs = ((current["base"], f"refs/pull/{item.item_id}/head")
                     if a.adapter == "github" and vars(a).get("_observed_landing") else ())
             a._landing_recovery = core.shlex.join(("git", "-C", repo_dir, "fetch", remote, *refs))
-        raise ValueError("fetch both forge commits and ensure they have a unique merge base")
+        remote = next(core._checkout_forge_remotes(repo_dir, item.repo), "origin")
+        fetch = core.shlex.join(("git", "fetch", remote, current["base_ref"]))
+        raise ValueError(f"fetch both forge commits and ensure they have a unique merge base; run {fetch}")
     if any(value is not None and value.lower() != live for value, live in
            ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):
         command = core._land_check_command(a, "--base", base, "--head", current["head"], omit=("base", "head"))

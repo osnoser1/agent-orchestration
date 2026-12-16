@@ -16,6 +16,7 @@ class _LandingInputs(NamedTuple):
     replay: argparse.Namespace
     clearing: bool
     assets_path: str
+    raw_assets: dict
     catalog_path: str
     repo_dir: str
     gate: _Gate
@@ -80,63 +81,58 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     repo_dir = core._default_repo_dir(repo_dir)
     prepared = None
     receipt_mode = core._uses_landing_forge(a)
-    local_tip = local_remote = explicit_tip = None
+    raw_assets = core._read_assets(ap)
+    assets = core._asset_view(raw_assets)
+    infer = not receipt_mode and core._opt_str(a, "base") is None
     try:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
-        elif core._opt_str(a, "base") is None:
-            local_tip, local_remote = core._local_landing_range(a, repo_dir)
-        else:
-            explicit_tip, local_remote = core._landing_preflight._local_landing_range(core, a, repo_dir, optional=True)
-        base_tip = prepared.state["base"] if prepared is not None else local_tip
-        loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=base_tip)
+        target = core._sibling_module("orch_gate_target").resolve_target(
+            core, a, repo_dir, assets, state=prepared.state if prepared else None)
+        if target.missing:
+            if not target.remote and not target.missing.holds_review:
+                if core._opt_str(a, "repo_name") and core._git(repo_dir, "rev-parse", "--git-dir")[0]:
+                    raise ValueError("pass a git checkout with --repo-dir")
+                print(f"hold landing; {target.missing.action}")
+                retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
+                return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
+                                 f"and fetch its default branch, then {retry}")
+            if target.warnings and target.candidates and not target.missing.admission:
+                print(f"target stale: run {target.missing.action}")
+                fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", target.remote))
+                mode = ("--plan",) if core._opt_bool(a, "plan") else ()
+                retry = core._land_check_command(a, *mode, omit=("base",))
+                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {fetch}, then run {retry}")
+            reason = target.missing.admission or target.missing.action
+            return gate.hold("target-tip-unknown", f"hold landing; {reason}")
+        if infer:
+            if not target.merge_base:
+                raise ValueError("pass --base and a checkout containing the head and a unique merge base")
+            a.base, a.head = target.merge_base, target.head
+        base_tip = target.tip
+        local_remote = None if prepared else target.remote
+        loaded = {"parsed": target.policy}
     except ValueError as exc:
         return gate.hold("preflight", f"hold landing; {exc}")
     item = prepared.item if prepared is not None else None
-    if base_tip is not None and loaded["errors"]:
-        gate.hold("base-policy")
-        core._action("hold landing; repair live base policy: " + core._shown(loaded["errors"][0], 180))
-        return 3
-    if loaded.get("read_error"):
-        return gate.hold("policy-unreadable", "hold landing; make repo policy readable")
-    invalid = [key for key in core.REVIEW_GATE_FIELDS if key in loaded["invalid_fields"]]
-    if invalid:
-        return gate.hold("review-policy", f"hold landing; repair {', '.join(invalid)} in repo policy")
     return _LandingInputs(
-        replay=replay, clearing=clearing, assets_path=ap, catalog_path=cpath, repo_dir=repo_dir, gate=gate,
+        replay=replay, clearing=clearing, assets_path=ap, raw_assets=raw_assets, catalog_path=cpath, repo_dir=repo_dir, gate=gate,
         blocking_followups=blocking_followups, prepared=prepared, receipt_mode=receipt_mode,
-        local_tip=local_tip, target_tip=base_tip or explicit_tip, local_remote=local_remote, item=item, loaded=loaded,
+        local_tip=base_tip if infer else None, target_tip=base_tip, local_remote=local_remote, item=item, loaded=loaded,
     )
 
 def _landing_repo_identity(core, preflight: _LandingInputs):
-    if core._opt_str(preflight.replay, "base") is not None:
-        name = preflight.loaded["parsed"].get("Repo-name")
-        return name, "checkout Repo-name"
     name = preflight.loaded["parsed"].get("Repo-name")
-    if name and (preflight.item is not None or preflight.local_tip is not None):
-        return name, "base-tip Repo-name"
-    if preflight.item is not None:
+    if not name and preflight.item:
         return preflight.item.repo.rsplit("/", 1)[-1], "forge repository name"
-    if preflight.local_tip is not None:
-        try:
-            name = core._project_options(preflight.repo_dir).get("Repo-name")
-        except core._policy_module.PolicyReadError:
-            name = None  # Identity falls back like a policy without Repo-name; the landing gates still decide.
-    return name, "checkout Repo-name"
-
-def _landing_target_policy(core, preflight):
-    if not preflight.prepared and preflight.target_tip and core._opt_str(preflight.replay, "base"):
-        loaded = core._load_repo_policy(preflight.repo_dir, check_fs=False, decode_errors="strict",
-                                        base_tip=preflight.target_tip)
-        return loaded["parsed"] if not loaded["errors"] else {}
-    return preflight.loaded["parsed"]
+    return name, "base-tip Repo-name"
 
 
 def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     gate, item, loaded = preflight.gate, preflight.item, preflight.loaded
     policy = loaded["parsed"]
-    raw_assets = core._read_assets(preflight.assets_path)
+    raw_assets = preflight.raw_assets
     assets = core._asset_view(raw_assets)
     gate.assets, gate.root = assets, preflight.repo_dir
     if preflight.receipt_mode and core._has_scoped_legacy_item_refs(raw_assets):
@@ -157,9 +153,9 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
         if rc != 0 or inside.strip() != "true":
             return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
-        name = core._log_repo(None, aliases, preflight.repo_dir)
+        name = core._log_repo(None, aliases, preflight.repo_dir, policy=policy)
     expected_repo = core._alias_repo(name, aliases)
-    base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
+    base_tip = preflight.target_tip
     names = core._repo_identity.checkout_identity(core, preflight.repo_dir, base_tip=base_tip, aliases=aliases,
                                                    include_inferred=True)
     names.update([expected_repo] if expected_repo else [])
@@ -177,7 +173,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         return gate.hold("repo-identity", f"ask the owner to decide whether to map {explicit.strip()} to {expected_repo} "
                          "in preferences.ledger.repo_aliases")
     repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
-            or core._log_repo(None, aliases, preflight.repo_dir))
+            or core._log_repo(None, aliases, preflight.repo_dir, policy=policy))
     names.update([repo] if repo else [])
     trusted_names.update([repo] if repo else [])
     legacy_item = None
@@ -201,9 +197,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if (not isinstance(cross_family_pref, bool) and options["scoped_cross_family_requirement"] is None
             and "cross_family_high_risk" not in core._map(policy.get("Review-options"))):
         return gate.hold("family-policy", "hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
-    if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
-        return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
-    target_policy = _landing_target_policy(core, preflight)
+    target_policy = policy
     reason = "risk-evidence"
     try:
         required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
@@ -261,26 +255,32 @@ def risk_path_matcher(core, policy):
     return matches
 
 
-def _landing_high_risk(core, a, root, policy):
-    if a.risk == "high":
+def _landing_high_risk(core, a, root, policy, *, reviewed=None):
+    if core._opt_str(a, "risk") == "high":
         return True
     matches = risk_path_matcher(core, policy)
     if not matches:
         return False
+    if reviewed:
+        return _matches_diff(core, root, matches, *reviewed)
     base = core._review_commit(root, core._opt_str(a, "base"))
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
+    return _matches_diff(core, root, matches, base, head)
+
+
+def _matches_diff(core, root, matches, base, head):
     try:
         rc, changed = core._git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
                            "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
     except UnicodeDecodeError:
         raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
     if rc:
-        raise ValueError("restore access to the committed diff and rerun land-check")
+        raise ValueError("restore access to the committed diff and rerun the command")
     parts = changed.split("\0")[:-1]
     if len(parts) % 2:
-        raise ValueError("restore access to the committed diff and rerun land-check")
+        raise ValueError("restore access to the committed diff and rerun the command")
     return any(matches(path, "160000" in metadata.removeprefix(":").split()[:2])
                for metadata, path in zip(parts[::2], parts[1::2]))
 

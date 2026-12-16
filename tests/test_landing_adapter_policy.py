@@ -28,6 +28,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual([row["ref_identity"]["kind"] for row in rows[-2:]], ["unverified"] * 2)
         self.assertNotIn("merge", self.operations())
         self.git("remote", "add", "upstream", "https://forge.example/team/example.git")
+        self.git("update-ref", "refs/remotes/upstream/main", self.base)
         self.execute("merge")
 
     def test_github_fetch_paths_are_case_insensitive_only_on_github(self):
@@ -77,6 +78,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/tool")
         self.git("commit", "-m", "Add gitlink")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("update-index", "--cacheinfo", f"160000,{self.base},vendor/tool")
         self.git("commit", "-m", "Bump gitlink")
         self.head = self.git("rev-parse", "HEAD")
@@ -184,7 +186,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "unrated",
                  "--result", "clean", "--evidence", "tests:green", *self.range)
         self.assertIn("select --role reviewer", self.prepare(rc=3))
-        self.assertIn("action: land now", self.land())
+        self.assertIn("select --role reviewer", self.land(rc=3))
 
         preferred = self.set_base_policy("- Repo-name: example\n", tree=fallback)
         self.assertIn("merge --no-edit --no-ff", self.prepare(rc=3))
@@ -196,7 +198,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         for policy, mode in (("- Review-signal: invalid\n", "100644"), ("policy.md", "120000")):
             with self.subTest(mode=mode):
                 self.set_base_policy(policy, mode=mode)
-                self.assertIn("live base policy", self.prepare(rc=3))
+                self.assertIn("repair Review-signal" if mode == "100644" else "live base policy", self.prepare(rc=3))
         self.set_forge(base="f" * 40)
         self.assertIn("fetch both forge commits", self.prepare(rc=3))
         self.assertFalse(self.receipt.exists())
@@ -252,6 +254,8 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual(assets.read_bytes(), before)
 
         self.git("remote", "add", "other", "https://forge.example/other/example.git")
+        self.git("update-ref", "refs/remotes/other/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/other/HEAD", "refs/remotes/other/main")
         self.ref = "forge.example/other/example#7"
         self.set_forge(repo="forge.example/other/example", target=self.ref, head=self.head)
         self.review("other", "pool-b", "engine-b")
@@ -297,6 +301,8 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.prepare(rc=3)
 
         self.git("remote", "add", "other", "https://forge.example/other/example.git")
+        self.git("update-ref", "refs/remotes/other/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/other/HEAD", "refs/remotes/other/main")
         self.ref = "forge.example/other/example#7"
         self.set_forge(repo="forge.example/other/example", target=self.ref, head=self.head)
         self.scope()

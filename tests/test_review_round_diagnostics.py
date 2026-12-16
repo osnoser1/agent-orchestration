@@ -70,6 +70,8 @@ class ReviewRoundDiagnosticsTests(RetroWorkspace):
         self.git("-c", "user.email=test@example.invalid", "-c", "user.name=Test",
                  "commit", "--allow-empty", "-m", "base")
         head = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", head)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         args = ("--base", head, "--head", head, "--reviewer", "pool-b:claude-sonnet-5-5@high",
                 "--implementer", "gpt-6-2-sol")
         self.assert_rejected((*args, "--evidence", "ok", "--evidence", "ok",

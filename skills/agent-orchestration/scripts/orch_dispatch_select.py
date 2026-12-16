@@ -510,9 +510,38 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
     )
 
 
+def _selection_hold(core, a, gate, ref, history):
+    target = None
+    if core._opt_str(a, "base") or core._opt_str(a, "head"):
+        reader = core._sibling_module("orch_gate_target")
+        root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
+        assets = core._assets_at(gate.ap)
+        target = reader.review(core, a, root, assets)
+        if target.candidates:
+            a.base, a.head = target.merge_base, target.head
+            reader.promote(core, a, root, target, a.base, a.head)
+        elif core._opt_bool(a, "final_review"):
+            core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
+    if ref:
+        cap = core._sibling_module("orch_review_cap")
+        role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
+        if role in cap.WORKERS or core._opt_bool(a, "final_review"):
+            hold = cap.dispatch_hold(core, a, gate.path, core._assets_at(gate.ap), ref, role, entries=history[1]())
+            if hold:
+                return hold
+    if (target and target.candidates and a.risk == "high" and core._opt_str(a, "implementer")
+            and core._opt_str(a, "available") and not core._opt_str(a, "review_discovery")):
+        repo = core._log_repo(a, core._repo_aliases(assets), root)
+        cap = core._sibling_module("orch_review_cap")
+        if hold := cap._filter_authors(core, a, assets, root, repo, ref, [a.implementer]):
+            return hold
+    return None
+
+
 def select(core, a):
     core._begin(a)
-    core._project_options()
+    if not (core._opt_str(a, "base") or core._opt_str(a, "head")):
+        core._project_options()
     try:
         plan = core._selection_plan(a)
     except (OSError, ValueError) as exc:
@@ -525,16 +554,9 @@ def select(core, a):
     ref = core._opt_str(a, "ref")
     history = core._ranking_history(a, gate.ap, strict=bool(ref))
     try:
-        if core._opt_bool(a, "final_review"):
-            core._sibling_module("orch_review_inputs").resolve_dispatch_base(core, a)
-        if ref:
-            cap = core._sibling_module("orch_review_cap")
-            role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
-            if role in cap.WORKERS or core._opt_bool(a, "final_review"):
-                hold = cap.dispatch_hold(core, a, gate.path, core._assets_at(gate.ap), ref, role, entries=history[1]())
-                if hold:
-                    core._action(hold)
-                    return 3
+        if hold := _selection_hold(core, a, gate, ref, history):
+            core._action(hold)
+            return 3
         run_id, rubric = receipts.selection_inputs(core, a, gate.path)
     except (OSError, ValueError) as exc:
         core._action(str(exc) if type(exc) is ValueError else "restore ledger access and rerun select")

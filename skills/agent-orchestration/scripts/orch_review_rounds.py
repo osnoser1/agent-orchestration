@@ -292,6 +292,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if not previous:
                 effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
                                                          ci_lines.append))
+            if record.get("risk") == "high":
+                effective["risk"] = "high"
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and core._runs.key(run_id) in implementer_runs:
@@ -577,6 +579,19 @@ def review_round_cmd(core, a):
     return _load_selection(core, a) or _review_round(core, a)
 
 
+def _round_policy(core, a, target, root, aliases, repo, assets):
+    local = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, root)
+    checkout = core._project_options(root, strict_review=a.text_only and not (target and target.candidates)) if local else {}
+    policy = target.policy if target and target.candidates else checkout
+    options = _review_options(core, assets, policy)
+    if policy is not checkout:
+        # Budget ownership stays with the existing cap path until #910.
+        budget = _review_options(core, assets, checkout)
+        for key in ("max_rounds", "on_cap"):
+            options[key] = budget[key]
+    return policy, options
+
+
 def _review_round(core, a):
     receipt_fields = (a.result, a.reviewer, a.implementer, a.report, a.finding_class,
                       a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report,
@@ -614,17 +629,20 @@ def _review_round(core, a):
     if a.repo_dir is not None and not os.path.isdir(repo_dir):
         core._action("pass a readable repository directory with --repo-dir")
         return 1
+    reader = core._sibling_module("orch_gate_target")
+    try:
+        target = reader.round_target(core, a, repo_dir, assets)
+    except ValueError as exc:
+        return _report_review_record_error(core, exc)
     repo = core._log_repo(a, aliases, repo_dir)
     if not repo:
         core._action("pass --repo-name with the canonical repository name")
         return 1
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
     now = core.get_now(core._opt_str(a, "now"))
     gate = core._Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
     try:
-        policy = core._project_options(repo_dir, strict_review=a.text_only) if use_local_policy else {}
-        options = _review_options(core, assets, policy)
+        policy, options = _round_policy(core, a, target, repo_dir, aliases, repo, assets)
         self_limit = options["max_self_passes"]
         ref = core._review_checkout_ref(repo_dir, a.ref)
         if a.cap:
@@ -650,12 +668,13 @@ def _review_round(core, a):
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
             row.update(core._review_range(a, repo_dir, result, counts))
+            if reader.promote(core, a, repo_dir, target, row.get("base"), row.get("head")):
+                row["risk"] = "high"
             if result is not None:
                 row["result"] = result
             if counts:
                 row["finding_classes"] = counts
-            if a.resolves:
-                row["resolves"] = list(dict.fromkeys(a.resolves))
+            row.update({"resolves": list(dict.fromkeys(a.resolves))} if a.resolves else {})
         n, recorded, ci, report = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
             rebase_from=a.rebase_from, merge_from=a.merge_from, assets=assets, options=options, command_args=a, retry=retry,

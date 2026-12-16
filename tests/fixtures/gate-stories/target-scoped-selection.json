@@ -3,8 +3,7 @@
   "ref": "EX-7",
   "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
   "head_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":false}}}\n",
-  "known_failure": "#991",
   "events": [
-    {"event": "select", "harness": "t3", "args": ["--available", "pool-c:engine-z"], "expect": {"rc": 3, "messages": ["independent reviewer"]}, "messages": ["independent reviewer"], "known_actual": {"rc": 0, "messages": []}}
+    {"event": "select", "harness": "t3", "args": ["--available", "pool-c:engine-z"], "expect": {"rc": 3, "messages": ["independent reviewer"]}, "messages": ["independent reviewer"]}
   ]
 }

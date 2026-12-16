@@ -204,8 +204,11 @@ def _unverified_review_base(core, a, root, base, head, resolved, tip):
 
 
 def review_merge_base(core, a, root, base, head, *, required=True):
+    target = getattr(a, "_review_target", None)
+    if target and target.tip and target.merge_base:
+        return target.merge_base
     result = core._landing_preflight.resolve_review_base(
-        core, root, head, supplied=base, discover_ref=core._opt_str(a, "ref") or "",
+        core, root, head, supplied=base, target_tip=(target.tip or target.stale_tip) if target else None,
     )
     if result.base:
         return result.base
