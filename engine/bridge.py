@@ -66,9 +66,13 @@ def main():
         data = assets["load_yaml"](sys.stdin.read())
         print(json.dumps(assets["daemon_settings"](data)))
         return
-    if sys.argv[1:] == ["--serve"]:
+    if sys.argv[1:2] == ["--serve"]:
         dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
         dispatcher.core._assets._worker_cache = {}
+        if sys.argv[2:] == ["--durable"]:
+            serve_groups(dispatcher, script)
+            return
+        dispatcher.core._ledger._direct_worker = True
         for line in sys.stdin.buffer:
             context, raw = line.split(b"\t", 1)
             with dispatcher.caller(json.loads(context)):
@@ -80,7 +84,41 @@ def main():
         print(reply)
 
 
-def dispatch(raw, script, dispatcher=None):
+def serve_groups(dispatcher, script):
+    """Durability on: each frame starts with its request count and shares one barrier."""
+    dispatcher.actions = True
+    groups, stdin = dispatcher.core._sibling_module("orch_group"), sys.stdin.buffer
+    limit = groups.capacity()
+    for line in stdin:
+        count, first = line.split(b"\t", 1)
+        batch = [first] + [stdin.readline() for _ in range(int(count) - 1)]
+        if not batch[-1].endswith(b"\n"):
+            return
+        try:
+            for start in range(0, len(batch), limit):
+                for response in run_group(groups, dispatcher, script, batch[start:start + limit]):
+                    print(response, flush=True)
+        except BrokenPipeError:
+            os._exit(0)
+
+
+def run_group(groups, dispatcher, script, batch):
+    responses = []
+    with groups.group_transaction(), groups.tracking(dispatcher.core._ledger) as group:
+        for line in batch:
+            context, raw = line.split(b"\t", 1)
+            with dispatcher.caller(json.loads(context)):
+                responses.append(dispatch(raw, script, dispatcher, grouped=True))
+        failed = group.sync()
+    for response in responses:
+        for item in response if isinstance(response, list) else [response] if response else []:
+            if any(item.get("result") is result for result in failed):
+                del item["result"]
+                item["error"] = {"code": -32000, "message": "action: restore storage access and retry with the same idempotency key"}
+        yield encode_reply(response)
+
+
+def dispatch(raw, script, dispatcher=None, *, grouped=False):
     try:
         document = raw.decode("utf-8")
         request = parse_request(document)
@@ -90,6 +128,10 @@ def dispatch(raw, script, dispatcher=None):
         if dispatcher is None:
             dispatcher = runpy.run_path(str(script))["_implementation"].command_dispatcher()
         response = dispatcher.dispatch(request)
+    return response if grouped else encode_reply(response)
+
+
+def encode_reply(response):
     return "" if response is None else json.dumps(response, separators=(",", ":"), allow_nan=False)
 
 

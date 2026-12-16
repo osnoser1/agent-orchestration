@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 import unittest
 
 from tests._isolation import isolate_module, run_orch
@@ -147,6 +149,34 @@ if operation in ("status", "queue"):
             "merge", "--queue-confirmation", "not-admitted", "--head", self.head, rc=3,
         ))
         self.assertNotIn("queue", self.operations())
+
+    def test_durable_queue_receipt_replays_after_the_queue_removed_its_attempt_file(self):
+        self.set_forge(merge_queue=True)
+        self.prepare()
+        argv = ["--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", "--adapter", str(self.adapter),
+                "--target", self.ref, "--receipt", str(self.receipt), "--operation", "merge",
+                "--catalog", str(self.catalog), "--idempotency-key", "queue-once"]
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "mutate", "params": {"command": "land-check", "argv": argv}})
+
+        def bridge(*args, frame=""):
+            proc = subprocess.run([sys.executable, "-I", str(SKILL.parents[1] / "engine/bridge.py"), *args],
+                                  input=frame + request + "\n", cwd=self.root, env=self.env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        first = bridge("--serve", "--durable", frame="1\tnull\t")
+        self.assertIn("action: queued", first["result"]["stdout"])
+        self.assertEqual([path.suffix for path in self.root.glob(f"{self.receipt.name}.queue-*")], [".lock"])
+        self.assertEqual(bridge(), first)
+        self.assertEqual([bridge("--serve", frame="null\t"), bridge("--serve", "--durable", frame="1\tnull\t")], [first] * 2)
+        self.receipt.unlink()
+        self.assertEqual(bridge("--serve", "--durable", frame="1\tnull\t"), first)
+        receipts = list(self.root.rglob(".idempotency/*.json"))
+        outputs = [item for path in receipts for item in json.loads(path.read_text()).get("files", [])]
+        self.assertIn({"path": str(self.receipt), "transient": True}, outputs)
+        self.assertTrue(any(item["path"].startswith(f"{self.receipt}.queue-") and item["transient"] for item in outputs))
+        self.assertEqual(bridge("--serve", frame="null\t"), first)
+        self.assertEqual(self.operations().count("queue"), 1)
 
     def test_receipt_lock_survives_admission_and_is_documented(self):
         self.set_forge(merge_queue=True)

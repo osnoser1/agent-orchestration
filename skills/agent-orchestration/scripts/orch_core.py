@@ -265,11 +265,14 @@ def severity_cmd(a):
     print(_severity_text(_opt_str(a, "assets") or def_assets()))
     return 0
 
-def _atomic_text(path, text, *, mode=None, expected=None):
+def _atomic_text(path, text, *, mode=None, expected=None, transient=False):
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".orch-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+            if _ledger._group is not None:
+                fh.flush()
+                _ledger._group.touch(path, fh.fileno(), replace=True)
         if mode is not None:
             os.chmod(tmp, mode)
         if expected is not None:
@@ -278,6 +281,7 @@ def _atomic_text(path, text, *, mode=None, expected=None):
                 if current.read() != expected:
                     return False
         os.replace(tmp, path)
+        _ledger._record_output(path, transient)
         return True
     finally:
         if os.path.exists(tmp):

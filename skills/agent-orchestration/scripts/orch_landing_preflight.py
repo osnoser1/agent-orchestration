@@ -447,7 +447,7 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
         if not use_queue and core._opt_str(a, "queue_confirmation"):
             raise ValueError("queue confirmation requires a merge queue; run " + core._land_check_command(a))
         if saved is None:
-            core._atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
+            core._atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600, transient=True)
             if a.forge_state:
                 next_step = "pass the receipt to the repository's landing process"
                 if use_queue:
