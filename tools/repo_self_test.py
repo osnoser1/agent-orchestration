@@ -6,7 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from .repo_checks import cmd_check, run_checks
-from .repo_common import CAP, CHANGELOG_PATH, SKILL_PATH, Report, capped, sh
+from .repo_common import CAP, CHANGELOG_PATH, ORCH_SCRIPTS, SKILL_PATH, Report, capped, sh
 from .repo_lint import load_config
 from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
 from .repo_pr import cmd_check_pr
@@ -431,6 +431,54 @@ def headroom_cap_self_test():
     return "headroom warnings capped", good, compact
 
 
+def gate_import_self_tests():
+    contract = "orch_gate_contract"
+    rule = "orch_gate_rule_budget"
+    core = "orch_gate_core"
+    cases = [
+        ("no gate modules", {}, ()),
+        ("pure import matrix", {
+            contract: "from dataclasses import dataclass\nfrom collections.abc import Callable\n",
+            rule: f"import re\nfrom {contract} import dataclass\n",
+            core: f"import {rule}\nfrom {contract} import dataclass\n",
+        }, ()),
+        ("direct dependency", {rule: "import os\n"}, ((rule, 1, "import os"),)),
+        ("aliased dependency", {rule: "import subprocess as proc\n"}, ((rule, 1, "import subprocess as proc"),)),
+        ("from dependency", {rule: "from os import environ as env\n"}, ((rule, 1, "from os import environ as env"),)),
+        ("relative dependency", {rule: f"from .{contract} import Verdict\n"},
+         ((rule, 1, f"from .{contract} import Verdict"),)),
+        ("indirect dependency", {
+            rule: "import helper\n", "helper": "import utility\n", "utility": "import helper\nimport os\n",
+        }, ((rule, 1, "import helper"), ("helper", 1, "import utility"),
+            ("utility", 1, "import helper"), ("utility", 2, "import os"))),
+        ("module loader", {rule: "load = __import__\nload('os')\n"}, ((rule, 1, "__import__"),)),
+        ("importlib loader", {rule: "from importlib import import_module as load\nload('os')\n"},
+         ((rule, 1, "from importlib import import_module as load"),)),
+        ("reflected module", {rule: "import re\nmodule = re\ngetattr(module, name)\n"}, ((rule, 3, "getattr"),)),
+        ("star import", {rule: "from typing import *\n"}, ((rule, 1, "from typing import *"),)),
+        ("conditional import", {rule: "if condition:\n    import re\n"}, ((rule, 2, "import re"),)),
+        ("try import", {core: "try:\n    import re\nexcept ImportError:\n    pass\n"}, ((core, 2, "import re"),)),
+        ("function import", {contract: "def helper():\n    import re\n"}, ((contract, 2, "import re"),)),
+        ("rule imports core", {rule: f"import {core}\n", core: f"import {rule}\n"}, ((rule, 1, f"import {core}"),)),
+        ("rule imports rule", {rule: "import orch_gate_rule_coverage\n", "orch_gate_rule_coverage": ""},
+         ((rule, 1, "import orch_gate_rule_coverage"),)),
+        ("contract imports rule", {contract: f"import {rule}\n", rule: ""}, ((contract, 1, f"import {rule}"),)),
+        ("stdlib shadow", {rule: "import re\n", "re": "import os\n"}, ((rule, 1, "import re"), ("re", 1, "import os"))),
+        ("builtins", {rule: "compile\neval\nexec\nglobals\nopen\nprint\ninput\n"},
+         tuple((rule, line, name) for line, name in enumerate(("compile", "eval", "exec", "globals", "open", "print", "input"), 1))),
+    ]
+    for name, files, expected in cases:
+        with tempfile.TemporaryDirectory(prefix="repo-gate-import-selftest-") as tmp:
+            write_fixture(tmp)
+            for module, source in files.items():
+                _write(tmp, ORCH_SCRIPTS + module + ".py", source)
+            errors = run_checks(tmp, terms_file=os.path.join(tmp, FIX_TERMS_PATH)).errors
+            wanted = {f"gate-import: {ORCH_SCRIPTS}{module}.py:{line}: {offender!r}"
+                      for module, line, offender in expected}
+            actual = {error.partition("; action: ")[0] for error in errors if "; action: " in error}
+            yield f"gate imports: {name}", actual == wanted and len(errors) == len(wanted), errors
+
+
 def cmd_self_test(out=print, full=False):
     failures, cases, failed = 0, 0, []
     for name, rule, mutate, base in self_test_cases():
@@ -479,7 +527,7 @@ def cmd_self_test(out=print, full=False):
             else:
                 failures += 1
                 failed.append("error: self-test: %s expected exit %d, got %d: %s" % (name, want, rc, lines[-1]))
-    extra_cases = (*headroom_self_tests(), *invalid_headroom_self_tests(), headroom_cap_self_test())
+    extra_cases = (*headroom_self_tests(), *invalid_headroom_self_tests(), headroom_cap_self_test(), *gate_import_self_tests())
     for name, good, lines in extra_cases:
         cases += 1
         if not good:
