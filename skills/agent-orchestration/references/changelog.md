@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.101.0
+
+- Allow retro policies to use forge required checks for landing verification.
+
 ## 0.100.0
 
 - Shadow comparisons distinguish issues from merge requests where numbering can overlap. Use an explicit item URL with correct-identity to bind a missing kind by row digest.
