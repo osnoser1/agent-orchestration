@@ -748,6 +748,15 @@ def backlog_cmd(core, a):
         backlog = load(core, a, core._assets_at(ap), ap, now, repo=a.repo,
                        extra_plan=extra_plan)
     except core._sibling_module("orch_backlog_board").PlanReadError as exc:
+        try:
+            probe = load(core, a, core._assets_at(ap), ap, now, repo=a.repo, plans={}, entries=[])
+            disabled = not core._sibling_module("orch_backlog_board").target_config(probe)["enabled"]
+        except (OSError, ValueError, core.PauseStateError, core._policy_module.PolicyReadError):
+            disabled = False
+        if disabled:
+            print("note: unable to read backlog evidence; check access to the assets, plans and ledger")
+            core._action("none")
+            return 1
         command = core._orch_command(a, "backlog", "--repo", a.repo, preserve=("repo_dir", "plan", "assets", "ledger", "plans_dir", "now"))
         core._action(f"restore access to plan {core.shlex.quote(str(exc))}; rerun {command}")
         return 1

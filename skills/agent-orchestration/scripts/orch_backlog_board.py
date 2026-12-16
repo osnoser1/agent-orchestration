@@ -127,9 +127,12 @@ def board_ranking(core, a, assets, ap, now, options, plans):
                     and item.filed_priority and effective < item.filed_priority and item.qualified):
                 promoted.append((item, effective))
         for item, effective in promoted[:3]:
-            lines.append(f"priority: {item.qualified}#{item.ref[1]} | filed {item.filed_priority} | effective {effective}; update the label with gh issue edit {item.ref[1]} --repo {item.qualified} --add-label priority:{effective}")
+            lines.append(f"note: priority: {item.qualified}#{item.ref[1]} | filed {item.filed_priority} | effective {effective}")
         if len(promoted) > 3:
-            lines.append(f"priority: +{len(promoted) - 3} more (orch.py backlog)")
+            repos = dict.fromkeys(item.qualified for item, _ in promoted[3:])
+            commands = [core._orch_command(a, "backlog", "--repo", repo, "--full",
+                        preserve=("repo_dir", "assets", "ledger", "plans_dir", "now")) for repo in repos]
+            lines.append(f"note: priority: +{len(promoted) - 3} more (run {'; '.join(commands)})")
         if getattr(a, "mine", None) and plans:
             owned = [item for item in ranked if item.scope.intersection(plans)
                      and (item.priority_config or backlog.global_priority_config)["enabled"]]

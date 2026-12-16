@@ -55,12 +55,12 @@ class EffectivePriorityTest(_OrchCliFixture):
                      'issue': '#7', 'ref': f'PR-{n}', 'severity': 'P3'} for n in (1, 2, 3)))
         out = self.cli('board')
         self.assertIn('effective P2', out)
-        self.assertIn('gh issue edit', out)
+        self.assertIn('note: priority: demo/demo-app#7', out)
 
     def test_effective_cap_exemption_and_disabled_behavior(self):
         self.plan()
         self.cache('Priority: P3\nReach: repo\nRecurs: by-design\nEffort: S')
-        self.filing_for_seven()
+        self.filing_for_seven(range(2, 12))
         self.linked_rows(10)
         self.write_assets('  retro: {max_groups_per_day: 1}\n  priority: {thresholds: {P1: 8}}\n')
         self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
@@ -194,9 +194,9 @@ class EffectivePriorityTest(_OrchCliFixture):
             orch, orch._assets_at(str(self.assets)), {'Priority': {'thresholds': {'P2': 4}}})
         self.assertEqual(cfg['thresholds'], {'P0': 30, 'P1': 15, 'P2': 4})
 
-    def filing_for_seven(self):
+    def filing_for_seven(self, rows=()):
         self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': '#7',
-                   'severity': 'P3', 'rows': [], 'ts': _hours_ago(5)})
+                   'severity': 'P3', 'rows': list(rows), 'ts': _hours_ago(5)})
 
     def linked_rows(self, count):
         self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': '#7',
@@ -216,7 +216,7 @@ class EffectivePriorityTest(_OrchCliFixture):
     def test_r1_three_rows_and_self_declared_cheap_effort_cannot_exempt(self):
         self.plan()
         self.cache('Priority: P3\nReach: repo\nEffort: S')
-        self.filing_for_seven()
+        self.filing_for_seven(range(2, 5))
         self.linked_rows(3)
         self.write_assets('  retro: {max_groups_per_day: 1}\n')
         self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
@@ -232,7 +232,7 @@ class EffectivePriorityTest(_OrchCliFixture):
         self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
 
     def test_r1_ledger_promotion_records_factors(self):
-        self.filing_for_seven()
+        self.filing_for_seven(range(2, 12))
         self.linked_rows(10)
         self.write_assets('  retro: {max_groups_per_day: 1}\n')
         self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
@@ -250,7 +250,7 @@ class EffectivePriorityTest(_OrchCliFixture):
         levels = []
         for effort in ('S', 'M', 'L', None):
             self.cache('Priority: P3\nReach: repo' + (f'\nEffort: {effort}' if effort else ''))
-            line = next(line for line in self.cli('board').splitlines() if line.startswith('priority: demo/'))
+            line = next(line for line in self.cli('board').splitlines() if line.startswith('note: priority: demo/'))
             levels.append(line.split('effective ')[1].split(';')[0])
         self.assertEqual(levels, ['P2'] * 4)
 
@@ -258,7 +258,8 @@ class EffectivePriorityTest(_OrchCliFixture):
         self.plan()
         self.cache('Priority: P3\nReach: skill\nRecurs: by-design\nEffort: S')
         out = self.cli('board')
-        self.assertIn('--add-label priority:', out)
+        self.assertIn('note: priority: demo/demo-app#7', out)
+        self.assertNotIn('gh issue edit', out)
         self.assertNotIn('--body-file', out)
 
     def test_r1_board_limits_promotions(self):
@@ -270,8 +271,8 @@ class EffectivePriorityTest(_OrchCliFixture):
             str(n): {'state': 'open', 'ts': CLI_NOW, 'priority_fields': {
                 'priority': 'p3', 'reach': 'skill', 'recurs': 'by-design', 'effort': 's'}} for n in range(1, 8)}}))
         out = self.cli('board')
-        self.assertEqual(sum(line.startswith('priority: demo/') for line in out.splitlines()), 3)
-        self.assertIn('+4 more (orch.py backlog)', out)
+        self.assertEqual(sum(line.startswith('note: priority: demo/') for line in out.splitlines()), 3)
+        self.assertIn('+4 more (run orch.py backlog --repo demo/demo-app', out)
 
     def test_r1_repo_policy_does_not_apply_to_other_repo(self):
         self.plan()
@@ -333,7 +334,7 @@ class EffectivePriorityTest(_OrchCliFixture):
         self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
 
     def test_r1_retro_does_not_use_other_checkout_policy(self):
-        self.filing_for_seven()
+        self.filing_for_seven(range(2, 7))
         self.linked_rows(5)
         foreign = self.root / 'foreign'
         foreign.mkdir()
@@ -361,7 +362,7 @@ class EffectivePriorityTest(_OrchCliFixture):
 
     def test_r1_qualified_issue_promotion_uses_linked_ledger_rows(self):
         self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': 'demo-demo-app#7',
-                   'severity': 'P3', 'rows': [], 'ts': _hours_ago(12)})
+                   'severity': 'P3', 'rows': list(range(2, 12)), 'ts': _hours_ago(12)})
         self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': 'demo/demo-app#7',
                      'ref': f'worker-{n}', 'ts': _hours_ago(n + 1), 'severity': 'P3'} for n in range(10)))
         self.write_assets('  retro: {max_groups_per_day: 1}\n')
@@ -391,3 +392,96 @@ class EffectivePriorityTest(_OrchCliFixture):
         self.assertIn('bad.md', out)
         self.assertIn('restore access', out)
         self.assertIn('rerun orch.py backlog', out)
+
+    def test_r2_unfiled_log_issue_rows_cannot_exempt(self):
+        self.filing_for_seven()
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        for i in range(12):
+            self.cli('log', '--event', 'friction', '--repo', 'demo-app', '--ref', f'PR-{i}',
+                     '--issue', '#7', '--category', 'automated-checks', '--severity', 'P3', '--note', f'n{i}')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        out = self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7')
+        self.assertIn('hold #7 for the next batch', out)
+        self.assertEqual(self.rows()[-1]['severity'], 'P3')
+
+    def test_r2_duplicate_filed_rows_with_same_ref_count_once(self):
+        self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': '#7',
+                   'severity': 'P3', 'rows': list(range(2, 14)), 'ts': _hours_ago(14)})
+        self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': '#7', 'ref': 'PR-1',
+                     'severity': 'P3', 'ts': _hours_ago(n + 1)} for n in range(12)))
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r2_advisory_is_informational_without_update_command(self):
+        self.plan()
+        self.cache('Priority: P3\nReach: skill\nRecurs: by-design\nEffort: S')
+        out = self.cli('board')
+        self.assertIn('note: priority: demo/demo-app#7 | filed P3 | effective P2', out)
+        self.assertNotIn('gh issue edit', out)
+
+    def test_r2_more_advisory_names_runnable_backlog_command(self):
+        rows = ''.join(f'| {n} | Task {n} | pending | #{n} | no | | | |\n' for n in range(1, 8))
+        (self.plans / 'priority.md').write_text('# Roadmap\n\n## Current state\nRepo: demo/demo-app\n\n'
+            '| ID | Item | State | PR / issue | Needs owner | After | Note | Threads |\n'
+            '|---|---|---|---|---|---|---|---|\n' + rows)
+        (self.root / '.forge-states.json').write_text(json.dumps({'demo/demo-app': {
+            str(n): {'state': 'open', 'ts': CLI_NOW, 'priority_fields': {
+                'priority': 'p3', 'reach': 'skill', 'recurs': 'by-design', 'effort': 's'}} for n in range(1, 8)}}))
+        out = self.cli('board')
+        self.assertIn('+4 more (run orch.py backlog --repo demo/demo-app', out)
+
+    def test_r2_disabled_unreadable_plan_matches_base(self):
+        (self.plans / 'bad.md').mkdir()
+        self.write_assets('  priority: {enabled: false}\n')
+        expected = 'note: unable to read backlog evidence; check access to the assets, plans and ledger\naction: none\n'
+        self.assertEqual(self.cli('backlog', '--repo', 'demo-app', want=1), expected)
+        self.assertEqual(self.cli('backlog', '--repo', 'demo-app', '--plan', 'bad', want=1), expected)
+
+    def test_r2_promoted_hold_records_factors(self):
+        self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': '#7',
+                   'severity': 'P3', 'rows': [2, 3, 4], 'ts': _hours_ago(5)})
+        self.linked_rows(3)
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+        row = self.rows()[-1]
+        self.assertEqual(row['severity'], 'P2')
+        self.assertEqual(row['promotion']['filed'], 'P3')
+        self.assertEqual(row['promotion']['occurrences'], 3)
+
+    def test_r2_disabled_repo_policy_unreadable_plan_matches_base(self):
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        subprocess.run(['git', '-C', str(self.root), 'remote', 'add', 'origin', 'https://github.com/demo/demo-app.git'], check=True)
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: demo-app\n- Priority: {"enabled":false}\n')
+        (self.plans / 'bad.md').mkdir()
+        expected = 'note: unable to read backlog evidence; check access to the assets, plans and ledger\naction: none\n'
+        self.assertEqual(self.cli('backlog', '--repo', 'demo/demo-app', '--repo-dir', str(self.root), want=1), expected)
+        self.assertEqual(self.cli('backlog', '--repo', 'demo/demo-app', '--repo-dir', str(self.root), '--plan', 'bad', want=1), expected)
+
+    def test_r2_promoted_filed_distinct_rows_still_exempt(self):
+        self.filing_for_seven(range(2, 12))
+        self.linked_rows(10)
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('exempt from the daily cap', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+        self.assertEqual(self.rows()[-1]['promotion']['occurrences'], 10)
+
+    def test_r2_more_command_runs_with_its_reported_arguments(self):
+        import shlex
+        from tests._isolation import run_cli
+        from tests._orch_test_support import ORCH
+        rows = ''.join(f'| {n} | Task {n} | pending | #{n} | no | | | |\n' for n in range(1, 5))
+        (self.plans / 'priority.md').write_text('# Roadmap\n\n## Current state\nRepo: demo/demo-app\n\n'
+            '| ID | Item | State | PR / issue | Needs owner | After | Note | Threads |\n'
+            '|---|---|---|---|---|---|---|---|\n' + rows)
+        (self.root / '.forge-states.json').write_text(json.dumps({'demo/demo-app': {
+            str(n): {'state': 'open', 'ts': CLI_NOW, 'priority_fields': {
+                'priority': 'p3', 'reach': 'skill', 'recurs': 'by-design'}} for n in range(1, 5)}}))
+        line = next(line for line in self.cli('board').splitlines() if 'more (run ' in line)
+        args = shlex.split(line.split('(run ', 1)[1].removesuffix(')'))
+        self.assertEqual(args[0], 'orch.py')
+        result = run_cli(ORCH, *args[1:], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('#4:', result.stdout)

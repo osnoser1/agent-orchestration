@@ -365,7 +365,7 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, policy, assets
         core._action(f"dispatch {ref} ({severity}, exempt from the daily cap){next_step}")
         return 0
     if ref not in recent and len(recent) >= cap:
-        hold = {**entry, "event": "dispatch-hold", "severity": severity}
+        hold = {**entry, "event": "dispatch-hold", "severity": severity, **({"promotion": promotion} if promotion else {})}
         _record_retro_hold(core, ledger_path, events, hold, now, cfg["hold_dedupe_minutes"])
         held = _retro_held_groups(core, a, events, recent, now)
         tail = f"; cap holds in priority order: {held}" if held else ""

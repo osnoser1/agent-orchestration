@@ -34,7 +34,7 @@ def promotion(core, a, assets, ap, now, repo, ref, severity, events, policy):
         qualified_repos.add(forge_repo)
     ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
     entries = core._sibling_module("orch_selection_history").ranking_rows(core, ledger, backlog=True, strict=True)
-    dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") == "friction"
+    dated = [(pos + 1, row, stamp) for pos, row in entries if pos + 1 in row_ids and row.get("event") == "friction"
              and (stamp := core._ts(row)) and stamp <= now]
     dated = core._sibling_module("orch_friction_signal").distinct_occurrences(core, dated, backlog.repo, backlog.signal_dedup_hours)
     item = ranking.Item(target)
@@ -43,6 +43,7 @@ def promotion(core, a, assets, ap, now, repo, ref, severity, events, policy):
     reach = core._map(policy.get("Priority")).get("default_reach", "repo")
     if reach == "skill":
         item.skill_reach = cfg["skill_reach"]
+    seen = set()
     for line, row, stamp in dated:
         issue = ranking._stored_issue(row.get("issue"))
         linked = backlog.key(issue, backlog.repo(row.get("repo")), legacy=True) if issue else None
@@ -51,8 +52,11 @@ def promotion(core, a, assets, ap, now, repo, ref, severity, events, policy):
             continue
         if qualified and qualified[0] and qualified[0] not in qualified_repos:
             continue
-        if linked == target or (line in row_ids and backlog.repo(row.get("repo")) == backlog.target):
-            backlog._recurrence(item, stamp)
+        identity = backlog._context(row)
+        if backlog.repo(row.get("repo")) != backlog.target or not identity or identity in seen:
+            continue
+        seen.add(identity)
+        backlog._recurrence(item, stamp)
     if not item.occurrences:
         return None
     item.finish(backlog.weights)
