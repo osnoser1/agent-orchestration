@@ -128,8 +128,6 @@ def _launch_and_defer_options(core, n, p):
         p.add_argument("--publish", metavar="FILE", help="write board JSON to a file")
         p.add_argument("--repo", metavar="DIR", help="working directory and repo policy for board or tick")
     if n in ("select", "launch"):
-        p.add_argument("--diff-base", metavar="REF", help="derive dispatch paths from REF...HEAD")
-        p.add_argument("--deleted-path", action="append", default=[], metavar="PATH", help="declare a deleted dispatch path (repeatable)")
         p.add_argument("--paths", action="extend", nargs="+", metavar="PATH", help="changed paths for Review-skip rules")
         p.add_argument("--exclude-provider", action="append", metavar="P", help=argparse.SUPPRESS if n == "select" else "exclude this provider instance")
     if n == "defer":
@@ -569,7 +567,7 @@ def _ledger_and_policy_options(core, n, p):
         filing.add_argument("--release", action="store_true", help="release a reservation without a filed issue")
         p.add_argument("--closed-issue", metavar="REF", action="append", default=[], help="verified closed issue (repeatable)")
     if n in ("ledger-check", "retro-check"):
-        p.add_argument("--plans-dir", metavar="DIR", help="thread snapshots (default: plans/ next to assets.yaml)")
+        p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS if n == "retro-check" else "thread snapshots (default: plans/ next to assets.yaml)")
         p.add_argument("--ledger", help=argparse.SUPPRESS if n == "retro-check" else None)
     if n == "policy":
         p.add_argument("--repo", metavar="DIR", help="repository directory (default: the current directory)")

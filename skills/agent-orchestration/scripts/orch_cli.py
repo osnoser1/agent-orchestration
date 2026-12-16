@@ -566,7 +566,7 @@ def _build_command(ap, sub, n, core):
         help=argparse.SUPPRESS if n in ("log", "item", "review-round") else "print every detail line and remove the list caps",
     )
     if n not in ("policy", "classify", "plan-check", "export-sessions"):
-        p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round") else None)
+        p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round", "retro-check") else None)
         p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage", "retro-check") else None)
     elif n in ("policy", "classify", "export-sessions"):
         p.add_argument("--assets")
