@@ -96,6 +96,7 @@ class ReviewCapTests(RetroWorkspace):
         self.assets.write_text("preferences: {review: {on_cap: ask}}\n")
         with (self.root / "AGENTS.md").open("a") as stream:
             stream.write('- Review-options: {"on_cap":"close-and-redesign"}\n')
+        self.checkout()
         rc, out = self.orch("review-round", "--cap", "--ref", "PR-7")
         self.assertEqual(rc, 0, out)
         self.assertIn("close or park the PR", out)

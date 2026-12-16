@@ -65,6 +65,7 @@ def _selection_options(core, n, p):
         p.add_argument("--resumed", action="store_true", help="resolve a mismatch in the existing thread")
         _dispatch_arguments(core, p, standalone=True)
     if n == "select":
+        p.add_argument("--forge-state", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--run-id", metavar="ID", help="record a selection receipt (use auto to generate a fresh ID)")
         p.add_argument("--rubric", metavar="SCORES", help="the six classify scores for the receipt")
         p.add_argument("--repo", metavar="NAME", help=argparse.SUPPRESS)

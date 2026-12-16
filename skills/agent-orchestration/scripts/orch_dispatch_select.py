@@ -543,6 +543,8 @@ def _selection_hold(core, a, gate, ref, history):
 
 def select(core, a):
     core._begin(a)
+    if core._opt_str(a, "forge_state") and not a.head:
+        a.head = "HEAD"
     if not any(core._opt_str(a, key) for key in ("base", "head")):
         core._project_options()
     try:

@@ -251,6 +251,8 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
         rounds, decision, final = history(core, path, repo, ref, assets)
         ref = recorded_ref(rounds, decision, ref)
         count = ordinary_rounds(rounds, options)
+        if _outdated_final(rounds, decision, options):
+            decision, final = {}, {}
         if not decision and count < options["max_rounds"]:
             core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
             return 3
@@ -532,12 +534,20 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
     return None
 
 
+def _outdated_final(rounds, decision, options):
+    return decision.get("decision") == "final-review" and (
+        options["on_cap"] != "final-review" or ordinary_rounds(rounds, options) < options["max_rounds"])
+
+
 def landing_recovery(core, a, preflight, policy, entries):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
     if not decision and ordinary_rounds(rounds, policy.options) < policy.options["max_rounds"]:
         return None, None, None
     ref = recorded_ref(rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo
+    if _outdated_final(rounds, decision, policy.options):
+        retry = cap_action(core, a, ref, repo, policy.options, root)
+        return preflight.gate.hold("review-cap", f"hold landing; {retry}"), None, None
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
     gate = preflight.gate
     if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final):

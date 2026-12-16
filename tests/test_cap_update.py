@@ -76,6 +76,8 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
             with self.subTest(outcome=outcome):
                 self.advance_policy('- Repo-name: example\n- Review-options: {"on_cap":"' + outcome + '"}\n')
                 self.assertIn("review-round --cap", self.land(risk="low", rc=3))
+        self.assertIn("close or park the PR", self.cli("review-round", "--cap", "--ref", self.ref,
+                                                      "--repo-dir", str(self.checkout)))
 
     def prepare_update(self, run, model="engine-b"):
         action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]

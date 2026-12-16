@@ -96,11 +96,13 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
                 self.assertIn("close or park the PR", self.cli("review-round", "--cap", "--ref", self.ref, *flags))
 
     def test_upstream_target_drives_selection_recording_and_landing(self):
+        self.policy.write_text('- Repo-name: example\n- High risk: index.txt\n'
+                               '- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n')
         self.prepare(True)
         self.git("remote", "add", "origin", str(self.root / "remote.git"))
         self.git("remote", "rename", "origin", "upstream")
         with self.subTest(command="select"):
-            self.assertIn("independent reviewer", self.cli(*self.select_args("--available", "pool-c:engine-z"), rc=3))
+            self.assertIn("independent reviewer", self.cli("--harness", "t3", *self.select_args("--available", "pool-c:engine-z"), rc=3))
         with self.subTest(command="review-round"):
             self.assertIn("risk promoted", self.record("r1", self.head, "--risk", "low"))
         self.assertIn("land now", self.land(risk="low"))
@@ -148,6 +150,8 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
         self.drop_target()
         self.assertNotIn("risk promoted", self.cli(*self.select_args()))
         self.assertNotIn("risk promoted", self.record("review", self.head, "--risk", "low"))
+        self.assertIn('with a checkout of', self.cli("review-round", "--cap", "--ref", self.ref,
+                                                   "--repo-dir", str(self.checkout), rc=1))
 
     def stack(self):
         """Stack a child that drops the High risk rule its parent branch adds."""

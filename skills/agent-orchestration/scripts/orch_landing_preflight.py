@@ -212,7 +212,11 @@ def _remote_default_tip(core, root, remote):
 
 
 def _fetched_default_tips(core, root, item):
-    remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
+    if item:
+        remotes = tuple(core._checkout_forge_remotes(root, item.repo))
+    else:
+        rc, names = core._git(root, "remote")
+        remotes = tuple(names.splitlines()) if not rc and names.strip() else ("origin",)
     tips = {}
     for remote in remotes:
         prefix = f"refs/remotes/{remote}/"
