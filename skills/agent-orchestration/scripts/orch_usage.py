@@ -10,7 +10,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import shlex
-from tempfile import TemporaryFile
+from tempfile import SpooledTemporaryFile
 from typing import NamedTuple
 from importlib.util import module_from_spec, spec_from_file_location
 
@@ -49,6 +49,7 @@ TERMINAL_T3 = ("completed", "failed", "interrupted", "cancelled", "rolled_back")
 RUN_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
 PROVIDER_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 TIER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_MAPPED_USAGE_SPOOL_BYTES = 16 * 1024 * 1024
 
 
 class Observation(NamedTuple):
@@ -671,7 +672,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         yield from _bulk_rows(observations(), a.source, since, resolve_model, native_attribute, counts)
         return
 
-    with TemporaryFile(mode="w+t", encoding="utf-8") as spool:
+    with SpooledTemporaryFile(max_size=_MAPPED_USAGE_SPOOL_BYTES, mode="w+t", encoding="utf-8") as spool:
         def scan(record):
             for observation in observations(record):
                 spool.write(json.dumps(observation) + "\n")
