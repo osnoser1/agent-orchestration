@@ -50,7 +50,8 @@ class BootstrapTests(unittest.TestCase):
         self.invocations = [json.loads(line) for line in calls_path.read_text().splitlines()] \
             if calls_path.exists() else []
         self.calls = [[arg for arg in (["npm", *cmd[3:]] if cmd[0] == "npx" else cmd)
-                       if not arg.startswith(("--registry=", "--@"))] for cmd in self.invocations]
+                       if arg != "--no-progress" and not arg.startswith(("--registry=", "--@"))]
+                      for cmd in self.invocations]
         self.writes = [cmd for cmd in self.calls if cmd[:2] == ["npm", "publish"]
                        or cmd[:2] == ["npm", "deprecate"]
                        or cmd[:3] in (["npm", "trust", "github"], ["npm", "trust", "revoke"])

@@ -17,9 +17,13 @@ from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "engine/npm/packages.json"
-NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier"]
+NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier", "--no-progress"]
 DEFAULT_NPM_COMMAND = ("npx", "-y", "npm@latest")
 AUTH_URL = re.compile(rb"Authenticate your account at:\s*(https?://[^\s]+)[\r\n]")
+TERMINAL_PREFIX = re.compile(
+    r"(?m)^(?:[\u2800-\u28ff]?\x1b\[[0-?]*[ -/]*[@-~]|"
+    r"[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f])+"
+)
 OTP = b"Enter OTP:"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 PLACEHOLDER = "0.0.0"
@@ -138,10 +142,11 @@ def reservation_state(npm, name, max_age):
     if metadata is None:
         return False, False
     for entry in view_records(metadata):
-        if not isinstance(entry, dict) or not isinstance(entry.get("time"), dict):
+        if not isinstance(entry, dict):
             continue
+        timestamps = entry.get("time", entry)
         try:
-            published = datetime.fromisoformat(entry["time"][PLACEHOLDER].replace("Z", "+00:00"))
+            published = datetime.fromisoformat(timestamps[PLACEHOLDER].replace("Z", "+00:00"))
             expired = datetime.now(timezone.utc) - published > max_age
         except (KeyError, AttributeError, ValueError, TypeError):
             continue
@@ -152,7 +157,7 @@ def reservation_state(npm, name, max_age):
 
 def publishers(npm, name, target, retry):
     command = npm.command("trust", "list", name)
-    output = run_pty(npm, command, ROOT, retry, capture=True)
+    output = TERMINAL_PREFIX.sub("", run_pty(npm, command, ROOT, retry, capture=True))
     blocks = re.split(r"(?m)^type: ", output)[1:]
     if not blocks and f"No trust configurations found for package ({name})" in output.splitlines():
         return "absent", []
