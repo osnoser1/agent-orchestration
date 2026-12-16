@@ -561,6 +561,8 @@ def _batch_tick(core, a, ap, pdir, options):
         decisions.append("refresh the snapshot with the remaining open listing pages and rerun tick")
     active = {row["thread"] for row in observations if row["thread"] in threads
               and row["classification"] not in ("finished-unreported", "not open", "cancelled")}
+    if options.get("worktrees_advisory"):
+        print("note: " + options["worktrees_advisory"])
     if tier_actions := core._tick_tier_actions(a, ap, options, now, active):
         core._print_tier_actions(tier_actions, then="; ".join(decisions) or None)
     else:
@@ -576,6 +578,7 @@ def tick_cmd(core, a):
     options = _tick_options(core, assets, policy)
     options.update(tier_assets=assets, tier_policy=policy)
     options["board"] = core._board_options(assets, policy)
+    options["worktrees_advisory"] = core._sibling_module("orch_worktrees").worktree_advisory(core, core._opt_str(a, "repo"), assets, policy, ap)
     options["ledger"] = core.def_ledger(ap)
     options["quality_ledger"] = core._quality_claim_ledger(ap, assets, core._opt_str(a, "repo"))
     if a.mine is not None and not core._thread_id(a.mine, options["board"]["thread_id_max_chars"]):
@@ -617,6 +620,8 @@ def tick_cmd(core, a):
         decision = health.ACTION if decision in ("none", "stop supervision; quiet tick limit reached", "stop supervision; all items closed") else decision + "; " + health.ACTION
     for detail in core._capped(crossings):
         print("crossing: " + detail)
+    if options["worktrees_advisory"]:
+        print("note: " + options["worktrees_advisory"])
     if tier_actions:
         core._print_tier_actions(tier_actions, then=decision if decision != "none" else None)
     else:

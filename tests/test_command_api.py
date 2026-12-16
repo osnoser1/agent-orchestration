@@ -191,10 +191,10 @@ class TestCommandApi(_OrchCliFixture):
         self.plan("sample")
         dispatcher = orch.command_dispatcher()
         request = {"jsonrpc": "2.0", "id": "board", "method": "query",
-                   "params": {"command": "board", "argv": ["--json", *self.flags]}}
+                   "params": {"command": "board", "argv": ["--json", "--repo-dir", str(self.root), *self.flags]}}
         reply = dispatcher.dispatch(request)
         self.assertEqual((reply["jsonrpc"], reply["id"]), ("2.0", "board"))
-        self.assertEqual(reply["result"]["output"], self.board())
+        self.assertEqual(reply["result"]["output"], self.board("--repo-dir", str(self.root)))
         invalid = ({}, {**request, "method": "batch"},
                    {**request, "params": {"command": "board", "argv": ["--nudge"]}})
         self.assertEqual([r["error"]["code"] for r in dispatcher.dispatch(list(invalid))], [-32600, -32601, -32602])

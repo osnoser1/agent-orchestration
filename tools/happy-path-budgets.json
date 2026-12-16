@@ -36,7 +36,8 @@
     "landing-receipt": 2,
     "landing-ambiguous-queue-retry": 5,
     "landing-manual-queue-confirmation": 5,
-    "retro-critical-filing-dispatch": 3
+    "retro-critical-filing-dispatch": 3,
+    "land-retire-advice": 3
   },
   "notes": {
     "child-approval-routing": "Compares coordinator routing with the unchanged owner route.",
@@ -70,6 +71,7 @@
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
     "prod-check-empty-gate-index": "Counts approving a landed production target with an empty telemetry index.",
     "retro-critical-filing-dispatch": "Counts reserving a P0 group, linking the issue, and dispatching with a full cap. Excludes filing on the tracker.",
-    "decide": "Counts recording and routing the answer on a plan with an owner thread. Excludes discovery and sending the message."
+    "decide": "Counts recording and routing the answer on a plan with an owner thread. Excludes discovery and sending the message.",
+    "land-retire-advice": "Records review, prepares landing, and advises safe retirement after merge."
   }
 }
