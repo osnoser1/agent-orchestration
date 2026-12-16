@@ -250,7 +250,9 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     unchanged = state.get("members") == members
     quiet = state.get("quiet", 0) if unchanged else 0
     last_at = core._ts(state) if unchanged else None
-    skipped = _tick_review_state(core, a, snapshot, threads, options, core._ledger.backend(options["ledger"]).iter_entries())
+    entries = options.get("child_health_entries")
+    skipped = _tick_review_state(core, a, snapshot, threads, options,
+                                 entries if entries is not None else core._ledger.backend(options["ledger"]).iter_entries())
     active = _tick_conditions(core, snapshot, threads, options, now)
     cap = core._sibling_module("orch_review_cap")
     for key, _, kind, message in skipped:
@@ -536,6 +538,12 @@ def _batch_tick(core, a, ap, pdir, options):
         print("note: " + note)
     remaining = _print_conversation_groups(core, a, pdir, groups, selected)
     decisions = list(dict.fromkeys(hold for owner, holds in paused.items() if a.mine is None or a.mine == owner for hold in holds))
+    health = core._sibling_module("orch_child_health")
+    summaries = health.tick_batch(core, a, pdir, options, now)
+    for line in health.lines(core, summaries):
+        print(line)
+    if any(row["alert"] for row in summaries):
+        decisions.append(health.ACTION)
     if selected:
         decisions.append("follow the listed recovery steps" if a.mine else "route the listed blocks")
     if remaining:
@@ -585,6 +593,8 @@ def tick_cmd(core, a):
     state = path.removesuffix(core._THREAD_SNAPSHOT) + ".tick.json"
     try:
         now = core.get_now(core._opt_str(a, "now"))
+        health = core._sibling_module("orch_child_health")
+        summaries = health.tick_snapshot(core, path, options, now)
         crossings, decision, active, repo = _run_tick(core, a, ap, now, options, path, state)
         tier_actions = core._tick_tier_actions(a, ap, options, now, active, repo)
     except ValueError as exc:
@@ -593,6 +603,10 @@ def tick_cmd(core, a):
     except (OSError, TypeError):
         print("error: 1 problem(s); action: restore access to valid tick and thread state files")
         return 1
+    for line in health.lines(core, summaries):
+        print(line)
+    if any(row["alert"] for row in summaries):
+        decision = health.ACTION if decision in ("none", "stop supervision; quiet tick limit reached", "stop supervision; all items closed") else decision + "; " + health.ACTION
     for detail in core._capped(crossings):
         print("crossing: " + detail)
     if tier_actions:

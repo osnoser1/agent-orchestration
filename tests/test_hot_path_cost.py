@@ -200,7 +200,7 @@ class HotPathCost(unittest.TestCase):
     def test_backlog_reader_fixture_covers_projected_events(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = Path(tmp) / "ledger.jsonl"
-            events = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
+            events = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round", "review-cap",
                       "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
             fixture = [{"event": event, "ts": performance.NOW, "ref": "item", "repo": "example"} for event in events]
             fixture[0].update(signature="cap:escalate:implementer", source="escalate")

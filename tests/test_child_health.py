@@ -1,0 +1,124 @@
+"""Child health is scoped to the coordinator's plans and recorded references."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import ORCH, orch
+
+setUpModule = isolate_module
+NOW = "2026-12-15T02:00:00Z"
+
+
+class ChildHealth(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.plans = self.root / "plans"
+        self.plans.mkdir()
+        (self.plans / "parent.md").write_text(
+            "## Current state\n- Owner thread: parent\n| ID | Item | State | Needs owner | Threads |\n"
+            "|---|---|---|---|---|\n| child | Child | running | no | child |\n")
+        (self.plans / "child.md").write_text(
+            "## Current state\n- Owner thread: child\n- Reports to: parent\n- Repo: team/example\n"
+            "| ID | Item | State | PR / issue | Needs owner | Updated |\n|---|---|---|---|---|---|\n"
+            "| a | First | done | #1 | no | 2026-12-15T00:00:00Z |\n"
+            "| b | Second | done | #2 | no | 2026-12-15T00:00:00Z |\n")
+        self.assets = self.root / "assets.yaml"
+        self.ledger = self.root / "ledger.jsonl"
+
+    def run_orch(self, *args):
+        clock = () if args[0] == "plan-check" else ("--now", NOW)
+        result = run_cli(ORCH, *map(str, args), "--assets", str(self.assets), *clock,
+                         cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def write_events(self, count):
+        events = []
+        for number in range(1, count + 1):
+            common = {"repo": "example", "ref": f"PR-{number}", "ts": "2026-12-15T01:00:00Z"}
+            events += [{**common, "event": "review-cap", "decision": "close-and-redesign"},
+                       {**common, "event": "friction", "signature": "test:repeat:example"}]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in events))
+
+    def board(self):
+        return self.run_orch("board", "--plans-dir", self.plans, "--mine", "parent", "--ledger", self.ledger)
+
+    def test_board_threshold_and_disabled(self):
+        self.write_events(1)
+        self.assertNotIn("reprioritise it", self.board())
+        self.write_events(2)
+        out = self.board()
+        self.assertIn("cap 2", out)
+        self.assertIn("test:repeat:example", out)
+        self.assertIn("items 2 done, 0 open", out)
+        self.assertIn("reprioritise it", out.splitlines()[-1])
+        self.assets.write_text("preferences:\n  supervision:\n    child_health: off\n")
+        self.assertNotIn("child health:", self.board())
+
+    def test_excludes_other_repositories_and_old_evidence(self):
+        rows = [
+            {"event": "review-cap", "repo": "other", "ref": "PR-1", "decision": "close-and-redesign", "ts": NOW},
+            {"event": "review-cap", "repo": "example", "ref": "PR-2", "decision": "close-and-redesign", "ts": "2026-12-13T00:00:00Z"},
+        ]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        out = self.board()
+        self.assertIn("cap 0", out)
+        self.assertNotIn("reprioritise it", out)
+
+    def test_parked_cap_and_open_escalation(self):
+        path = self.plans / "child.md"
+        path.write_text(path.read_text().replace("| a | First | done", "| a | First | blocked")
+                        .replace("| b | Second | done", "| b | Second | in progress"))
+        rows = [
+            {"event": "review-cap", "repo": "example", "ref": "PR-1", "decision": "ask", "ts": NOW},
+            {"event": "escalate", "repo": "example", "ref": "PR-2", "cause": "rework", "ts": NOW},
+        ]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        out = self.board()
+        self.assertIn("cap 1 | escalated 1", out)
+        self.assertIn("reprioritise it", out.splitlines()[-1])
+
+    def test_policy_schema_accepts_thresholds_and_rejects_unknowns(self):
+        validate = orch._PROCESS_MAPS["Supervision"]["child_health"]
+        self.assertTrue(validate("off"))
+        self.assertTrue(validate({"window_hours": 48, "repeat_friction": 3}))
+        self.assertFalse(validate({"window_hours": 0}))
+        self.assertFalse(validate({"repeat_friction": 1}))
+        self.assertFalse(validate({"unknown": 2}))
+
+    def test_stored_identity_prevents_cross_repository_attribution(self):
+        identity = {"version": 1, "kind": "pr", "authority": "github.com", "repo_path": "other/example",
+                    "item_id": "1", "proof": {"fetch": "github.com/other/example"}}
+        rows = [{"event": "review-cap", "repo": "example", "ref": "PR-1", "ref_identity": identity,
+                 "decision": "close-and-redesign", "ts": NOW}]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("cap 0", self.board())
+
+    def test_landed_work_is_not_a_cap_closure(self):
+        path = self.plans / "child.md"
+        path.write_text(path.read_text().replace("| a | First | done", "| a | First | merged"))
+        self.write_events(1)
+        self.assertIn("cap 0", self.board())
+
+    def test_stop_and_redesign_uses_review_policy(self):
+        path = self.plans / "child.md"
+        path.write_text(path.read_text().replace("| a | First | done", "| a | First | in progress"))
+        row = {"event": "review-round", "repo": "example", "ref": "PR-1", "result": "design-gap",
+               "run_id": "review-1", "ts": NOW}
+        self.ledger.write_text(json.dumps(row) + "\n")
+        self.assertIn("cap 1", self.board())
+
+    def test_tick_batch_and_plan_header_survives_item(self):
+        self.write_events(2)
+        snapshot = self.root / "snapshot.json"
+        snapshot.write_text('{"threads": []}')
+        out = self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot, "--mine", "parent")
+        self.assertIn("child health: child", out)
+        self.assertIn("reprioritise it", out.splitlines()[-1])
+        self.run_orch("item", self.plans / "child.md", "a", "--state", "done")
+        self.assertIn("Reports to: parent", (self.plans / "child.md").read_text())
+        self.run_orch("plan-check", self.plans / "child.md")

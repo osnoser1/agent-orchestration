@@ -154,6 +154,10 @@ preferences:
     signals: {}  # e.g. {memory: [memory-guard, status, "32"]}
   supervision:
     report_progress: on-state-change
+    child_health:  # set to off to disable the child health summary
+      window_hours: 24
+      cap_closures: 2
+      repeat_friction: 2
   release:
     notify: active-only  # active-only | all | none
   followups:
