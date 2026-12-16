@@ -95,8 +95,8 @@ access** settings. [Trusted publisher expiry](https://docs.npmjs.com/trusted-pub
 1. Merge the publish workflow before running the bootstrap with `--apply`.
    Keep real releases disabled. The bootstrap adds the missing rule to an
    existing tags-only environment and refuses unexpected rules.
-2. Within two days of setting up trust, dispatch the reservation from the
-   merged branch. This avoids creating a release tag just to validate trust.
+2. Dispatch from the merged branch within 36 hours of publishing the
+   placeholders (bootstrap guard). Unvalidated trust expires after two days.
 
    ```sh
    gh workflow run npm-publish.yml --ref main -f mode=reserved
@@ -111,14 +111,20 @@ access** settings. [Trusted publisher expiry](https://docs.npmjs.com/trusted-pub
    SLSA provenance as required by the bootstrap guard. The marker must
    never become `latest`. A failed run prints an `action:` command. Inspect
    mismatches before retrying. Never overwrite a published version.
-4. If the 36-hour guard fires, run
+4. If the 36-hour guard fires or the first publish fails with no marker
+   present, check for expired trust. To renew, run
    `python3 tools/npm_bootstrap.py --apply --renew-trust` and dispatch again
    promptly. A partial run resumes with the same command from step 2.
 
 PRs changing npm inputs run `python3 -m tools.npm_publish check` to dry-pack
-and hash the manifest packages without registry writes or OIDC. The workflow
-uses the checked-in manifest. Forks should update it and match the workflow
-filename, environment and branch rules to their trusted publisher.
+and hash the manifest packages without registry writes or OIDC. A weekly
+run checks the same command with `npm@latest`.
+
+In the checked-in manifest, `trusted_publisher.branch` defaults to `main`
+and `trusted_publisher.tag_pattern` defaults to `v*` (a literal prefix
+followed by one wildcard). Forks overriding them must update the workflow
+ref comparisons and ancestry check to match. Run
+`python3 -m unittest tests.test_npm_publish` to check alignment.
 
 ## Enable real releases
 
@@ -127,7 +133,9 @@ published release on a `v*` tag reachable from `main` can publish a real
 version. The `npm-publish` concurrency group serializes runs across runners.
 The repository release lock serializes writers sharing a Git common directory.
 
-The repository variable `AO_NPM_PUBLISH` defaults to unset. Every value
+Set `AO_NPM_PUBLISH` only at repository level. It defaults to unset.
+The dry run reads only repository variables. Defining it at organization
+level could enable the workflow without appearing in that plan. Every value
 except `1` prints `npm: disabled` without entering the environment.
 `python3 tools/repo.py release` reports the switch in its dry run.
 Until C2 supplies a complete verified batch, enabling publication holds

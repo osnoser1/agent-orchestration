@@ -42,7 +42,9 @@
   "trusted_publisher": {
     "repository": "swarm-ax/agent-orchestration",
     "file": "npm-publish.yml",
-    "environment": "npm-release"
+    "environment": "npm-release",
+    "branch": "main",
+    "tag_pattern": "v*"
   },
   "registry": "https://registry.npmjs.org/",
   "reservation_max_age_hours": 36,

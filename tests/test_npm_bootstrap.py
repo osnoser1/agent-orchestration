@@ -282,6 +282,16 @@ class BootstrapTests(unittest.TestCase):
         self.assert_ok(self.bootstrap())
         self.assertEqual(self.plan[0]["action"], "skip")
 
+    def test_policy_override(self):
+        path = self.home / "custom.json"
+        data = json.loads(MANIFEST.read_text())
+        data["trusted_publisher"].update(branch="trunk", tag_pattern="rel-*")
+        path.write_text(json.dumps(data))
+        self.set_registry(dict.fromkeys(NAMES, [TRUST]))
+        self.assert_ok(self.bootstrap("--apply", "--manifest", str(path)))
+        self.assertEqual(self.state["policies"], [{"name": "rel-*", "type": "tag"},
+                                                 {"name": "trunk", "type": "branch"}])
+
     def test_upgrade_environment(self):
         self.set_registry(dict.fromkeys(NAMES, [TRUST]), environment=True, policies=POLICIES[:1])
         self.assert_ok(self.bootstrap("--apply"))
