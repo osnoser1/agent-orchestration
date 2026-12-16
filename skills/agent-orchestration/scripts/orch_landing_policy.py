@@ -69,10 +69,12 @@ def _target_hold(core, a, target, gate, replay, repo_dir):
             return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
                              f"and fetch its default branch, then {retry}")
     elif target.kind in ("remote", "head", "moved"):
-        fix = f"; run {target.fix}, then run {retry}" if target.fix else ""
+        adapter = "rerun with --adapter github to read the live base branch"
+        if not target.fix:
+            return gate.hold("target-tip-unknown", f"hold landing; {target.reason}" + (f"; {adapter}" if target.adapter else ""))
         if target.adapter:
-            fix += ", or rerun with --adapter github" if fix else "; rerun with --adapter github to read the live base branch"
-        return gate.hold("target-tip-unknown", f"hold landing; {target.reason}{fix}")
+            print(f"alternative: {adapter}")  # Keep the action's retry a command that parses as printed.
+        return gate.hold("target-tip-unknown", f"hold landing; {target.reason}; run {target.fix}, then run {retry}")
     elif target.kind == "default":
         print("hold landing; determine the target tip by fetching the default branch, or rerun with --adapter github")
     else:

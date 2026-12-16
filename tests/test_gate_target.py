@@ -1,7 +1,10 @@
 """Target projection and consumer contracts for #991 amendment 8."""
 
+from contextlib import redirect_stderr
+import io
 import json
 from pathlib import Path
+import shlex
 import unittest
 
 from tools import gate_diff
@@ -131,6 +134,32 @@ class RemoteChoice(unittest.TestCase):
         unknown = facts("upstream", branch=None, tip=None)
         self.assertEqual(choose(["origin", "upstream"], known={"origin": redirect, "upstream": unknown}).kind, "default")
 
+    def test_redirect_keeps_what_the_anchor_established(self):
+        names, sha = ["origin", "upstream"], "a" * 40
+        confirmed = facts("upstream", policy={"Prod-remote": "upstream"})
+        moved = facts(tip="b" * 40, local="b" * 40, authority=sha, policy={"Prod-remote": "upstream"})
+        result = choose(names, known={"origin": moved, "upstream": confirmed})
+        self.assertEqual((result.remote, result.fresh, result.moved, result.kind), ("upstream", True, True, "moved"))
+        self.assertEqual(result.fix, "git -C 'a checkout' fetch origin main")
+        self.assertIn("its Prod-remote chose upstream", result.reason)
+        self.assertIn("local origin/main differs from the target tip aaaaaaaaaaaa", result.warnings[0])
+        for other in (facts("upstream", policy={}), facts("upstream", branch=None, tip=None)):
+            with self.subTest(other=other):
+                held = choose(names, known={"origin": moved, "upstream": other})
+                self.assertEqual((held.fresh, held.kind, held.fix), (False, "moved", result.fix))
+                self.assertEqual(len(held.warnings), 2)
+        stale = facts(base=False, policy={"Prod-remote": "upstream"})
+        held = choose(names, known={"origin": stale, "upstream": confirmed})
+        self.assertEqual((held.remote, held.fresh, held.kind), ("upstream", True, "moved"))
+        self.assertIn("does not contain the review base", held.warnings[0])
+        invalid = facts(policy={"Prod-remote": "upstream"}, error="repair Review-options in repo policy")
+        strict = choose(names, known={"origin": invalid, "upstream": confirmed})
+        self.assertEqual((strict.remote, strict.fresh, strict.moved), ("upstream", True, False))
+        self.assertEqual(strict.error, "repair Review-options in repo policy at origin/main")
+        self.assertEqual(strict.warnings, (strict.error,))
+        plain = choose(names, known={"origin": facts(policy={"Prod-remote": "upstream"}), "upstream": confirmed})
+        self.assertEqual((plain.kind, plain.moved, plain.error, plain.warnings), ("", False, "", ()))
+
     def test_a_tip_containing_the_head_cannot_redirect(self):
         own = facts(head=True, policy={"Prod-remote": "upstream"})
         self.assertEqual(choose(["origin", "upstream"], known={"origin": own}).kind, "head")
@@ -149,6 +178,28 @@ class Consumers(unittest.TestCase):
                     self.assertEqual(row["rc"], 0, row["output"])
                     self.assertTrue(any(line.startswith("warning:") and warning in line for line in row["output"]),
                                     row["output"])
+
+    def test_printed_land_check_retry_parses(self):
+        root, parser = Path(__file__).resolve().parents[1], orch.build_parser()
+        rows = {}
+        for name in ("already", "redirect-moved"):
+            story = json.loads((root / gate_diff.STORIES / f"target-{name}.json").read_text())
+            rows[name] = gate_diff.replay_story(root, root, story, invoke=run_cli)
+            holds = [row for event, row in zip(story["events"], rows[name], strict=True)
+                     if event["event"] == "land-check" and row["rc"] == 3]
+            self.assertTrue(holds, name)
+            for row in holds:
+                # Every `orch.py` segment of the action, as gate-diff's action_commands splits it.
+                text = row["text"].replace("<workspace>/checkout", str(root))
+                commands = [shlex.split(part.split("orch.py ", 1)[1]) for part in text.split("; ")
+                            if "orch.py " in part]
+                self.assertTrue(commands, row["text"])
+                for args in commands:
+                    with self.subTest(name=name, args=args), redirect_stderr(io.StringIO()):
+                        self.assertEqual(parser.parse_args(args).cmd, "land-check")
+        already = rows["already"][2]
+        self.assertIn("alternative: rerun with --adapter github", "\n".join(already["output"]))
+        self.assertEqual(gate_diff.action_commands(already["text"])["land-check"][-2:], ["--catalog", "catalog.yaml"])
 
     def test_invalid_target_requires_cross_family_even_for_low_risk_repairs(self):
         root = Path(__file__).resolve().parents[1]
