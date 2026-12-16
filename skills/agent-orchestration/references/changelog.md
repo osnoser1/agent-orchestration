@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.101.1
+
+- Require a counterexample test for each reviewer-prescribed rule in fix rounds, and an inventory of real input shapes before a format rule is chosen.
+
 ## 0.101.0
 
 - Allow retro policies to use forge required checks for landing verification.
