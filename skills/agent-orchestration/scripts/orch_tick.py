@@ -539,7 +539,11 @@ def _batch_tick(core, a, ap, pdir, options):
     remaining = _print_conversation_groups(core, a, pdir, groups, selected)
     decisions = list(dict.fromkeys(hold for owner, holds in paused.items() if a.mine is None or a.mine == owner for hold in holds))
     health = core._sibling_module("orch_child_health")
-    summaries = health.tick_batch(core, a, pdir, options, now)
+    try:
+        summaries = health.tick_batch(core, a, pdir, options, now)
+    except (OSError, ValueError, core.PauseStateError):
+        summaries = []
+        print("note: unable to read child health evidence; restore ledger access and rerun tick")
     for line in health.lines(core, summaries):
         print(line)
     if any(row["alert"] for row in summaries):
@@ -594,7 +598,11 @@ def tick_cmd(core, a):
     try:
         now = core.get_now(core._opt_str(a, "now"))
         health = core._sibling_module("orch_child_health")
-        summaries = health.tick_snapshot(core, path, options, now)
+        try:
+            summaries = health.tick_snapshot(core, path, options, now)
+        except (OSError, ValueError, core.PauseStateError):
+            summaries = []
+            print("note: unable to read child health evidence; restore ledger access and rerun tick")
         crossings, decision, active, repo = _run_tick(core, a, ap, now, options, path, state)
         tier_actions = core._tick_tier_actions(a, ap, options, now, active, repo)
     except ValueError as exc:

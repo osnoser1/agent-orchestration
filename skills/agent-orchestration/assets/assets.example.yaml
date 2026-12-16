@@ -158,6 +158,7 @@ preferences:
       window_hours: 24
       cap_closures: 2
       repeat_friction: 2
+      escalations: 2
   release:
     notify: active-only  # active-only | all | none
   followups:

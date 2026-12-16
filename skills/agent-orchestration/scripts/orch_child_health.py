@@ -18,7 +18,7 @@ def child_health_settings(core, assets, policy=None):
     if value == "off":
         return None
     value = core._map(value)
-    defaults = {"window_hours": 24, "cap_closures": 2, "repeat_friction": 2}
+    defaults = {"window_hours": 24, "cap_closures": 2, "repeat_friction": 2, "escalations": 2}
     return {key: value.get(key) if core._POSITIVE_INT(value.get(key)) and (key != "repeat_friction" or value[key] >= 2) else default
             for key, default in defaults.items()}
 
@@ -103,14 +103,14 @@ def summarize(core, children, entries, assets, options, now, policy):
             parked = kind == "blocked" or bool(re.match(r"^bloqueado(?:\W|$)", spanish))
             landed = bool(re.match(r"^(?:merged|landed)(?:\W|$)", spanish))
             stamp = core._ts({"ts": row["updated"]})
-            if stamp and 0 <= (now - stamp).total_seconds() <= config["window_hours"] * 3600:
-                done += int(done_state)
-                opened += int(not done_state)
+            if done_state and stamp and 0 <= (now - stamp).total_seconds() <= config["window_hours"] * 3600:
+                done += 1
+            opened += int(not done_state)
             for ref in _row_refs(core, row, repo, options):
                 old = refs.get(ref, (True, False, False))
                 refs[ref] = (old[0] and done_state, old[1] or parked, old[2] or landed)
         result = {"plan": name, "thread": owner, "done": done, "open": opened,
-                  "caps": set(), "escalated": set(), "frictions": defaultdict(set), "rounds": defaultdict(dict)}
+                  "caps": set(), "escalated": set(), "escalations": 0, "frictions": defaultdict(set), "rounds": defaultdict(dict)}
         summaries.append(result)
         for ref, (closed, parked, landed) in refs.items():
             indexed[ref].append((result, closed, parked, landed))
@@ -135,6 +135,7 @@ def summarize(core, children, entries, assets, options, now, policy):
                   (row.get("cause") in ("rework", "status") or
                    (core._is_int(row.get("findings")) and row["findings"] >= threshold))):
                 result["escalated"].add(key)
+                result["escalations"] += 1
     for result in summaries:
         for key, rounds in result.pop("rounds").items():
             numbered = list(cap.numbered_rounds(rounds.values(), review))
@@ -147,7 +148,8 @@ def summarize(core, children, entries, assets, options, now, policy):
         result["caps"] = len(result["caps"])
         result["escalated"] = len(result["escalated"])
         result["repeated_friction"] = repeats
-        result["alert"] = result["caps"] >= config["cap_closures"] or bool(repeats) or bool(result["escalated"])
+        result["alert"] = (result["caps"] >= config["cap_closures"] or bool(repeats)
+                           or result["escalations"] >= config["escalations"])
     return summaries
 
 
@@ -158,7 +160,7 @@ def lines(core, summaries):
         plan = row["plan"] if core._FULL else core._shown(row["plan"], 60)
         signatures = signatures if core._FULL else core._shown(signatures, 100)
         yield (f"child health: {thread} | plan {plan} | "
-               f"cap {row['caps']} | escalated {row['escalated']} | friction {signatures} | "
+               f"cap {row['caps']} | escalated {row['escalated']} | escalations {row['escalations']} | friction {signatures} | "
                f"items {row['done']} done, {row['open']} open" + (" | attention" if row["alert"] else ""))
 
 
@@ -193,5 +195,6 @@ def tick_snapshot(core, path, options, now):
     if not children:
         return []
     entries = core._sibling_module("orch_selection_history").ranking_rows(core, options["ledger"], backlog=True)
+    summaries = summarize(core, children, entries, assets, options["board"], now, options["tier_policy"])
     options["child_health_entries"] = entries
-    return summarize(core, children, entries, assets, options["board"], now, options["tier_policy"])
+    return summaries

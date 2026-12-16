@@ -80,7 +80,7 @@ class ChildHealth(unittest.TestCase):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         out = self.board()
         self.assertIn("cap 1 | escalated 1", out)
-        self.assertIn("reprioritise it", out.splitlines()[-1])
+        self.assertNotIn("reprioritise it", out.splitlines()[-1])
 
     def test_policy_schema_accepts_thresholds_and_rejects_unknowns(self):
         validate = orch._PROCESS_MAPS["Supervision"]["child_health"]
@@ -122,3 +122,58 @@ class ChildHealth(unittest.TestCase):
         self.run_orch("item", self.plans / "child.md", "a", "--state", "done")
         self.assertIn("Reports to: parent", (self.plans / "child.md").read_text())
         self.run_orch("plan-check", self.plans / "child.md")
+
+    def test_tick_unreadable_ledger_is_advisory_in_both_modes(self):
+        self.ledger.write_bytes(b'{"event":"friction"}\n\xff\xfe bad \xff\n')
+        snapshot = self.plans / "parent.threads.json"
+        snapshot.write_text('{"repo":"example","threads":[]}')
+        for args in (("--plans-dir", self.plans, "--snapshot", snapshot, "--mine", "parent"), (snapshot,)):
+            with self.subTest(args=args):
+                output = self.run_orch("tick", *args)
+                self.assertIn("note: unable to read child health evidence", output)
+                self.assertNotIn("Traceback", output)
+                if len(args) == 1:
+                    self.assertIn("action: stop supervision; all items closed", output)
+                self.assets.write_text("preferences:\n  supervision:\n    child_health: off\n")
+                baseline = self.run_orch("tick", *args)
+                self.assets.unlink()
+                self.assertEqual([line for line in output.splitlines() if not line.startswith("note: unable to read child health")],
+                                 baseline.splitlines())
+
+    def test_active_tick_falls_back_after_unreadable_child_health_ledger(self):
+        self.ledger.write_bytes(b'{"event":"friction"}\n\xff\xfe bad \xff\n')
+        snapshot = self.plans / "parent.threads.json"
+        snapshot.write_text(json.dumps({"repo": "example", "threads": [
+            {"id": "worker", "ref": "PR-1", "role": "implementer", "state": "running"}]}))
+        output = self.run_orch("tick", snapshot)
+        self.assertIn("note: unable to read child health evidence", output)
+        self.assertNotIn("Traceback", output)
+
+    def test_directory_ledger_and_board_read_failure_remain_advisory(self):
+        self.ledger.mkdir()
+        snapshot = self.plans / "parent.threads.json"
+        snapshot.write_text('{"repo":"example","threads":[]}')
+        for args in (("--plans-dir", self.plans, "--snapshot", snapshot, "--mine", "parent"), (snapshot,)):
+            with self.subTest(args=args):
+                self.assertIn("note: unable to read child health evidence", self.run_orch("tick", *args))
+        self.assertIn("unable to read backlog evidence", self.board())
+
+    def test_open_count_includes_stale_and_undated_items(self):
+        path = self.plans / "child.md"
+        path.write_text(path.read_text().replace("| a | First | done", "| a | First | in progress")
+                        .replace("2026-12-15T00:00:00Z", "2026-12-10T00:00:00Z", 1)
+                        .replace("| b | Second | done", "| b | Second | pending")
+                        .replace("2026-12-15T00:00:00Z", "", 1))
+        self.assertIn("items 0 done, 2 open", self.board())
+
+    def test_escalation_threshold_is_configurable(self):
+        path = self.plans / "child.md"
+        path.write_text(path.read_text().replace("| a | First | done", "| a | First | in progress"))
+        row = {"event": "escalate", "repo": "example", "ref": "PR-1", "cause": "status", "ts": NOW}
+        self.ledger.write_text(json.dumps(row) + "\n")
+        self.assertNotIn("reprioritise it", self.board())
+        self.ledger.write_text((json.dumps(row) + "\n") * 2)
+        self.assertIn("reprioritise it", self.board())
+        self.assets.write_text("preferences:\n  supervision:\n    child_health:\n      escalations: 3\n")
+        self.assertNotIn("reprioritise it", self.board())
+        self.assertFalse(orch._PROCESS_MAPS["Supervision"]["child_health"]({"escalations": 0}))

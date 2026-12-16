@@ -110,7 +110,7 @@ def _positive_int(core, v):
 
 def _child_health(core, value):
     return value == "off" or (isinstance(value, dict) and
-                              all(key in ("window_hours", "cap_closures", "repeat_friction") and
+                              all(key in ("window_hours", "cap_closures", "repeat_friction", "escalations") and
                                   _positive_int(core, item) and (key != "repeat_friction" or item >= 2)
                                   for key, item in value.items()))
 
