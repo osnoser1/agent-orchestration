@@ -71,6 +71,12 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                  "--expected", "pool-b:engine-b@high", "--worker-run", prefix + "final")
         self.record(prefix + "final", self.head)
 
+    def test_recorded_final_review_must_still_match_target_policy(self):
+        for outcome in ("ask", "close-and-redesign"):
+            with self.subTest(outcome=outcome):
+                self.advance_policy('- Repo-name: example\n- Review-options: {"on_cap":"' + outcome + '"}\n')
+                self.assertIn("review-round --cap", self.land(risk="low", rc=3))
+
     def prepare_update(self, run, model="engine-b"):
         action = self.land("--available", f"pool-a:engine-a,pool-b:{model}", rc=3).splitlines()[-1]
         commands = [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")

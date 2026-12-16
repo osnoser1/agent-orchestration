@@ -85,6 +85,26 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
                                       "--expected", "pool-a:engine-a@high", rc=3))
         self.assertIn("close or park the PR", self.cli(*cap, "--repo-dir", str(self.checkout)))
 
+    def test_unpinned_cap_uses_target_even_inside_checkout(self):
+        self.configure_target('- Repo-name: example\n- Review-options: {"max_rounds":1,"on_cap":"close-and-redesign"}\n')
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds":2,"on_cap":"final-review"}\n')
+        self.advance("Change candidate policy")
+        self.record("r1", self.head, "--finding-class", "regression-vs-base", result="findings")
+        self.root = self.checkout
+        for flags in ((), ("--repo-dir", str(self.checkout))):
+            with self.subTest(flags=flags):
+                self.assertIn("close or park the PR", self.cli("review-round", "--cap", "--ref", self.ref, *flags))
+
+    def test_upstream_target_drives_selection_recording_and_landing(self):
+        self.prepare(True)
+        self.git("remote", "add", "origin", str(self.root / "remote.git"))
+        self.git("remote", "rename", "origin", "upstream")
+        with self.subTest(command="select"):
+            self.assertIn("independent reviewer", self.cli(*self.select_args("--available", "pool-c:engine-z"), rc=3))
+        with self.subTest(command="review-round"):
+            self.assertIn("risk promoted", self.record("r1", self.head, "--risk", "low"))
+        self.assertIn("land now", self.land(risk="low"))
+
     def select_args(self, *extra):
         return ("select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "pick",
                 "--implementer", "engine-a", "--available", "pool-b:engine-b", "--complexity", "hard", "--risk", "low",
@@ -147,7 +167,25 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
     def test_forge_state_names_the_stacked_target(self):
         parent = self.stack()
         self.git("update-ref", "-d", "refs/remotes/origin/parent")
-        self.assertNotIn("risk promoted", self.record("default", self.head, "--risk", "low"))
+        self.git("remote", "add", "origin", str(self.root / "remote.git"))
+        with self.subTest(source="unverified parent"):
+            self.assertIn("fetch", self.cli(*self.select_args(), rc=1))
         state = self.root / "forge.json"
         state.write_text(json.dumps(dict(target=self.ref, head=self.head, base=parent, base_ref="parent", checks=[])))
-        self.assertIn("risk promoted to high", self.record("forge", self.head, "--risk", "low", "--forge-state", str(state)))
+        flags = ("--forge-state", str(state))
+        with self.subTest(source="verified parent"):
+            self.assertIn("risk promoted", self.cli(*self.select_args(*flags)))
+        self.assertIn("risk promoted", self.record("forge", self.head, "--risk", "low", *flags))
+
+    def test_unavailable_forge_base_stops_before_receipts(self):
+        self.stack()
+        self.git("remote", "add", "origin", str(self.root / "remote.git"))
+        state = self.root / "forge.json"
+        state.write_text(json.dumps(dict(target=self.ref, head=self.head, base="f" * 40, base_ref="parent", checks=[])))
+        flags = ("--forge-state", str(state))
+        before = self.ledger.read_bytes()
+        with self.subTest(command="select"):
+            self.assertIn("fetch origin", self.cli(*self.select_args(*flags), rc=1))
+        with self.subTest(command="review-round"):
+            self.assertIn("fetch origin", self.record("r1", self.head, *flags, rc=1))
+        self.assertEqual(before, self.ledger.read_bytes())

@@ -4,6 +4,7 @@
     "remotes": {"origin": "https://forge.example/test/example-app.git"}},
   "ref": "EX-7",
   "target_policy": "- Repo-name: example\n- Review-options: {\"max_rounds\": 1, \"on_cap\": \"close-and-redesign\"}\n",
+  "head_policy": "- Repo-name: example\n- Review-options: {\"max_rounds\": 1, \"on_cap\": \"final-review\"}\n",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "report", "run": "r1", "result": "findings", "args": ["--finding-class", "regression-vs-base"],
