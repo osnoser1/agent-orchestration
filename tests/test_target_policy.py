@@ -107,6 +107,14 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
             self.assertIn("risk promoted", self.record("r1", self.head, "--risk", "low"))
         self.assertIn("land now", self.land(risk="low"))
 
+    def test_unavailable_upstream_names_the_configured_remote(self):
+        self.prepare(True)
+        self.drop_target(remote=self.root / "absent.git")
+        self.git("remote", "rename", "origin", "upstream")
+        self.assertIn("git fetch upstream && git remote set-head upstream --auto", self.land(rc=3))
+        self.assertIn("fetch upstream", self.cli(*self.select_args(), rc=1))
+        self.assertIn("fetch upstream", self.record("r1", self.head, rc=1))
+
     def select_args(self, *extra):
         return ("select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "pick",
                 "--implementer", "engine-a", "--available", "pool-b:engine-b", "--complexity", "hard", "--risk", "low",
