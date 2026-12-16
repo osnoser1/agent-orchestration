@@ -8,6 +8,6 @@
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "select", "expect": {"rc": 0, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"], "known_actual": {"messages": []}},
     {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"], "known_actual": {"messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"], "known_actual": {"rc": 0}}
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["hold landing; git fetch origin"]}, "messages": ["hold landing; git fetch origin"], "known_actual": {"rc": 0, "messages": []}}
   ]
 }

@@ -6,6 +6,7 @@
   "known_failure": "#991",
   "events": [
     {"event": "commit", "head": "C", "review_base": "H", "expect": {"rc": 0}},
+    {"event": "select", "review_base": "H", "expect": {"rc": 0, "messages": ["git fetch origin", "risk promoted to high"]}, "messages": ["git fetch origin", "risk promoted to high"], "known_actual": {"messages": []}},
     {"event": "report", "run": "child", "review_base": "H", "result": "clean", "forge_branch": "parent", "expect": {"rc": 1, "messages": ["git fetch origin parent"]}, "messages": ["git fetch origin parent"], "known_actual": {"rc": 0, "messages": []}}
   ]
 }

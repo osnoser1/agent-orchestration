@@ -6,6 +6,6 @@
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "select", "expect": {"rc": 0}},
     {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["add"]}, "messages": ["add"]}
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["add an origin remote for the target repository and fetch its default branch"]}, "messages": ["add an origin remote for the target repository and fetch its default branch"]}
   ]
 }
