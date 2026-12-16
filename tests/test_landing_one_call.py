@@ -64,6 +64,16 @@ class Review844(_Base):
         self.assertIn("advisory: retro due for example", result.stdout)
         self.assertEqual(self.last(result), "queued")
 
+    def test_required_checks_policy_without_adapter_holds_one_call(self):
+        self.set_base_policy(self.base_policy() + '- Retro lanes: {"default": "direct"}\n'
+                             '- Retro land: required-checks\n')
+        self.adopt_policy_tip()
+        result = self.one_call(*self.range, adapter=None, target=False)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("held: no live forge adapter", self.last(result))
+        self.assertIn("land-check", self.recovery(result))
+        self.assertNotIn("--operation", self.recovery(result))
+
     def test_f1_settled_state_checks_admitted_reviewed_head(self):
         self.install_github_double()
         self.set_forge(pr_base=self.base, queue={"id": "Q"}, status=_status(self.head))
