@@ -40,8 +40,10 @@ names and their selectors, and the GitHub trusted publisher target
 
 Pass `--manifest PATH` or set `AO_NPM_PACKAGES_MANIFEST` to use a fork's
 manifest. The `registry` setting defaults to `https://registry.npmjs.org/`.
-Commands explicitly select that registry and the same registry for every
-manifest scope. The plan shows the registry it uses.
+Commands explicitly select that registry. Package commands also pass the
+registry flag for each manifest scope. npm's trust subcommands accept only
+the unscoped registry flag, so they use that flag and the scoped environment
+configuration. The plan shows the registry it uses.
 `reservation_max_age_hours` is a positive integer and defaults to 36.
 
 The script creates the GitHub environment with a custom deployment policy

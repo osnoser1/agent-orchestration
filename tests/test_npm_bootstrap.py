@@ -104,7 +104,7 @@ class BootstrapTests(unittest.TestCase):
             with self.subTest(key=key):
                 (self.home / "calls.jsonl").unlink(missing_ok=True)
                 self.set_registry({NAMES[0]: [{**TRUST, key: value}]})
-                result = self.bootstrap("--renew-trust")
+                result = self.bootstrap("--apply", "--renew-trust")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.writes, [])
                 self.assertEqual(self.plan[0]["trusted_publisher"], "mismatch")

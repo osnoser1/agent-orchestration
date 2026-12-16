@@ -31,7 +31,8 @@ if tool == "npm" and state.get("enforced_registry"):
                         for line in state_path.with_name(".npmrc").read_text().splitlines())
     expected = state["enforced_registry"]
     for key in ["registry", *(f"@{scope}:registry" for scope in state["scopes"])]:
-        assert registry.get("--" + key, local_config[key]) == expected
+        default = os.environ.get(f"npm_config_{key}", local_config[key]) if args[0] == "trust" else local_config[key]
+        assert registry.get("--" + key, default) == expected
 
 
 def save():

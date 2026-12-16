@@ -75,11 +75,14 @@ class NpmCommand:
         self.prefix = prefix
         self.registry = registry
         scopes = sorted({package["name"].split("/", 1)[0] for package in packages})
-        self.flags = [f"--registry={registry}", *(f"--{scope}:registry={registry}" for scope in scopes)]
-        self.env = {**os.environ, "npm_config_registry": registry, "NPM_CONFIG_REGISTRY": registry}
+        self.scope_flags = [f"--{scope}:registry={registry}" for scope in scopes]
+        self.env = {**os.environ, "npm_config_registry": registry, "NPM_CONFIG_REGISTRY": registry,
+                    **{f"npm_config_{scope}:registry": registry for scope in scopes}}
 
     def command(self, *args):
-        return [*self.prefix, *args, *self.flags]
+        """Trust subcommands reject scope flags and use the unscoped registry."""
+        scope_flags = () if args[0] == "trust" else self.scope_flags
+        return [*self.prefix, *args, f"--registry={self.registry}", *scope_flags]
 
     def read(self, command):
         return read(command, self.env, NPM_OPTIONS)
@@ -114,12 +117,12 @@ def view(npm, package, *fields):
         raise Hold(f"could not interpret package metadata for {package}", command) from None
 
 
-def records(data):
+def view_records(data):
     return data if isinstance(data, list) else [data]
 
 
 def has_provenance(data):
-    for entry in records(data):
+    for entry in view_records(data):
         if isinstance(entry, dict) and entry.get("version") == OIDC_MARKER:
             attestations = entry.get("dist.attestations", {})
             provenance = attestations.get("provenance", {}) if isinstance(attestations, dict) else {}
@@ -134,7 +137,7 @@ def reservation_state(npm, name, max_age):
     marker = view(npm, f"{name}@reserved", "version", "dist.attestations")
     if metadata is None:
         return False, False
-    for entry in records(metadata):
+    for entry in view_records(metadata):
         if not isinstance(entry, dict) or not isinstance(entry.get("time"), dict):
             continue
         try:
@@ -221,7 +224,8 @@ def run_pty(npm, command, cwd, retry, capture=False):
                     pass
                 raise
             if process.wait():
-                raise Hold("npm command failed; rerun to inspect current state", retry)
+                raise Hold("npm command failed; rerun to inspect current state",
+                           command if capture else retry)
             return output.decode("utf-8", errors="replace").replace("\r\n", "\n")
     except OSError:
         raise Hold("could not run npm command", command) from None
@@ -285,7 +289,7 @@ def environment(target, apply):
         return environment_failure(list_rules, result)
     try:
         policies = [{key: rule.get(key) for key in RELEASE_POLICY}
-                    for page in records(json.loads(result.stdout)) for rule in page["branch_policies"]]
+                    for page in view_records(json.loads(result.stdout)) for rule in page["branch_policies"]]
     except (AttributeError, KeyError, TypeError, ValueError):
         raise Hold("could not interpret GitHub deployment policies", list_rules) from None
     if policies == [RELEASE_POLICY]:
@@ -306,6 +310,17 @@ def environment_failure(command, result):
     raise Hold("could not configure GitHub environment", command)
 
 
+def npm_authenticated(npm):
+    whoami = npm.command("whoami", "--json")
+    identity = npm.read(whoami)
+    if identity.returncode:
+        if error_code(identity) in ("ENEEDAUTH", "E401"):
+            print(f"need: {shlex.join(npm.command('login', '--auth-type=web'))}")
+            return False
+        raise Hold("npm could not check authentication", whoami)
+    return True
+
+
 def bootstrap(args, retry):
     try:
         prefix = shlex.split(os.environ.get("AO_NPM_COMMAND", "")) or DEFAULT_NPM_COMMAND
@@ -318,13 +333,8 @@ def bootstrap(args, retry):
         raise Hold("invalid package manifest; correct its path or contents", retry) from None
 
     npm = NpmCommand(prefix, registry, packages)
-    whoami = npm.command("whoami", "--json")
-    identity = npm.read(whoami)
-    if identity.returncode:
-        if error_code(identity) in ("ENEEDAUTH", "E401"):
-            print(f"need: {shlex.join(npm.command('login', '--auth-type=web'))}")
-            return 1
-        raise Hold("npm could not check authentication", whoami)
+    if not npm_authenticated(npm):
+        return 1
 
     plan = []
     due = []
@@ -349,7 +359,7 @@ def bootstrap(args, retry):
             action = "deprecate-placeholder"
         plan.append((package, exists, deprecate, status, ids if renew else []))
         print(json.dumps({"name": name, "registry": registry, "exists_on_npm": exists,
-                          "latest_is_placeholder": PLACEHOLDER in records(version),
+                          "latest_is_placeholder": PLACEHOLDER in view_records(version),
                           "trusted_publisher": status, "action": action}))
 
     if mismatch:
