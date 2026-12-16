@@ -52,41 +52,6 @@ class _LandingPolicy(NamedTuple):
     queue: bool
     target_policy: dict
 
-def _target_hold(core, a, target, gate, replay, repo_dir):
-    """Hold landing until the target is a fetched, known tip that contains the review base."""
-    retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
-    if target.kind == "stale":
-        print(f"target stale: run {target.fix}")
-        mode = ("--plan",) if core._opt_bool(a, "plan") else ()
-        merge_base = core.shlex.join(("git", "-C", repo_dir, "merge-base", f"{target.remote}/{target.branch}", target.head))
-        retry = core._land_check_command(a, *mode, omit=("base",)) + f' --base "$({merge_base})"'
-        raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {target.fix}, then run {retry}")
-    if target.kind == "no-remote":
-        if core._opt_str(a, "repo_name") and core._git(repo_dir, "rev-parse", "--git-dir")[0]:
-            raise ValueError("pass a git checkout with --repo-dir")
-        print(f"hold landing; {target.reason}")
-        if not target.setup:
-            return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
-                             f"and fetch its default branch, then {retry}")
-    elif target.kind in ("remote", "head", "moved"):
-        adapter = "rerun with --adapter github to read the live base branch"
-        if not target.fix:
-            return gate.hold("target-tip-unknown", f"hold landing; {target.reason}" + (f"; {adapter}" if target.adapter else ""))
-        if target.adapter:
-            print(f"alternative: {adapter}")  # Keep the action's retry a command that parses as printed.
-        return gate.hold("target-tip-unknown", f"hold landing; {target.reason}; run {target.fix}, then run {retry}")
-    elif target.kind == "default":
-        print("hold landing; determine the target tip by fetching the default branch, or rerun with --adapter github")
-    else:
-        print("hold landing; determine the target tip by fetching the target branch")
-    action = f"({target.setup}) && {retry}"
-    if len("action: " + action) > 350:
-        print(f"setup: ({target.setup})")
-        print(f"retry: {retry}")
-        action = "run the setup command above, then the retry command above"
-    return gate.hold("target-tip-unknown", action)
-
-
 def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
     replay = argparse.Namespace(**vars(a))
@@ -123,12 +88,12 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
-        target = core._sibling_module("orch_gate_target").resolve_target(
-            core, a, repo_dir, view, state=prepared.state if prepared else None)
+        reader = core._sibling_module("orch_gate_target")
+        target = reader.gather(core, a, repo_dir, view, state=prepared.state if prepared else None)
         if infer and target.tip and not target.base:
             raise ValueError("pass --base and a checkout containing the head and a unique merge base")
-        if not target.fresh or target.moved:
-            return _target_hold(core, a, target, gate, replay, repo_dir)
+        if (held := reader.admit(core, a, target, gate, replay, repo_dir)) is not None:
+            return held
         for warning in target.warnings:
             print(f"warning: {warning}")
         if target.error:
@@ -259,94 +224,25 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         ledger_path=path, options=options, required=required,
     )
 
-_AUTO_GLOBS = (
-    ".github/workflows/**", ".gitea/workflows/**", ".forgejo/workflows/**", ".gitlab-ci.yml",
-    ".circleci/config.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**",
-    ".travis.yml", "Jenkinsfile", ".claude/settings*.json", ".claude/hooks/**", ".codex/**", ".pi/**",
-    ".cursor/hooks.json", ".gemini/settings.json", ".husky/**", ".githooks/**", ".pre-commit-config.yaml",
-    "lefthook*.yml", "lefthook*.yaml", ".lefthook*.yml", ".lefthook*.yaml",
-)
-
-
-def _auto_path(path):
-    if re.search(r"(?:^|/)(?:docs?|tests?|__tests__|fixtures)(?:/|$)|\.(?:md|rst|txt)$", path, re.I):
-        return False
-    if path.startswith((".codex/", ".pi/")) and "/hooks/" not in path:
-        return not re.search(r"(?:^|/)(?:test_|[^/]+[.-](?:spec|test)\.)", path, re.I)
-    return True
-
-
-def risk_path_matcher(core, policy):
-    """Compile explicit rules and opt-in classes once for landing or retro classification."""
-    rules = policy.get("High risk", [])
-    globs = [rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "glob"]
-    sources = {rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "source"}
-    auto = _AUTO_GLOBS if core._sibling_module("orch_review_policy").auto_activating(policy) else ()
-    if not (globs or sources or auto):
-        return None
-    patterns = [core._glob_re(glob) for glob in globs]
-    automatic = [core._glob_re(glob) for glob in auto]
-
-    def matches(path, subtree=False):
-        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
-            return True
-        active = automatic and _auto_path(path)
-        if active and any(pattern.fullmatch(path) for pattern in automatic):
-            return True
-        return subtree and _gitlink_is_high_risk(core, path, [*globs, *auto] if active else globs, sources)
-
-    return matches
-
-
 def _landing_high_risk(core, a, root, policy):
     if a.risk == "high":
         return True
-    matches = risk_path_matcher(core, policy)
+    paths = core._sibling_module("orch_risk_paths")
+    matches = paths.risk_path_matcher(core, policy)
     if not matches:
         return False
     base = core._review_commit(root, core._opt_str(a, "base"))
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
-    return _matches_diff(core, root, matches, base, head)
-
-
-def high_risk_diff(core, root, policy, base, head):
-    """Return whether the policy's High risk rules match the committed diff, whatever risk was passed."""
-    matches = risk_path_matcher(core, policy)
-    return bool(matches) and _matches_diff(core, root, matches, base, head)
-
-
-def _matches_diff(core, root, matches, base, head):
     try:
-        rc, changed = core._git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
-                           "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
-    except UnicodeDecodeError:
-        raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
-    if rc:
-        raise ValueError("restore access to the committed diff and rerun the command")
-    parts = changed.split("\0")[:-1]
-    if len(parts) % 2:
-        raise ValueError("restore access to the committed diff and rerun the command")
-    return any(matches(path, "160000" in metadata.removeprefix(":").split()[:2])
-               for metadata, path in zip(parts[::2], parts[1::2]))
-
-
-def _gitlink_is_high_risk(core, path, globs, sources):
-    # A gitlink records a whole subtree. Match when the glob can reach the subtree or any ancestor of a match.
-    if any(source.startswith(path + "/") for source in sources):
-        return True
-    for glob in globs:
-        if core._glob_re(glob).fullmatch(path + "/"):
-            return True
-        parts = glob.split("/")
-        if any(core._glob_re("/".join(parts[:index]), subtree=False).fullmatch(path)
-               for index in range(1, len(parts))):
-            return True
-        prefix, cross_dirs, _ = glob.partition("**")
-        if cross_dirs and core._glob_re(prefix + "**").fullmatch(path + "/"):
-            return True
-    return False
+        return paths.diff_matches(core, root, matches, base, head)
+    except paths.UndecodablePath:
+        retry = core._land_check_command(a, "--risk", "high", omit=("risk",))
+        raise ValueError("a changed path is not valid UTF-8, so High risk rules cannot classify the diff; "
+                         f"land it as high risk: run {retry}") from None
+    except paths.UnclassifiedDiff:
+        raise ValueError("restore access to the committed diff and rerun the command") from None
 
 def _read_review_attestation(core, a):
     path = core._opt_str(a, "attestation")

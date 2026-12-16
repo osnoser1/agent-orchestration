@@ -20,8 +20,6 @@ try:
         _landing_repo_identity as _landing_repo_identity,
         _landing_policy as _landing_policy,
         _landing_high_risk as _landing_high_risk,
-        high_risk_diff as high_risk_diff,
-        _gitlink_is_high_risk as _gitlink_is_high_risk,
         _read_review_attestation as _read_review_attestation,
         _review_signal as _review_signal,
     )
@@ -38,8 +36,6 @@ except ModuleNotFoundError:
     _landing_repo_identity = _module._landing_repo_identity
     _landing_policy = _module._landing_policy
     _landing_high_risk = _module._landing_high_risk
-    high_risk_diff = _module.high_risk_diff
-    _gitlink_is_high_risk = _module._gitlink_is_high_risk
     _read_review_attestation = _module._read_review_attestation
     _review_signal = _module._review_signal
 

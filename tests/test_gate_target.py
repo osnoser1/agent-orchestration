@@ -1,11 +1,13 @@
 """Target projection and consumer contracts for #991 amendment 8."""
 
-from contextlib import redirect_stderr
+import argparse
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
 import shlex
 import unittest
+from unittest.mock import patch
 
 from tools import gate_diff
 from tests._isolation import isolate_module, run_cli
@@ -165,6 +167,58 @@ class RemoteChoice(unittest.TestCase):
         self.assertEqual(choose(["origin", "upstream"], known={"origin": own}).kind, "head")
 
 
+class Core:
+    """The orchestration core, with chosen attributes and sibling modules replaced."""
+
+    def __init__(self, siblings=(), **attributes):
+        self.siblings, self.attributes = dict(siblings), attributes
+
+    def __getattr__(self, name):
+        return self.attributes[name] if name in self.attributes else getattr(orch, name)
+
+    def _sibling_module(self, name):
+        return self.siblings.get(name) or orch._sibling_module(name)
+
+
+class Totality(unittest.TestCase):
+    """Clarification 11: select and review-round get a warning and a conservative result, never an error."""
+
+    def test_unresolved_head_keeps_the_checkout_policy_and_names_a_fix(self):
+        tree, absent = "a" * 40, "f" * 40
+        target = gate.project_remote(["origin"], None, (), {}, None, "/repo", None, (tree, "tree"))
+        self.assertEqual((target.kind, target.fresh, target.tip, target.remote), ("unresolved", False, None, "origin"))
+        self.assertEqual(target.warnings, (f"target unknown: --head {tree} is not a commit in this checkout, "
+                                           "so the checkout policy applies",))
+        self.assertEqual(target.setup, f'(cd /repo && test "$(git write-tree)" = {tree} && git commit)')
+        self.assertEqual(target.resolve, "git -C /repo rev-parse HEAD")
+        fetch = gate.project_head("origin", "/repo", absent, "absent")
+        self.assertEqual((fetch.fix, fetch.resolve), (f"git -C /repo fetch origin {absent}", ""))
+        other = gate.project_head("origin", "/repo", "topic", "other")
+        self.assertEqual(other.resolve, "git -C /repo rev-parse --verify --end-of-options 'topic^{commit}'")
+        self.assertEqual(gate.project_remote([], None, (), {}, None, "/repo", None, (tree, "tree")).kind, "no-remote")
+
+    def test_gather_turns_a_failure_into_an_unknown_target(self):
+        a = argparse.Namespace(head="f" * 40, base=None, ref="EX-7", forge_state=None, text_only=False)
+        failing = Core(_review_commit=lambda root, value: (_ for _ in ()).throw(TypeError("expected str, not NoneType")))
+        target = gate.gather(failing, a, "/nonexistent", {})
+        self.assertEqual((target.kind, target.fresh, target.tip, target.remote), ("unreadable", False, None, None))
+        self.assertIn("target facts are unreadable (TypeError: expected str, not NoneType)", target.warnings[0])
+
+    def test_promote_counts_an_unclassified_diff_as_high_risk(self):
+        paths = orch._sibling_module("orch_risk_paths")
+        policy = json.dumps({"High risk": [{"kind": "glob", "value": "index.txt"}]})
+        target = gate.Target("origin", "H", "B", tip="T", fresh=True, effective=policy)
+        for error in (paths.UndecodablePath("a changed path is not valid UTF-8"), OSError("git is missing")):
+            a = argparse.Namespace(risk="low")
+            with (self.subTest(error=error), patch.object(paths, "diff_matches", side_effect=error),
+                  redirect_stdout(io.StringIO()) as out):
+                self.assertTrue(gate.promote(Core({"orch_risk_paths": paths}), a, "/repo", target, "B", "H"))
+            self.assertEqual(a.risk, "high")
+            self.assertIn("cannot classify the reviewed diff with target High risk rules", out.getvalue())
+            self.assertIn(str(error), out.getvalue())
+            self.assertNotIn("risk promoted", out.getvalue())
+
+
 class Consumers(unittest.TestCase):
     def test_recoverable_targets_warn_all_consumers(self):
         root = Path(__file__).resolve().parents[1]
@@ -200,6 +254,29 @@ class Consumers(unittest.TestCase):
         already = rows["already"][2]
         self.assertIn("alternative: rerun with --adapter github", "\n".join(already["output"]))
         self.assertEqual(gate_diff.action_commands(already["text"])["land-check"][-2:], ["--catalog", "catalog.yaml"])
+
+    def test_failure_input_holds_print_commands_that_parse(self):
+        root, parser = Path(__file__).resolve().parents[1], orch.build_parser()
+        for name in ("head-tree", "head-unfetched", "non-utf8-path"):
+            story = json.loads((root / gate_diff.STORIES / f"input-{name}.json").read_text())
+            row = gate_diff.replay_story(root, root, story, invoke=run_cli)[-1]
+            self.assertEqual(row["rc"], 3, name)
+            lines = [line.replace("<workspace>/checkout", str(root)) for line in row["output"]]
+            retry = next((line.removeprefix("retry: ") for line in lines if line.startswith("retry: ")), None)
+            if retry is None:
+                retry = "orch.py " + lines[-1].split(" run orch.py ", 1)[1]
+            args = shlex.split(retry)
+            self.assertEqual(args[0], "orch.py", name)
+            args[args.index("--repo") + 1] = str(root)  # The replay passed the checkout relative to its workspace.
+            with redirect_stderr(io.StringIO()):
+                parsed = parser.parse_args(args[1:])
+            self.assertEqual(parsed.cmd, "land-check")
+            if name == "non-utf8-path":
+                self.assertEqual(parsed.risk, "high")
+            else:
+                setup = next(line.removeprefix("setup: ") for line in lines if line.startswith("setup: "))
+                self.assertIn("git write-tree" if name == "head-tree" else "fetch origin", setup)
+                self.assertEqual(parsed.head, f'$(git -C {root} rev-parse HEAD)' if name == "head-tree" else "f" * 40)
 
     def test_invalid_target_requires_cross_family_even_for_low_risk_repairs(self):
         root = Path(__file__).resolve().parents[1]

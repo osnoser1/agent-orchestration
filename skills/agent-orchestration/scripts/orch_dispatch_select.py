@@ -518,7 +518,7 @@ def _selection_hold(core, a, gate, ref, history):
         root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
         assets = core._assets_at(gate.ap)
         target = reader.review(core, a, root, assets)
-        base = target.base and core._landing_preflight._landing_merge_base(core, root, target.base, target.head)
+        base = reader.merge_base(core, root, target.base, target.head)
         # Evaluate the target's High risk rules even when --risk high was passed, as a printed retry does.
         matched = reader.promote(core, a, root, target, base, target.head)
     if core._opt_bool(a, "final_review"):

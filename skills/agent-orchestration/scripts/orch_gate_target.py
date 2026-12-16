@@ -1,10 +1,13 @@
-"""Resolve the review target once for select, review-round and land-check.
+"""Gather the review target for select, review-round and land-check; only land-check admits it.
 
 The target is the known base_ref of the forge item, else the chosen remote's default branch.
 Other fetched branches are never consulted (#991 amendment 8). An authoritative SHA from forge
 state or the remote's advertised default overrides the local remote-tracking ref (clarification
-10). `_gather` reads Git; the decisions in `remote_choice`, `project_target` and `project_remote`
-are pure.
+10). `gather` and `promote` never raise (clarification 11). A fact Git cannot give becomes a
+warning and a conservative result: an unknown target keeps the checkout policy, and a diff that
+cannot be classified counts as high risk. select and review-round use only those two functions
+and therefore never hold on target facts. `admit` is land-check's hold on the same facts. The
+decisions in `remote_choice`, `project_target`, `project_remote` and `project_head` are pure.
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ class Target(NamedTuple):
     kind: str = ""
     moved: bool = False
     adapter: bool = False
+    resolve: str = ""  # Prints the commit to pass as --head when --head is not one.
 
     @property
     def policy(self):
@@ -121,8 +125,25 @@ def project_target(facts, head, root):
     return target._replace(fresh=True)
 
 
-def project_remote(names, preferred, matches, facts, head, root, repo=None):
-    """Return the projection, or the name of the next remote whose facts are needed."""
+def project_head(remote, root, value, shape):
+    """Decide for a --head that is not a commit: `shape` is tree, absent (a full SHA) or other."""
+    reason = f"--head {value} is not a commit in this checkout"
+    target = Target(remote, None, None, kind="unresolved", reason=reason,
+                    warnings=(f"target unknown: {reason}, so the checkout policy applies",))
+    quoted = shlex.quote(value)
+    if shape == "tree":
+        setup = f'(cd {shlex.quote(root)} && test "$(git write-tree)" = {quoted} && git commit)'
+        return target._replace(setup=setup, resolve=_git_fix(root, "rev-parse", "HEAD"))
+    if shape == "absent":
+        return target._replace(fix=_git_fix(root, "fetch", remote, value))
+    return target._replace(resolve=_git_fix(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}"))
+
+
+def project_remote(names, preferred, matches, facts, head, root, repo=None, unresolved=None):
+    """Return the projection, or the name of the next remote whose facts are needed.
+
+    `unresolved` is the (value, shape) of a --head that is not a commit.
+    """
     remote, anchored = remote_choice(names, preferred, matches)
     warnings = ()
     if preferred and preferred not in names and not matches:
@@ -141,6 +162,8 @@ def project_remote(names, preferred, matches, facts, head, root, repo=None):
         reason = "set preferences.prod_remote to one of " + ", ".join(matches or names)
         return Target(None, head, None, kind="remote", reason=reason,
                       warnings=warnings + (f"target remote unknown; {reason}",))
+    if unresolved:
+        return project_head(remote, root, *unresolved)
     if remote not in facts:
         return remote
     result = project_target(facts[remote], head, root)
@@ -208,6 +231,26 @@ def _ancestor(core, root, older, newer):
     return older == newer or not core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", older, newer)[0]
 
 
+def merge_base(core, root, left, right):
+    """Return the unique merge base of two commits, else None."""
+    if not (left and right):
+        return None
+    rc, out = core._git(root, "--no-replace-objects", "merge-base", "--all", left, right)
+    base = out.strip()
+    return base if rc == 0 and core.COMMIT_SHA.fullmatch(base) else None
+
+
+def _head_shape(core, root, value):
+    """Classify a --head that is not a commit, for land-check's fix."""
+    sha = value.lower()
+    if not core.COMMIT_SHA.fullmatch(sha):
+        return value, "other"
+    rc, kind = core._git(root, "--no-replace-objects", "cat-file", "-t", sha)
+    if rc:
+        return sha, "absent"
+    return sha, "tree" if kind.strip() == "tree" else "other"
+
+
 def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=False):
     """Read one remote's target facts; `authority` is the forge base SHA for `base_ref`, if any."""
     prefix = f"refs/remotes/{remote}/"
@@ -231,7 +274,7 @@ def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=
     if base:
         contains, on_head = _ancestor(core, root, base, tip), not head or _ancestor(core, root, base, head)
     else:
-        base = core._landing_preflight._landing_merge_base(core, root, tip, head) if head else None
+        base = merge_base(core, root, tip, head)
         contains, on_head = bool(base), True
     policy, error = _policy(core, root, tip, detail=detail)
     return facts._replace(base=base, contains_base=contains, base_on_head=on_head, policy=policy, error=error,
@@ -257,8 +300,19 @@ def _forge_base(core, state):
     return base.lower() if isinstance(base, str) and core.COMMIT_SHA.fullmatch(base.lower()) else None
 
 
-def resolve_target(core, a, root, assets, *, state=None):
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+def gather(core, a, root, assets, *, state=None):
+    """Return the target; never raise. A failure becomes an unknown target with a warning."""
+    try:
+        return _resolve_target(core, a, root, assets, state)
+    except Exception as exc:  # Clarification 11: only land-check may hold on target facts.
+        reason = f"target facts are unreadable ({type(exc).__name__}: {core._shown(str(exc), 120)})"
+        return Target(None, None, None, kind="unreadable", reason=reason,
+                      warnings=(f"target unknown: {reason}, so the checkout policy applies",))
+
+
+def _resolve_target(core, a, root, assets, state):
+    value = core._opt_str(a, "head") or "HEAD"
+    head = core._review_commit(root, value)
     supplied = core._opt_str(a, "base")
     base = core._review_commit(root, supplied) if supplied and supplied != "HEAD" else None
     ref = core._opt_str(a, "ref") or ""
@@ -269,9 +323,10 @@ def resolve_target(core, a, root, assets, *, state=None):
     matches = tuple(core._checkout_forge_remotes(root, item.repo, raw)) if item else ()
     preferred = core._preference(assets, "prod_remote")
     detail = core._opt_bool(a, "text_only")
+    unresolved = None if head else _head_shape(core, root, value)
     facts = {}
     while True:
-        decision = project_remote(names, preferred, matches, facts, head, root, item.repo if item else None)
+        decision = project_remote(names, preferred, matches, facts, head, root, item.repo if item else None, unresolved)
         if isinstance(decision, Target):
             return decision
         facts[decision] = _gather(core, root, decision, head, base, state.get("base_ref"), _forge_base(core, state),
@@ -280,7 +335,7 @@ def resolve_target(core, a, root, assets, *, state=None):
 
 def review(core, a, root, assets):
     """Non-admitting commands warn on missing target facts and keep the checkout policy."""
-    target = resolve_target(core, a, root, assets)
+    target = gather(core, a, root, assets)
     for warning in target.warnings:
         print(f"warning: {warning}")
     if target.fresh and not target.error:
@@ -290,13 +345,23 @@ def review(core, a, root, assets):
 
 
 def promote(core, a, root, target, base, head):
-    """Return whether a known target tip's High risk rules match the reviewed diff, and raise risk if so."""
+    """Return whether a known target tip's High risk rules match the reviewed diff, and raise risk if so.
+
+    Never raise: a diff the rules cannot classify counts as a match (clarification 11).
+    """
     if not (base and head and target and target.tip):
         return False
-    if not core._landing_check.high_risk_diff(core, root, target.policy, base, head):
-        return False
-    if core._opt_str(a, "risk") != "high":
-        print("risk promoted to high by target High risk rules")
+    try:
+        paths = core._sibling_module("orch_risk_paths")
+        matches = paths.risk_path_matcher(core, target.policy)
+        if not (matches and paths.diff_matches(core, root, matches, base, head)):
+            return False
+        if core._opt_str(a, "risk") != "high":
+            print("risk promoted to high by target High risk rules")
+    except Exception as exc:  # Land-check, not review, holds on an unclassified diff.
+        detail = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+        print(f"warning: cannot classify the reviewed diff with target High risk rules "
+              f"({core._shown(detail, 120)}); treating risk as high")
     a.risk = "high"
     return True
 
@@ -305,3 +370,60 @@ def round_target(core, a, root, assets):
     if not a.cap and (a.base or a.brief):
         return review(core, a, root, assets)
     return None
+
+
+def admit(core, a, target, gate, replay, repo_dir):
+    """Hold landing until the target is a fetched, known tip that contains the review base.
+
+    Only land-check calls this. It returns None to admit the target, else the hold's exit code.
+    """
+    if target.fresh and not target.moved:
+        return None
+    retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
+    if target.kind == "unresolved":
+        if target.resolve:
+            head = core._land_check_command(replay, "--repo", repo_dir, omit=("repo", "head"))
+            retry = f'{head} --head "$({target.resolve})"'
+        return _hold_steps(gate, target.reason, (target.setup or target.fix, retry))
+    if target.kind == "unreadable":
+        return gate.hold("target-tip-unknown", f"hold landing; {target.reason}; run {retry}")
+    if target.kind == "stale":
+        print(f"target stale: run {target.fix}")
+        mode = ("--plan",) if core._opt_bool(a, "plan") else ()
+        merge_base = core.shlex.join(("git", "-C", repo_dir, "merge-base", f"{target.remote}/{target.branch}", target.head))
+        retry = core._land_check_command(a, *mode, omit=("base",)) + f' --base "$({merge_base})"'
+        raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {target.fix}, then run {retry}")
+    if target.kind == "no-remote":
+        if core._opt_str(a, "repo_name") and core._git(repo_dir, "rev-parse", "--git-dir")[0]:
+            raise ValueError("pass a git checkout with --repo-dir")
+        print(f"hold landing; {target.reason}")
+        if not target.setup:
+            return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
+                             f"and fetch its default branch, then {retry}")
+    elif target.kind in ("remote", "head", "moved"):
+        adapter = "rerun with --adapter github to read the live base branch"
+        if not target.fix:
+            return gate.hold("target-tip-unknown", f"hold landing; {target.reason}" + (f"; {adapter}" if target.adapter else ""))
+        if target.adapter:
+            print(f"alternative: {adapter}")  # Keep the action's retry a command that parses as printed.
+        return gate.hold("target-tip-unknown", f"hold landing; {target.reason}; run {target.fix}, then run {retry}")
+    elif target.kind == "default":
+        print("hold landing; determine the target tip by fetching the default branch, or rerun with --adapter github")
+    else:
+        print("hold landing; determine the target tip by fetching the target branch")
+    action = f"({target.setup}) && {retry}"
+    if len("action: " + action) > 350:
+        print(f"setup: ({target.setup})")
+        print(f"retry: {retry}")
+        action = "run the setup command above, then the retry command above"
+    return gate.hold("target-tip-unknown", action)
+
+
+def _hold_steps(gate, reason, steps):
+    setup, retry = steps
+    action = f"hold landing; {reason}; run " + (f"{setup} && {retry}" if setup else retry)
+    if setup and len("action: " + action) > 350:
+        print(f"setup: {setup}")
+        print(f"retry: {retry}")
+        action = f"hold landing; {reason}; run the setup command above, then the retry command above"
+    return gate.hold("target-tip-unknown", action)
