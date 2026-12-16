@@ -5,6 +5,7 @@ Refresh test weights from the repository root with:
 The --record-weights fallback records local CPU seconds; do not commit those as CI weights.
 """
 
+import contextlib
 import io
 import json
 import math
@@ -19,6 +20,15 @@ import tempfile
 from time import perf_counter, process_time
 import unittest
 from zipfile import ZipFile
+
+if __package__:
+    from . import suite_weights
+else:
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    _weights_spec = spec_from_file_location("suite_weights", Path(__file__).with_name("suite_weights.py"))
+    suite_weights = module_from_spec(_weights_spec)
+    _weights_spec.loader.exec_module(suite_weights)
 
 try:
     from resource import RUSAGE_CHILDREN, getrusage
@@ -462,17 +472,11 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
         if missing > missing_weight_warning:
             out(f"warning: {CI_WEIGHT_REFRESH}")
     if "timings" in result:
-        try:
-            weights = json.loads((Path(root) / "tools/suite-weights.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            weights = {}
-        if not isinstance(weights, dict):
-            weights = {}
+        weights = suite_weights.partition_weights(Path(root) / suite_weights.SUITE_WEIGHTS)
         for name, cpu_time in sorted(result["timings"].items()):
             weight = weights.get(name)
-            recorded = type(weight) in (int, float)
-            if cpu_time > (max(3 * weight, weight + 10) if recorded else 10):
-                label = f"weight {weight:.2f} s" if recorded else "unweighted"
+            if cpu_time > (max(3 * weight, weight + 10) if weight is not None else 10):
+                label = f"weight {weight:.2f} s" if weight is not None else "unweighted"
                 out(f"warning: {name} used {cpu_time:.2f} s CPU ({label}); investigate the test or {CI_WEIGHT_REFRESH}")
     out(f"CPU breakdown: {test_cpu:.2f} s in tests, {outside_cpu:.2f} s outside tests")
     slowest = result["slow_cpu"] if failed and child_cpu else result["slow_wall"]
@@ -568,45 +572,19 @@ class ProfiledSuite(unittest.TestSuite):
         self.fixtures.append((suite_cpu() - started, f"class setup {cls.__module__}.{cls.__qualname__}"))
 
 
-BEHAVIOUR_CASE_SECONDS = 4.0
-BEHAVIOUR_CASE_PREFIXES = (
-    "test_repo_output_contract.RepoContract.test_behaviour_case_",
-    "test_repo_output_contract.RepoContract.test_behaviour_workflow_",
-)
-EMPTY_SUITE_TEST_SECONDS = 0.01
-
-
-def suite_assignments(weights, count, *, test_ids=None):
-    """Place recorded tests by descending cost, then unweighted tests by ID."""
-    test_ids = weights.keys() if test_ids is None else set(test_ids)
-    recorded = {name: weight for name, weight in weights.items() if name in test_ids}
-    ordered = sorted(recorded.items(), key=lambda item: (-item[1], item[0]))
-    missing = sorted(test_ids - recorded.keys())
-    if missing:
-        module_weights = {}
-        for name, weight in recorded.items():
-            module = name.rsplit(".", 2)[0]
-            module_weights.setdefault(module, []).append(weight)
-        medians = {module: statistics.median(values) for module, values in module_weights.items()}
-        fallback = statistics.median(recorded.values()) if recorded else EMPTY_SUITE_TEST_SECONDS
-        ordered.extend((name, BEHAVIOUR_CASE_SECONDS if name.startswith(BEHAVIOUR_CASE_PREFIXES)
-                        else medians.get(name.rsplit(".", 2)[0], fallback)) for name in missing)
-
-    loads = [0.0] * count
-    assignments = {}
-    for name, weight in ordered:
-        shard = min(range(count), key=lambda i: (loads[i], i))
-        assignments[name] = shard
-        loads[shard] += weight
-    return assignments
-
-
-def suite_shard(suite, index, count):
+def suite_shard(suite, index, count, *, weights=None):
     if count == 1:
         return ProfiledSuite(test_cases(suite))
-    weights = json.loads(Path(__file__).with_name("suite-weights.json").read_text(encoding="utf-8"))
+    root = Path(__file__).resolve().parents[1]
+    if weights is None:
+        weights = suite_weights.partition_weights(root / suite_weights.SUITE_WEIGHTS)
+    try:
+        default = suite_weights.unweighted_default(suite_weights.read_policy(root / "tools/versions.json"))
+    except (OSError, ValueError, RecursionError):
+        default = None
     cases = [(test.id(), test) for test in test_cases(suite)]
-    assignments = suite_assignments(weights, count, test_ids=(name for name, _ in cases))
+    estimates = suite_weights.estimates(weights, (name for name, _ in cases), unweighted_seconds=default)
+    assignments, _ = suite_weights.partition(estimates, count)
     return ProfiledSuite(test for name, test in cases if assignments[name] == index - 1)
 
 
@@ -623,50 +601,37 @@ def run_suite(root, index, count, *, full=False):
     return json.loads(result.stdout)
 
 
-def unweighted_count(test_ids, weights_path):
-    # A missing or unreadable weights file must not block --record-weights from rewriting it.
-    try:
-        weights = json.loads(weights_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        weights = {}
-    return sum(test_id not in weights for test_id in test_ids)
-
-
 def profile_suite(index, count, weights_path=None):
-    import contextlib
-
     cpu = suite_cpu()
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
         discovered = unittest.defaultTestLoader.discover("tests")
         cases = list(test_cases(discovered))
-        missing_weights = unweighted_count(
-            (case.id() for case in cases), Path(__file__).with_name("suite-weights.json"))
-        suite = suite_shard(discovered, index, count)
+        weights = suite_weights.partition_weights(Path(__file__).with_name("suite-weights.json"))
+        suite = suite_shard(discovered, index, count, weights=weights)
         result = unittest.TextTestRunner(stream=stream, resultclass=TimedResult).run(suite)
     if not result.wasSuccessful():
         print(stream.getvalue(), file=sys.stderr)
         return 1
+    timings = {name: round(cpu, 6) for _, cpu, name in result.timings}
     if weights_path is not None:
-        weights = {name: round(cpu, 6) for _, cpu, name in result.timings}
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=weights_path.parent,
                                          delete=False) as output:
             tmp = Path(output.name)
             try:
-                json.dump(weights, output, indent=2, sort_keys=True)
+                json.dump(timings, output, indent=2, sort_keys=True)
                 output.write("\n")
                 output.close()
                 tmp.replace(weights_path)
             finally:
-                if tmp.exists():
-                    tmp.unlink()
+                tmp.unlink(missing_ok=True)
     print(json.dumps({
-        "timings": {name: round(cpu, 6) for _, cpu, name in result.timings},
+        "timings": timings,
         "cpu": suite_cpu() - cpu,
         "metric": "suite CPU" if getrusage is not None else "parent CPU",
         "count": result.testsRun,
         "discovered": len(cases),
-        "missing_weights": missing_weights,
+        "missing_weights": sum(case.id() not in weights for case in cases),
         "test_cpu": sum(cpu for _, cpu, _ in result.timings),
         "fixtures": sorted(suite.fixtures, reverse=True),
         "slow_wall": sorted(result.timings, reverse=True)[:5],

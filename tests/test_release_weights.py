@@ -24,6 +24,9 @@ class ReleaseWeightsTest(unittest.TestCase):
         write(root, path, json.dumps({"a": 1.0}))
         config = json.loads(Path(root, repo.VERSIONS_PATH).read_text())
         config["release"] = {"mode": "pr", "weight_shards": 1, "weight_threshold_seconds": 0.5}
+        if case == "count rises":
+            del config["release"]["weight_shards"]
+            config["unit_shards"] = {"target_seconds": 1, "min_count": 1}
         if case == "invalid":
             config["release"]["weight_threshold_seconds"] = -1
         if case == "invalid_shards":
@@ -49,7 +52,8 @@ class ReleaseWeightsTest(unittest.TestCase):
                 return 0, json.dumps([base])
             if "--record-weights-from-ci" in argv:
                 attempts.append(argv[-1])
-                Path(cwd, path).write_text("malformed" if case == "malformed" else json.dumps({"a": 1.1 if case == "small" else 3.0}))
+                weights = {"a": 1.1 if case in ("small", "count rises") else 3.0}
+                Path(cwd, path).write_text("malformed" if case == "malformed" else json.dumps(weights))
                 return (124, "timeout") if case == "timeout" else (0, "recorded")
             return None
 
@@ -66,6 +70,10 @@ class ReleaseWeightsTest(unittest.TestCase):
             self.assertEqual(attempts, ["123"])
             self.assertTrue(repo.repo_release.mechanical_release(root, base,
                 repo.repo_release.changed_paths(root, base, release, repo.sh), repo.sh, release))
+        elif case == "count rises":
+            self.assertEqual(content, {"a": 1.1})
+            self.assertIn("1 → 2 shards; CI run 123", body)
+            self.assertEqual(attempts, ["123"])
         else:
             self.assertEqual(content, {"a": 1.0})
             self.assertTrue(any("suite weights refresh skipped" in line for line in lines), lines)
@@ -85,6 +93,9 @@ class ReleaseWeightsTest(unittest.TestCase):
 
     def test_under_threshold(self):
         self.exercise("small")
+
+    def test_shard_count_change_refreshes_weights_even_under_threshold(self):
+        self.exercise("count rises")
 
     def test_failure_does_not_block(self):
         self.exercise("failure")
@@ -170,14 +181,12 @@ class ReleaseWeightsTest(unittest.TestCase):
                     from tools.repo_versions import recorded_release
                     self.assertTrue(recorded_release(root, repo.sh, base, group, merge_group=True))
 
-    def test_workflow_matrix_default_and_override(self):
+    def test_release_uses_computed_count_unless_overridden(self):
         from tools.repo_release_weights import release_shards
-        workflow = 'matrix:\n  shard: ["1/2", "2/2"]\n'
-        self.assertEqual(release_shards({}, workflow), 2)
-        self.assertEqual(release_shards({"weight_shards": 3}, ""), 3)
-        for invalid in ('', '  shard: ["1/2", "1/2"]', '  shard: ["1/2", "2/3"]'):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                release_shards({}, invalid)
+        weights = {"a": 250, "b": 0.1}
+        self.assertEqual(release_shards({}, weights), 5)
+        self.assertEqual(release_shards({"unit_shards": {"target_seconds": 50}}, weights), 6)
+        self.assertEqual(release_shards({"release": {"weight_shards": 3}}, weights), 3)
 
     def test_retry_recovers_source_run_from_release_commit(self):
         root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
