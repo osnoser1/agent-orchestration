@@ -116,10 +116,12 @@ class History:
             parents = self.parents(name, spec)
             self.git("checkout", "--detach", parents[0] if parents else self.base)
             policy.write_text(spec["policy"], encoding="utf-8")
-            self.git("add", ".agents/orchestration.md")
+            if "index" in spec:
+                (self.repo / "index.txt").write_text(spec["index"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md", "index.txt")
             tree = self.git("write-tree")
             self.names[name] = self.git("commit-tree", tree, *(arg for sha in parents for arg in ("-p", sha)), "-m", name)
-            self.git("restore", "--staged", "--worktree", ".agents/orchestration.md")
+            self.git("restore", "--staged", "--worktree", ".agents/orchestration.md", "index.txt")
             self.git("checkout", "--detach", self.head)
         if shallow := topology.get("shallow"):
             if not isinstance(shallow, list) or not all(name in self.names for name in shallow):
@@ -138,7 +140,7 @@ class History:
         for remote, spec in topology.get("advertised", {}).items():
             self.advertise(remote, spec)
         if rows := story.get("initial_rows"):
-            (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            (cwd / "ledger.jsonl").write_text("".join(self.expand(json.dumps(row)) + "\n" for row in rows))
         self.actions = {}
         self.follow_dir = None
         self.cycles = {}
