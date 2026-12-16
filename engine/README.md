@@ -245,6 +245,22 @@ Disconnecting releases the waiting slot. HTTP limits headers, requests and
 idle sockets to five seconds. SIGHUP, SIGINT and SIGTERM remove the socket
 and HTTP discovery file.
 
+### Daemon client probe
+
+From `engine/`, run `pnpm test:daemon-native` with the native build tools
+installed. The test builds a stripped probe with Node islands disabled, runs
+it outside the source directory and checks the two frames at a private socket.
+
+Run `pnpm bench:daemon-client` for three interleaved Node and compiled runs at
+niceness 19 against the foreground daemon. Each run discards 100 warmups,
+times 1,000 fresh UDS connections and checks the replies against direct
+dispatch. The script reports nearest-rank p50, p95 and p99 in milliseconds,
+with separate 20-sample startup and one-shot RPC timings. The warm p50 must be
+below 1 ms in each run. The probe takes an explicit matching engine directory
+and a mode (`identity`, `startup`, `request` or `bench`). For a custom run
+pass the JSON-RPC request, sample count and warmup count as positional
+arguments after `bench` (defaults are one sample and zero warmups).
+
 ## Private hybrid diagnostic
 
 All public commands entered through `orch.py` stay in Python. The
@@ -317,19 +333,3 @@ scanners on the same two-million-row fixtures and fails on silent fallback.
 Each pair of timings gives the median and nearest-rank p95 in milliseconds.
 The calibration factor is 5.11 ms divided by the median of 31 Python startup
 samples. The cold build uses a separate 300-second admission allowance.
-
-### Daemon client probe
-
-From `engine/`, run `pnpm test:daemon-native` with the native build tools
-installed. The test builds a stripped probe with Node islands disabled, runs
-it outside the source directory and checks the two frames at a private socket.
-
-Run `pnpm bench:daemon-client` for three interleaved Node and compiled runs at
-niceness 19 against the foreground daemon. Each run discards 100 warmups,
-times 1,000 fresh UDS connections and checks the replies against direct
-dispatch. The script reports nearest-rank p50, p95 and p99 in milliseconds,
-with separate 20-sample startup and one-shot RPC timings. The warm p50 must be
-below 1 ms in each run. The probe takes an explicit matching engine directory
-and a mode (`identity`, `startup`, `request` or `bench`). For a custom run
-pass the JSON-RPC request, sample count and warmup count as positional
-arguments after `bench` (defaults are one sample and zero warmups).
