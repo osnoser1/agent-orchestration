@@ -4,9 +4,10 @@ The target is the known base_ref of the forge item, else the chosen remote's def
 Other fetched branches are never consulted (#991 amendment 8). An authoritative SHA from forge
 state or the remote's advertised default overrides the local remote-tracking ref (clarification
 10). `gather` and `promote` never raise (clarification 11). A fact Git cannot give becomes a
-warning and a conservative result: an unknown target keeps the checkout policy, and a diff that
-cannot be classified counts as high risk. select and review-round use only those two functions
-and therefore never hold on target facts. `admit` is land-check's hold on the same facts. The
+warning and a conservative result. An unknown target, an invalid target policy or a reviewed range
+Git cannot verify keeps the checkout policy without promotion, and a diff that cannot be
+classified counts as high risk. select and review-round use only those two functions and
+therefore never hold on target facts. `admit` is land-check's hold on the same facts. The
 decisions in `remote_choice`, `project_target`, `project_remote` and `project_head` are pure.
 """
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 from typing import NamedTuple
@@ -34,6 +36,7 @@ class Facts(NamedTuple):
     error: str = ""
     local: str | None = None
     authority: str | None = None
+    refetch: str = ""  # Restores the tip's tree or policy file when Git cannot read them.
 
     @property
     def moved(self):
@@ -57,12 +60,22 @@ class Target(NamedTuple):
     kind: str = ""
     moved: bool = False
     adapter: bool = False
-    resolve: str = ""  # Prints the commit to pass as --head when --head is not one.
+    resolve: str = ""  # Sets REVIEW_HEAD to the commit to pass as --head, or fails.
+    ask: str = ""  # What the agent must supply before the retry when no command can find it.
+    range_error: str = ""  # Why Git cannot verify the reviewed range from an explicit --base.
 
     @property
     def policy(self):
         # Keep nested repository settings immutable across consumers.
         return json.loads(self.effective)
+
+    @property
+    def reviewable(self):
+        """select and review-round use the target policy only when it is fresh, valid and over a verified range."""
+        return self.fresh and not self.error and not self.range_error
+
+
+REVIEW_HEAD = '"${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}"'
 
 
 def remote_choice(names, preferred, matches):
@@ -110,12 +123,19 @@ def project_target(facts, head, root):
         fix = f"{_git_fix(root, 'fetch', remote)} && {set_head}"
         return target._replace(kind="head", reason=reason, fix=fix, adapter=True,
                                warnings=(f"{reason}; run {fix}, or rerun with --adapter github",))
+    if facts.refetch:
+        # The tip is a commit, but Git cannot read its tree or policy file (#1012 review r1, F19).
+        reason = f"cannot read the policy of target {ref}: its objects are missing from this checkout"
+        return target._replace(kind="unreadable", reason=reason, fix=facts.refetch,
+                               warnings=(f"target unknown: {reason}, so the checkout policy applies; "
+                                         f"run {facts.refetch}",))
     target = target._replace(tip=facts.tip, effective=facts.policy, error=facts.error,
                              warnings=(facts.error,) if facts.error else ())
     if not facts.contains_base:
         reason = f"target {ref} does not contain the review base"
-        warnings = target.warnings + ((f"{reason}; run {fetch}",) if facts.base_on_head else ())
-        return target._replace(kind="stale", reason=reason, fix=fetch, warnings=warnings)
+        note = (f"{reason}; run {fetch}" if facts.base_on_head else
+                f"{reason}, which is not an ancestor of --head either, so the checkout policy applies")
+        return target._replace(kind="stale", reason=reason, fix=fetch, warnings=target.warnings + (note,))
     if facts.moved:
         # Review reads the authoritative tip when it is local; landing waits for the fetched ref.
         reason = (f"local {ref} differs from the target tip {facts.authority[:12]}" if facts.local
@@ -126,17 +146,66 @@ def project_target(facts, head, root):
 
 
 def project_head(remote, root, value, shape):
-    """Decide for a --head that is not a commit: `shape` is tree, absent (a full SHA) or other."""
-    reason = f"--head {value} is not a commit in this checkout"
+    """Decide for a --head that is not a commit.
+
+    `shape` is empty, tree, blob, absent (a full SHA the checkout lacks) or other. land-check's
+    retry reads the commit from REVIEW_HEAD, so a resolution that fails stops before land-check
+    runs, and an unset REVIEW_HEAD stops the retry itself (#1012 review r1, F13).
+    """
+    if shape == "empty":
+        reason = "--head is empty"
+    elif shape in ("tree", "blob"):
+        reason = f"--head {value} is a {shape}, not a commit"
+    else:
+        reason = f"--head {value} is not a commit in this checkout"
     target = Target(remote, None, None, kind="unresolved", reason=reason,
                     warnings=(f"target unknown: {reason}, so the checkout policy applies",))
-    quoted = shlex.quote(value)
     if shape == "tree":
-        setup = f'(cd {shlex.quote(root)} && test "$(git write-tree)" = {quoted} && git commit)'
-        return target._replace(setup=setup, resolve=_git_fix(root, "rev-parse", "HEAD"))
+        # HEAD qualifies only when it commits exactly the reviewed tree; otherwise REVIEW_HEAD stays empty.
+        commit = _git_fix(root, "rev-parse", "--verify", "HEAD^{commit}")
+        tree = _git_fix(root, "rev-parse", "--verify") + ' "$commit^{tree}"'
+        return target._replace(ask="commit that tree", resolve=f'REVIEW_HEAD=$(commit=$({commit}) && '
+                                                              f'test "$({tree})" = {shlex.quote(value)} && echo "$commit")')
     if shape == "absent":
         return target._replace(fix=_git_fix(root, "fetch", remote, value))
-    return target._replace(resolve=_git_fix(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}"))
+    if shape == "other":
+        commit = _git_fix(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
+        return target._replace(resolve=f"REVIEW_HEAD=$({commit})")
+    return target._replace(ask="set REVIEW_HEAD to the reviewed commit SHA")
+
+
+def _shown_remote(name):
+    """Show a remote name, escaping bytes that are not UTF-8 as \\xNN."""
+    return os.fsencode(name).decode("utf-8", "backslashreplace")
+
+
+def _shell_word(name):
+    """Return a POSIX shell word for a remote name; printf spells bytes that are not UTF-8 in octal."""
+    raw = os.fsencode(name)
+    try:
+        return shlex.quote(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        octal = "".join(chr(byte) if (byte < 0x80 and chr(byte).isalnum()) or chr(byte) in "-_." else f"\\{byte:03o}"
+                        for byte in raw)
+        return f"\"$(printf '{octal}')\""
+
+
+def _renamed(name, names):
+    """Suggest a UTF-8 name for a remote that no other remote uses."""
+    stem = re.sub(r"[^\w.-]+", "", os.fsencode(name).decode("utf-8", "ignore")).strip(".-") or "remote"
+    candidate, suffix = stem, 1
+    while candidate in names:
+        suffix += 1
+        candidate = f"{stem}-{suffix}"
+    return candidate
+
+
+def _utf8(name):
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def project_remote(names, preferred, matches, facts, head, root, repo=None, unresolved=None):
@@ -159,9 +228,16 @@ def project_remote(names, preferred, matches, facts, head, root, repo=None, unre
         return Target(None, head, None, warnings=warnings + (unknown,), setup=setup, kind="no-remote",
                       reason="determine the target tip: add a matching remote or use a forge adapter")
     if not remote:
-        reason = "set preferences.prod_remote to one of " + ", ".join(matches or names)
+        reason = "set preferences.prod_remote to one of " + ", ".join(map(_shown_remote, matches or names))
         return Target(None, head, None, kind="remote", reason=reason,
                       warnings=warnings + (f"target remote unknown; {reason}",))
+    if not _utf8(remote):
+        # Git accepts the name, but its refs and output cannot be read as text (#1012 review r1, F17).
+        fix = f"{_git_fix(root, 'remote', 'rename')} {_shell_word(remote)} {shlex.quote(_renamed(remote, names))}"
+        reason = f"the name of remote {_shown_remote(remote)} is not valid UTF-8"
+        return Target(None, head, None, kind="remote", reason=reason, fix=fix,
+                      warnings=warnings + (f"target remote unknown; {reason}, so the checkout policy applies; "
+                                           f"run {fix}",))
     if unresolved:
         return project_head(remote, root, *unresolved)
     if remote not in facts:
@@ -241,14 +317,50 @@ def merge_base(core, root, left, right):
 
 
 def _head_shape(core, root, value):
-    """Classify a --head that is not a commit, for land-check's fix."""
+    """Classify a --head that is not a commit: empty, tree, blob, absent (a full SHA Git lacks) or other."""
+    if not value:
+        return value, "empty"
     sha = value.lower()
     if not core.COMMIT_SHA.fullmatch(sha):
         return value, "other"
     rc, kind = core._git(root, "--no-replace-objects", "cat-file", "-t", sha)
     if rc:
         return sha, "absent"
-    return sha, "tree" if kind.strip() == "tree" else "other"
+    kind = kind.strip()
+    return sha, kind if kind in ("tree", "blob") else "other"
+
+
+def _range_error(core, root, supplied, base, head):
+    """Say why Git cannot verify the reviewed range from an explicit --base, else return ''."""
+    if not supplied:
+        return "--base is empty"
+    if not base:
+        return f"--base {supplied} is not a commit in this checkout"
+    if merge_base(core, root, base, head):
+        return ""
+    reason = f"--base {base} and --head {head} have no unique merge base"
+    rc, shallow = core._git(root, "rev-parse", "--is-shallow-repository")
+    return reason + (f"; run {_git_fix(root, 'fetch', '--unshallow')}" if rc == 0 and shallow.strip() == "true" else "")
+
+
+def _remote_names(root):
+    """List the remotes; a name that is not valid UTF-8 keeps its bytes as surrogate escapes."""
+    try:
+        listed = subprocess.run(["git", "remote"], cwd=root, capture_output=True, check=False)
+    except OSError:
+        return []
+    return [] if listed.returncode else [os.fsdecode(name) for name in listed.stdout.splitlines() if name]
+
+
+def _refetch(core, root, remote, branch):
+    """Name a fetch that restores a tip's missing objects.
+
+    A plain fetch skips them because the local ref already names the tip, and a partial clone
+    would apply its filter again, so the fetch refetches without the filter.
+    """
+    rc, promisor = core._git(root, "config", "--bool", "--get", f"remote.{remote}.promisor")
+    unfiltered = ("-c", f"remote.{remote}.partialclonefilter=") if rc == 0 and promisor.strip() == "true" else ()
+    return _git_fix(root, *unfiltered, "fetch", "--refetch", remote, branch)
 
 
 def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=False):
@@ -276,9 +388,13 @@ def _gather(core, root, remote, head, base, base_ref, authority=None, *, detail=
     else:
         base = merge_base(core, root, tip, head)
         contains, on_head = bool(base), True
-    policy, error = _policy(core, root, tip, detail=detail)
-    return facts._replace(base=base, contains_base=contains, base_on_head=on_head, policy=policy, error=error,
-                          contains_head=bool(head) and _ancestor(core, root, head, tip))
+    facts = facts._replace(base=base, contains_base=contains, base_on_head=on_head,
+                           contains_head=bool(head) and _ancestor(core, root, head, tip))
+    try:
+        policy, error = _policy(core, root, tip, detail=detail)
+    except ValueError:  # The policy reader names the tip's missing tree or file this way.
+        return facts._replace(refetch=_refetch(core, root, remote, branch))
+    return facts._replace(policy=policy, error=error)
 
 
 def _review_state(core, a, head, ref):
@@ -311,16 +427,17 @@ def gather(core, a, root, assets, *, state=None):
 
 
 def _resolve_target(core, a, root, assets, state):
-    value = core._opt_str(a, "head") or "HEAD"
-    head = core._review_commit(root, value)
+    value = core._opt_str(a, "head")
+    value = "HEAD" if value is None else value
+    head = core._review_commit(root, value) if value else None  # An empty --head is not HEAD.
     supplied = core._opt_str(a, "base")
-    base = core._review_commit(root, supplied) if supplied and supplied != "HEAD" else None
+    explicit = supplied is not None and supplied != "HEAD"
+    base = core._review_commit(root, supplied) if explicit and supplied else None
     ref = core._opt_str(a, "ref") or ""
     state = state or _review_state(core, a, head, ref)
     item = core.ForgeItem.parse(state.get("target") or ref)
-    rc, raw = core._git(root, "remote")
-    names = [] if rc else raw.splitlines()
-    matches = tuple(core._checkout_forge_remotes(root, item.repo, raw)) if item else ()
+    names = _remote_names(root)
+    matches = tuple(core._checkout_forge_remotes(root, item.repo, "\n".join(names))) if item else ()
     preferred = core._preference(assets, "prod_remote")
     detail = core._opt_bool(a, "text_only")
     unresolved = None if head else _head_shape(core, root, value)
@@ -328,9 +445,13 @@ def _resolve_target(core, a, root, assets, state):
     while True:
         decision = project_remote(names, preferred, matches, facts, head, root, item.repo if item else None, unresolved)
         if isinstance(decision, Target):
-            return decision
+            break
         facts[decision] = _gather(core, root, decision, head, base, state.get("base_ref"), _forge_base(core, state),
                                   detail=detail)
+    # An explicit --base that Git cannot relate to --head is not an omitted one (#1012 review r1, F14).
+    if explicit and head and (error := _range_error(core, root, supplied, base, head)):
+        decision = decision._replace(range_error=error)
+    return decision
 
 
 def review(core, a, root, assets):
@@ -338,7 +459,11 @@ def review(core, a, root, assets):
     target = gather(core, a, root, assets)
     for warning in target.warnings:
         print(f"warning: {warning}")
-    if target.fresh and not target.error:
+    if target.range_error:
+        print(f"warning: target policy unused: {target.range_error}, so the checkout policy applies")
+    elif target.error:  # The warning before this one names the field and the target ref.
+        print("warning: the target policy is invalid, so the checkout policy applies")
+    if target.reviewable:
         a._target_policy = target.policy
     a._review_target = target
     return target
@@ -347,9 +472,10 @@ def review(core, a, root, assets):
 def promote(core, a, root, target, base, head):
     """Return whether a known target tip's High risk rules match the reviewed diff, and raise risk if so.
 
-    Never raise: a diff the rules cannot classify counts as a match (clarification 11).
+    Never raise: a diff the rules cannot classify counts as a match (clarification 11). An invalid
+    target policy and a range Git cannot verify are discarded for review, so they never promote.
     """
-    if not (base and head and target and target.tip):
+    if not (base and head and target and target.tip) or target.error or target.range_error:
         return False
     try:
         paths = core._sibling_module("orch_risk_paths")
@@ -381,11 +507,12 @@ def admit(core, a, target, gate, replay, repo_dir):
         return None
     retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
     if target.kind == "unresolved":
-        if target.resolve:
-            head = core._land_check_command(replay, "--repo", repo_dir, omit=("repo", "head"))
-            retry = f'{head} --head "$({target.resolve})"'
-        return _hold_steps(gate, target.reason, (target.setup or target.fix, retry))
+        if target.resolve or target.ask:
+            retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo", "head")) + f" --head {REVIEW_HEAD}"
+        return _hold_steps(gate, target.reason, target.resolve or target.fix, retry, ask=target.ask)
     if target.kind == "unreadable":
+        if target.fix:
+            return _hold_steps(gate, target.reason, target.fix, retry)
         return gate.hold("target-tip-unknown", f"hold landing; {target.reason}; run {retry}")
     if target.kind == "stale":
         print(f"target stale: run {target.fix}")
@@ -419,11 +546,14 @@ def admit(core, a, target, gate, replay, repo_dir):
     return gate.hold("target-tip-unknown", action)
 
 
-def _hold_steps(gate, reason, steps):
-    setup, retry = steps
-    action = f"hold landing; {reason}; run " + (f"{setup} && {retry}" if setup else retry)
-    if setup and len("action: " + action) > 350:
-        print(f"setup: {setup}")
+def _hold_steps(gate, reason, setup, retry, *, ask=""):
+    """Hold with a retry that runs only after its setup succeeds; long commands get their own lines."""
+    lead = f"hold landing; {reason}; " + (f"{ask}, then " if ask else "")
+    action = lead + "run " + (f"{setup} && {retry}" if setup else retry)
+    if len("action: " + action) > 350:
+        if setup:
+            print(f"setup: {setup}")
         print(f"retry: {retry}")
-        action = f"hold landing; {reason}; run the setup command above, then the retry command above"
+        action = lead + ("run the setup command above and, only if it succeeds, the retry command above" if setup
+                         else "run the retry command above")
     return gate.hold("target-tip-unknown", action)

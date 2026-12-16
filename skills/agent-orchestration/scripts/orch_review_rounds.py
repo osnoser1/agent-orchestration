@@ -581,7 +581,7 @@ def review_round_cmd(core, a):
 
 def _round_policy(core, a, target, root, aliases, repo, assets):
     local = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, root)
-    fresh = local and target is not None and target.fresh and not target.error
+    fresh = local and target is not None and target.reviewable
     checkout = core._project_options(root, strict_review=a.text_only and not fresh) if local else {}
     policy = target.policy if fresh else checkout
     options = _review_options(core, assets, policy)
