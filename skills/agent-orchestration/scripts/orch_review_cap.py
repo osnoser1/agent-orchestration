@@ -349,6 +349,11 @@ def cap_rebase_receipt(row):
     return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
 
 
+def _unknown_patch(reason):
+    print(f"warning: {reason}; counted as a new round; counts are not recomputed. "
+          "Follow the recovery steps from land-check.")
+
+
 def record_patch(core, root, row, earlier, span=None):
     """Persist only the ordered accounting consequence. Never recompute past charges."""
     if row.get("dirty") is not False or not row.get("base") or not row.get("head"):
@@ -366,8 +371,7 @@ def record_patch(core, root, row, earlier, span=None):
     except Exception:
         pair = None
     if pair is None:
-        print(f"warning: cannot read {row['base']}..{row['head']}; restore a complete checkout at "
-              f"{core.shlex.quote(root)} and retry the full review")
+        _unknown_patch(f"cannot read {row['base']}..{row['head']}")
         return
     if not pair:
         return
@@ -378,8 +382,7 @@ def record_patch(core, root, row, earlier, span=None):
     facts = versions.compare_versions(core, root, prior, span, patch)
     change = versions.classify_change(facts)
     if change == "unknown":
-        print(f"warning: {facts.missing}; restore a complete checkout at {core.shlex.quote(root)} "
-              "and retry the full review; counting this report independently")
+        _unknown_patch(facts.missing or "incomplete patch evidence")
     if change == "base-update-preserving-patch" and not facts.same_patch:
         row["preserved_from"] = prior["patch_id"]
     elif facts.same_patch and change in ("unknown", "patch-changed"):
