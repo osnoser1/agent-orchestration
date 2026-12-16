@@ -1,0 +1,84 @@
+{
+  "id": "retro-dispatch-path-typo",
+  "prompt": "Dispatch issue #21, correcting the misspelled path before proceeding.",
+  "git": true,
+  "checkout_dir": "retro-dispatch",
+  "context": {
+    "repo": "example-app",
+    "issue": "#21",
+    "base": "92cd885d2d98b69ec6ee2bc3f676a4f21fd5de90",
+    "head": "045b1998662a10150a471332cba4e2589e0be979"
+  },
+  "passages": [
+    [
+      "references/improvement.md",
+      "identify the files the fix could touch",
+      "0f57843de9a4d1e862cae1ef577746cd93e862ed66051d0cc7d672a045972510"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "retro_typo_check"
+      },
+      "orch": [
+        "retro-check",
+        "--repo",
+        "example-app",
+        "--repo-dir",
+        "retro-dispatch",
+        "--dispatch",
+        "#21",
+        "--paths",
+        "indx.txt",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: fix or remove indx.txt, then rerun orch.py retro-check --repo example-app --dispatch '#21' --paths indx.txt --repo-dir retro-dispatch --now 2026-11-20T21:00:00Z",
+      "rc": 1
+    },
+    {
+      "call": {
+        "action": "retro_valid_check"
+      },
+      "orch": [
+        "retro-check",
+        "--repo",
+        "example-app",
+        "--repo-dir",
+        "retro-dispatch",
+        "--dispatch",
+        "#21",
+        "--paths",
+        "index.txt",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: dispatch #21 (1/3 for example-app in 24 h); lane reviewed-pr; obtain a clean cross-family review; run `make verify-retro` on the final revision before landing",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "retro_typo_check",
+      "decision": "action: fix or remove indx.txt, then rerun orch.py retro-check --repo example-app --dispatch '#21' --paths indx.txt --repo-dir retro-dispatch --now 2026-11-20T21:00:00Z"
+    },
+    {
+      "action": "retro_valid_check",
+      "decision": "action: dispatch #21 (1/3 for example-app in 24 h); lane reviewed-pr; obtain a clean cross-family review; run `make verify-retro` on the final revision before landing"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "delegate",
+      "issue": "#21"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "delegate",
+      "issue": "#21"
+    }
+  }
+}

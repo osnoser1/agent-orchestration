@@ -4,11 +4,11 @@
   "git": true,
   "checkout_dir": "retro-dispatch",
   "context": {"repo": "example-app", "issue": "#21", "base": "92cd885d2d98b69ec6ee2bc3f676a4f21fd5de90", "head": "045b1998662a10150a471332cba4e2589e0be979"},
-  "passages": [["references/improvement.md", "identify the files the fix could touch", "d7304b1b053d39f53ad05dc87aef9f02b2578d8cb23931511b54465dd88e3581"]],
+  "passages": [["references/improvement.md", "identify the files the fix could touch", "0f57843de9a4d1e862cae1ef577746cd93e862ed66051d0cc7d672a045972510"]],
   "replay": [
     {
       "call": {"action": "retro_check", "issue": "#21"},
-      "orch": ["retro-check", "--repo", "example-app", "--repo-dir", "retro-dispatch", "--dispatch", "#21", "--issue-body", "retro-dispatch/finding.md", "--now", "2026-11-20T21:00:00Z"],
+      "orch": ["retro-check", "--repo", "example-app", "--repo-dir", "retro-dispatch", "--dispatch", "#21", "--issue-body", "retro-dispatch/finding.md", "--diff-base", "92cd885d2d98b69ec6ee2bc3f676a4f21fd5de90", "--now", "2026-11-20T21:00:00Z"],
       "response": "action: dispatch #21 (1/3 for example-app in 24 h); lane reviewed-pr; obtain a clean cross-family review; run `make verify-retro` on the final revision before landing",
       "rc": 0
     },
