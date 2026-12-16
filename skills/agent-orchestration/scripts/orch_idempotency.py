@@ -57,9 +57,32 @@ def _local_durable(core, assets):
     if getattr(core._ledger, "_direct_worker", False):
         return False
     try:
+        with open(assets, "rb") as handle:
+            if not _may_say_on(handle.read()):
+                return False
         return core._preference(core._assets_at(assets), "daemon.durability") == "on"
-    except (core._AssetsReadError, core._AssetsChoiceError, ValueError):
+    except (OSError, core._AssetsReadError, core._AssetsChoiceError, ValueError):
         return False
+
+
+def _may_say_on(text):
+    """Keep off as cheap as main: parse assets only when a durability key's value is not plainly off.
+
+    Prose without a colon after the word never counts.
+    """
+    for after in text.split(b"durability")[1:]:
+        rest = after[1:] if after[:1] in (b'"', b"'") else after
+        rest = rest.lstrip(b" \t")
+        if not rest.startswith(b":"):
+            continue
+        value = rest[1:].lstrip(b" \t")
+        if not any(value.startswith(word) and value[len(word):len(word) + 1] in _VALUE_ENDS
+                   for word in (b"off", b"'off'", b'"off"')):
+            return True
+    return False
+
+
+_VALUE_ENDS = (b"", b" ", b"\t", b",", b"}", b"]", b"#", b"\r", b"\n")
 
 
 def _grouped_mutation(core, args, invoke, path, receipt, group):

@@ -90,7 +90,7 @@ def _gate_state(core, path, *, create=False):
             with suppress(FileNotFoundError):
                 os.unlink(index)
         elif state != loaded:
-            core._atomic_text(index, json.dumps(state, separators=(",", ":")) + "\n", mode=0o600)
+            core._atomic_text(index, json.dumps(state, separators=(",", ":")) + "\n", mode=0o600, transient=True)
 
 
 def _append_gate(core, path, gate, ref, reason, now, *, hold=False, detail=None):
