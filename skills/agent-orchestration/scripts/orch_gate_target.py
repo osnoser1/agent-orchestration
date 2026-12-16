@@ -450,7 +450,7 @@ def gather(core, a, root, assets, *, state=None):
 
 def _bound_head(core, path, item):
     """An exact manual item binding, never an observation of the live forge."""
-    latest = None
+    latest, capped = None, False
     history = core._sibling_module("orch_selection_history")
     for _, row in history.ranking_rows(core, path, strict=True, cache_writes=False):
         if row.get("event") not in ("review-round", "review-cap"):
@@ -458,7 +458,8 @@ def _bound_head(core, path, item):
         proof = core._map(core._map(row.get("ref_identity")).get("proof"))
         if row.get("ref") == item.ref or (row.get("ref") == core._ledger_ref_key(item.ref) and proof.get("fetch") == item.repo):
             latest = row.get("head")
-    return latest
+            capped |= row["event"] == "review-cap"
+    return latest, capped
 
 
 def _resolve_target(core, a, root, assets, state):
@@ -477,12 +478,12 @@ def _resolve_target(core, a, root, assets, state):
     names = _remote_names(root)
     matches = tuple(core._checkout_forge_remotes(root, item.repo, "\n".join(names))) if item else ()
     missing_head = ""
-    if value is None and item and not state.get("head"):
+    if value is None and item and not state.get("head") and not core._opt_bool(a, "final_review"):
         path = getattr(a, "_manual_review_ledger", None)
-        bound = _bound_head(core, path, item) if matches and path else None
-        # The checkout can confirm a binding or explain a mismatch. It cannot supply a PR head on its own.
+        bound, capped = _bound_head(core, path, item) if matches and path else (None, False)
+        # Cap recovery keeps its checkout default until #910. Ordinary reviews require a matching binding.
         head, tree = versions.commit_tree(core, root, "HEAD") if path else (None, None)
-        if not bound or bound not in (head, tree):
+        if not capped and (not bound or bound not in (head, tree)):
             known = bound if isinstance(bound, str) and core.COMMIT_SHA.fullmatch(bound) else "unknown"
             missing_head = f"--head omitted, checkout HEAD {head or 'unknown'}, bound head {known}, current PR head unknown"
             head, tree = None, None

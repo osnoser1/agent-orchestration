@@ -264,8 +264,9 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             if decision["decision"] == "final-review":
                 last = rounds[-1] if rounds else {}
                 base = core._review_commit(root, a.base or last.get("base") or "")
-                head = core._review_commit(root, a.head or last.get("head"))
-                if not base or not head or base == head:
+                head = core._review_commit(root, a.head or "HEAD")
+                if (not base or not head or base == head
+                        or (not a.head and last.get("head") != head)):
                     retry = cap_command(core, a, ref, repo, root)
                     core._action(f'run {retry} --base "$REVIEW_BASE" --head "$REVIEW_HEAD" with the current PR range')
                     return 3
@@ -566,7 +567,7 @@ def landing_recovery(core, a, preflight, policy, entries):
     if final["cap_decision"] != "land":
         close = close_cap_command(core, a, ref, repo, root)
         return gate.hold("review-cap", f"hold landing; run {close}"), None, None
-    head = core._review_commit(root, core._opt_str(a, "head"))
+    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = core._review_commit(root, core._opt_str(a, "base")) or preflight.local_tip
     if head and preflight.target_tip:
         base = core._landing_preflight._landing_merge_base(core, root, preflight.target_tip, head)

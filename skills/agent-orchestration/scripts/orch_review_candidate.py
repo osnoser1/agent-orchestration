@@ -99,14 +99,25 @@ def capture(core, a, root, base, result, counts):
         raise ValueError("use a tree SHA only for a full clean review; otherwise commit and rerun "
                          "review-round with --head COMMIT_SHA")
     evidence = core._sibling_module("orch_review_inputs").review_evidence(core, a.evidence, a.report)
+    return {"base": base, "head": tree, "dirty": True, "candidate_sha256": None, "evidence": evidence}
+
+
+def bind_proof(core, root, record, previous):
+    """Bind only a new candidate under the review lock. Repeat checks compare the immutable range and evidence."""
+    if previous:
+        if not previous.get("candidate_parent") or not previous.get("candidate_sha256"):
+            raise ValueError("review the committed range with a new reviewer turn ID")
+        record["candidate_sha256"] = previous["candidate_sha256"]
+        return
+    tree = record["head"]
     try:
-        _, _, digest = _manifest(root, base, tree)
+        _, _, digest = _manifest(root, record["base"], tree)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         raise ValueError("restore the reviewed tree and blobs and rerun review-round") from exc
     parent = core._review_commit(root, "HEAD")
     if not parent or core._git(root, "--no-replace-objects", "write-tree") != (0, tree + "\n"):
         raise ValueError("stage the reviewed tree and rerun review-round, or review the committed range")
-    return {"base": base, "head": tree, "candidate_parent": parent, "dirty": True, "candidate_sha256": digest, "evidence": evidence}
+    record.update(candidate_parent=parent, candidate_sha256=digest)
 
 
 class _ParentCountError(ValueError):

@@ -237,10 +237,6 @@ def _moved_review(core, peers, record, aliases):
 def _check_repeat(record, previous, added, explicit, retry):
     if previous:
         record.pop("supplied_base", None)
-        if record.get("candidate_parent"):
-            if not previous.get("candidate_parent"):
-                raise ValueError("review the committed range with a new reviewer turn ID")
-            record.pop("candidate_parent")
     changes = {k: v for k, v in record.items() if k not in ("repo", "resolves")}
     if previous and (any(previous.get(k) not in (None, val) for k, val in changes.items())
                      or (added and any(previous.get(k) != val for k, val in changes.items()))):
@@ -268,6 +264,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
             return len(rows), record, (ci_lines, failed_checks, ci_fixes), (None, 0, None)
         previous = rows[n - 1] if n <= len(rows) else {}
+        if "candidate_sha256" in record:
+            core._sibling_module("orch_review_candidate").bind_proof(core, repo_dir, record, previous)
         earlier = rows[:n - 1]
         requested = None
         if rebase_from is not None or merge_from is not None:
@@ -527,9 +525,6 @@ def _report_review_record_error(core, exc):
 
 def _selection_review_range(core, a, bound):
     if not (bound.get("base") or bound.get("head")) or (bound.get("base"), bound.get("head")) == (a.base, a.head):
-        return True
-    if a.base is None and a.head is None and bound.get("base") and bound.get("head"):
-        a.base, a.head = bound["base"], bound["head"]
         return True
     if not a.base or not a.head or a.head != bound.get("head"):
         return False
