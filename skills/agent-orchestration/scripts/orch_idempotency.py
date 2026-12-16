@@ -42,15 +42,15 @@ def execute(core, args, invoke):
         receipt = {"fingerprint": fingerprint, "ledger": _ledger_path(core, args, assets)}
         core._atomic_text(path, json.dumps(receipt), mode=0o600)
         if group:
-            return _write(core, args, invoke, path, receipt, group)
+            return _grouped_mutation(core, args, invoke, path, receipt, group)
         if durable:
             groups = core._sibling_module("orch_group")
             with groups.group_transaction(), groups.tracking(core._ledger) as single:
-                result = _write(core, args, invoke, path, receipt, single)
+                result = _grouped_mutation(core, args, invoke, path, receipt, single)
                 if single.sync():
                     raise groups.DurableReplayError("restore storage access and retry with the same idempotency key")
                 return result
-        return _record(core, args, invoke, path, receipt)
+        return _record_mutation(core, args, invoke, path, receipt)
 
 
 def _local_durable(core, assets):
@@ -59,19 +59,17 @@ def _local_durable(core, assets):
     try:
         return core._preference(core._assets_at(assets), "daemon.durability") == "on"
     except (core._AssetsReadError, core._AssetsChoiceError, ValueError):
-        # A stored result remains usable if local preferences are unavailable.
         return False
 
 
-def _write(core, args, invoke, path, receipt, group):
+def _grouped_mutation(core, args, invoke, path, receipt, group):
     with group.command():
-        result = _record(core, args, invoke, path, receipt)
+        result = _record_mutation(core, args, invoke, path, receipt)
         group.owners.append((result, group.keys))
         return result
 
 
-def _record(core, args, invoke, path, receipt):
-    # The worker dispatches one command at a time, including inside arrays.
+def _record_mutation(core, args, invoke, path, receipt):
     streams, files = set(), {}
     previous = core._ledger._outputs
     core._ledger._outputs = streams, files

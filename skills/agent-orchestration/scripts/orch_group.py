@@ -87,7 +87,6 @@ class Group:
             self.failed.add(key)
             return
         if not replace:
-            # Another installation can rotate without notifying us. Keep the old pin too.
             self.active[path] = key
 
     def _drain(self):
