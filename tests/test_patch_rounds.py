@@ -41,6 +41,13 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
         self.assertIn("round: 3/3", self.record("extra", self.git("rev-parse", "HEAD"), base=base))
         self.assertEqual(len(set(self.patches())), 3)
 
+    def test_equal_patch_on_a_rewound_base_is_a_new_round(self):
+        [(base, merged)] = behaviour.fixture_automatic_merges(self.checkout, self.env, self.base, self.head, 1)
+        self.assertIn("round: 1/3", self.record("merged", merged, base=base))
+        self.assertIn("round: 2/3", self.record("rewound", self.head, base=self.base))
+        first, second = self.patches()
+        self.assertEqual(first, second)
+
     def test_rebase_then_real_delta(self):
         self.scope()
         self.record("start", self.head)
