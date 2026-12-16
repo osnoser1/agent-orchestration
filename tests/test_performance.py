@@ -309,8 +309,8 @@ class PerformanceGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work, home = Path(tmp) / "work", Path(tmp) / "home"
             shutil.copytree(ROOT / "tests/fixtures/golden/input", work)
-            env = {"HOME": str(home), "PATH": performance.landing_fixture(work, home),
-                   "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml")}
+            env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
+                   "PATH": performance.landing_fixture(work, home), "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml")}
             done = run_cli(ROOT / performance.ENTRY, *performance.commands()["land-check"], cwd=work, env=env,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
