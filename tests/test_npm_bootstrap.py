@@ -19,6 +19,9 @@ TRUST = {"type": "github", "repository": "swarm-ax/agent-orchestration",
          "id": "test-id", "permissions": ["createPackage"]}
 
 
+POLICIES = [{"name": "v*", "type": "tag"}, {"name": "main", "type": "branch"}]
+
+
 class BootstrapTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -73,9 +76,9 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(list(self.state["reservations"]), list(NAMES))
         self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, [TRUST]))
         self.assertTrue(self.state["environment"])
-        self.assertEqual(self.state["policies"], [{"name": "v*", "type": "tag"}])
+        self.assertEqual(self.state["policies"], POLICIES)
         self.assertEqual(self.state["deprecated"], dict.fromkeys(NAMES, "reserved; not yet released"))
-        self.assertEqual(len(self.writes), 23)
+        self.assertEqual(len(self.writes), 24)
         self.assertEqual([c[3] for c in self.calls if c[:3] == ["npm", "trust", "list"]],
                          list(NAMES))
         for name, target in zip(NAMES, (None, *TARGETS)):
@@ -243,7 +246,7 @@ class BootstrapTests(unittest.TestCase):
         self.set_registry(dict.fromkeys(NAMES[1:], []))
         result = self.bootstrap("--apply", "--skip-trust")
         self.assert_ok(result)
-        self.assertEqual(self.state["policies"], [{"name": "v*", "type": "tag"}])
+        self.assertEqual(self.state["policies"], POLICIES)
         self.assertEqual(list(self.state["reservations"]), [BASE])
         self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, []))
         self.assertFalse(any(cmd[:2] == ["npm", "trust"] for cmd in self.calls))
@@ -279,6 +282,18 @@ class BootstrapTests(unittest.TestCase):
         self.assert_ok(self.bootstrap())
         self.assertEqual(self.plan[0]["action"], "skip")
 
+    def test_upgrade_environment(self):
+        self.set_registry(dict.fromkeys(NAMES, [TRUST]), environment=True, policies=POLICIES[:1])
+        self.assert_ok(self.bootstrap("--apply"))
+        self.assertEqual(self.state["policies"], POLICIES)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_unexpected_rule(self):
+        self.set_registry(dict.fromkeys(NAMES, [TRUST]), environment=True,
+                          policies=[{"name": "*", "type": "branch"}])
+        self.assertIn("hold: GitHub environment", self.bootstrap("--apply").stdout)
+        self.assertFalse(self.writes)
+
     def test_environment_policy_retry(self):
         self.set_registry(dict.fromkeys(NAMES, [TRUST]), deny_policy=True)
         first = self.bootstrap("--apply")
@@ -288,5 +303,5 @@ class BootstrapTests(unittest.TestCase):
         self.registry.write_text(json.dumps(self.state))
         (self.home / "calls.jsonl").unlink()
         self.assert_ok(self.bootstrap("--apply"))
-        self.assertEqual(self.state["policies"], [{"name": "v*", "type": "tag"}])
-        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.state["policies"], POLICIES)
+        self.assertEqual(len(self.writes), 2)

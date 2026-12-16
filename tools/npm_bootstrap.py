@@ -29,7 +29,7 @@ DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 PLACEHOLDER = "0.0.0"
 DEPRECATION = "reserved; not yet released"
 OIDC_MARKER = "0.0.1-reserved.0"
-RELEASE_POLICY = {"name": "v*", "type": "tag"}
+RELEASE_POLICIES = ({"name": "v*", "type": "tag"}, {"name": "main", "type": "branch"})
 
 
 class Hold(Exception):
@@ -274,7 +274,6 @@ def environment(target, apply):
               "-F", "deployment_branch_policy[custom_branch_policies]=true"]
     rules = f"{endpoint}/deployment-branch-policies"
     list_rules = ["gh", "api", rules, "--paginate", "--slurp"]
-    add_tag = ["gh", "api", rules, "--method", "POST", "-f", "name=v*", "-f", "type=tag"]
     result = read(check)
     if result.returncode and "(HTTP 404)" not in result.stderr:
         raise Hold("could not check GitHub environment", check)
@@ -293,18 +292,20 @@ def environment(target, apply):
     if result.returncode:
         return environment_failure(list_rules, result)
     try:
-        policies = [{key: rule.get(key) for key in RELEASE_POLICY}
+        policies = [{key: rule.get(key) for key in ("name", "type")}
                     for page in view_records(json.loads(result.stdout)) for rule in page["branch_policies"]]
     except (AttributeError, KeyError, TypeError, ValueError):
         raise Hold("could not interpret GitHub deployment policies", list_rules) from None
-    if policies == [RELEASE_POLICY]:
-        return None
-    if policies:
-        raise Hold("GitHub environment must allow only deployment tag v*", list_rules)
-    result = read(add_tag)
-    if result.returncode:
-        return environment_failure(add_tag, result)
-    print(f"environment: {target['environment']} restricted to tags v*")
+    if any(rule not in RELEASE_POLICIES for rule in policies):
+        raise Hold("GitHub environment must allow only branch main and tags v*", list_rules)
+    for rule in RELEASE_POLICIES:
+        if rule in policies:
+            continue
+        add = ["gh", "api", rules, "--method", "POST", "-f", "name=" + rule["name"], "-f", "type=" + rule["type"]]
+        result = read(add)
+        if result.returncode:
+            return environment_failure(add, result)
+    print(f"environment: {target['environment']} restricted to main and tags v*")
     return None
 
 

@@ -59,11 +59,11 @@ if tool == "gh":
                 print("gh: Forbidden (HTTP 403)", file=sys.stderr)
                 raise SystemExit(1)
             assert args[args.index("--method") + 1] == "POST"
-            assert {"name=v*", "type=tag"} <= set(args)
-            state["policies"] = [{"name": "v*", "type": "tag"}]
+            rule = dict(arg.split("=", 1) for arg in args if "=" in arg)
+            state.setdefault("policies", []).append(rule)
             save()
         else:
-            print(json.dumps({"branch_policies": state.get("policies", [{"name": "v*", "type": "tag"}])}))
+            print(json.dumps({"branch_policies": state.get("policies", [{"name": "v*", "type": "tag"}, {"name": "main", "type": "branch"}])}))
     elif "--method" in args:
         if state.get("deny_environment"):
             print("gh: Forbidden (HTTP 403)", file=sys.stderr)

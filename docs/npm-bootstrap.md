@@ -47,8 +47,8 @@ configuration. The plan shows the registry it uses.
 `reservation_max_age_hours` is a positive integer and defaults to 36.
 
 The script creates the GitHub environment with a custom deployment policy
-allowing only tags matching `v*`, following this repository's release tag
-convention. It checks existing policies before setting up trust. If GitHub
+allowing only branch `main` for the reservation and tags matching `v*` for releases.
+It checks existing policies before setting up trust. If GitHub
 denies a configuration step, the script can still claim and deprecate names.
 It defers trust writes and prints the exact `gh api` command for an
 administrator. Rerun after the administrator completes that step.
@@ -89,3 +89,48 @@ explicit renewal can create the missing trust entries.
 After the first successful trusted publish, enable **Require two-factor
 authentication and disallow tokens** in each package's **Publishing
 access** settings. [Trusted publisher expiry](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)
+
+## Validate trusted publishing
+
+1. Merge the publish workflow before running the bootstrap with `--apply`.
+   Keep real releases disabled. The bootstrap adds the missing rule to an
+   existing tags-only environment and refuses unexpected rules.
+2. Within two days of setting up trust, dispatch the reservation from the
+   merged branch. This avoids creating a release tag just to validate trust.
+
+   ```sh
+   gh workflow run npm-publish.yml --ref main -f mode=reserved
+   ```
+
+3. Check the run for seven `verified:` lines and record the result on #622.
+   The workflow installs `npm@latest` and uses OIDC from `npm-release`.
+   It packs inert packages and checks existing versions against the local
+   tarball integrity before writing anything. It publishes missing versions
+   only, then reads each exact version with `npm view`. Every package must
+   have matching integrity, the `reserved` tag on `0.0.1-reserved.0`, and
+   SLSA provenance as required by the bootstrap guard. The marker must
+   never become `latest`. A failed run prints an `action:` command. Inspect
+   mismatches before retrying. Never overwrite a published version.
+4. If the 36-hour guard fires, run
+   `python3 tools/npm_bootstrap.py --apply --renew-trust` and dispatch again
+   promptly. A partial run resumes with the same command from step 2.
+
+PRs changing npm inputs run `python3 -m tools.npm_publish check` to dry-pack
+and hash the manifest packages without registry writes or OIDC. The workflow
+uses the checked-in manifest. Forks should update it and match the workflow
+filename, environment and branch rules to their trusted publisher.
+
+## Enable real releases
+
+The release tool pushes a tag and creates the GitHub release. Only a
+published release on a `v*` tag reachable from `main` can publish a real
+version. The `npm-publish` concurrency group serializes runs across runners.
+The repository release lock serializes writers sharing a Git common directory.
+
+The repository variable `AO_NPM_PUBLISH` defaults to unset. Every value
+except `1` prints `npm: disabled` without entering the environment.
+`python3 tools/repo.py release` reports the switch in its dry run.
+Until C2 supplies a complete verified batch, enabling publication holds
+before any npm writes. Once the engine and packer are ready, enable it with
+`gh variable set AO_NPM_PUBLISH --body 1`. To disable it again, run
+`gh variable delete AO_NPM_PUBLISH`.
