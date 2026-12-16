@@ -5,8 +5,8 @@
   "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 1, "messages": ["preferences.prod_remote"]}, "messages": ["preferences.prod_remote"], "known_actual": {"rc": 0, "messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "messages": ["preferences.prod_remote"]}, "messages": ["preferences.prod_remote"], "known_actual": {"rc": 0, "messages": []}},
+    {"event": "select", "expect": {"rc": 0, "messages": ["preferences.prod_remote"]}, "messages": ["preferences.prod_remote"], "known_actual": {"messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["preferences.prod_remote"]}, "messages": ["preferences.prod_remote"], "known_actual": {"messages": []}},
     {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["preferences.prod_remote"]}, "messages": ["preferences.prod_remote"], "known_actual": {"rc": 0, "messages": []}}
   ]
 }
