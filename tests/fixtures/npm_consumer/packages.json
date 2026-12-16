@@ -1,0 +1,93 @@
+{
+  "wrapper": {
+    "name": "@example/tools",
+    "bins": {
+      "tools": "bin/tools",
+      "other": "bin/tools"
+    },
+    "includeDist": true
+  },
+  "platforms": [
+    {
+      "name": "@example/tools-linux-x64-gnu",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "libc": [
+        "glibc"
+      ]
+    },
+    {
+      "name": "@example/tools-linux-x64-musl",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "libc": [
+        "musl"
+      ]
+    },
+    {
+      "name": "@example/tools-linux-arm64-gnu",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "libc": [
+        "glibc"
+      ]
+    },
+    {
+      "name": "@example/tools-linux-arm64-musl",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "libc": [
+        "musl"
+      ]
+    },
+    {
+      "name": "@example/tools-darwin-arm64",
+      "os": [
+        "darwin"
+      ],
+      "cpu": [
+        "arm64"
+      ]
+    },
+    {
+      "name": "@example/tools-darwin-x64",
+      "os": [
+        "darwin"
+      ],
+      "cpu": [
+        "x64"
+      ]
+    }
+  ],
+  "trusted_publisher": {
+    "repository": "example/tools",
+    "file": "tools-release.yml",
+    "environment": "tools-release",
+    "branch": "main"
+  },
+  "registry": "http://127.0.0.1:4873/",
+  "reservation_max_age_hours": 36,
+  "placeholder": {
+    "version": "0.0.0",
+    "tag": "latest"
+  },
+  "tag_prefix": "tools-v*",
+  "entrypoint": "dist/cli.js",
+  "enable_switch": "TOOLS_PUBLISH"
+}

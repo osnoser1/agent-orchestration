@@ -142,3 +142,87 @@ Until C2 supplies a complete verified batch, enabling publication holds
 before any npm writes. Once the engine and packer are ready, enable it with
 `gh variable set AO_NPM_PUBLISH --body 1`. To disable it again, run
 `gh variable delete AO_NPM_PUBLISH`.
+
+## Use the pipeline from another repository
+
+Keep a thin workflow in the consuming repository. npm trust identifies that
+repository, workflow file and environment. Decide whether a reusable workflow
+in another repository works only after an owner runs a real reserved OIDC
+publish through it.
+
+Start with [the second manifest](../tests/fixtures/npm_consumer/packages.json).
+Replace its example scope, publisher and loopback registry. Pass the same
+options to the bootstrap and publisher. CLI values take precedence.
+
+| Option | Manifest key | Default |
+| --- | --- | --- |
+| `--manifest-path` or `--manifest` | chosen on the command line | `engine/npm/packages.json` in the shared checkout |
+| `--tag-prefix` | `tag_prefix` | `trusted_publisher.tag_pattern`, then `v*` |
+| `--entrypoint` | `entrypoint` | `dist/cli.js` |
+| `--enable-switch` | `enable_switch` | `AO_NPM_PUBLISH` |
+
+Use a literal tag prefix ending in one wildcard. The switch names the
+environment variable whose value must be `1` for real releases. Match it
+to the repository variable in the workflow. Keep the workflow's tag filter
+and the bootstrap environment policy aligned.
+
+A single `wrapper.bin` still works. For multicall commands, set
+`"bins": {"tools": "bin/tools", "other": "bin/tools"}` inside `wrapper`.
+Aliases start with a letter or digit and may also contain dots, underscores
+and hyphens. All point to one launcher. If you also set `"bin": "tools"`,
+the map must include `"tools": "bin/tools"`.
+
+Stage the build beside the manifest before calling `check` or
+`release --dry-run`. For this example supply the executable `bin/tools`
+POSIX shell launcher and one executable per target under
+`platforms/<unscoped-package-name>/bin/tools`. With `wrapper.includeDist`
+set to `true` (default `false`), supply the ESM tree under `dist/`. The
+entrypoint becomes the wrapper's `main`. The consumer's launcher selects
+the optional native dependency and runs that entrypoint with Node or Bun
+when needed. Only the wrapper gets the fallback. Both reservation versions
+remain inert even with these settings.
+
+For a local rehearsal from the shared checkout, run
+
+```sh
+manifest=tests/fixtures/npm_consumer/packages.json
+python3 -m tools.npm_publish check --manifest "$manifest"
+GITHUB_REF=refs/tags/tools-v0.1.0 python3 -m tools.npm_publish release --dry-run --manifest "$manifest"
+```
+
+The dry run accepts a three-part numeric version after the prefix and runs
+`npm publish --dry-run` on each tarball without requiring the release switch.
+Real release writes remain blocked pending C2.
+
+This example for `tools-release.yml` assumes staged files in the consumer
+checkout. Replace `SHARED_COMMIT_SHA` with the full reviewed commit containing
+the shared scripts. The example only rehearses a release and needs no OIDC
+permission. Keep the reservation job's dispatch, ancestry and environment
+checks from the [publisher](../.github/workflows/npm-publish.yml) when adding
+a real reserved publish.
+
+```yaml
+on:
+  push:
+    tags: ['tools-v*']
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: swarm-ax/agent-orchestration
+          ref: SHARED_COMMIT_SHA
+          path: shared
+          persist-credentials: false
+      - run: npm install --global npm@latest --ignore-scripts
+      - working-directory: shared
+        env:
+          TOOLS_PUBLISH: ${{ vars.TOOLS_PUBLISH }}
+        run: python3 -m tools.npm_publish release --dry-run --manifest ../packages/tools/npm/packages.json
+```

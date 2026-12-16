@@ -4,37 +4,65 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from .npm_bootstrap import (DEFAULT_MANIFEST, Hold, NpmCommand, OIDC_MARKER,
-                            has_provenance, load_npm_manifest, view, view_records)
+from .npm_bootstrap import (DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
+                            has_provenance, load_npm_manifest, manifest_arguments, view, view_records)
 from .repo_markdown import load_orch
 
 
-def release_plan_line(run, root, repo):
+def release_plan_line(run, root, repo, switch=DEFAULT_SWITCH):
     if not repo:
-        return "npm: AO_NPM_PUBLISH unknown"
-    rc, value = run(["gh", "variable", "get", "AO_NPM_PUBLISH", "--repo", repo], root)
+        return f"npm: {switch} unknown"
+    rc, value = run(["gh", "variable", "get", switch, "--repo", repo], root)
     if rc:
-        if "404" in value or "variable AO_NPM_PUBLISH was not found" in value:
-            return "npm: disabled (AO_NPM_PUBLISH unset)"
-        return "npm: AO_NPM_PUBLISH unknown"
-    return "npm: enabled (AO_NPM_PUBLISH=1)" if value.rstrip("\n") == "1" else "npm: disabled (AO_NPM_PUBLISH != 1)"
+        if "404" in value or f"variable {switch} was not found" in value:
+            return f"npm: disabled ({switch} unset)"
+        return f"npm: {switch} unknown"
+    return f"npm: enabled ({switch}=1)" if value.rstrip("\n") == "1" else f"npm: disabled ({switch} != 1)"
 
 
-def pack(npm, packages, target, folder, dry):
+def stage_payload(root, source, package, packages, target, metadata):
+    wrapper = packages[0]
+    bins = wrapper.get("bins") or {wrapper["bin"]: "bin/" + wrapper["bin"]}
+    launcher = next(iter(bins.values()))
+    (source / "bin").mkdir()
+    if package is wrapper:
+        metadata.update(bin=bins, optionalDependencies={p["name"]: metadata["version"] for p in packages[1:]})
+        if wrapper.get("includeDist"):
+            metadata.update(type="module", main=target["entrypoint"])
+            dist = root / "dist"
+            if (dist.is_symlink() or not (root / target["entrypoint"]).is_file()
+                    or any(p.is_symlink() for p in dist.rglob("*"))):
+                raise ValueError("invalid dist")
+            shutil.copytree(dist, source / "dist")
+    else:
+        root = root / "platforms" / package["name"].split("/")[1]
+        metadata.update({k: package[k] for k in ("cpu", "os", "libc") if k in package})
+    executable = root / launcher
+    if executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK):
+        raise ValueError(f"missing executable {executable}")
+    shutil.copy2(executable, source / launcher)
+
+
+def pack(npm, packages, target, folder, dry, root=None, version=OIDC_MARKER):
     batch = {}
     for index, package in enumerate(packages):
         name = package["name"]
         source = folder / str(index)
         source.mkdir()
-        metadata = {"name": name, "version": OIDC_MARKER,
+        metadata = {"name": name, "version": version,
                     "repository": f"git+https://github.com/{target['repository']}.git"}
+        if root is None:
+            (source / "README.md").write_text("Reserved package name. No executable included.\n")
+        else:
+            stage_payload(root, source, package, packages, target, metadata)
         (source / "package.json").write_text(json.dumps(metadata))
-        (source / "README.md").write_text("Reserved package name. No executable included.\n")
         command = npm.command("pack", str(source), "--pack-destination", str(folder),
                               "--json", "--ignore-scripts", *(["--dry-run"] if dry else []))
         result = npm.read(command)
@@ -50,6 +78,10 @@ def pack(npm, packages, target, folder, dry):
                 or not all(isinstance(record.get(k), str) and record[k].strip() for k in ("integrity", "filename"))
                 or Path(record["filename"]).name != record["filename"]):
             raise ValueError(f"invalid pack record for {name}")
+        if root is not None:
+            expected = {str(p.relative_to(source)) for p in source.rglob("*") if p.is_file()}
+            if {item["path"] for item in record["files"]} != expected:
+                raise ValueError(f"unexpected tarball contents for {name}")
         batch[name] = folder / record["filename"], record["integrity"]
     return batch
 
@@ -76,14 +108,15 @@ def verified(npm, name, integrity):
     return True
 
 
-def reserve(npm, batch, retry):
+def reserve(npm, batch, retry, options):
     missing = [name for name, (_, digest) in batch.items() if not verified(npm, name, digest)]
     for index, name in enumerate(missing):
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
                               "--ignore-scripts", "--tag", "reserved", "--no-dry-run")
         if npm.read(command).returncode:
             if index == 0 and len(missing) == len(batch) and not verified(npm, name, batch[name][1]):
-                raise Hold(f"publish failed for {name}", ["python3", "tools/npm_bootstrap.py", "--apply", "--renew-trust"])
+                raise Hold(f"publish failed for {name}", ["python3", "tools/npm_bootstrap.py", *options,
+                                                          "--apply", "--renew-trust"])
             raise Hold(f"publish failed for {name}", retry)
     for name, (_, digest) in batch.items():
         if not verified(npm, name, digest):
@@ -94,20 +127,37 @@ def reserve(npm, batch, retry):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["reserved", "release", "check"])
-    mode = parser.parse_args(argv).mode
-    if mode == "release" and os.environ.get("AO_NPM_PUBLISH") != "1":
-        print("npm: disabled")
-        return 0
-
+    manifest_arguments(parser)
+    parser.add_argument("--dry-run", action="store_true", help="simulate a tagged release")
+    args = parser.parse_args(argv)
+    mode = args.mode
+    if args.dry_run and mode != "release":
+        parser.error("--dry-run requires release")
+    options = [] if args.manifest == DEFAULT_MANIFEST else ["--manifest", str(args.manifest)]
+    for key in ("tag_prefix", "entrypoint", "enable_switch"):
+        if getattr(args, key) is not None:
+            options.extend(["--" + key.replace("_", "-"), getattr(args, key)])
     retry = (["gh", "run", "rerun", os.environ["GITHUB_RUN_ID"]] if os.getenv("GITHUB_RUN_ID")
-             else ["python3", "-m", "tools.npm_publish", "check"])
+             else ["python3", "-m", "tools.npm_publish", "check", *options])
     try:
-        packages, target, registry, _ = load_npm_manifest(DEFAULT_MANIFEST)
+        packages, target, registry, _ = load_npm_manifest(args.manifest, args)
         branch = target["branch"]
+        version = OIDC_MARKER
+        payload = "bins" in packages[0] or packages[0].get("includeDist", False)
         if mode == "release":
-            if not os.getenv("GITHUB_REF", "").startswith("refs/tags/" + target["tag_pattern"][:-1]):
+            if not args.dry_run and os.environ.get(target["enable_switch"]) != "1":
+                print("npm: disabled")
+                return 0
+            prefix = "refs/tags/" + target["tag_pattern"][:-1]
+            ref = os.getenv("GITHUB_REF", "")
+            if not ref.startswith(prefix):
                 raise Hold("unexpected release tag", ["gh", "release", "list"])
-            raise Hold("C2 release packer unavailable", ["gh", "issue", "view", "622"])
+            if not args.dry_run:
+                raise Hold("C2 release packer unavailable", ["gh", "issue", "view", "622"])
+            version = ref[len(prefix):]
+            if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+                raise Hold("unexpected release version", ["gh", "release", "list"])
+            payload = True
         if mode == "reserved" and (os.getenv("GITHUB_REF") != "refs/heads/" + branch
                                    or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"
                                    or os.getenv("GITHUB_REPOSITORY") != target["repository"]):
@@ -115,7 +165,17 @@ def main(argv=None):
                                                        "--ref", branch, "-f", "mode=reserved"])
         npm = NpmCommand(["npm"], registry, packages)
         with TemporaryDirectory() as folder:
-            batch = pack(npm, packages, target, Path(folder), mode == "check")
+            root = args.manifest.parent if payload and mode != "reserved" else None
+            batch = pack(npm, packages, target, Path(folder), mode == "check", root, version)
+            if args.dry_run:
+                for name, (tarball, digest) in batch.items():
+                    command = npm.command("publish", str(tarball), "--dry-run", "--ignore-scripts",
+                                          "--access", "public", "--tag", "latest", "--no-provenance")
+                    if npm.read(command).returncode:
+                        raise Hold(f"dry-run failed for {name}", ["python3", "-m", "tools.npm_publish",
+                                                                  "release", "--dry-run", *options])
+                    print(f"dry-run: {name}@{version} {digest}")
+                return 0
             if mode == "check":
                 for name, (_, digest) in batch.items():
                     print(f"packed: {name} {digest}")
@@ -125,11 +185,11 @@ def main(argv=None):
             with load_orch()._file_lock(Path(common, "orchestration-release.lock"), blocking=False) as acquired:
                 if not acquired:
                     raise Hold("release lock busy", retry)
-                reserve(npm, batch, retry)
+                reserve(npm, batch, retry, options)
         return 0
     except Hold as error:
         print(f"action: {shlex.join(error.command)} | {error.reason}")
-    except (ValueError, OSError, KeyError, AttributeError, TypeError, subprocess.CalledProcessError) as error:
+    except (ValueError, OverflowError, OSError, KeyError, AttributeError, TypeError, subprocess.CalledProcessError) as error:
         print(f"action: {shlex.join(retry)} | npm preparation failed ({type(error).__name__})")
     return 1
 
