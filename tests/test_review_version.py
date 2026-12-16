@@ -168,6 +168,15 @@ class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
                 output = self.land(*options, rc=rc)
                 self.assertIn("--head omitted", output)
                 self.assertNotIn("land now", output)
+        # Without reviews of its own and with the target already at HEAD, the hold still asks for the PR head.
+        self.ledger.write_text(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "event": "review-cap", "repo": "other",
+                                           "ref": "PR-7", "decision": "final-review"}) + "\n", encoding="utf-8")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        for options, rc in (((), 3), (("--plan",), 0)):
+            with self.subTest(options=options, target="HEAD"):
+                output = self.land(*options, rc=rc)
+                self.assertIn("--head omitted", output)
+                self.assertIn("REVIEW_HEAD", output)
 
     def test_snapshot_and_manual_observations_do_not_share_a_cache(self):
         ref = "forge.example/team/example#7"
