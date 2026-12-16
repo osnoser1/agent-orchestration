@@ -184,8 +184,10 @@ If a sync fails, only affected commands fail. Restore storage access and
 retry with the same key. With `on`, a replay syncs the active and retained
 segments, the order file if present, the receipt and directories under
 the ledger lock before returning a stored stream result. It syncs atomic
-outputs by path. Replay skips a missing queue attempt or cleaned landing
-receipt. Restore other missing outputs or a missing stream before retrying.
+outputs by path. Replay skips outputs removed by design, including a consumed
+queue attempt, a cleaned landing receipt, the gate index removed by
+`prod-check --landed` and tick state consumed when all items close.
+Restore other missing outputs or a missing stream before retrying.
 
 New receipts in both modes save the resolved ledger path, written streams
 and atomic outputs. Changing a symlink later leaves replay pointed at the

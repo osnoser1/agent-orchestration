@@ -452,9 +452,20 @@ sys.setprofile(observe)""")
         self.assertTrue(self.ledger.exists())
         self.fail_sync()
         self.synced()
+        trace_replace = """
+replace = os.replace
+def record(source, target):
+    replace(source, target)
+    if ".archive-" in str(target):
+        with open(os.path.join(os.environ["HOME"], "fsync.log"), "a") as log:
+            print("rename", file=log)
+os.replace = record
+"""
+        (self.home / "tracer.py").write_text(TRACER.replace("os.fsync = fsync", "os.fsync = fsync" + trace_replace))
         self.assertIn("rotated", self.local(check)["result"]["stdout"])
         archive = next(self.ledger.parent.glob("ledger.archive-*"))
-        self.assertLessEqual({self.inode(archive), self.inode(archive.parent)}, self.synced())
+        calls = (self.home / "fsync.log").read_text().splitlines()
+        self.assertEqual(calls, ["%d %d ok" % self.inode(archive), "rename", "%d %d ok" % self.inode(archive.parent)])
 
     def test_replay_scans_active_archives_and_rollups(self):
         request = self.log("a", "KA")
