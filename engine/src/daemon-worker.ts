@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 
 import { frames } from "./daemon-frames.ts";
-import { groupQueue } from "./daemon-group.ts";
+import { grouped } from "./daemon-group.ts";
 import { interpreter } from "./daemon-path.ts";
-import { keyed } from "./daemon-rpc.ts";
 import { bridge } from "./dispatcher.ts";
 
 export function workerProcess(
@@ -22,7 +21,7 @@ export function workerProcess(
   child.stdin.on("error", () => child.kill());
   child.once("exit", stop);
   child.once("error", stop);
-  const queue = groupQueue(config.delay, async (line) => {
+  const worker = grouped(config, async (line) => {
     child.stdin.write(line + "\n");
     const reply = await lines.next();
     if (reply.done === true) throw new Error("Dispatcher stopped");
@@ -34,9 +33,9 @@ export function workerProcess(
     alive() {
       return child.pid !== undefined && child.exitCode === null && child.signalCode === null;
     },
-    dispatch: (line, request) => queue.submit(line, keyed(request)),
+    dispatch: worker.dispatch,
     close() {
-      queue.flush();
+      worker.flush();
       child.stdin.end();
     },
   };

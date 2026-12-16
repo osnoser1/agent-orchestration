@@ -145,19 +145,24 @@ dispatcher with those privileges. A five-second timeout or invalid reply
 can follow a committed write. Check history or reuse the idempotency key
 before retrying.
 
-### Grouping daemon writes
+### Durable daemon writes
 
-The worker runs keyed `mutate` requests in arrival order. Set
-`preferences.daemon.group_commit_ms` to 0–25 ms (default 2). A group closes
-at 128 requests, at the deadline or before another kind of dispatcher request.
-Zero disables grouping. Each command keeps its own locks. Local writers can
-interleave between commands. Queries, unkeyed mutations and JSON-RPC arrays
-bypass the queue. Only keyed mutations can safely retry after a lost reply.
+`preferences.daemon.durability` defaults to `off`. The daemon then passes
+each request straight to the worker without grouping or syncing.
 
-Set `preferences.daemon.durability` to `on` to sync each written file and its
-parent directory before acknowledging the group. The default is `off`.
-With durability on, a sync error affects the requests that used the failed
-file or directory. Restore storage access and retry with the original key.
+Set it to `on` to sync what each keyed `mutate` request wrote before the
+daemon replies: every written file, its folder, and the parent of each
+folder the request created. Keyed mutations wait up to
+`preferences.daemon.group_commit_ms` (0–25 ms, default 2), and up to 128 of
+them share one sync per file. Zero syncs each request alone. Queries,
+unkeyed mutations and JSON-RPC arrays close the group and run alone. Only
+keyed mutations are synced, including those inside an array. Each command
+keeps its own locks, so local writers can run between commands.
+
+A sync error fails only the requests whose files or folders it covered.
+Restore storage access and retry with the same idempotency key. The retry
+syncs the original files again, including a ledger segment that rotation
+renamed, before it returns the saved result.
 An unacknowledged write can be read by other processes before its group fsync, the same as today. Only acknowledged writes are durable.
 
 The normal reader skips malformed JSON. An append starts a fresh line after

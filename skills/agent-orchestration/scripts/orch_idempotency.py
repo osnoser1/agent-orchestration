@@ -1,5 +1,6 @@
 """Optional durable result receipts for one CLI mutation at a time per key."""
 
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -26,23 +27,23 @@ def execute(core, args, invoke):
     expiry = now - _retention_days() * 86400
     _sweep(core, root, now, expiry)
     fingerprint = _fingerprint(args)
+    group = core._ledger._group
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
             result = _replay(receipt, fingerprint)
             if "sync" in receipt:
-                core._sibling_module("orch_group").sync_replay(core._ledger, path, receipt["sync"])
+                core._sibling_module("orch_group").sync_replay(group, path, receipt["sync"], result)
             return result
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
         core._atomic_text(path, json.dumps({"fingerprint": fingerprint}), mode=0o600)
-        group = core._ledger._group
-        if group:
-            group.paths.clear()
-        result = invoke(args)
-        completed = {"fingerprint": fingerprint, "result": result}
-        if group:
-            completed["sync"] = sorted(group.paths)
-        core._atomic_text(path, json.dumps(completed), mode=0o600)
+        with group.command() if group else nullcontext([]) as owner:
+            result = invoke(args)
+            completed = {"fingerprint": fingerprint, "result": result}
+            if group:
+                completed["sync"] = group.entries(root)
+            core._atomic_text(path, json.dumps(completed), mode=0o600)
+            owner.append(result)
         return result
 
 
@@ -67,11 +68,17 @@ def _read_receipt(path):
     except ValueError as exc:
         raise ValueError("inspect the unreadable idempotency receipt before retrying the mutation") from exc
     if (not isinstance(receipt, dict) or not isinstance(receipt.get("fingerprint"), str)
-            or ("sync" in receipt and (not isinstance(receipt["sync"], list)
-                                       or not all(isinstance(name, str) and os.path.isabs(name) for name in receipt["sync"])))
+            or ("sync" in receipt and not _valid_sync(receipt["sync"]))
             or ("result" in receipt and not _valid_result(receipt["result"]))):
         raise ValueError("inspect the invalid idempotency receipt before retrying the mutation")
     return receipt
+
+
+def _valid_sync(entries):
+    """Each entry is [folder] or [file, st_dev, st_ino]."""
+    return isinstance(entries, list) and all(
+        isinstance(entry, list) and len(entry) in (1, 3) and isinstance(entry[0], str) and os.path.isabs(entry[0])
+        and all(type(number) is int for number in entry[1:]) for entry in entries)
 
 
 def _valid_result(result):

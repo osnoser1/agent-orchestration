@@ -149,8 +149,7 @@ OPTIMISTIC_ATTEMPTS = 2
 WRITES_ENABLED = False
 _Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days index",
                        defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90, None))
-_refs = _store_factory = _group = None
-_repair = None
+_refs = _store_factory = _group = _repair = None
 _options = ContextVar("ledger_options", default=_Settings)
 
 
@@ -563,9 +562,10 @@ def _rotate_locked(path, limit):
             return False
     except FileNotFoundError:
         return False
-    segments = _ledger_archives(path) + _numbered_rollups(path)
-    number = max((int(name[-16:]) for name in segments), default=0) + 1
+    number = max((int(name[-16:]) for name in _ledger_archives(path) + _numbered_rollups(path)), default=0) + 1
     os.replace(path, f"{path}.archive-{number:016d}")
+    if _group is not None:
+        _group.directory(os.path.dirname(path))
     return True
 
 

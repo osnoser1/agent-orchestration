@@ -6,8 +6,7 @@ import test from "node:test";
 import fc from "fast-check";
 
 import { isolate } from "../tooling/daemon-fixture.ts";
-import { groupQueue } from "./daemon-group.ts";
-import { keyed } from "./daemon-rpc.ts";
+import { grouped } from "./daemon-group.ts";
 
 function request(ledger: string, write: boolean, id: number) {
   const argv = ["--ledger", ledger];
@@ -68,13 +67,13 @@ def main():`,
   await fc.assert(
     fc.asyncProperty(fc.array(fc.boolean(), { minLength: 1, maxLength: 64 }), async (flags) => {
       const lines: string[] = [];
-      const { submit, flush } = groupQueue(2, (line) => {
+      const { dispatch, flush } = grouped({ delay: 2, durable: true }, (line) => {
         lines.push(line);
         return Promise.resolve(line);
       });
       const requests = flags.map((write, id) => request(ledger, write, id));
       const arrivals = requests.map((item) => "null\t" + JSON.stringify(item));
-      const replies = arrivals.map((line, index) => submit(line, keyed(requests[index])));
+      const replies = arrivals.map((line, index) => dispatch(line, requests[index]));
       flush();
       assert.deepEqual(await Promise.all(replies), lines);
       assert.deepEqual(run(lines), run(arrivals.map((line) => "1\t" + line)));

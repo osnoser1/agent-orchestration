@@ -507,6 +507,8 @@ class JsonlStore(StorageBackend):
                         stream.flush()
                         os.fsync(stream.fileno())
                     os.replace(temporary, path)
+                    if self.ledger._group is not None:
+                        self.ledger._group.record(path)
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)

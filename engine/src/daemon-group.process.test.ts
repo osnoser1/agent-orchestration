@@ -162,7 +162,8 @@ os.fsync = count
         write(dir, 3, "fail"),
         write(dir, 4, "other"),
       ];
-      const input = requests.length + "\t" + requests.map((raw) => "null\t" + raw + "\n").join("");
+      const lines = requests.map((raw) => "null\t" + raw + "\n").join("");
+      const input = durable ? requests.length + "\t" + lines : lines;
       const result = spawnSync(
         "python3",
         ["-I", bridge, "--serve", ...(durable ? ["--durable"] : [])],
@@ -176,7 +177,7 @@ os.fsync = count
       const replies = result.stdout.trim().split("\n");
       assert.equal(replies.length, 5);
       for (const i of [0, 2, 4]) assert.ok(replies[i]?.includes('"status":0') === true);
-      assert.ok(replies[1]?.includes("action:") === true);
+      assert.equal(replies[1]?.includes("action: pass a 1"), durable);
       assert.ok(replies[3]?.includes(durable ? "action:" : '"status":0') === true);
       assert.deepEqual(rows(dir), ["row-0", "row-2"]);
     },

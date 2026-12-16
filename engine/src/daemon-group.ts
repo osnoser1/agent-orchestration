@@ -1,10 +1,12 @@
+import { keyed } from "./daemon-rpc.ts";
+
 type Entry = {
   line: string;
   resolve: (reply: string) => void;
   reject: (error: unknown) => void;
 };
 
-export function groupQueue(
+function groupQueue(
   ms: number,
   send: (line: string) => Promise<string>,
 ): { submit: (line: string, batch: boolean) => Promise<string>; flush: () => void } {
@@ -31,4 +33,14 @@ export function groupQueue(
     });
   }
   return { submit, flush };
+}
+
+/** Durability off keeps the direct worker protocol: no queue, timer or group frame. */
+export function grouped(
+  config: { delay: number; durable: boolean },
+  send: (line: string) => Promise<string>,
+): { dispatch: (line: string, request: unknown) => Promise<string>; flush: () => void } {
+  if (!config.durable) return { dispatch: send, flush: () => undefined };
+  const queue = groupQueue(config.delay, send);
+  return { dispatch: (line, request) => queue.submit(line, keyed(request)), flush: queue.flush };
 }

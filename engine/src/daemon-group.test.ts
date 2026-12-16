@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { groupQueue } from "./daemon-group.ts";
+import { grouped } from "./daemon-group.ts";
 import { keyed } from "./daemon-rpc.ts";
+
+const write = { method: "mutate", params: { argv: ["--idempotency-key=abc"] } };
 
 function capture(delay: number) {
   const lines: string[] = [];
-  const queue = groupQueue(delay, (line) => {
+  const { dispatch } = grouped({ delay, durable: true }, (line) => {
     lines.push(line);
     return Promise.resolve(line);
   });
-  return { lines, ...queue };
+  const submit = (line: string, batch: boolean) =>
+    dispatch(line, batch ? write : { method: "query" });
+  return { lines, submit };
 }
 
 await test("flush at the first deadline, at 128 or before a query", async (t) => {
@@ -42,4 +46,20 @@ await test("zero delay passes through and unkeyed requests are barriers", async 
   assert.ok(keyed({ method: "mutate", params }));
   assert.ok(!keyed({ method: "query", params }));
   assert.ok(!keyed({ method: "mutate", params: { argv: [] } }));
+});
+
+await test("durability off sends keyed mutations at once on the direct protocol", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const lines: string[] = [];
+  const send = (line: string) => {
+    lines.push(line);
+    return Promise.resolve(line);
+  };
+  const off = grouped({ delay: 25, durable: false }, send).dispatch("off", write);
+  assert.deepEqual(lines, ["off"]);
+  const on = grouped({ delay: 25, durable: true }, send).dispatch("on", write);
+  assert.deepEqual(lines, ["off"]);
+  t.mock.timers.tick(25);
+  assert.deepEqual(lines, ["off", "1\ton"]);
+  assert.deepEqual(await Promise.all([off, on]), lines);
 });

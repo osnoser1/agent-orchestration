@@ -102,6 +102,8 @@ def _migrate_ledger(core, path, aliases):
             for changed, tmp, name in staged:
                 if changed:
                     os.replace(tmp, name)
+                    if core._ledger._group is not None:
+                        core._ledger._group.record(name)
             return sum(changed for changed, _, _ in staged)
 
 
