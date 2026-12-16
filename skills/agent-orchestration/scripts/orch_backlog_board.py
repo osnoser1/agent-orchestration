@@ -1,6 +1,11 @@
 """Board and reconciliation views of the shared backlog ranking."""
 
 from collections import defaultdict
+import os
+
+
+class PlanReadError(OSError):
+    """A plan cannot be read for backlog ranking."""
 
 
 def item_config(backlog, item):
@@ -160,3 +165,23 @@ def effective_priority(item, cfg):
     filed = int(item.filed_priority[1])
     return "P" + str(min([filed] + [int(level[1]) for level, minimum in cfg["thresholds"].items()
                                     if item.level_score >= minimum]))
+
+
+def load_plans(core, a, ap):
+    path = core._plans_dir(a, ap)
+    try:
+        names = os.listdir(path)
+    except FileNotFoundError:
+        names = []
+    plans = {}
+    for name, plan_file, snapshot_file in core._board_paths(path, names):
+        if plan_file:
+            try:
+                plan = core.read_pause_plan(plan_file)
+                snapshot = core._read_snapshot(snapshot_file) if snapshot_file else {}
+            except FileNotFoundError:
+                continue
+            except (OSError, UnicodeError) as exc:
+                raise PlanReadError(plan_file) from exc
+            plans[name] = plan, snapshot
+    return plans

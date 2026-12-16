@@ -377,3 +377,17 @@ class EffectivePriorityTest(_OrchCliFixture):
                    'ref': 'PR-7', 'ts': CLI_NOW})
         out = self.cli('backlog', '--repo', 'demo/demo-app', '--repo-dir', str(self.root), '--full')
         self.assertIn('board --reconcile --forge-repo demo/demo-app', out)
+
+    def test_r1_backlog_names_unreadable_plan_and_recovery(self):
+        (self.plans / 'bad.md').mkdir()
+        out = self.cli('backlog', '--repo', 'demo-app', want=1)
+        self.assertIn('bad.md', out)
+        self.assertIn('restore access', out)
+        self.assertIn('rerun orch.py backlog', out)
+
+    def test_r1_explicit_unreadable_plan_has_recovery_command(self):
+        (self.plans / 'bad.md').mkdir()
+        out = self.cli('backlog', '--repo', 'demo-app', '--plan', 'bad', want=1)
+        self.assertIn('bad.md', out)
+        self.assertIn('restore access', out)
+        self.assertIn('rerun orch.py backlog', out)

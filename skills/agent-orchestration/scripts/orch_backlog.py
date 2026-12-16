@@ -716,7 +716,7 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
             policy["Priority"] = {"enabled": False}
     backlog = Backlog(core, assets, ap, now, repo=repo, policy=policy)
     if plans is None:
-        plans = _load_plans(core, a, ap)
+        plans = core._sibling_module("orch_backlog_board").load_plans(core, a, ap)
     if extra_plan:
         name, (plan, _) = extra_plan
         if name not in plans or os.path.realpath(plans[name][0]["path"]) != plan["path"]:
@@ -731,23 +731,6 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
     backlog.add_ledger(entries, closed=closed)
     return backlog
 
-def _load_plans(core, a, ap):
-    path = core._plans_dir(a, ap)
-    try:
-        names = os.listdir(path)
-    except FileNotFoundError:
-        names = []
-    plans = {}
-    for name, plan_file, snapshot_file in core._board_paths(path, names):
-        if plan_file:
-            try:
-                plan = core.read_pause_plan(plan_file)
-                snapshot = core._read_snapshot(snapshot_file) if snapshot_file else {}
-            except FileNotFoundError:
-                continue
-            plans[name] = plan, snapshot
-    return plans
-
 def backlog_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -756,11 +739,18 @@ def backlog_cmd(core, a):
     try:
         if a.plan:
             path = core._item_path(a, a.plan, ap)
-            plan = core.read_pause_plan(path)
+            try:
+                plan = core.read_pause_plan(path)
+            except (OSError, UnicodeError) as exc:
+                raise core._sibling_module("orch_backlog_board").PlanReadError(path) from exc
             name = os.path.basename(path).removesuffix(".md")
             extra_plan = name, (plan, {})
         backlog = load(core, a, core._assets_at(ap), ap, now, repo=a.repo,
                        extra_plan=extra_plan)
+    except core._sibling_module("orch_backlog_board").PlanReadError as exc:
+        command = core._orch_command(a, "backlog", "--repo", a.repo, preserve=("repo_dir", "plan", "assets", "ledger", "plans_dir", "now"))
+        core._action(f"restore access to plan {core.shlex.quote(str(exc))}; rerun {command}")
+        return 1
     except (OSError, ValueError, core.PauseStateError, core._policy_module.PolicyReadError):
         print("note: unable to read backlog evidence; check access to the assets, plans and ledger")
         core._action("none")
