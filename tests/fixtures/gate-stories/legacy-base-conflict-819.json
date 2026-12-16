@@ -1,0 +1,62 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main",
+    "commits": {
+      "T": {
+        "parent": "B",
+        "policy": "- Models: UI/UX work → family:family-b\n",
+        "index": "upstream\n"
+      },
+      "U": {
+        "parent": "T",
+        "policy": "- Models: UI/UX work → family:family-b\n"
+      }
+    },
+    "branches": {
+      "refs/remotes/origin/main": "U"
+    }
+  },
+  "ref": "EX-7",
+  "initial_rows": [
+    {
+      "repo": "checkout",
+      "ref": "EX-7",
+      "run_id": "initial",
+      "event": "review-round",
+      "role": "reviewer",
+      "head": "{H}",
+      "provider": "pool-b",
+      "model": "engine-b",
+      "effort": "high",
+      "implementer": "engine-a",
+      "family": "family-b",
+      "author_family": "family-a",
+      "relation": "cross-family",
+      "base": "{T}",
+      "dirty": false,
+      "evidence": [
+        "checks:green"
+      ],
+      "result": "clean",
+      "checkout_head": "{H}",
+      "patch_id": "407648ae49b3f7209a29bd83c269d7685cd88d62:395b31b775e8d98ea56379720497892529ad9f9f76512057593c65d8909797ea",
+      "finding_classes": null,
+      "exact_run": true,
+      "ref_identity": {
+        "version": 1,
+        "kind": "local",
+        "namespace": "checkout",
+        "local_id": "EX-7"
+      },
+      "host_id": "gate-story-host"
+    }
+  ],
+  "known_failure": "#909",
+  "events": [
+    {"event": "commit", "checkout": "U", "head": "after", "review_base": "U", "expect": {"rc": 0, "action": "ok"}},
+    {"event": "land-check", "expect": {"rc": 3, "action": "hold landing", "used": {"$missing": true}}, "review_base": "U", "known_actual": {"rc": 0, "action": "land now", "used": "initial"}},
+    {"event": "report", "run": "resolved", "result": "clean", "expect": {"rc": 0, "budget": "2/3", "action": "review complete", "mode": "full"}, "review_base": "U", "known_actual": {"budget": "1/3"}}
+  ]
+}
