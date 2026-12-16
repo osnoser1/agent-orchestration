@@ -31,6 +31,7 @@ class GateTelemetryFixture:
         def git(*args):
             subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
         git("init", "-q")
+        git("add", "AGENTS.md")
         git("remote", "add", "origin", "https://example.invalid/repo.git")
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
         git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -49,7 +50,12 @@ class GateTelemetryFixture:
 
 
 class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
+    def start_candidate(self):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "head"], cwd=self.root, check=True)
+
     def test_manual_and_auto_resolutions_and_retro_threshold(self):
+        self.start_candidate()
         land = ("land-check", "--ref", "PR-42", "--risk", "high",
                 "--available", "codex:gpt-6.2-sol")
         self.assets.write_text("preferences: {ledger: {usage_enabled: false}}\n"
@@ -60,6 +66,7 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
 
         prod = ("prod-check", "--target", "prod.example")
         self.cli(*prod, rc=3)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=self.root, check=True)
         self.cli(*prod, "--landed", now=END)
 
         report = self.cli("history", "--gates")
@@ -110,6 +117,7 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         self.assertFalse(self.index.exists())
 
     def test_followups_match_all_blockers_and_use_the_selected_ledger(self):
+        self.start_candidate()
         alternate = self.root / "project-ledger.jsonl"
         self.assets.write_text("followups:\n"
                                "  - {ref: PR-42, kind: preferred-review, needs: T1}\n"
@@ -126,6 +134,7 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         self.assertFalse(self.ledger.exists())
 
     def test_clear_followup_entry_is_a_manual_landing_resolution(self):
+        self.start_candidate()
         alternate = self.root / "project-ledger.jsonl"
         self.assets.write_text("followups:\n"
                                "  - {ref: current-task, kind: preferred-review, needs: T1}\n")

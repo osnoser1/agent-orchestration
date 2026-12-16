@@ -22,6 +22,7 @@ class CandidateReviewTests(RetroWorkspace):
         self.git("config", "user.email", "test@example.invalid")
         self.git("commit", "--allow-empty", "-m", "base")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("remote", "add", "origin", ".")
         self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.git("commit", "--allow-empty", "-m", "parent")

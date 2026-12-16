@@ -86,7 +86,7 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
         self.assertIn("review-round --cap", self.record("extra", self.advance("fix attempt B"), rc=1))
 
     def check_merge_regression(self, mode):
-        self.policy.write_text(f'- Repo-name: example\n- Review-options: {{"round_counting": "{mode}"}}\n')
+        self.configure_target(f'- Repo-name: example\n- Review-options: {{"round_counting": "{mode}"}}\n')
         self.scope()
         self.record("original", self.head)
         base, head = behaviour.fixture_merge(self.checkout, self.env, self.base, self.head)
@@ -141,6 +141,7 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
         path = self.checkout / "index.txt"
         lines = [f"line {n}\n" for n in range(10)]
         self.base = self.advance("".join(lines).rstrip())
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         heads = {}
         for ref, edit in (("PR-7", "A"), ("example#7", "B")):
             self.ref = ref
@@ -152,6 +153,7 @@ class PatchRounds(ReceiptFixture, unittest.TestCase):
         path.write_text(path.read_text().replace("line 3", "updated context"))
         self.git("commit", "-qam", "move target")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", heads[choice])
         self.ref = "PR-7"
         self.scope()

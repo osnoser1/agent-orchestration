@@ -6,13 +6,14 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.test_land_receipts import ReceiptFixture
 from tests._isolation import isolate_module, run_cli
 from tests.test_behaviour import INPUTS, SKILL, behaviour
 
 setUpModule = isolate_module
 
 
-class HarnessReview(unittest.TestCase):
+class HarnessReview(ReceiptFixture, unittest.TestCase):
     NATIVE = "local:work-alias,peer:peer-alias"
     OTHER = "remote:engine-b"
 
@@ -23,11 +24,11 @@ class HarnessReview(unittest.TestCase):
         self.env = behaviour.fixture_env(self.root)
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
-        self.base, self.head = behaviour.fixture_checkout(self.checkout, self.env)
-        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.policy = self.checkout / ".agents/orchestration.md"
         self.policy.parent.mkdir()
-        self.repo_policy(cross_family_high_risk=True)
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true}\n')
+        self.base, self.head = behaviour.fixture_checkout(self.checkout, self.env)
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         self.ledger = self.root / "ledger.jsonl"
         self.catalog = self.root / "catalog.yaml"
@@ -47,8 +48,15 @@ class HarnessReview(unittest.TestCase):
 """
         )
 
-    def repo_policy(self, **review):
-        self.policy.write_text(f"- Repo-name: example\n- Review-options: {json.dumps(review)}\n")
+    def repo_policy(self, *, signal=False, **review):
+        text = f"- Repo-name: example\n- Review-options: {json.dumps(review)}\n"
+        if signal:
+            text += "- Review-signal: status:example-review\n"
+        self.configure_target(text)
+        if self.ledger.exists():
+            self.ledger.unlink()
+            self.scope()
+            self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
 
     def cli(self, command, *args, harness=None, rc=0):
         harness_arg = ("--harness", harness) if harness else ()
@@ -172,27 +180,19 @@ class HarnessReview(unittest.TestCase):
         state = "followups: [{kind: preferred-review, ref: EX-7, needs: '!family-a/T4'}]\n"
         self.assets.write_text(state)
         args = ("land-check", "--repo", str(self.checkout), "--ref", "EX-7", "--risk", "high")
-        self.assertEqual(self.cli(*args, "--available", self.NATIVE), "action: land now\n")
+        self.assertEqual(self.cli(*args, "--available", self.NATIVE),
+                         "advisory: run git fetch origin immediately before land-check to verify the current target\naction: land now\n")
         offered = self.cli(*args, "--available", self.OTHER, rc=3)
         self.assertIn("needs another family at T4", offered)
         self.assertNotIn("family-a", offered)
         self.assertEqual(self.assets.read_text(), state)
 
     def test_single_family_review_can_attest_on_the_exact_head(self):
-        self.repo_policy()
+        self.repo_policy(signal=True)
         self.assets.write_text("preferences: {review: {cross_family_high_risk: true}}\n")
-        with self.policy.open("a") as output:
-            output.write("- Review-signal: status:example-review\n")
         self.scope()
         self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
-        for role, provider, model, effort in (
-            ("implementer", "local", "work-alias", "medium"),
-            ("reviewer", "peer", "peer-alias", "high"),
-        ):
-            effective = f"{provider}:{model}@{effort}"
-            self.cli("log", "--event", "select", "--repo", "example", "--ref", "EX-7", "--role", role,
-                     "--complexity", "standard", "--risk", "high", "--provider", provider, "--model", model,
-                     "--effort", effort, "--requested", effective, "--effective", effective)
+        self.log_attestation_roles()
         signal = self.root / "attestation.json"
         evidence = {
             "signal": "status:example-review", "run_id": "independent", "author_run_id": "independent",
@@ -201,13 +201,21 @@ class HarnessReview(unittest.TestCase):
         signal.write_text(json.dumps(evidence))
         self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
         self.assertIn("review receipt: same-family;", self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal)))
-        self.repo_policy(cross_family_high_risk=True)
-        with self.policy.open("a") as output:
-            output.write("- Review-signal: status:example-review\n")
-        self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
-        self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal), rc=3)
-        self.repo_policy()
-        with self.policy.open("a") as output:
-            output.write("- Review-signal: status:example-review\n")
         signal.write_text(json.dumps({**evidence, "author_run_id": "implementer"}))
         self.assertIn("verify the independent review attestation", self.land(self.NATIVE, "--attestation", str(signal), rc=3))
+        self.repo_policy(signal=True, cross_family_high_risk=True)
+        self.log_attestation_roles()
+        signal.write_text(json.dumps({**evidence, "head": self.head}))
+        self.assertIn("action: land now", self.land(self.NATIVE, "--attestation", str(signal)))
+        other = self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal), rc=3)
+        self.assertIn("verify the independent review attestation for this exact head", other)
+
+    def log_attestation_roles(self):
+        for role, provider, model, effort in (
+            ("implementer", "local", "work-alias", "medium"),
+            ("reviewer", "peer", "peer-alias", "high"),
+        ):
+            effective = f"{provider}:{model}@{effort}"
+            self.cli("log", "--event", "select", "--repo", "example", "--ref", "EX-7", "--role", role,
+                     "--complexity", "standard", "--risk", "high", "--provider", provider, "--model", model,
+                     "--effort", effort, "--requested", effective, "--effective", effective)

@@ -57,8 +57,13 @@ class ReviewCapTests(RetroWorkspace):
 
     def checkout(self):
         self.git("init", "-q")
+        if (self.root / "AGENTS.md").exists():
+            self.git("add", "AGENTS.md")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Base")
         base = self.git("rev-parse", "HEAD")
+        self.git("remote", "add", "origin", ".")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         (self.root / "change.txt").write_text("Reviewed change\n")
         self.git("add", "change.txt")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Head")
@@ -272,7 +277,7 @@ class ReviewCapTests(RetroWorkspace):
 
     def _reuse_checkout(self):
         self.base, self.head = self.checkout()
-        self.git("remote", "add", "origin", "https://github.com/org/app.git")
+        self.git("remote", "set-url", "origin", "https://github.com/org/app.git")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "New")
         self.other = self.git("rev-parse", "HEAD")
 

@@ -157,6 +157,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         self.git("add", ".gitattributes")
         self.git("commit", "-qm", "configure union merge driver")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", self.head)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
@@ -309,7 +310,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_findings_then_merge_then_fix_with_automatic_chaining_disabled(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
         self.scope()
         old = self.head
         self.record("finding", old, "--finding-class", "security", result="findings")
@@ -439,6 +440,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         target = self.git("rev-parse", "HEAD")
         self.git("cherry-pick", original)
         updated = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", target)
         out = self.record("rebased", updated, "--rebase-from", f"{declared}..{merged}", base=target, rc=1)
         self.assertIn(f"{declared} is not an ancestor of {merged}; review the full range", out)
         self.assertIn(f"--base {target} --head {updated}", out)
@@ -459,8 +461,10 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         self.git("clone", "-q", "--depth=2", "--no-single-branch", "--branch", "current",
                  self.checkout.as_uri(), str(shallow))
         self.checkout = shallow
-        (shallow / ".agents").mkdir()
+        (shallow / ".agents").mkdir(exist_ok=True)
         shutil.copy(self.policy, shallow / ".agents/orchestration.md")
+        self.git("update-ref", "refs/remotes/origin/main", target)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
         out = self.record("rebased", updated, "--rebase-from", f"{base}..{merged}", base=target, rc=1)
         self.assertIn("fetch --unshallow", out)
@@ -473,6 +477,8 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         shallow = self.root / "shallow"
         self.git("clone", "-q", "--depth=2", "--branch", "fixture-head", self.checkout.as_uri(), str(shallow))
         self.checkout = shallow
+        self.git("update-ref", "refs/remotes/origin/main", self.range[1])
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
         out = self.land(risk="low", rc=3)
         self.assertIn("in a shallow checkout", out)
@@ -506,6 +512,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         self.git("add", "upstream.txt")
         self.git("commit", "-qm", "new upstream base")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", self.head)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
@@ -544,7 +551,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_opt_out_uses_previous_landing_behavior(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
+        self.configure_target('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
         _, base, first = self.start_chain()
         self.assertNotIn("advisory: chained merge", self.land(risk="low"))
         self.merge_update(False, old_head=first, old_base=base, scope=False)
@@ -595,6 +602,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         (self.checkout / "index.txt").write_text("".join(lines), encoding="utf-8")
         self.git("commit", "-qam", "new base")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         lines[0] = "PR change\n"
         (self.checkout / "index.txt").write_text("".join(lines), encoding="utf-8")
         self.git("commit", "-qam", "PR change")
@@ -653,6 +661,7 @@ class MergeUpdate(MergeFixture, unittest.TestCase):
         self.git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
         self.git("commit", "-qm", "base with gitlink")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         (self.checkout / "index.txt").write_text("PR change\n", encoding="utf-8")
         self.git("commit", "-qam", "PR change")
         old = self.git("rev-parse", "HEAD")

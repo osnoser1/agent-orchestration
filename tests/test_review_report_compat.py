@@ -20,9 +20,9 @@ class ReviewReportCompatibility(ReceiptFixture, unittest.TestCase):
         self.assertTrue(self.land().endswith("action: land now\n"))
 
     def test_authorized_exception_fragment_remains_valid_for_check_and_landing(self):
+        self.configure_target('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         self.scope()
         self.review("same", "pool-c", "engine-z")
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         approval = {"repo": "example", "ref": self.ref, "base": self.base, "head": self.head,
                     "approval": "https://github.com/o/r/pull/1#issuecomment-9"}
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(

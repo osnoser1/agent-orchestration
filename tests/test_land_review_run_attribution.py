@@ -16,8 +16,8 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
         self.review_limit(12)
 
     def test_implementer_runs_cannot_supersede_predecessor_findings(self):
-        self.policy.write_text("- Repo-name: example\n")
-        self.git("remote", "add", "origin", "https://github.com/acme/example.git")
+        self.configure_target("- Repo-name: example\n")
+        self.git("remote", "set-url", "origin", "https://github.com/acme/example.git")
         self.ref = "github.com/acme/example#9"
         original = self.head
         self.record("original", original)
@@ -47,7 +47,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
                     self.assertIn("action: land now", self.land(risk="low"))
 
     def test_alternate_name_implementer_cannot_supersede_findings(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
@@ -65,7 +65,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
         self.assertEqual(row["checkout_head"], current)
 
     def test_select_records_checkout_and_resolved_findings_still_land(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         self.cli("log", "--event", "select", "--role", "implementer", "--repo-dir", str(self.checkout),
                  "--ref", self.ref, "--provider", "pool-a", "--model", "engine-a", "--effort", "high",
                  "--complexity", "standard", "--risk", "low")
@@ -77,7 +77,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_implementer_run_attribution_is_scoped_to_repo_ref_and_role(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.configure_target("- Repo-name: example\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             "version: 1\npreferences:\n  ledger: {repo_aliases: {former-name: example}}\n  review: {max_rounds: 12}\n"
         )

@@ -71,10 +71,9 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
 
     def test_mode_only_and_submodule_changes_require_a_delta(self):
         self.review_limit(12)
-        self.policy.write_text(
+        self.configure_target(
             self.policy.read_text().replace('{"cross_family_high_risk": true}',
                                             '{"cross_family_high_risk": true, "text_only_paths": ["index.txt", "module"]}'),
-            encoding="utf-8",
         )
         original = prior = self.head
         self.scope()
@@ -121,7 +120,7 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
     def test_canonical_and_short_labels_stay_in_separate_scopes(self):
         import json
 
-        self.git("remote", "add", "origin", "https://github.com/team/example")
+        self.git("remote", "set-url", "origin", "https://github.com/team/example")
         self.ref = "github.com/team/example#7"
         self.scope()
         self.record("canonical-review", self.head)

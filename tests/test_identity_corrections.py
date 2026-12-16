@@ -29,7 +29,7 @@ def unverified(claim="", item="7", kind="unknown"):
 class Corrections(ReceiptFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.git("remote", "add", "origin", f"https://{REMOTE}.git")
+        self.git("remote", "set-url", "origin", f"https://{REMOTE}.git")
         self.ref = "PR-7"
         self.target = {"ref_identity": refs.resolve_ref(orch, REF, "example", [REMOTE])}
 
