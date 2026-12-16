@@ -81,7 +81,7 @@ def _git_fix(root, *args):
 def project_target(facts, head, root):
     """Decide whether one remote's facts name a fresh target; never look at other branches."""
     remote, branch = facts.remote, facts.branch
-    target = Target(remote, head, facts.base, branch=branch)
+    target = Target(remote, head, facts.base, branch=branch, moved=facts.moved)
     set_head = _git_fix(root, "remote", "set-head", remote, "--auto")
     if not branch:
         fix = f"{_git_fix(root, 'fetch', remote)} && {set_head}"
@@ -152,13 +152,28 @@ def project_remote(names, preferred, matches, facts, head, root, repo=None):
             return other
         else:
             redirected = project_target(facts[other], head, root)
-            if not redirected.tip or redirected.policy.get("Prod-remote") == other:
-                result = redirected
-            else:
+            if redirected.tip and redirected.policy.get("Prod-remote") != other:
                 reason = f"{remote} redirects to unconfirmed {other}; set preferences.prod_remote"
-                result = Target(None, head, None, kind="remote", reason=reason,
-                                warnings=(f"target remote unknown; {reason}",))
+                redirected = Target(None, head, None, kind="remote", reason=reason,
+                                    warnings=(f"target remote unknown; {reason}",))
+            result = _follow(result, redirected, other)
     return result._replace(warnings=warnings + result.warnings)
+
+
+def _follow(anchor, chosen, other):
+    """Take the redirected projection but keep what the anchor's facts established.
+
+    The anchor's warnings and invalid policy carry over. An anchor that moved (clarification 10)
+    or does not contain the review base may hold an outdated Prod-remote, so landing waits for
+    the anchor's fetch; select and review-round only warn.
+    """
+    labelled = f"{anchor.error} at {anchor.remote}/{anchor.branch}" if anchor.error else ""
+    carried = tuple(labelled if warning == anchor.error else warning for warning in anchor.warnings)
+    chosen = chosen._replace(warnings=carried + chosen.warnings, error=chosen.error or labelled)
+    if not (anchor.moved or anchor.kind == "stale"):
+        return chosen
+    return chosen._replace(kind="moved", moved=True, adapter=False, fix=anchor.fix,
+                           reason=f"{anchor.reason} (its Prod-remote chose {other})")
 
 
 def _advertised(core, root, remote):
