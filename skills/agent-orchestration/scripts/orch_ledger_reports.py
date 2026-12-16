@@ -46,6 +46,9 @@ def _migrate_ledger_segment(core, path, aliases):
                         line = json.dumps(row, separators=(",", ":")) + ending
                         changed += 1
                     out.write(line)
+            if changed:
+                out.flush()
+                os.fsync(out.fileno())
         yield changed, tmp, path
     finally:
         with suppress(FileNotFoundError):
@@ -90,7 +93,10 @@ def _migrate_ledger(core, path, aliases):
             for changed, tmp, name in staged:
                 if changed:
                     os.replace(tmp, name)
-            return sum(changed for changed, _, _ in staged)
+            migrated = sum(changed for changed, _, _ in staged)
+            if migrated:
+                core._ledger._sync_directory(os.path.dirname(path))
+            return migrated
 
 
 def _ledger_retry(core, a, path=None, *, repair=False):
