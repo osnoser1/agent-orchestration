@@ -1,0 +1,13 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "commits": {"T": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}, "X": {"parent": "B", "policy": "- Repo-name: checkout\n- Review-options: invalid\n"}}, "branches": {"refs/remotes/origin/ex-7": "H", "refs/remotes/origin/feature": "T", "refs/remotes/origin/broken": "X"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"max_self_passes\":3,\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "commit", "head": "H2", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "messages": []}, "messages": ["risk promoted to high", "target candidates"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": []}, "messages": ["risk promoted to high", "target candidates"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 0, "messages": ["land now"]}, "messages": ["land now"]},
+    {"event": "land-check", "infer_base": true, "expect": {"rc": 0, "messages": ["land now"]}, "messages": ["land now"]}
+  ]
+}

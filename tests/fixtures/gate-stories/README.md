@@ -51,7 +51,8 @@ replay path. Both CLIs must complete each event.
 
 - `topology` names the initial merge base and feature head and identifies the
   target ref. Optional `remotes` maps names to synthetic URLs. The target starts
-  at the merge base. `ref` identifies the item and can change at any event.
+  at the merge base. Each listed remote starts with `<remote>/main` at that base
+  and a symbolic `<remote>/HEAD` pointing to it. `ref` identifies the item and can change at any event.
   Omit `max_rounds` to use the CLI default. `risk` defaults to low.
   Set `pools_fixture` to a filename from `tests/fixtures/behaviour/inputs`
   to replay with a different synthetic pool configuration.
