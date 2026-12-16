@@ -58,7 +58,11 @@ class IdentityNames(set):
 
 
 def checkout_identity(core, repo_dir, *, base_tip, aliases, include_inferred=False):
-    """Collect the names this checkout declared in its policy history."""
+    """Collect the names this checkout declared in its policy history.
+
+    A Repo-name edit after the target can leave unranged findings under the inferred name once the
+    head is amended; include_inferred looks those rows up for holds only and never trusts a candidate name.
+    """
     import os
     import subprocess
 
@@ -91,8 +95,6 @@ def checkout_identity(core, repo_dir, *, base_tip, aliases, include_inferred=Fal
             add(name)
             undeclared = undeclared or not name
     if include_inferred and base_tip and not undeclared:
-        # A name edit can leave unranged findings under an inferred name after an amend.
-        # Look up those rows for holds only. Never import a candidate name as trusted.
         rc, changed = core._git(repo_dir, "--no-replace-objects", "log", "-1", "--format=%H",
                                 "-G", "Repo-name", f"{base_tip}..HEAD", "--", ".agents/orchestration.md", "AGENTS.md")
         undeclared = rc == 0 and bool(changed.strip())

@@ -8,7 +8,9 @@
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "report", "run": "r1", "result": "findings", "args": ["--finding-class", "regression-vs-base"],
       "expect": {"rc": 0, "budget": "1/1"}},
-    {"event": "dispatch", "role": "implementer", "run": "fix", "cwd": "checkout", "expect": {"rc": 3, "action": "cap"}},
+    {"event": "dispatch", "role": "implementer", "run": "fix", "cwd": "checkout", "expect": {"rc": 3, "action": "cap",
+      "next": {"review-round": ["review-round", "--cap", "--ref", "EX-7", "--repo-name", "example", "--repo-dir", "<workspace>/checkout",
+        "--catalog", "../catalog.yaml", "--ledger", "../ledger.jsonl"]}}},
     {"event": "follow", "command": "review-round", "expect": {"rc": 0, "decision": "close-and-redesign"}},
     {"event": "land-check", "expect": {"rc": 3, "action": "cap"}}
   ]

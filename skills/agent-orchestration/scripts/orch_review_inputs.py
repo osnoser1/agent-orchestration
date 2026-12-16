@@ -286,7 +286,10 @@ def _base_branches(core, root, remotes, base, head):
 
 
 def _review_target(core, a, root):
-    """Resolve the PR's target tip for a ranged review or selection; None when the checkout has no remote."""
+    """Resolve the PR's target tip for a ranged review or selection; None when the checkout has no remote.
+
+    A base outside every fetched branch still reads policy at the fetched default; land-check verifies the base.
+    """
     ref = core._review_checkout_ref(root, core._opt_str(a, "ref") or "")
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = core._opt_str(a, "base")
@@ -302,7 +305,6 @@ def _review_target(core, a, root):
         if commit in stacked or len(stacked) == 1:
             return (commit, stacked[commit]) if commit in stacked else next(iter(stacked.items()))
     if default:
-        # A base outside the fetched default still reads the target policy; land-check verifies the base itself.
         return default
     configured = [remote for remote in remotes if core._git(root, "remote", "get-url", "--", remote)[0] == 0]
     if not tips and not configured:
@@ -349,6 +351,10 @@ def review_policy(core, a, root):
 
 
 def round_policy(core, a, root, aliases):
+    """Policy for a review round; a cap decided outside the named repository's checkout holds.
+
+    An ordinary round recorded there keeps skill defaults as before, and land-check enforces the target cap.
+    """
     policy = review_policy(core, a, root) if a.base else core._project_options(root, strict_review=a.text_only)
     if a.repo_dir or not a.repo or core._log_repo(a, aliases, root) == core._log_repo(None, aliases, root, policy=policy):
         return policy
@@ -358,7 +364,6 @@ def round_policy(core, a, root, aliases):
                                      preserve=("base", "head", "assets", "catalog", "ledger"))
         raise ValueError(f'run {command} --repo-dir "$REPO_DIR" with a checkout of {a.repo} as $REPO_DIR, '
                          "so its review policy decides the cap")
-    # An ordinary round recorded outside the named repository's checkout keeps skill defaults; caps and landing hold.
     return policy if a.base else {}
 
 

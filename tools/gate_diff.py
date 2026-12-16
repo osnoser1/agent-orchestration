@@ -277,7 +277,6 @@ class History:
                 args = self.base_arguments(script, args, required, existing)
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
-        # Follow a printed command from the directory where the CLI printed it, as its relative paths assume.
         where = self.follow_dir if event["event"] == "follow" else self.repo if self.inside(event) else None
         result = self.invoke(script, args, where)
         output = result.stdout + result.stderr

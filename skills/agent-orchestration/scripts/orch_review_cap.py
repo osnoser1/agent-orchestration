@@ -48,7 +48,10 @@ def recorded_ref(rounds, decision, fallback):
 
 
 def context(core, a, assets, repo=None):
-    """Return the checkout to print only when its policy belongs to the named repository."""
+    """Return the checkout to print only when its policy belongs to the named repository.
+
+    Outside that checkout the options are skill defaults and the printed cap command asks for --repo-dir.
+    """
     root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
     aliases = core._repo_aliases(assets)
     if core._opt_str(a, "base") or hasattr(a, "_target_policy"):
@@ -58,7 +61,6 @@ def context(core, a, assets, repo=None):
     repo = repo or core._log_repo(a, aliases, root, policy=policy)
     if core._opt_str(a, "repo_dir") or repo == core._log_repo(None, aliases, root, policy=policy):
         return root, repo, core._review_options(assets, policy), root
-    # The cap decision itself holds outside the named repository's checkout.
     return root, repo, core._review_options(assets, {}), None
 
 
