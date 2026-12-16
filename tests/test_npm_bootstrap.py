@@ -35,7 +35,7 @@ class BootstrapTests(unittest.TestCase):
 
     def bootstrap(self, *args):
         env = {**os.environ, "HOME": str(self.home),
-               "PATH": f"{self.home}:{os.environ['PATH']}",
+               "PATH": str(self.home),
                "npm_config_offline": "true", "npm_config_registry": "http://127.0.0.1:9"}
         for key in ("T3CODE_THREAD_ID", "T3CODE_SESSION_ID", "CODEX_THREAD_ID",
                     "AO_NPM_PACKAGES_MANIFEST"):

@@ -40,7 +40,6 @@ elif args[:1] == ["whoami"]:
 elif args[:1] == ["view"]:
     if args[1] not in state["packages"]:
         fail("E404")
-    # npm view can exit successfully with no result when latest is absent.
     if args[1] not in state.get("reservations", {}):
         print('"1.0.0"')
 elif args[:2] == ["dist-tag", "ls"]:
