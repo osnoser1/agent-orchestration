@@ -192,14 +192,7 @@ class HarnessReview(ReceiptFixture, unittest.TestCase):
         self.assets.write_text("preferences: {review: {cross_family_high_risk: true}}\n")
         self.scope()
         self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
-        for role, provider, model, effort in (
-            ("implementer", "local", "work-alias", "medium"),
-            ("reviewer", "peer", "peer-alias", "high"),
-        ):
-            effective = f"{provider}:{model}@{effort}"
-            self.cli("log", "--event", "select", "--repo", "example", "--ref", "EX-7", "--role", role,
-                     "--complexity", "standard", "--risk", "high", "--provider", provider, "--model", model,
-                     "--effort", effort, "--requested", effective, "--effective", effective)
+        self.log_attestation_roles()
         signal = self.root / "attestation.json"
         evidence = {
             "signal": "status:example-review", "run_id": "independent", "author_run_id": "independent",
@@ -208,9 +201,21 @@ class HarnessReview(ReceiptFixture, unittest.TestCase):
         signal.write_text(json.dumps(evidence))
         self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
         self.assertIn("review receipt: same-family;", self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal)))
-        self.advance_policy(self.policy.read_text().replace("{}", '{"cross_family_high_risk":true}'))
-        self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal), rc=3))
-        self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal), rc=3)
-        behaviour.fixture_target(self.checkout, self.env, self.base)
         signal.write_text(json.dumps({**evidence, "author_run_id": "implementer"}))
         self.assertIn("verify the independent review attestation", self.land(self.NATIVE, "--attestation", str(signal), rc=3))
+        self.repo_policy(signal=True, cross_family_high_risk=True)
+        self.log_attestation_roles()
+        signal.write_text(json.dumps({**evidence, "head": self.head}))
+        self.assertIn("action: land now", self.land(self.NATIVE, "--attestation", str(signal)))
+        other = self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal), rc=3)
+        self.assertIn("verify the independent review attestation for this exact head", other)
+
+    def log_attestation_roles(self):
+        for role, provider, model, effort in (
+            ("implementer", "local", "work-alias", "medium"),
+            ("reviewer", "peer", "peer-alias", "high"),
+        ):
+            effective = f"{provider}:{model}@{effort}"
+            self.cli("log", "--event", "select", "--repo", "example", "--ref", "EX-7", "--role", role,
+                     "--complexity", "standard", "--risk", "high", "--provider", provider, "--model", model,
+                     "--effort", effort, "--requested", effective, "--effective", effective)

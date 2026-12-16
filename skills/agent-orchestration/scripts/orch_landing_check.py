@@ -368,9 +368,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         "available": available, "association": policy.legacy_item,
     }
     if policy.required and (not repo or not core._opt_str(a, "base")):
-        hint = core._local_default_branch_hint(repo_dir) if not core._opt_str(a, "base") else None
         gate.hold("missing-range")
-        core._action("hold landing; " + (hint or "pass --base and a canonical repo name"))
+        core._action("hold landing; pass --base and a canonical repo name")
         return 3
     strict = policy.signal != "none" or core._opt_str(a, "base") is not None
     catalog = None

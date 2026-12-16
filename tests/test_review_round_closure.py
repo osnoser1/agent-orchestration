@@ -220,11 +220,12 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.record("follow-ups", self.head, "--finding-class", "follow-up", result="findings")
         assets.write_text("preferences: {review: {block_followups_before_cap: true}}\n")
         self.assertIn("review findings: follow-ups", self.land(risk="low", rc=3))
-        assets.write_text("preferences: {review: {block_followups_before_cap: false}}\n")
+        self.configure_target('- Repo-name: example\n- Review-options: {"block_followups_before_cap": false}\n')
+        self.record("overridden", self.head, "--finding-class", "follow-up", result="findings")
         self.assertIn("action: land now", self.land(risk="low"))
         assets.unlink()
         self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
-        self.assertIn("review findings: follow-ups", self.land(risk="low", rc=3))
+        self.assertIn("review findings: overridden", self.land(risk="low", rc=3))
 
     def test_clean_followups_obey_pre_cap_policy(self):
         self.scope()

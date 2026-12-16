@@ -365,7 +365,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn("action: land now", self.land())
 
     def test_full_review_with_follow_ups_at_cap_supersedes_predecessor_findings(self):
-        self.review_limit(5)
+        self.configure_target('- Repo-name: example\n- Review-options: {"round_counting": "review"}\n')
+        self.review_limit(6)
         original = self.head
         self.record("original", original)
         self.record("repeat", original)
@@ -374,7 +375,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("late", original, "--finding-class", "security", result="findings")
         self.record("full-current", current, "--finding-class", "follow-up", result="findings")
         self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
-        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 5, round_counting: review}}\n")
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 5, round_counting: patch}}\n")
         self.assertIn("action: land now", self.land())
         self.review_limit(6)
         self.record("later", original, "--finding-class", "security", result="findings")

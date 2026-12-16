@@ -383,8 +383,6 @@ def _log_repo(core, a, aliases, root=None, *, policy=None):
         return core._alias_repo(core._repo_key(explicit), aliases)
     root = os.path.abspath(root) if root else core._default_repo_dir()
     try:
-        if policy is None:
-            policy = getattr(a, "_target_policy", None)
         named = (core._project_options(root) if policy is None else policy).get("Repo-name")
     except core._policy_module.PolicyReadError:
         # Telemetry still needs a repo key when the policy cannot be read; the caller's gate holds.

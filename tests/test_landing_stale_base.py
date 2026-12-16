@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from tests._landing_adapter_fixture import LandingAdapterFixture
 from tests._isolation import isolate_module, run_cli
+from tests._output_contract import LINE_CHARS
 from tests.test_behaviour import SKILL
 
 setUpModule = isolate_module
@@ -222,7 +223,15 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.git("remote", "set-url", "origin", "https://other.example/team/example.git")
         self.assertIn("land now", self.land())
         self.git("remote", "remove", "origin")
-        self.assertIn("git remote add origin", self.land(rc=3))
+        result = self.land(rc=3)
+        action = result.splitlines()[-1]
+        self.assertLessEqual(len(action), LINE_CHARS, action)
+        self.assertIn(f"cd {shlex.quote(str(self.checkout))}", result)
+        self.assertIn("remote add forge https://forge.example/team/example.git", result)
+        self.assertIn("fetch forge", result)
+        self.assertIn("set-head forge --auto", result)
+        self.assertIn("land-check", result)
+        self.assertTrue("&&" in action or "setup command above, then the retry" in action)
 
     def test_noncanonical_ref_without_origin_has_exact_action(self):
         self.ref = "PR-2"

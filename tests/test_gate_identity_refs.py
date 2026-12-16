@@ -516,7 +516,9 @@ class ChangeLedger(ReceiptFixture, unittest.TestCase):
                              "--risk", "low", *self.range, "--catalog", str(self.catalog),
                              "--ledger", str(self.ledger), cwd=self.checkout, env=self.env,
                              capture_output=True, text=True)
-            self.assertNotIn("shadow=", result.stdout, flags)
+            refresh = "advisory: run git fetch origin immediately before land-check to verify the current target"
+            advisories = [line for line in result.stdout.splitlines() if "advisory:" in line]
+            self.assertEqual(advisories, [] if name == "other" else [refresh], flags)
             rows = [json.loads(line) for line in self.ledger.read_bytes()[size:].splitlines()]
             for row in rows:
                 self.assertNotIn("ref_shadow", row, flags)

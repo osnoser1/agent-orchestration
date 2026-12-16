@@ -86,6 +86,7 @@ class ReviewCapTests(RetroWorkspace):
         rc, out = self.orch(*record, "--base", head, "--head", base, "--result", "clean")
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot verify --base", out)
+        self.assertIn("against a unique fetched target tip", out)
         rc, out = self.orch(*record, "--base", base, "--head", head, "--result", "findings", "--finding-class", "hang")
         self.assertEqual(rc, 0, out)
         self.assertIn("close or park the PR, keep the base behavior, and file a redesign issue", out)

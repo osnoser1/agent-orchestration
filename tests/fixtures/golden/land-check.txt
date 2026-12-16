@@ -88,11 +88,11 @@ review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
 action: hold landing; re-review the delta <REVIEW_PRIOR>..<REVIEW_HEAD> and record with orch.py review-round --repo-dir <TMP>/review-tree --repo review-tree --ref PR-2 --base <REVIEW_BASE> --head <REVIEW_HEAD> --delta-from <REVIEW_PRIOR> --ledger <TMP>/evidence.jsonl --from-report "$REVIEW_REPORT_FILE" --run-id "$REVIEW_RUN_ID" --evidence "$REVIEW_EVIDENCE" --reviewer "$REVIEWER" --implementer "$IMPLEMENTER"
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR>
 rc: 3
-target stale: run git fetch origin
+target stale: run git -C <TMP>/review-tree fetch origin
 action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <TMP>/review-tree fetch origin, then run orch.py land-check --ref PR-2 --risk low --repo <TMP>/review-tree --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR> --full
 rc: 3
-target stale: run git fetch origin
+target stale: run git -C <TMP>/review-tree fetch origin
 action: hold landing; cannot verify --base as an ancestor of the fetched tip; run git -C <TMP>/review-tree fetch origin, then run orch.py land-check --ref PR-2 --risk low --repo <TMP>/review-tree --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR>
 rc: 0

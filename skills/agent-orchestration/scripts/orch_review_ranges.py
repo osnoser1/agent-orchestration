@@ -304,7 +304,6 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
     base = core._review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
     head = core._review_commit(repo_dir, head_arg or "HEAD")
     if not base or not head:
-        hint = core._local_default_branch_hint(repo_dir) if base_arg is None and head else None
         if options.get("chain_automatic_merges") and base_arg and (missing := [sha for sha, commit in (
                 (base_arg, base), (head_arg or "HEAD", head)) if not commit]):
             rc, shallow = core._git(repo_dir, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
@@ -312,7 +311,7 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
             fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", flag))
             raise ValueError(f"cannot verify {', '.join(missing)} in {repo_dir}; run {fetch} "
                              "and pass the current merge-base SHA with --base")
-        raise ValueError(hint or "pass the current merge-base SHA with --base and a checkout containing the head")
+        raise ValueError("pass the current merge-base SHA with --base and a checkout containing the head")
     if allow_empty and not rows:
         return [], head, []
     # Keep the declared base for merge-chain diagnostics unless the merge-base has a receipt for this head.

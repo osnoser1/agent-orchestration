@@ -52,6 +52,32 @@ class _LandingPolicy(NamedTuple):
     queue: bool
     target_policy: dict
 
+def _target_hold(core, a, target, gate, replay, repo_dir):
+    missing = target.missing
+    if target.stale_tip:
+        print(f"target stale: run {missing.action}")
+        mode = ("--plan",) if core._opt_bool(a, "plan") else ()
+        retry = core._land_check_command(a, *mode, omit=("base",))
+        raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {missing.action}, then run {retry}")
+    if not target.remote and not missing.holds_review:
+        if core._opt_str(a, "repo_name") and core._git(repo_dir, "rev-parse", "--git-dir")[0]:
+            raise ValueError("pass a git checkout with --repo-dir")
+        print(f"hold landing; {missing.action}")
+    retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
+    if not missing.setup:
+        if not target.remote and not missing.holds_review:
+            return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
+                             f"and fetch its default branch, then {retry}")
+        return gate.hold("target-tip-unknown", f"hold landing; {missing.admission or missing.action}")
+    print("hold landing; determine the target tip by fetching the target branch")
+    action = f"({missing.setup}) && {retry}"
+    if len("action: " + action) > 350:
+        print(f"setup: ({missing.setup})")
+        print(f"retry: {retry}")
+        action = "run the setup command above, then the retry command above"
+    return gate.hold("target-tip-unknown", action)
+
+
 def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
     replay = argparse.Namespace(**vars(a))
@@ -91,28 +117,18 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
         target = core._sibling_module("orch_gate_target").resolve_target(
             core, a, repo_dir, assets, state=prepared.state if prepared else None)
         if target.missing:
-            if not target.remote and not target.missing.holds_review:
-                if core._opt_str(a, "repo_name") and core._git(repo_dir, "rev-parse", "--git-dir")[0]:
-                    raise ValueError("pass a git checkout with --repo-dir")
-                print(f"hold landing; {target.missing.action}")
-                retry = core._land_check_command(replay, "--repo", repo_dir, omit=("repo",))
-                return gate.hold("target-tip-unknown", "add an origin remote for the target repository "
-                                 f"and fetch its default branch, then {retry}")
-            if target.warnings and target.candidates and not target.missing.admission:
-                print(f"target stale: run {target.missing.action}")
-                fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", target.remote))
-                mode = ("--plan",) if core._opt_bool(a, "plan") else ()
-                retry = core._land_check_command(a, *mode, omit=("base",))
-                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {fetch}, then run {retry}")
-            reason = target.missing.admission or target.missing.action
-            return gate.hold("target-tip-unknown", f"hold landing; {reason}")
+            return _target_hold(core, a, target, gate, replay, repo_dir)
+        for warning in target.warnings:
+            print(f"warning: {warning}")
+        if target.invalid:
+            a.risk = "high"
         if infer:
             if not target.merge_base:
                 raise ValueError("pass --base and a checkout containing the head and a unique merge base")
             a.base, a.head = target.merge_base, target.head
         base_tip = target.tip
         local_remote = None if prepared else target.remote
-        loaded = {"parsed": target.policy}
+        loaded = {"parsed": target.policy, "invalid": target.invalid}
     except ValueError as exc:
         return gate.hold("preflight", f"hold landing; {exc}")
     item = prepared.item if prepared is not None else None
@@ -192,7 +208,12 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         if legacy_item:
             gate.grants["association"] = core._landing_fingerprint(legacy_item)
     path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
-    options = core._review_options(assets, policy)
+    if loaded.get("invalid"):
+        options = core._review_options({}, {})
+        options.update(cross_family_high_risk=True, scoped_cross_family_requirement=True,
+                       allow_authorized_exception=False)
+    else:
+        options = core._review_options(assets, policy)
     cross_family_pref = core._preference(assets, "review.cross_family_high_risk", False)
     if (not isinstance(cross_family_pref, bool) and options["scoped_cross_family_requirement"] is None
             and "cross_family_high_risk" not in core._map(policy.get("Review-options"))):

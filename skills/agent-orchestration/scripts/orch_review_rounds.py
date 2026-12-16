@@ -634,7 +634,7 @@ def _review_round(core, a):
         target = reader.round_target(core, a, repo_dir, assets)
     except ValueError as exc:
         return _report_review_record_error(core, exc)
-    repo = core._log_repo(a, aliases, repo_dir)
+    repo = core._log_repo(a, aliases, repo_dir, policy=target.policy if target and target.candidates else None)
     if not repo:
         core._action("pass --repo-name with the canonical repository name")
         return 1

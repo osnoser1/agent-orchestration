@@ -183,13 +183,6 @@ def _landing_merge_base(core, root, tip, head):
     return base if rc == 0 and core.COMMIT_SHA.fullmatch(base) else None
 
 
-def _local_default_branch_hint(core, root, remote="origin"):
-    if core._git(root, "remote", "get-url", "--", remote)[0] == 0:
-        remote = core.shlex.quote(remote)
-        return f"run git fetch {remote} and git remote set-head {remote} --auto, or pass --base"
-    return None
-
-
 class ReviewBase(NamedTuple):
     base: str | None
     merge_base: str | None
@@ -361,7 +354,7 @@ def _prepare_landing(core, a, repo_dir):
                     if a.adapter == "github" and vars(a).get("_observed_landing") else ())
             a._landing_recovery = core.shlex.join(("git", "-C", repo_dir, "fetch", remote, *refs))
         remote = next(core._checkout_forge_remotes(repo_dir, item.repo), "origin")
-        fetch = core.shlex.join(("git", "fetch", remote, current["base_ref"]))
+        fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", remote, current["base_ref"]))
         raise ValueError(f"fetch both forge commits and ensure they have a unique merge base; run {fetch}")
     if any(value is not None and value.lower() != live for value, live in
            ((core._opt_str(a, "base"), base), (core._opt_str(a, "head"), current["head"]))):

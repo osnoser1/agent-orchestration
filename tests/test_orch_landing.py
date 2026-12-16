@@ -65,7 +65,10 @@ class TestLandCheck(unittest.TestCase):
             with self.subTest(fields=fields):
                 _write(policy, f"## Orchestration\n{fields}")
                 self.publish_policy()
-                self.assertEqual(self.run_lc(risk="low"), (3, f"action: hold landing; repair {key} in repo policy\n"))
+                rc, out = self.run_lc(risk="low")
+                self.assertEqual(rc, 3, out)
+                self.assertIn(f"warning: repair {key} in repo policy", out)
+                self.assertIn("action: hold landing; record scope --base", out)
 
     def test_rejected_gate_spellings_block_both_policy_locations(self):
         self.write_assets("  - id: pool\n", followups="", prefs="  review: {signal: none}\n")
@@ -89,7 +92,10 @@ class TestLandCheck(unittest.TestCase):
                     self.publish_policy()
                     rc, out = _run(orch.policy_cmd, _Args(repo=self.tmp.name, assets=self.assets, catalog=CATALOG_PATH))
                     self.assertEqual(rc, 1, out)
-                    self.assertEqual(self.run_lc(risk="low"), (3, f"action: hold landing; repair {key} in repo policy\n"))
+                    rc, out = self.run_lc(risk="low")
+                    self.assertEqual(rc, 3, out)
+                    self.assertIn(f"warning: repair {key} in repo policy", out)
+                    self.assertIn("action: hold landing; record scope --base", out)
             os.unlink(policy)
 
     def test_unreadable_repo_policy_holds_even_with_permissive_assets(self):
@@ -99,12 +105,18 @@ class TestLandCheck(unittest.TestCase):
         with open(policy, "wb") as fh:
             fh.write(b"- Review-signal: status:cross-review\xff\n")
         self.publish_policy()
-        self.assertEqual(self.run_lc(risk="low")[0], 3)
+        rc, out = self.run_lc(risk="low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("warning: repair live base policy: cannot read .agents/orchestration.md: expected UTF-8 policy text", out)
+        self.assertIn("action: hold landing; record scope --base", out)
         os.unlink(policy)
         os.mkdir(policy)
         Path(policy, "child").touch()
         self.publish_policy()
-        self.assertEqual(self.run_lc(risk="low")[0], 3)
+        rc, out = self.run_lc(risk="low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("warning: repair live base policy: cannot read .agents/orchestration.md: expected a regular committed policy file", out)
+        self.assertIn("action: hold landing; record scope --base", out)
 
     def test_unrelated_policy_error_does_not_change_the_gate(self):
         _write(os.path.join(self.tmp.name, "AGENTS.md"), "## Orchestration\n- Land:\n- Review-signal: none\n")

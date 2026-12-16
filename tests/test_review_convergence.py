@@ -567,6 +567,7 @@ class ReviewConvergenceTests(ReviewCheckout, RetroWorkspace):
             '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
         signal = self.root / "attestation.json"
         self.publish_policy()
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Candidate")
         head = self.git("rev-parse", "HEAD")
         cases = [(result, kind) for result in ("design-gap", "regression") for kind in (None, "accepted-risk", "follow-up")]
         for i, (result, kind) in enumerate(cases):
@@ -610,12 +611,14 @@ class ReviewConvergenceTests(ReviewCheckout, RetroWorkspace):
         self.publish_policy()
         rc, out = self.orch(*land, "--base", self.git("rev-parse", "HEAD"))
         self.assertEqual(rc, 3, out)
-        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        self.assertIn("warning: repair Review-options in repo policy", out)
+        self.assertIn("action: hold landing; cannot verify", out)
         policy.write_text("- Review-signal: none\n" + invalid)
         self.publish_policy()
         rc, out = self.orch(*land, "--base", self.git("rev-parse", "HEAD"))
         self.assertEqual(rc, 3, out)
-        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        self.assertIn("warning: repair Review-options in repo policy", out)
+        self.assertIn("action: hold landing; cannot verify", out)
         policy.write_text("- Review-signal: none\n")
         self.git("remote", "remove", "origin")
         self.assert_unknown_target(*land)
