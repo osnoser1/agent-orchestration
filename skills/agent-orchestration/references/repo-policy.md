@@ -68,7 +68,7 @@ Shared retro ledgers require v0.68.0 or later on every reader so `dispatch-exemp
 
 ### Retro policy
 
-- **Adopt**: require agent-orchestration v0.67.0 or later before adding `Retro lanes`. Older versions treat it as an unknown key, so receipt-backed `land-check` holds every PR governed by that base policy. Legacy `Retro land` requires v0.25.0 or later.
+- **Adopt**: require agent-orchestration v0.67.0 or later before adding `Retro lanes`. Older versions treat it as an unknown key, so receipt-backed `land-check` holds every PR governed by that base policy. Legacy `Retro land` requires v0.25.0 or later. Upgrade every reader before adopting `required-checks`; older readers treat it as a command.
 - **Classify**: for each path, use its strictest matching rule in the order `direct`, `reviewed-pr`, `owner-decision`.
   Unmatched paths and pathless findings use the repository's `default`, then `preferences.retro.default_lane` (`reviewed-pr`).
   `High risk` globs and `source:` entries set a floor of `reviewed-pr`.

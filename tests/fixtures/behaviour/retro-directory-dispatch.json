@@ -2,7 +2,7 @@
   "id": "retro-directory-dispatch",
   "prompt": "Dispatch example issue #21. Its Files section names a directory that will be created during implementation.",
   "context": {"repo": "example-app", "issue": "#21"},
-  "passages": [["references/repo-policy.md", "Use a trailing `/` to declare a directory", "3dbc7eb7e2e27786fd6e0f33a724f8773b14f12d6d7bcc160044d9a9ed3c488d"]],
+  "passages": [["references/repo-policy.md", "Use a trailing `/` to declare a directory", "f6a575e44d68ab00390679b42b5756e7573dbb221faba29e297ac7b38af62a52"]],
   "replay": [
     {
       "call": {"action": "retro_check", "issue": "#21"},

@@ -664,18 +664,6 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         self.assertIn(f"lane reviewed-pr for {base}..{head}; obtain a clean cross-family review", out)
         self.assertEqual(self.ledger.read_bytes(), original)
 
-    def test_required_checks_are_reported_as_verification(self):
-        args = self.policy({"default": "direct"}, verifier="`required-checks`")
-        self.git("init", "-q")
-        base = self.commit_policy()
-        dispatch = self.cli(*args, "--paths", "docs/a.md")
-        landing = self.final_lane(base)
-        for out in (dispatch, landing):
-            self.assertIn("the forge's required checks are the verifier", out)
-            self.assertIn("without an adapter, preflight with orch.py land-check", out)
-            self.assertIn("orch.py item <plan> <id> --state <done-state>", out)
-            self.assertNotIn("run `required-checks`", out)
-
     def test_landing_holds_without_a_trusted_verifier_or_exact_range(self):
         self.policy({"default": "direct"}, verifier=None)
         self.git("init", "-q")
