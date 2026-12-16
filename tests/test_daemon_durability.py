@@ -38,7 +38,7 @@ SYNC_ERROR = "action: restore storage access and retry with the same idempotency
 MAIN_ERROR = "Command could not complete; check inputs and local state"
 
 
-class DurableWorker(unittest.TestCase):
+class BridgeCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="ao-durable-", suffix="-repo"))
         self.addCleanup(shutil.rmtree, self.home)
@@ -87,6 +87,8 @@ class DurableWorker(unittest.TestCase):
         stat = os.stat(path)
         return stat.st_dev, stat.st_ino
 
+
+class DurableWorker(BridgeCase):
     def test_external_unsynced_rotation_between_writers_preserves_first_pin(self):
         """Run ledger-check in a second installation with the pre-barrier rotation behavior."""
         cli = BRIDGE.parents[1] / "skills/agent-orchestration/scripts/orch.py"

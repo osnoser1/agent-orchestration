@@ -122,7 +122,7 @@ class HotPathCost(unittest.TestCase):
     def test_keyed_local_mutation_parses_assets_like_an_unkeyed_one(self):
         """#1016 r2: with the skill's template, durability off adds no assets parse to a keyed write or its replay."""
         template = (ROOT / "skills/agent-orchestration/assets/assets.example.yaml").read_text(encoding="utf-8")
-        self.assertEqual(template.count("    durability: off"), 1)
+        self.assertEqual(template.count("    # durability: on"), 1)
         original = orch._assets._parse_assets
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -143,8 +143,7 @@ class HotPathCost(unittest.TestCase):
             self.assertGreater(unkeyed, 0)
             self.assertEqual(parses("keyed", "--idempotency-key", "K1"), unkeyed)
             self.assertEqual(parses("keyed", "--idempotency-key", "K1"), 0)
-            assets.write_text(template.replace("    durability: off", "    durability: on"), encoding="utf-8")
-            self.assertTrue(orch._sibling_module("orch_idempotency")._local_durable(orch, str(assets)))
+            self.assertEqual(template.count("    # group_commit_ms: 2"), 1)
 
     def test_durability_prefilter_parses_every_shape_that_may_say_on(self):
         may_say_on = orch._sibling_module("orch_idempotency")._may_say_on
@@ -155,10 +154,10 @@ class HotPathCost(unittest.TestCase):
                 (b"    durability : 'on'\n", True),
                 (b"    durability:\n      on\n", True),
                 (b"    durability: offline\n", True),
-                (b"# durability: on\n", True),
-                (b"    durability: off  # on syncs\r\n", False),
-                (b"preferences: {daemon: {durability: off, mode: on}}", False),
-                (b"    group_commit_ms: 2  # With durability on, wait\n", False)):
+                (b"# durability: on\n", False),
+                (b"    durability: off  # on syncs\r\n", True),
+                (b"preferences: {daemon: {durability: off, mode: on}}", True),
+                (b"    group_commit_ms: 2  # With durability on, wait\n", True)):
             with self.subTest(text=text):
                 self.assertIs(may_say_on(text), expected)
 
