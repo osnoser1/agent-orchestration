@@ -74,12 +74,52 @@ def _previous(core, root, prior, current):
     return Span(raw, base, head, tree, f"{error} for {raw}..{head}" if error else "")
 
 
+def _index_replay(root, old, new):
+    """Replay with an explicit ancestor on Git without the required merge-tree options."""
+    import os
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        # merge-recursive can also write AUTO_MERGE. Isolate its refs as well as the index.
+        objects = subprocess.check_output(["git", "rev-parse", "--git-path", "objects"], cwd=root, timeout=60)
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(directory, ".git", "index"), GIT_WORK_TREE=directory,
+                   GIT_DIR=os.path.join(directory, ".git"), GIT_OBJECT_DIRECTORY=os.path.join(
+                       os.path.abspath(root), os.fsdecode(objects.rstrip(b"\n"))))
+        env.pop("GIT_COMMON_DIR", None)
+
+        def git(*args):
+            return subprocess.run(["git", "--no-replace-objects", *args], cwd=directory, env=env,
+                                  capture_output=True, timeout=60)
+
+        fmt = ("--object-format=sha256",) if len(old.base) == 64 else ()
+        if git("init", "--quiet", "--template=", *fmt).returncode:
+            return None
+        if git("read-tree", "-i", "-m", "--aggressive", old.base, new.base, old.head).returncode:
+            return None
+        pending = git("ls-files", "--unmerged")
+        if pending.returncode:
+            return None
+        if pending.stdout:
+            # A file touched by both sides may still merge cleanly. Keep all writes in the temporary worktree.
+            if git("read-tree", "--reset", "-u", new.base).returncode:
+                return None
+            merge = git("merge-recursive", old.base, "--", new.base, old.head)
+            if merge.returncode:
+                return False if merge.returncode == 1 and git("ls-files", "--unmerged").stdout else None
+        result = git("write-tree")
+        return None if result.returncode else result.stdout.strip() == new.tree.encode("ascii")
+
+
 def _replay(core, root, old, new):
     rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", old.base, new.base)
     if rc:
         return False if rc == 1 else None
-    rc, out = core._git(root, "--no-replace-objects", "merge-tree", "--write-tree",
-                        "--merge-base=" + old.base, new.base, old.head)
+    implicit, _ = common_base(core, root, new.base, old.head)
+    options = () if implicit == old.base else ("--merge-base=" + old.base,)
+    rc, out = core._git(root, "--no-replace-objects", "merge-tree", "--write-tree", *options, new.base, old.head)
+    if rc == 129:
+        return _index_replay(root, old, new)
     if rc == 1 and out and core.COMMIT_SHA.fullmatch(out.splitlines()[0]):
         return False
     if rc or not core.COMMIT_SHA.fullmatch(out.strip()):

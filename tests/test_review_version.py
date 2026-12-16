@@ -2,11 +2,15 @@
 
 import argparse
 import json
+import os
+import shlex
+import shutil
 import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module
 from tests._orch_test_support import orch
+from tests.test_behaviour import behaviour
 from tests.test_land_receipts import ReceiptFixture
 
 setUpModule = isolate_module
@@ -41,6 +45,48 @@ class VersionFacts(unittest.TestCase):
 
 
 class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
+    def test_old_git_replays_without_changing_the_checkout(self):
+        self.record("first", self.head)
+        base, fixed = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
+        rebased = self.git("rev-parse", fixed + "^")
+        index = self.git("write-tree")
+        ledger = self.ledger.read_bytes()
+        shim = self.root / "git"
+        real = shlex.quote(shutil.which("git"))
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env.get("PATH", os.environ["PATH"])
+        for run, option in (("old", "--merge-base="), ("older", "--write-tree")):
+            shim.write_text(f'#!/bin/sh\ncase "$*" in *merge-tree*{option}*) exit 129;; esac\nexec {real} "$@"\n')
+            shim.chmod(0o755)
+            self.ledger.write_bytes(ledger)
+            with self.subTest(run=run):
+                output = self.record(run, rebased, base=base)
+                self.assertIn("round: 1/3", output)
+                self.assertNotIn("counted as a new round", output)
+                self.assertEqual(self.git("write-tree"), index)
+                self.assertEqual(self.git("rev-parse", "HEAD"), fixed)
+
+    def test_temporary_index_distinguishes_same_file_merge_from_conflict(self):
+        path = self.checkout / "index.txt"
+
+        def commit(text):
+            path.write_text(text)
+            self.git("commit", "-qam", "edit")
+            return self.git("rev-parse", "HEAD")
+
+        original = "a\nb\nc\nd\ne\nf\n"
+        base = commit(original)
+        old = version.Span(None, base, commit("x" + original), None)
+        for change, expected in ((original + "y\n", True), ("z" + original, False)):
+            self.git("checkout", "-q", "--detach", base)
+            tip = commit(change)
+            commit("x" + change)
+            tree = self.git("write-tree")
+            new = version.Span(None, tip, None, tree)
+            self.assertIs(version._index_replay(self.checkout, old, new), expected)
+            self.assertEqual(self.git("write-tree"), tree)
+            self.assertEqual(path.read_text(), "x" + change)
+            self.assertFalse((self.checkout / ".git/AUTO_MERGE").exists())
+
     def test_missing_object_is_charged_even_after_the_object_returns(self):
         self.record("first", self.head)
         old = self.head
@@ -51,6 +97,9 @@ class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
         output = self.record("second", amended)
         self.assertIn("round: 2/3", output)
         self.assertIn(old, output)
+        self.assertIn("counted as a new round", output)
+        self.assertIn("counts are not recomputed", output)
+        self.assertNotIn("retry the full review", output)
         backup.rename(obj)
         self.assertIn("round: 2/3", self.record("third", amended))
         self.assertIn("2/3", self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref, rc=3))
