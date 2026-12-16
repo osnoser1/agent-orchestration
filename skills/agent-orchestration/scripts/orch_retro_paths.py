@@ -102,7 +102,7 @@ def _retro_dispatch_retry(core, a, *, needs_owner, preserve_now=False):
     deleted = tuple(part for path in a.deleted_path for part in ("--deleted-path", path))
     added = tuple(part for path in a.new_path for part in ("--new-path", path))
     closed = tuple(part for issue in core._opt_list(a, "closed_issue") for part in ("--closed-issue", issue))
-    full = ("--full",) if a.full else ()
+    full = ("--full",) if preserve_now and a.full else ()
     command = _retro_dispatch_command(core, a, *paths, *deleted, *added, *closed, *full,
                                       preserve=("issue_body", "base", "diff_base", "plans_dir", "claim",
                                                 "idempotency_key", *(("now",) if preserve_now else ())))
