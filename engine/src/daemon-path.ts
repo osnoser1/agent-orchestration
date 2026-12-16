@@ -15,9 +15,17 @@ export function interpreter(): { path: string; id: string } | undefined {
   const search = process.env.PATH;
   if (search === undefined) return undefined;
   for (const dir of search.split(":")) {
-    // resolve() pins relative entries to this cwd and drops ".." before following symlinks,
-    // so leave both kinds to spawn.
-    if (!dir.startsWith("/") || dir.split("/").includes("..")) return undefined;
+    if (!dir.startsWith("/") || dir.split("/").includes("..")) {
+      if (process.platform !== "darwin") return undefined;
+      // Let the kernel follow symlinks before "..". Only a missing candidate is safe to skip.
+      try {
+        const candidate = dir === "" ? "python3" : dir + "/python3";
+        if (lstatSync(candidate, { throwIfNoEntry: false }) === undefined) continue;
+      } catch {
+        return undefined;
+      }
+      return undefined;
+    }
     const path = resolve(dir, "python3");
     try {
       accessSync(path, constants.X_OK);
