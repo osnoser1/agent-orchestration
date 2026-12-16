@@ -65,6 +65,25 @@ class GateDiff(unittest.TestCase):
             self.assertEqual(history.git("rev-parse", "origin/main"), history.base)
             self.assertEqual(history.env["GIT_ALLOW_PROTOCOL"], "file")
 
+    def test_server_only_commit_is_absent_until_fetched(self):
+        story = json.loads((ROOT / gates.STORIES / "target-redirect-moved.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            tip = history.names["T"]
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=history.repo, env=history.env, capture_output=True, text=True)
+
+            self.assertNotEqual(git("cat-file", "-e", tip).returncode, 0)
+            self.assertIn(tip, git("ls-remote", "--symref", "origin", "HEAD").stdout)
+            self.assertEqual(history.git("rev-parse", "origin/main"), history.names["F"])
+            self.assertEqual(git("fetch", "--quiet", "origin", "main").returncode, 0)
+            self.assertEqual(git("cat-file", "-e", tip).returncode, 0)
+            self.assertEqual(history.git("rev-parse", "origin/main"), tip)
+        referenced = dict(story, topology=dict(story["topology"], branches={"refs/remotes/origin/main": "T"}))
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "off the checkout's refs"):
+            gates.History(ROOT, Path(folder), referenced)
+
     def test_harness_select_records_quota_hold(self):
         story = json.loads((ROOT / gates.STORIES / "target-default.json").read_text())
         with tempfile.TemporaryDirectory() as folder:

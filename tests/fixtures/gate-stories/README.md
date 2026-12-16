@@ -69,6 +69,10 @@ replay path. Both CLIs must complete each event.
   points at a local bare repository whose `HEAD` advertises `main` at that
   commit, and the story allows only the `file` transport.
   See [the CI clone with a stale ref](target-ci-real-new.json).
+  Use `{"commit": NAME, "server_only": true}` to move that commit into the
+  bare repository, so the checkout cannot read it until it fetches.
+  Keep a server-only commit off `topology.branches`.
+  See [the redirect read from a stale ref](target-redirect-moved.json).
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.
