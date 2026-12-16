@@ -3,7 +3,7 @@
   "ref": "EX-7",
   "target_policy": "- Repo-name: example\n- Review-options: {\"max_rounds\":1,\"on_cap\":\"close-and-redesign\"}\n",
   "head_policy": "- Repo-name: example\n- Review-options: {\"max_rounds\":1,\"on_cap\":\"final-review\"}\n",
-  "known_failure": "#991",
+  "known_failure": "#910",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "report", "run": "first", "result": "findings", "args": ["--finding-class", "regression-vs-base"], "expect": {"rc": 0}},

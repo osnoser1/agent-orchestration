@@ -55,14 +55,32 @@ replay path. Both CLIs must complete each event.
   Omit `max_rounds` to use the CLI default. `risk` defaults to low.
   Set `pools_fixture` to a filename from `tests/fixtures/behaviour/inputs`
   to replay with a different synthetic pool configuration.
+- Set `target_policy` to the contents of `.agents/orchestration.md` at the
+  initial base. The feature head inherits it unless you supply `head_policy`.
+  Set `ancestor_policy` to insert a parent named `A` before the base.
+- `topology.commits` maps each new name to a `policy` string and a `parent`.
+  Use a previously defined commit name or explicit `null` for an unrelated
+  root with the base tree. Set `topology.branches` to map remote-tracking
+  refs to commit names. A value starting with `refs/remotes/` makes a
+  symbolic ref. A null value deletes the ref itself.
+  See [release siblings](target-release-siblings.json).
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.
   `review_base` pins a command to an earlier base while leaving the current
   target and head intact. See [the capped rebase](capped-rebase-resolution.json).
-  Set `"cwd": "checkout"` on `scope`, `report`, `self-review`, `cap`, `dispatch`
+  Set `"cwd": "checkout"` on `scope`, `select`, `report`, `self-review`, `cap`, `dispatch`
   or `land-check` to run the command from inside the checkout without
   `--repo` or `--repo-dir`. See [the default checkout](default-checkout-proof.json).
+- `select` requests a reviewer for the pinned base and head using synthetic
+  offers. Set `harness` on a command event to prepend `--harness` and its value.
+  Set `forge_branch` on `report` or `land-check` to supply offline forge state
+  with that base branch and the current range. Landing also writes a receipt.
+  Use `infer_base: true` on `land-check` to omit `--base` and retain `--head`.
+- An event's `messages` lists substrings to look for in combined stdout and
+  stderr. Set `expect.messages` to the matching entries in list order.
+  Use an empty expected list to check that none appear. Include enough of
+  the hold reason to distinguish it from a routine advisory.
 - `report`, `cap`, `dispatch`, `observe` and `land-check` call the corresponding
   CLI with synthetic pools. Dispatch defaults to a final reviewer. Set
   `"role": "implementer"` for worker dispatch. Extra `args` accepts commit names in braces.

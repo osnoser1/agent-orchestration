@@ -119,7 +119,9 @@ class History:
         self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
         for name, spec in topology.get("commits", {}).items():
-            parent = self.names.get(spec.get("parent"))
+            if "parent" not in spec or (spec["parent"] is not None and spec["parent"] not in self.names):
+                raise ValueError(f"set topology.commits.{name}.parent to a known commit or null for a root")
+            parent = self.names[spec["parent"]] if spec["parent"] is not None else None
             self.git("checkout", "--detach", parent or self.base)
             policy.write_text(spec["policy"], encoding="utf-8")
             self.git("add", ".agents/orchestration.md")
@@ -318,14 +320,15 @@ class History:
             actions = re.findall(r"^held: .*?; action: (.+)$", output, re.M)
             if result.returncode == 0 and not actions:
                 actions = re.findall(r"^(queued|merged)$", output, re.M)
-        codes = (0, 1, 3, 4) if args[0] == "select" else (0, 1, 3)
+        command = args[2] if args[0] == "--harness" else args[0]
+        codes = (0, 1, 3, 4) if command == "select" else (0, 1, 3)
         if not actions or result.returncode not in codes:
-            raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
+            raise ValueError(f"{command} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()
             self.follow_dir = where
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
-        if args[0] == "review-round" and "--cap" in args:
+        if command == "review-round" and "--cap" in args:
             for row in rows:
                 cycle = row.get("cycle")
                 if row["event"] == "review-cap" and isinstance(cycle, str) and GENERATED_CYCLE.fullmatch(cycle):

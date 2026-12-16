@@ -8,6 +8,6 @@
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high", "git fetch origin"]}, "messages": ["risk promoted to high", "git fetch origin"]},
     {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["risk promoted to high", "git fetch origin"]}, "messages": ["risk promoted to high", "git fetch origin"]},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["git fetch origin"]}, "messages": ["git fetch origin"]}
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["target stale: run git fetch origin"]}, "messages": ["target stale: run git fetch origin"]}
   ]
 }

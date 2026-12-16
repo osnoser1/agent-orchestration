@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +34,25 @@ class GateDiff(unittest.TestCase):
             self.assertEqual(history.run(ROOT / gates.SKILL / "scripts/orch.py", event)["messages"],
                              ["dispatch reviewer"])
 
+    def test_target_parent_must_be_explicit_and_known(self):
+        for spec in ({"policy": ""}, {"parent": "typo", "policy": ""}):
+            with self.subTest(spec=spec), tempfile.TemporaryDirectory() as folder:
+                story = json.loads((ROOT / gates.STORIES / "target-siblings.json").read_text())
+                story["topology"]["commits"]["T"] = spec
+                with self.assertRaisesRegex(ValueError, "topology.commits.T.parent"):
+                    gates.History(ROOT, Path(folder), story)
+
+    def test_harness_select_records_quota_hold(self):
+        story = json.loads((ROOT / gates.STORIES / "target-default.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            event = {"event": "select", "harness": "t3", "cwd": "checkout"}
+            held = subprocess.CompletedProcess([], 4, "action: wait\n", "")
+            with patch.object(history, "invoke", return_value=held) as invoke:
+                self.assertEqual(history.run(ROOT / gates.SKILL / "scripts/orch.py", event)["rc"], 4)
+            self.assertEqual(invoke.call_args.args[1][:3], ["--harness", "t3", "select"])
+            self.assertEqual(invoke.call_args.args[2], history.repo)
+
     def test_generated_review_cycle_is_stable_across_replays(self):
         story = json.loads((ROOT / gates.STORIES / "reviewer-replacement.json").read_text())
         story["events"] = story["events"][:4]
@@ -41,6 +61,9 @@ class GateDiff(unittest.TestCase):
             after = gates.replay_story(ROOT, ROOT, story)
         self.assertEqual(before, after)
         self.assertEqual([step["ledger_delta"][0]["cycle"] for step in before[2:]], ["{cycle-1}", "{cycle-1}"])
+        story["events"][2]["harness"] = "t3"
+        scoped = gates.replay_story(ROOT, ROOT, story, invoke=run_cli)
+        self.assertEqual([step["ledger_delta"][0]["cycle"] for step in scoped[2:]], ["{cycle-1}", "{cycle-1}"])
 
     def test_empty_delta_mutation(self):
         with tempfile.TemporaryDirectory() as folder:

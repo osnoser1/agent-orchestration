@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "commits": {"M": {"parent": null, "policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}, "R2": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}, "S": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}}, "branches": {"refs/remotes/origin/main": "M", "refs/remotes/origin/release": "R2", "refs/remotes/origin/side": "S"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high", "origin/release", "origin/side"]}, "messages": ["risk promoted to high", "origin/release", "origin/side"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["risk promoted to high", "origin/release", "origin/side"]}, "messages": ["risk promoted to high", "origin/release", "origin/side"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["--adapter github"]}, "messages": ["--adapter github"]}
+  ]
+}

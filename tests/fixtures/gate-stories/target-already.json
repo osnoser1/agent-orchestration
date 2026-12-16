@@ -3,6 +3,8 @@
   "ref": "forge.example/test/checkout#41",
   "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
   "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "review", "result": "clean", "expect": {"rc": 0}},
     {"event": "land-check", "forge_branch": "main", "expect": {"rc": 3, "messages": ["head already in target main"]}, "messages": ["head already in target main"]}
   ]
 }

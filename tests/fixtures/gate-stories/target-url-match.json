@@ -1,0 +1,12 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/fork/checkout.git", "upstream": "https://forge.example/test/checkout.git"}, "commits": {"F": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}}, "branches": {"refs/remotes/origin/main": "F"}},
+  "ref": "forge.example/test/checkout#41",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high"]},
+    {"event": "report", "run": "review", "result": "clean", "args": ["--reviewer", "pool-c:engine-z@high"], "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["record a cross-family review"]}, "messages": ["record a cross-family review"]}
+  ]
+}
