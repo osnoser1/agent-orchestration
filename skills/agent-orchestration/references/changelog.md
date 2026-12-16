@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.103.0
+
+- Route child orchestrator approval questions to its coordinator and provide a non-blocking default.
+- Add global `preferences.daemon.durability: on` to sync keyed mutations on every transport before acknowledgement (default off, which keeps the direct worker path). With durability on, up to 128 keyed mutations share one sync per file within `preferences.daemon.group_commit_ms` (default 2, zero syncs each request alone).
+
 ## 0.102.2
 
 - Fix `ledger-check --migrate` to make rewritten ledger segments durable before replacing them.
