@@ -30,6 +30,14 @@ def _review_patch_id(core, root, base, head, *, files=None):
     return patch_pair(root, base, head, files=files) or None
 
 
+def verbatim_patch_ids(root):
+    """Whether this Git has `patch-id --verbatim` (2.39+); asked only after a failed read."""
+    try:
+        return subprocess.run(["git", "patch-id", "--verbatim"], input=b"", cwd=root, capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
 def patch_pair(root, base, head, *, files=None):
     """Verified endpoints only. An empty tuple means an empty diff, None a failed read."""
     try:

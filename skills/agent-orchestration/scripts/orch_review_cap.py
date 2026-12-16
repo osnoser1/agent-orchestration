@@ -349,9 +349,8 @@ def cap_rebase_receipt(row):
     return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
 
 
-def _unknown_patch(reason):
-    print(f"warning: {reason}; counted as a new round; counts are not recomputed. "
-          "Follow the recovery steps from land-check.")
+def _unknown_patch(reason, action="Follow the recovery steps from land-check."):
+    print(f"warning: {reason}; counted as a new round; counts are not recomputed. {action}")
 
 
 def record_patch(core, root, row, earlier, span=None):
@@ -371,7 +370,11 @@ def record_patch(core, root, row, earlier, span=None):
     except Exception:
         pair = None
     if pair is None:
-        _unknown_patch(f"cannot read {row['base']}..{row['head']}")
+        if evidence.verbatim_patch_ids(root):
+            _unknown_patch(f"cannot read {row['base']}..{row['head']}")
+        else:
+            _unknown_patch("patch identity needs Git 2.39 or later (git patch-id --verbatim)",
+                           "Upgrade Git so later rounds can compare patches.")
         return
     if not pair:
         return

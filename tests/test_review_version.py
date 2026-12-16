@@ -54,14 +54,17 @@ class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
         shim = self.root / "git"
         real = shlex.quote(shutil.which("git"))
         self.env["PATH"] = str(self.root) + os.pathsep + self.env.get("PATH", os.environ["PATH"])
-        for run, option in (("old", "--merge-base="), ("older", "--write-tree")):
-            shim.write_text(f'#!/bin/sh\ncase "$*" in *merge-tree*{option}*) exit 129;; esac\nexec {real} "$@"\n')
+        # Git 2.38 lacks merge-tree --merge-base; Git 2.37 also lacks merge-tree --write-tree and patch-id --verbatim.
+        for run, missing, rounds in (("old", "*merge-tree*--merge-base=*", 1),
+                                     ("older", "*merge-tree*--write-tree*|*patch-id*--verbatim*", 2)):
+            shim.write_text(f'#!/bin/sh\ncase "$*" in {missing}) exit 129;; esac\nexec {real} "$@"\n')
             shim.chmod(0o755)
             self.ledger.write_bytes(ledger)
             with self.subTest(run=run):
                 output = self.record(run, rebased, base=base)
-                self.assertIn("round: 1/3", output)
-                self.assertNotIn("counted as a new round", output)
+                self.assertIn(f"round: {rounds}/3", output)
+                self.assertEqual("patch identity needs Git 2.39 or later" in output, rounds == 2)
+                self.assertNotIn("Follow the recovery steps", output)
                 self.assertEqual(self.git("write-tree"), index)
                 self.assertEqual(self.git("rev-parse", "HEAD"), fixed)
 
