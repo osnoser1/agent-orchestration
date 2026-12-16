@@ -144,7 +144,8 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
                   dict(event="review-round", repo=repo, ref=ref, run_id="review-1", result="findings",
                        implementer="gpt-6-2-sol", finding_classes={"security": 2}))
         args = ("land-check", "--repo-name", repo, "--ref", ref, "--risk", "low",
-                "--available", "codex:gpt-6-2-sol", "--repo-dir", checkout, "--base", "HEAD")
+                "--available", "codex:gpt-6-2-sol", "--repo-dir", checkout.name, "--base", "HEAD",
+                "--ledger", "ledger.jsonl")
         output = self.assert_advisory_contract(args, "advisory: review-1 for PR-42; run: orch.py escalate", want=3)
         self.assertIn("--findings 2 --complexity standard --risk high --available codex:gpt-6-2-sol", output)
         rows = list(map(json.loads, (self.root / "ledger.jsonl").read_text().splitlines()))
