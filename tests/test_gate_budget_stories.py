@@ -1,0 +1,203 @@
+"""Replay #910 with isolated repositories and frozen f55854e0 receipts."""
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from tools import behaviour as b
+
+ROOT = Path(__file__).resolve().parents[1]
+FIX = ROOT / "tests/fixtures/gate-budget"
+INPUT = ROOT / b.FIXTURES / "inputs"
+LAYOUTS = ("P", "M", "Fk", "D", "Pp", "Dp", "Mp")
+ACTIONS = json.loads((FIX / "actions.json").read_text())
+STORIES = json.loads((FIX / "stories.json").read_text())
+PATH = "forge.example/test/checkout"
+TYPED = f"https://{PATH}/pull/41"
+AV = "--risk low --available pool-a:engine-a,pool-b:engine-b"
+E = "--reviewer pool-b:engine-b@high --implementer engine-a --evidence checks:green"
+
+
+def history(rows, case, local, ref):
+    if case.startswith(("eq", "diff", "unk", "proof", "samelabel", "missing")) or case == "rnA":
+        result = rows[:8]
+        if case.startswith("diff") and not local:
+            return json.loads(json.dumps(result).replace("test/checkout", "other/checkout"))
+        for row in result:
+            if case.startswith("unk"):
+                row.pop("ref_identity")
+            elif case.startswith("missing"):
+                row["ref_identity"] = dict(version=1, kind="unverified", claim=ref, item_id="41")
+            elif local and case.startswith(("diff", "samelabel")):
+                row["ref_identity"]["namespace"] = "other"
+            elif not local and case.startswith(("proof", "samelabel")):
+                path = "test/checkout"
+                if case.startswith("samelabel"):
+                    path = "other/checkout"
+                    row["ref"] = row["ref"].replace("test", "other")
+                row["ref_identity"] = dict(version=1, authority="forge.example", repo_path=path, kind="pr",
+                                           item_id="41", proof=dict(fetch="forge.example/" + path, route="pull"))
+        return result
+    result = rows[:3]
+    if case in ("foreignland", "sameidland"):
+        for row in result:
+            row["repo"] = "other"
+        if case == "sameidland":
+            return json.loads(json.dumps(result).replace("test/checkout", "other/checkout"))
+    if case in ("xo1", "xoN", "xoC", "xNo", "xPlan", "xoRbL"):
+        result.append(rows[10])
+    if case in ("rnF1", "rnF2", "rnF2u", "rnF2c", "rnFRb1", "rnFRb2"):
+        result.append(rows[8])
+    if case in ("rnF2", "rnF2i", "rnF2u", "rnF2c", "rnFRb2"):
+        result.append(rows[9])
+    return result
+
+
+class BudgetStories(unittest.TestCase):
+    def invoke(self, command, ref, code, *, frozen=False):
+        argv = shlex.split(command) + ["--ref", ref, "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"]
+        before = self.ledger.read_bytes() if self.ledger.exists() else b""
+        proc = subprocess.run([sys.executable, "-I", str(ROOT / b.SKILL_PATH / "scripts/orch.py"), *argv],
+                              cwd=self.ws, env=self.env, text=True, capture_output=True, timeout=30)
+        rc, action = code.split("/")
+        out = proc.stdout.strip()
+        self.assertEqual(proc.returncode, int(rc), (argv, out, proc.stderr))
+        last = out.splitlines()[-1]
+        if action in ("N", "NP", "F"):
+            prefix = "hold landing; "
+            prefix += "" if action == "F" else "name the canonical project and "
+            plan = "--plan " if action == "NP" else ""
+            project = 'checkout' if action == "F" else '"$CANONICAL_PROJECT"'
+            bounds = self.bounds if "--base" in argv else '--base "$REVIEW_BASE" --head "$REVIEW_HEAD"'
+            flags = "--risk low" if action == "F" else AV
+            expected = (f"{prefix}run orch.py land-check {plan}--repo {self.root.name} --repo-name {project} "
+                        f"--ref {ref} {flags} {bounds} --ledger ledger.jsonl --catalog catalog.yaml")
+            self.assertNotIn("verified projects:", out)
+            self.assertIn(project, last)
+        elif action in ("I", "IR"):
+            verb = "review" if action == "IR" else "landing"
+            expected = f"hold {verb}; run orch.py correct-identity --repo-dir {self.root.name} --ledger ledger.jsonl --dry-run"
+        else:
+            expected = ACTIONS[action]
+            if expected.startswith("like "):
+                expected = ACTIONS[expected.split()[1]].replace(" R ", " K ")
+            expected = expected.replace(" K ", " forge.example-test-checkout#41 ").replace(" R ", f" {ref} ")
+            expected = expected.replace("<ws>", str(self.ws)).replace("--repo-dir checkout", "--repo-dir "+self.root.name)
+            expected = expected.replace("--repo checkout --repo-name", "--repo "+self.root.name+" --repo-name")
+            expected = expected.replace(str(self.ws / "checkout"), str(self.root)).format(**self.names)
+            if action in ("44", "75") and "--repo-name wt-abc" in command:
+                expected = expected.replace("--repo checkout", "--repo "+self.root.name)
+            if action == "29" and "wt-abc" in command:
+                expected = expected.replace("map other", "map wt-abc")
+        self.assertEqual(shlex.split(last), shlex.split("action: " + expected), out)
+        if not frozen and (action in ("29", "N", "NP", "IR") or "--plan" in argv):
+            self.assertEqual(self.ledger.read_bytes(), before)
+
+    def replay(self, layout):
+        family = layout.rstrip("p")
+        local = family == "P"
+        ref = "EX-7" if local else PATH + "#41"
+        self.ws = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.env = dict(HOME=str(self.ws), PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="",
+                        AGENT_ORCHESTRATION_ASSETS=str(self.ws / "pools.yaml"), AO_HOST_ID="parity-host")
+        for role in ("GIT_AUTHOR_", "GIT_COMMITTER_"):
+            self.env.update({role+"NAME": "Example", role+"EMAIL": "test@example.invalid", role+"DATE": b.CLOCK})
+        self.ledger = self.ws / "ledger.jsonl"
+        self.root = self.ws / "checkout"
+        shutil.copytree(INPUT / "checkout", self.root)
+        shutil.copy(INPUT / "catalog.yaml", self.ws)
+        pools = self.ws / "pools.yaml"
+        pools.write_text((INPUT / "pools.yaml").read_text()+"preferences: {review: {max_rounds: 2}}\n")
+        base, head = b.fixture_checkout(self.root, self.env)
+
+        def git(*args):
+            return b.fixture_git(self.root, self.env, *args)
+
+        url = {"M": PATH, "Fk": "forge.example/fork/checkout"}.get(family)
+        git("remote", "add", "origin", "https://"+url+".git" if url else ".")
+        b.fixture_target(self.root, self.env, base, configure=False)
+        self.names = dict(B=base, H=head)
+        self.invoke(f"scope --repo checkout --author pool-a:engine-a@high --author-role orchestrator --base {base} --head {head}", ref, "0/0")
+        first = self.ledger.read_bytes()
+        r1 = f"review-round --repo-dir checkout --base {base} --head {head} --run-id r1 --result"
+        self.invoke(f"{r1} findings {E}", ref, "0/1")
+        for name, message in (("H2", "fix one"), ("F", "post-cap fix")):
+            (self.root / "index.txt").write_text(message+"\n")
+            git("commit", "-qam", name)
+            self.names[name] = git("rev-parse", "HEAD")
+            if name == "H2":
+                self.invoke(f"review-round --repo-dir checkout --base {base} --head {self.names[name]} "
+                            f"--run-id r2 --result findings {E}", ref, "0/79" if family in ("Fk", "D") else "0/2")
+        final = self.names["F"]
+        fixture = FIX / (("D" if family == "Fk" else family) + ".jsonl")
+        source = fixture.read_text()
+        self.assertEqual(json.loads(source.splitlines()[7])["head"], final)
+        git("checkout", "-q", "--detach", head)
+        self.ledger.write_bytes(first)
+        self.invoke(f"{r1} clean {E}", ref, "0/41")
+        clean = self.ledger.read_bytes()
+        if layout.endswith("p"):
+            self.root = self.root.rename(self.ws / "wt-abc")
+        root = self.root.name
+        land = f"land-check --repo {root} {AV}"
+        for case in ("pre0", "pre1"):
+            self.ledger.write_bytes(clean)
+            self.invoke(land + (" --plan" if case == "pre1" else ""), ref, STORIES[case]["expect"].split()[LAYOUTS.index(layout)])
+        git("checkout", "-q", "--detach", final)
+        rebased = False
+        for case, spec in STORIES.items():
+            codes = spec.get("known_actual", spec["expect"]).split()
+            layouts = {7: LAYOUTS, 3: LAYOUTS[4:], 1: ("P",)}[len(codes)]
+            if layout not in layouts or case.startswith("pre"):
+                continue
+            if "Rb" in case and not rebased:
+                tip = b.fixture_target_advance(self.root, self.env, base, final)
+                git("update-ref", "refs/remotes/origin/main", tip)
+                git("rebase", "-q", "--onto", tip, base)
+                base, final, rebased = tip, git("rev-parse", "HEAD"), True
+            with self.subTest(layout=layout, case=case):
+                target = TYPED if not local and case.startswith(("proof", "missing", "samelabel")) else ref
+                rows = history(list(map(json.loads, source.splitlines())), case, local, ref)
+                if case == "xClean":
+                    rows[-1]["result"] = "clean"
+                    git("checkout", "-q", self.names["H2"])
+                if rebased and rows[-1].get("run_id") == "r3" and rows[-1]["event"] == "review-round":
+                    rows[-1].update(base=base, head=final, checkout_head=final)
+                self.ledger.write_text("".join(json.dumps(row)+"\n" for row in rows))
+                end = self.names["H2"] if case == "xClean" else final
+                self.bounds = f"--base {base} --head {end}"
+                project = "other" if case.startswith("xo") else root if case.startswith("rnF") else "checkout"
+                named = f" --repo-name {project}"
+                select = (f"select --role reviewer --repo-dir {root} --run-id r3 --implementer engine-a "
+                          "--available pool-b:engine-b --complexity hard --risk low")
+                record = f"review-round --repo-dir {root} {self.bounds} --run-id r3 --result clean {E}"
+                typed = case.startswith(("proof", "missing", "samelabel"))
+                if case.endswith("S") or case in ("rnF0", "rnFRb0", "xo2"):
+                    cmd = select + ("" if case == "rnS" else f" --repo {project}")
+                elif case.endswith("C"):
+                    cmd = f"review-round --cap --repo-dir {root}" + (named if typed else "")
+                elif case in ("rnF1", "rnF1i", "rnFRb1", "xo0", "xoRb", "rnR"):
+                    cmd = record + ("" if case == "rnR" else named)
+                elif case == "rnFd":
+                    cmd = f"dispatch-check --repo-dir {root}{named} --role reviewer --expected pool-b:engine-b@high --worker-run r3"
+                else:
+                    cmd = land + ("" if case in ("xNo", "foreignland", "sameidland") else " "+self.bounds)
+                    if typed or case in ("rnA", "rnL", "rnF2", "rnF2i", "rnF2s", "rnFRb2", "xoRbL"):
+                        cmd += named
+                    elif case in ("xoN", "rnF2c"):
+                        cmd += " --repo-name checkout"
+                    elif case == "xPlan":
+                        cmd += " --plan"
+                self.invoke(cmd, target, codes[layouts.index(layout)], frozen="known_failure" in spec)
+            if case == "xClean":
+                git("checkout", "-q", final)
+
+    def test_layouts(self):
+        for layout in LAYOUTS:
+            with self.subTest(layout=layout):
+                self.replay(layout)
