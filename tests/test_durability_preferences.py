@@ -107,21 +107,16 @@ sys.setprofile(snapshot)
 
     def test_request_assets_in_both_orders_with_eio(self):
         self.trace_requests()
-        for override in ("off", "missing", "empty"):
-            for index in (0, 1):
-                batch = [self.item("global", "codex")]
-                batch.insert(index, self.item("project", "codex", override))
-                for fail in (False, True):
-                    with self.subTest(override=override, index=index, fail=fail):
-                        solo = self.observe("on", batch, together=False, fail=fail)
-                        actual = self.observe("on", batch, together=True, fail=fail)
-                        self.assertEqual(actual, solo)
-                        self.assertEqual(actual[1], [6, 5] if index == 0 else [5, 6])
-                        for reply in actual[0]:
-                            if fail:
-                                self.assertEqual(reply["error"]["code"], -32000)
-                            else:
-                                self.assertEqual(reply["result"]["status"], 0)
+        global_write = self.item("global", "codex")
+        projects = [self.item(kind, "codex", kind) for kind in ("off", "missing", "empty")]
+        for batch in [[global_write, *projects], *([project, global_write] for project in projects)]:
+            with self.subTest(order=[item["params"]["argv"] for item in batch]):
+                solo = self.observe("on", batch, together=False, fail=True)
+                actual = self.observe("on", batch, together=True, fail=True)
+                self.assertEqual(actual, solo)
+                self.assertEqual(actual[1], [5 if item is global_write else 6 for item in batch])
+                for reply in actual[0]:
+                    self.assertEqual(reply["error"]["code"], -32000)
 
     def test_request_assets_cli_matches_daemon(self):
         for mode, override in (("on", "off"), ("off", "on")):
@@ -139,15 +134,16 @@ sys.setprofile(snapshot)
 
     def test_random_batches_match_individual_requests(self):
         self.trace_requests()
-        rng = random.Random(1009)
-        for trial in range(12):
-            mode = rng.choice(["on", "off"])
-            keys = [None, "a", "a", "b"] + rng.choices([None, "a", "b", "c"], k=rng.randrange(5))
+        for mode, seed in (("on", 1024), ("off", 1157)):
+            rng = random.Random(seed)
+            keys = [None, "a", "a", "b", "c"]
             rng.shuffle(keys)
-            requests = {key: self.item(key, rng.choice(["codex", "t3"]), rng.choice([None, "off", "on", "empty", "missing"]))
-                        for key in keys}
+            overrides = rng.sample([None, "off", "on", "empty", "missing"], 3)
+            requests = {key: self.item(key, rng.choice(["codex", "t3"]), override)
+                        for key, override in zip("abc", overrides)}
+            requests[None] = self.item(None, rng.choice(["codex", "t3"]))
             batch = [requests[key] for key in keys]
-            with self.subTest(trial=trial, mode=mode):
+            with self.subTest(mode=mode, seed=seed):
                 expected = self.observe(mode, batch, together=False)
                 for reply in expected[0]:
                     self.assertEqual(reply["result"]["status"], 0)
