@@ -74,6 +74,11 @@ def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_settings=Fals
     if check_settings and core._policy_module.report_retro_cap_config(core, a, root, policy):
         return None
     checked = _checked_retro_policy(core, a, root, policy, strict=dispatch, check_settings=check_settings)
+    if checked is not None:
+        checked["_priority_repo"] = core._log_repo(None, aliases, root)
+        rc, url = core._git(root, "remote", "get-url", "origin")
+        remote = core._landing_remote_repo(url.strip()) if not rc else None
+        checked["_priority_forge"] = core._forge_repo(remote.removeprefix("github.com/")) if remote and remote.startswith("github.com/") else None
     if checked is not None and "Priority" in policy["invalid_fields"]:
         checked["Priority"] = {"enabled": False}
     return checked
@@ -341,16 +346,10 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, policy, assets
         core._action(f"{resume} {ref}: {status} on {prior.get('ts')}; {next_step}")
         return 0
     severity = _retro_dispatch_priority(core, ledger_path, repo, ref, events)
-    backlog_module = core._sibling_module("orch_backlog")
-    if backlog_module.priority_config(core, assets, policy)["enabled"] and backlog_module.issue_ref(core, ref):
-        backlog = backlog_module.load(core, a, assets, core._opt_str(a, "assets") or core.def_assets(), now, repo=repo, policy=policy)
-        key = backlog.key(ref, backlog.target)
-        item = next((candidate for candidate in backlog.ranked() if candidate.ref == key), None)
-        if (item and not item.stale_state and item.ref not in backlog.missing
-                and backlog._forge_observation(item.qualified, item.ref[1], item.ref[0]) == ("open", True)):
-            promoted = core._sibling_module("orch_backlog_board").effective_priority(item, backlog.priority_config)
-            if promoted in core.SEVERITIES and core.SEVERITIES.index(promoted) < core.SEVERITIES.index(severity):
-                severity = promoted
+    promotion = core._sibling_module("orch_backlog_evidence").promotion(
+        core, a, assets, core._opt_str(a, "assets") or core.def_assets(), now, repo, ref, severity, events, policy)
+    if promotion:
+        severity = promotion["effective"]
     entry = {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref}
     if approval:
         entry["owner_approved"] = approval
@@ -362,7 +361,7 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, policy, assets
         core._action(f"hold {ref}{next_step}")
         return 0
     if exempt:
-        core._append_ledger(ledger_path, {**entry, "event": "dispatch-exempt", "severity": severity})
+        core._append_ledger(ledger_path, {**entry, "event": "dispatch-exempt", "severity": severity, **({"promotion": promotion} if promotion else {})})
         core._action(f"dispatch {ref} ({severity}, exempt from the daily cap){next_step}")
         return 0
     if ref not in recent and len(recent) >= cap:

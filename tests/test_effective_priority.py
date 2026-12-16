@@ -42,7 +42,10 @@ class EffectivePriorityTest(_OrchCliFixture):
                    'Priority: P3\nReach: skill\nEffort: M')
         self.assertEqual(self.rank().splitlines()[-1], 'action: dispatch #8 next')
         self.cache('Priority: P3\nEffort: M')
-        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Priority: {"default_reach":"skill"}\n')
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        subprocess.run(['git', '-C', str(self.root), 'remote', 'add', 'origin', 'https://github.com/demo/demo-app.git'], check=True)
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: demo-app\n- Priority: {"default_reach":"skill"}\n')
         self.assertIn('skill', self.cli('backlog', '--repo', 'demo-app', '--repo-dir', str(self.root)))
 
     def test_board_advises_effective_priority_using_cached_observation(self):
@@ -57,6 +60,8 @@ class EffectivePriorityTest(_OrchCliFixture):
     def test_effective_cap_exemption_and_disabled_behavior(self):
         self.plan()
         self.cache('Priority: P3\nReach: repo\nRecurs: by-design\nEffort: S')
+        self.filing_for_seven()
+        self.linked_rows(10)
         self.write_assets('  retro: {max_groups_per_day: 1}\n  priority: {thresholds: {P1: 8}}\n')
         self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
         self.assertIn('exempt from the daily cap', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
@@ -188,3 +193,177 @@ class EffectivePriorityTest(_OrchCliFixture):
         cfg = orch._sibling_module('orch_backlog').priority_config(
             orch, orch._assets_at(str(self.assets)), {'Priority': {'thresholds': {'P2': 4}}})
         self.assertEqual(cfg['thresholds'], {'P0': 30, 'P1': 15, 'P2': 4})
+
+    def filing_for_seven(self):
+        self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': '#7',
+                   'severity': 'P3', 'rows': [], 'ts': _hours_ago(5)})
+
+    def linked_rows(self, count):
+        self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': '#7',
+                     'ref': f'worker-{n}', 'severity': 'P3', 'ts': _hours_ago(n + 1)}
+                    for n in range(count)))
+
+    def test_r1_body_priority_cannot_exempt_ledger_p3(self):
+        self.plan()
+        self.cache('Priority: P0\nReach: skill\nRecurs: by-design\nEffort: S')
+        self.filing_for_seven()
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        out = self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7')
+        self.assertIn('hold #7 for the next batch', out)
+        self.assertEqual(self.rows()[-1]['severity'], 'P3')
+
+    def test_r1_three_rows_and_self_declared_cheap_effort_cannot_exempt(self):
+        self.plan()
+        self.cache('Priority: P3\nReach: repo\nEffort: S')
+        self.filing_for_seven()
+        self.linked_rows(3)
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r1_by_design_without_rows_cannot_exempt_even_with_skill_policy(self):
+        self.plan()
+        self.cache('Priority: P3\nRecurs: by-design\nEffort: S')
+        self.filing_for_seven()
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: demo-app\n- Priority: {"default_reach":"skill"}\n')
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r1_ledger_promotion_records_factors(self):
+        self.filing_for_seven()
+        self.linked_rows(10)
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('exempt from the daily cap', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+        row = self.rows()[-1]
+        self.assertEqual(row['event'], 'dispatch-exempt')
+        self.assertEqual(row['promotion']['filed'], 'P3')
+        self.assertEqual(row['promotion']['occurrences'], 10)
+        self.assertEqual(row['promotion']['reach'], 'repo')
+        self.assertGreater(row['promotion']['score'], 0)
+
+    def test_r1_effort_does_not_change_displayed_level(self):
+        self.plan()
+        self.linked_rows(3)
+        levels = []
+        for effort in ('S', 'M', 'L', None):
+            self.cache('Priority: P3\nReach: repo' + (f'\nEffort: {effort}' if effort else ''))
+            line = next(line for line in self.cli('board').splitlines() if line.startswith('priority: demo/'))
+            levels.append(line.split('effective ')[1].split(';')[0])
+        self.assertEqual(levels, ['P2'] * 4)
+
+    def test_r1_safe_advisory_label(self):
+        self.plan()
+        self.cache('Priority: P3\nReach: skill\nRecurs: by-design\nEffort: S')
+        out = self.cli('board')
+        self.assertIn('--add-label priority:', out)
+        self.assertNotIn('--body-file', out)
+
+    def test_r1_board_limits_promotions(self):
+        rows = ''.join(f'| {n} | Task {n} | pending | #{n} | no | | | |\n' for n in range(1, 8))
+        (self.plans / 'priority.md').write_text('# Roadmap\n\n## Current state\nRepo: demo/demo-app\n\n'
+            '| ID | Item | State | PR / issue | Needs owner | After | Note | Threads |\n'
+            '|---|---|---|---|---|---|---|---|\n' + rows)
+        (self.root / '.forge-states.json').write_text(json.dumps({'demo/demo-app': {
+            str(n): {'state': 'open', 'ts': CLI_NOW, 'priority_fields': {
+                'priority': 'p3', 'reach': 'skill', 'recurs': 'by-design', 'effort': 's'}} for n in range(1, 8)}}))
+        out = self.cli('board')
+        self.assertEqual(sum(line.startswith('priority: demo/') for line in out.splitlines()), 3)
+        self.assertIn('+4 more (orch.py backlog)', out)
+
+    def test_r1_repo_policy_does_not_apply_to_other_repo(self):
+        self.plan()
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: demo-app\n- Priority: {"default_reach":"skill"}\n')
+        (self.plans / 'other.md').write_text('# Roadmap\n\n## Current state\nRepo: other/other-repo\n\n'
+            '| ID | Item | State | PR / issue | Needs owner | After | Note | Threads |\n'
+            '|---|---|---|---|---|---|---|---|\n| c | Other | pending | #9 | no | | | |\n')
+        (self.root / '.forge-states.json').write_text(json.dumps({'other/other-repo': {
+            '9': {'state': 'open', 'ts': CLI_NOW, 'priority_fields': {'priority': 'p3'}}}}))
+        out = self.cli('backlog', '--repo', 'other/other-repo', '--repo-dir', str(self.root))
+        self.assertIn('#9:', out)
+        self.assertNotIn('skill reach', out)
+
+    def test_r1_unreadable_plan_does_not_stop_dispatch(self):
+        self.filing_for_seven()
+        (self.plans / 'bad.md').mkdir()
+        self.assertIn('dispatch #7', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r1_same_basename_foreign_issue_cannot_supply_evidence(self):
+        self.filing_for_seven()
+        self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': 'other/demo-app#7',
+                     'ref': f'worker-{n}', 'severity': 'P3', 'ts': _hours_ago(n + 1)} for n in range(10)))
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r1_missing_effort_matches_medium_for_ordering(self):
+        self.plan()
+        self.cache('Priority: P3\nReach: repo', 'Priority: P3\nReach: repo\nEffort: M')
+        self.assertEqual(self.rank().splitlines()[-1], 'action: dispatch #7 next')
+        self.cache('Priority: P3\nReach: repo\nEffort: L', 'Priority: P3\nReach: repo')
+        self.assertEqual(self.rank().splitlines()[-1], 'action: dispatch #8 next')
+
+    def test_r1_same_named_repo_does_not_inherit_foreign_policy(self):
+        from types import SimpleNamespace
+        from tests._orch_test_support import orch
+        board = orch._sibling_module('orch_backlog_board')
+        backlog = SimpleNamespace(policy_repo='demo-app', policy_forge='owner/demo-app',
+                                  priority_config={'default_reach': 'skill'},
+                                  global_priority_config={'default_reach': 'repo'})
+        other = SimpleNamespace(ref=('demo-app', 7), qualified='other/demo-app')
+        own = SimpleNamespace(ref=('demo-app', 7), qualified='owner/demo-app')
+        self.assertEqual(board.item_config(backlog, other)['default_reach'], 'repo')
+        self.assertEqual(board.item_config(backlog, own)['default_reach'], 'skill')
+
+    def test_r1_filing_rows_with_conflicting_explicit_issue_do_not_promote(self):
+        self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': '#7',
+                   'severity': 'P3', 'rows': list(range(2, 12)), 'ts': _hours_ago(12)})
+        self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': '#9', 'ref': f'worker-{n}',
+                     'ts': _hours_ago(n + 1), 'severity': 'P3'} for n in range(10)))
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r1_no_filing_severity_means_no_promotion(self):
+        self.linked_rows(10)
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('hold #7 for the next batch', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#7'))
+
+    def test_r1_retro_does_not_use_other_checkout_policy(self):
+        self.filing_for_seven()
+        self.linked_rows(5)
+        foreign = self.root / 'foreign'
+        foreign.mkdir()
+        (foreign / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: other-repo\n'
+                                         '- Priority: {"default_reach":"skill", "thresholds":{"P1":8}}\n')
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        out = self.cli('retro-check', '--repo', 'demo-app', '--repo-dir', str(foreign), '--dispatch', '#7')
+        self.assertIn('hold #7 for the next batch', out)
+
+    def test_r1_qualified_retro_issue_does_not_use_same_named_other_repo_policy(self):
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        subprocess.run(['git', '-C', str(self.root), 'remote', 'add', 'origin', 'https://github.com/owner/demo-app.git'], check=True)
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: demo-app\n'
+                                          '- Priority: {"default_reach":"skill", "thresholds":{"P1":8}}\n')
+        self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': 'other-demo-app#7',
+                   'severity': 'P3', 'rows': [], 'ts': _hours_ago(6)})
+        self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': 'other/demo-app#7', 'ref': f'worker-{n}',
+                     'ts': _hours_ago(n + 1), 'severity': 'P3'} for n in range(5)))
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        out = self.cli('retro-check', '--repo', 'demo-app', '--dispatch', 'other/demo-app#7')
+        self.assertIn('hold other-demo-app#7 for the next batch', out)
+
+    def test_r1_qualified_issue_promotion_uses_linked_ledger_rows(self):
+        self.seed({'event': 'filing', 'repo': 'demo-app', 'ref': 'group', 'issue': 'demo-demo-app#7',
+                   'severity': 'P3', 'rows': [], 'ts': _hours_ago(12)})
+        self.seed(*({'event': 'friction', 'repo': 'demo-app', 'issue': 'demo/demo-app#7',
+                     'ref': f'worker-{n}', 'ts': _hours_ago(n + 1), 'severity': 'P3'} for n in range(10)))
+        self.write_assets('  retro: {max_groups_per_day: 1}\n')
+        self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
+        self.assertIn('exempt from the daily cap', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', 'demo/demo-app#7'))

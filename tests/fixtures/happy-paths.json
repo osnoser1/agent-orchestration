@@ -646,7 +646,7 @@
     {
       "steps": {
         "effective-priority-board": [
-          {"orch": ["board", "--assets", "effective-priority/settings.yaml", "--ledger", "effective-priority/ledger.jsonl", "--plans-dir", "effective-priority/plans", "--now", "2026-11-20T21:00:00Z", "--publish", "effective-priority/board.json"], "response": "ok: 1 item(s) across 1 plan(s); none needs the owner", "payload_contains": {"effective-priority/board.json": ["filed P3 | effective P2", "gh issue edit 7 --repo example/project"]}}
+          {"orch": ["board", "--assets", "effective-priority/settings.yaml", "--ledger", "effective-priority/ledger.jsonl", "--plans-dir", "effective-priority/plans", "--now", "2026-11-20T21:00:00Z", "--publish", "effective-priority/board.json"], "response": "ok: 1 item(s) across 1 plan(s); none needs the owner", "payload_contains": {"effective-priority/board.json": ["filed P3 | effective P2", "gh issue edit 7 --repo example/project --add-label priority:P2"]}}
         ]
       }
     }

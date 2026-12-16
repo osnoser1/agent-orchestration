@@ -3,6 +3,13 @@
 from collections import defaultdict
 
 
+def item_config(backlog, item):
+    if (backlog.policy_repo and backlog.policy_repo == item.ref[0]
+            and (not item.qualified or item.qualified == backlog.policy_forge)):
+        return backlog.priority_config
+    return backlog.global_priority_config
+
+
 def _legacy_missing_notes(core, a, backlog, ranked, *, plan=None):
     scoped = {item.ref for item in ranked}
     qualified, unqualified = defaultdict(list), []
@@ -24,7 +31,8 @@ def _legacy_missing_notes(core, a, backlog, ranked, *, plan=None):
 
 
 def missing_notes(core, a, backlog, ranked, *, plan=None):
-    if not backlog.priority_config["enabled"]:
+    cfg = next((item.priority_config for item in ranked if item.priority_config), backlog.global_priority_config)
+    if not cfg["enabled"]:
         yield from _legacy_missing_notes(core, a, backlog, ranked, plan=plan)
         return
     scoped = {item.ref for item in ranked}
@@ -98,14 +106,21 @@ def board_ranking(core, a, assets, ap, now, options, plans):
         if not core._FULL:
             label = core._shown(label, core.PLAN_LINE_MAX - len("recurring: " + detail))
         lines.append("recurring: " + label + detail)
-    if backlog.priority_config["enabled"]:
+    if any((item.priority_config or backlog.global_priority_config)["enabled"] for item in ranked):
+        promoted = []
         for item in ranked:
-            effective = effective_priority(item, backlog.priority_config)
+            effective = effective_priority(item, item.priority_config or backlog.global_priority_config)
             fresh = backlog._forge_observation(item.qualified, item.ref[1], item.ref[0]) == ("open", True)
-            if fresh and effective and item.filed_priority and effective < item.filed_priority and item.qualified:
-                lines.append(f"priority: {item.qualified}#{item.ref[1]} | filed {item.filed_priority} | effective {effective}; update Priority: {effective} in the issue body with gh issue edit {item.ref[1]} --repo {item.qualified} --body-file ISSUE_BODY.md")
+            if ((item.priority_config or backlog.global_priority_config)["enabled"] and fresh and effective
+                    and item.filed_priority and effective < item.filed_priority and item.qualified):
+                promoted.append((item, effective))
+        for item, effective in promoted[:3]:
+            lines.append(f"priority: {item.qualified}#{item.ref[1]} | filed {item.filed_priority} | effective {effective}; update the label with gh issue edit {item.ref[1]} --repo {item.qualified} --add-label priority:{effective}")
+        if len(promoted) > 3:
+            lines.append(f"priority: +{len(promoted) - 3} more (orch.py backlog)")
         if getattr(a, "mine", None) and plans:
-            owned = [item for item in ranked if item.scope.intersection(plans)]
+            owned = [item for item in ranked if item.scope.intersection(plans)
+                     and (item.priority_config or backlog.global_priority_config)["enabled"]]
             lines.extend("backlog: " + _line(item, quiet=backlog.quiet(item)) for item in owned[:3])
             top = next((item for item in owned if item.can_dispatch()), None)
             if top:
@@ -137,4 +152,4 @@ def effective_priority(item, cfg):
         return item.filed_priority
     filed = int(item.filed_priority[1])
     return "P" + str(min([filed] + [int(level[1]) for level, minimum in cfg["thresholds"].items()
-                                    if item.score >= minimum]))
+                                    if item.level_score >= minimum]))

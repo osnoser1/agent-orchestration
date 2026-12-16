@@ -21,7 +21,6 @@ _ISSUE_FIELDS = re.compile(r"^[ \t]*(Priority|Reach|Recurs|Effort):[ \t]*([^\r\n
 _PRIORITY_DEFAULTS = {"enabled": True, "default_reach": "repo", "skill_reach": 2,
                       "thresholds": {"P0": 20, "P1": 10, "P2": 5}}
 
-
 def issue_fields(body):
     """Keep only unambiguous supported values, never issue body text."""
     found = defaultdict(list)
@@ -32,14 +31,12 @@ def issue_fields(body):
                "recurs": {"by-design"}, "effort": {"s", "m", "l"}}
     return {key: values[0] for key, values in found.items() if len(values) == 1 and values[0] in allowed[key]}
 
-
 def priority_valid(key, value):
     return ((key == "enabled" and type(value) is bool)
             or (key == "default_reach" and value in ("repo", "skill"))
             or (key == "skill_reach" and type(value) is int and 1 < value <= 1000)
             or (key == "thresholds" and isinstance(value, dict) and value.keys() <= {"P0", "P1", "P2"}
                 and all(positive_number(v) and v <= 1e100 for v in value.values())))
-
 
 def priority_config(core, assets, policy):
     cfg = dict(_PRIORITY_DEFAULTS)
@@ -68,19 +65,15 @@ _ISSUE = re.compile(rf"(?:(?P<repo>[\w.-]+/[\w.-]+)#|#)(?P<number>{_NUMBER})")
 _LEGACY_ISSUE = re.compile(rf"https:-github\.com-(?P<repo>[\w.-]+)-issues-(?P<number>{_NUMBER})", re.I)
 _LEGACY_QUALIFIED = re.compile(rf"(?P<repo>[\w.-]+)#(?P<number>{_NUMBER})")
 
-
 def positive_number(value):
     return type(value) in (int, float) and 0 < value <= sys.float_info.max
-
 
 def valid_weights(weights):
     return (isinstance(weights, dict) and weights.keys() <= WEIGHTS.keys()
             and all(type(v) in (int, float) and (v == 0 or positive_number(v)) for v in weights.values()))
 
-
 def positive_int(value):
     return type(value) is int and value > 0
-
 
 def preference_errors(core, assets):
     fields = (
@@ -102,7 +95,6 @@ def preference_errors(core, assets):
             errors.append(f"assets preferences.priority.{key}: invalid value; fix the setting and rerun orch.py check")
     return errors
 
-
 def issue_ref(core, raw, *, legacy=False):
     if not isinstance(raw, str):
         return None
@@ -121,21 +113,17 @@ def issue_ref(core, raw, *, legacy=False):
         return None
     return (repo.casefold() if repo else None, int(number)) if int(number) < 2**31 else None
 
-
 def _stored_issue(raw):
     return "#" + raw if isinstance(raw, str) and re.fullmatch(_NUMBER, raw) else raw
-
 
 def _failure(row):
     return row.get("event") == "failure" or (
         row.get("event") == "complete" and (row.get("outcome") in ("failed", "quota", "stall", "rework") or bool(row.get("failure_class"))))
 
-
 def _group(row):
     category, component = row.get("category"), row.get("component") or "project"
     if isinstance(category, str) and category not in ("unknown", "other") and isinstance(component, str):
         return category, component
-
 
 def _remember_first(mapping, key, value):
     if key not in mapping or value < mapping[key]:
@@ -162,6 +150,9 @@ class Item:
     effort: int = 0
     risk: int = 0
     score: float = 0
+    level_score: float = 0
+    neutral_effort: bool = False
+    priority_config: dict = field(default_factory=dict)
     reasons: tuple = ()
     opened: object = None
     qualified: str = ""
@@ -202,9 +193,11 @@ class Item:
         full, delta = self._extra_reviews()
         blocking = len(self.blocked) + full + delta + self.escalation + len(self.owners)
         reach = max(len(self.repos), self.skill_reach) + len(self.threads)
+        effort = self.effort or (2 if self.neutral_effort else 1)
         self.score = math.fsum(value * weights[key] for key, value in (
             ("recurrence", self.recurrence), ("blocking", blocking), ("severity", self.priority), ("reach", reach)
-        )) / ((self.effort or 1) * (self.risk or 1))
+        )) / (effort * (self.risk or 1))
+        self.level_score = self.score * effort / 2
         reasons = (
             (weights["blocking"] * len(self.blocked), f"blocks {len(self.blocked)} item(s)/PR(s)"),
             (weights["blocking"] * full, f"{full} extra full review(s)"),
@@ -225,6 +218,9 @@ class Backlog:
         self.options = core._board_options(assets, {})
         self.target = self.repo(repo)
         self.priority_config = priority_config(core, assets, policy or {})
+        self.global_priority_config = priority_config(core, assets, {})
+        self.policy_repo = self.repo((policy or {}).get("_priority_repo"))
+        self.policy_forge = (policy or {}).get("_priority_forge")
         upstream = core._sibling_module("orch_retro_upstream")
         self.routes = upstream.component_routes(core, upstream.configured_repos(core, assets), self.aliases)
         self.forge_target = core._forge_repo(repo)
@@ -409,7 +405,8 @@ class Backlog:
         if qualified:
             item.qualified = qualified
             item.opened = self.opened.get((qualified, item.ref[1]))
-            if self.priority_config["enabled"]:
+            item.priority_config = self.core._sibling_module("orch_backlog_board").item_config(self, item)
+            if item.priority_config["enabled"]:
                 raw = self.issue_metadata.get((qualified, item.ref[1]), {})
                 fields = issue_fields("\n".join(f"{key}: {value}" for key, value in raw.items()
                                                  if isinstance(key, str) and isinstance(value, str)))
@@ -417,8 +414,8 @@ class Backlog:
                 if filed in ("P0", "P1", "P2", "P3"):
                     item.filed_priority = filed
                     item.metadata({"severity": filed})
-                item.issue_reach = fields.get("reach") or self.priority_config["default_reach"]
-                item.skill_reach = self.priority_config["skill_reach"] if item.issue_reach == "skill" else 0
+                item.issue_reach = fields.get("reach") or item.priority_config["default_reach"]
+                item.skill_reach = item.priority_config["skill_reach"] if item.issue_reach == "skill" else 0
                 item.by_design = fields.get("recurs") == "by-design"
                 effort = {"s": "low", "m": "medium", "l": "high"}.get(fields.get("effort"))
                 if effort:
@@ -691,13 +688,16 @@ class Backlog:
         items = [item for key, item in self.items.items() if (not self.target or key[0] == self.target)
                  and (not plan or plan in item.scope)]
         for item in items:
+            item.neutral_effort = item.priority_config.get("enabled", self.global_priority_config["enabled"])
             if item.by_design and not item.structural_added:
                 item.recurrence += self.threshold
                 item.occurrences += self.threshold
                 item.structural_added = True
             item.finish(self.weights)
+        if any(item.priority_config.get("enabled", self.global_priority_config["enabled"]) for item in items):
+            level = self.core._sibling_module("orch_backlog_board").effective_priority
+            return sorted(items, key=lambda item: (level(item, item.priority_config or self.global_priority_config) or "P3", -item.score, item.ref[1], item.ref[0]))
         return sorted(items, key=lambda item: (-item.score, item.ref[1], item.ref[0]))
-
 
 def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=None, plans=None, policy=None):
     if policy is None:
@@ -708,6 +708,10 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
         if source.get("read_error"):
             raise core._policy_module.PolicyReadError(policy_root)
         policy = {key: value for key, value in source["parsed"].items() if value is not None}
+        policy["_priority_repo"] = core._log_repo(None, core._repo_aliases(assets), policy_root)
+        rc, url = core._git(policy_root or core._default_repo_dir(), "remote", "get-url", "origin")
+        remote = core._landing_remote_repo(url.strip()) if not rc else None
+        policy["_priority_forge"] = core._forge_repo(remote.removeprefix("github.com/")) if remote and remote.startswith("github.com/") else None
         if "Priority" in source.get("invalid_fields", ()):
             policy["Priority"] = {"enabled": False}
     backlog = Backlog(core, assets, ap, now, repo=repo, policy=policy)
@@ -726,7 +730,6 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
             core, ledger, backlog=True, cache_writes=getattr(a, "_read_only_query", False) is not True)
     backlog.add_ledger(entries, closed=closed)
     return backlog
-
 
 def _load_plans(core, a, ap):
     path = core._plans_dir(a, ap)
@@ -775,7 +778,6 @@ def backlog_cmd(core, a):
     number = next((item.ref[1] for item in ranked if item.can_dispatch()), None)
     core._action(f"dispatch #{number} next" if number is not None else "none")
     return 0
-
 
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError, core._policy_module.PolicyReadError):
