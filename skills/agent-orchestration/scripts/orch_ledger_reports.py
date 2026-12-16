@@ -6,15 +6,16 @@ import shlex
 import tempfile
 from contextlib import ExitStack, suppress, contextmanager
 from decimal import Decimal
-
-
-
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-_spec = spec_from_file_location("orch_ledger_audit", Path(__file__).with_name("orch_ledger_audit.py"))
-_audit = module_from_spec(_spec)
-_spec.loader.exec_module(_audit)
+
+try:
+    import orch_ledger_audit as _audit
+except ModuleNotFoundError:
+    _spec = spec_from_file_location("orch_ledger_audit", Path(__file__).with_name("orch_ledger_audit.py"))
+    _audit = module_from_spec(_spec)
+    _spec.loader.exec_module(_audit)
 _gate_history = _audit._gate_history
 _ledger_active_attempts = _audit._ledger_active_attempts
 _ledger_audit_action = _audit._ledger_audit_action
@@ -22,6 +23,7 @@ _ledger_daily = _audit._ledger_daily
 _ledger_gaps = _audit._ledger_gaps
 _report_ledger_drops = _audit._report_ledger_drops
 _report_ledger_gaps = _audit._report_ledger_gaps
+
 
 @contextmanager
 def _migrate_ledger_segment(core, path, aliases):
@@ -114,15 +116,6 @@ def _migration_error(core, a, exc):
     print(f"ledger: {reason}")
     print(f"error: 1 problem(s); action: {fix} and rerun {_ledger_retry(core, a)}")
     return 1
-
-
-
-
-
-
-
-
-
 
 
 def ledger_check_cmd(core, a):

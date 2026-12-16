@@ -10,7 +10,7 @@ from .repo_common import ORCH_SCRIPTS
 ROOTS = {
     "orch_dispatch_select", "orch_dispatch_launch", "orch_escalation", "orch_tick",
     # These commands also reach readers through core's compatibility exports.
-    "orch_dispatch_candidates", "orch_ranking", "orch_review_rounds",
+    "orch_dispatch_candidates", "orch_ranking", "orch_review_rounds", "orch_ledger_fields",
 }
 READERS = {"_ledger_entries", "iter_entries", "_ledger_lines", "_ledger_snapshot", "_ledger_archives",
            "_ledger_attempt", "_usage_rows", "read_ledger_refs"}
@@ -34,8 +34,9 @@ EXCEPTIONS = {
     ("orch_tick", "_observe_tick", "iter_entries"): "tick reconciliation scans all roles and events",
     ("orch_calibration_report", "fit_at", "Dataset"): "offline report fits historical cutoffs",
     ("orch_calibration_report", "calibration_history_report", "Dataset"): "offline report compares fitted history",
-    ("orch_ledger_reports", "_ledger_gaps", "iter_entries"): "audit needs unprojected ledger data",
-    ("orch_ledger_reports", "_ledger_daily", "iter_entries"): "audit needs unprojected ledger data",
+    ("orch_projection", "manifest", "_ledger_archives"): "projection manifest enumerates segment metadata",
+    ("orch_ledger_audit", "_ledger_gaps", "iter_entries"): "audit needs unprojected ledger data",
+    ("orch_ledger_audit", "_ledger_daily", "iter_entries"): "audit needs unprojected ledger data",
     ("orch_ledger_reports", "ledger_rows", "iter_entries"): "strict report needs original rows",
     ("orch_ledger_reports", "_history_report", "read_ledger_refs"): "offline report lists all logged refs",
     ("orch_ledger_reports", "_history_report", "_usage_rows"): "offline report shows raw usage",

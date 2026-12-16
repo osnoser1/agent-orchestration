@@ -10,14 +10,16 @@ from collections import Counter, namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 
-from importlib.util import module_from_spec, spec_from_file_location
-
-_spec = spec_from_file_location("orch_ledger_fields", Path(__file__).with_name("orch_ledger_fields.py"))
-_fields = module_from_spec(_spec)
-_spec.loader.exec_module(_fields)
+try:
+    import orch_ledger_fields as _fields
+except ModuleNotFoundError:
+    _spec = spec_from_file_location("orch_ledger_fields", Path(__file__).with_name("orch_ledger_fields.py"))
+    _fields = module_from_spec(_spec)
+    _spec.loader.exec_module(_fields)
 _copy_segment = _fields._copy_segment
 _decode_lines = _fields._decode_lines
 _numbered_archives = _fields._numbered_archives
@@ -109,8 +111,6 @@ def _file_lock(path, *, blocking=True):
                     continue
             yield None if blocking else True
             return
-
-
 
 
 @contextmanager
@@ -211,11 +211,6 @@ def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedu
                                                 companion=_refs.decorate(companion) if _refs else companion)
 
 
-
-
-
-
-
 def append_quota_samples(core, path, samples, now, min_minutes):
     store = backend(path)
 
@@ -262,9 +257,6 @@ def _rollup(path, suffix=".rollup"):
     return index
 
 
-
-
-
 def _ledger_archives(path):
     archives = _numbered_archives(path)
     index = _rollup(path)
@@ -272,9 +264,6 @@ def _ledger_archives(path):
         return archives
     through = index["through"]
     return [path + ".rollup-" + through, *(p for p in archives if p[-16:] > through)]
-
-
-
 
 
 def _stage_index(path, index):
@@ -372,7 +361,6 @@ def _finish_rollup(path, folder, *, repair=False):
         _replace_index(path, compact)
 
 
-
 def _publish_rollup(path, folder, sources):
     through = next(reversed(sources))[-16:]
     index = {"version": 1, "through": through, "sources": sources}
@@ -395,7 +383,6 @@ def _publish_rollup(path, folder, sources):
         _sync_directory(folder)
         os.replace(pending, path + ".rollup")
         _sync_directory(folder)
-
 
 
 def _retain(path, cutoff):
@@ -535,14 +522,7 @@ def _ledger_lines(path):
                 return
 
 
-
 _entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknown") else "implementer"  # noqa: E731
-
-
-
-
-
-
 
 
 def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
@@ -557,9 +537,6 @@ def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
             current.clear()
         current[row["event"]] = row
     return current
-
-
-
 
 
 def skill_version_counts(path, ref=None, role=None):
@@ -601,8 +578,6 @@ def read_ledger_refs(ledger_path, *, want=None):
         if e.get("reviewer"):
             r["reviewer"] = e["reviewer"]
     return runs, unreferenced
-
-
 
 
 _QUALITY_CLAIM_WARNING = "quality claim telemetry could not be written; restore usage ledger access for future claims"
