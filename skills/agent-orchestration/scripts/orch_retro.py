@@ -340,7 +340,7 @@ def _retro_dispatch_retry(core, a, *, needs_owner):
 
 
 def _retro_risk_paths(core, policy):
-    return core._sibling_module("orch_landing_policy").risk_path_matcher(core, policy)
+    return core._sibling_module("orch_risk_paths").risk_path_matcher(core, policy)
 
 
 def _retro_classify_paths(core, policy, assets, paths, subtrees):
@@ -359,7 +359,7 @@ def _retro_classify_paths(core, policy, assets, paths, subtrees):
     subtree_patterns = [pattern for glob, pattern, _ in patterns
                         if glob.endswith(("/", "**")) or not re.search(r"[*?[]", glob)]
     risk = _retro_risk_paths(core, policy)
-    overlaps = core._landing_check._gitlink_is_high_risk
+    overlaps = core._sibling_module("orch_risk_paths").gitlink_is_high_risk
     lanes = []
     for path in paths:
         matches = [lane for _, pattern, lane in patterns if pattern.fullmatch(path)]

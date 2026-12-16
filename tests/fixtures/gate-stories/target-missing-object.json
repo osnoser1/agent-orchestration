@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "missing_objects": ["{B}:.agents/orchestration.md"], "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["fetch --refetch origin main", "so the checkout policy applies"]}, "messages": ["fetch --refetch origin main", "so the checkout policy applies"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "result": "clean", "text": "review complete", "messages": ["fetch --refetch origin main"]}, "messages": ["fetch --refetch origin main"]}
+  ]
+}

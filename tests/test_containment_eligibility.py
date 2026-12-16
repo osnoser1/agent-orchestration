@@ -49,7 +49,10 @@ class ContainedReviewEligibility(ReceiptFixture, unittest.TestCase):
         self.check_reviewer(middle)
 
     def test_optional_same_family_review(self):
-        self.policy.write_text("- Repo-name: example\n")
+        self.head = self.parent
+        self.configure_target("- Repo-name: example\n")
+        self.parent = self.head
+        self.advance("Follow-up")
         self.record("first", self.head)
         self.finding()
         self.record("verified", self.head, "--delta-from", self.parent, "--resolves", "late",

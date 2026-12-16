@@ -1,0 +1,10 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {}, "branches": {"refs/remotes/origin/main": null, "refs/remotes/origin/HEAD": null}},
+  "ref": "forge.example/test/checkout#41",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "review", "result": "clean", "expect": {"rc": 0}},
+    {"event": "land-check", "expect": {"rc": 3, "messages": ["cd ", "checkout && git remote add forge https://forge.example/test/checkout.git", "git fetch forge", "git remote set-head forge --auto", "retry: orch.py"]}, "messages": ["cd ", "checkout && git remote add forge https://forge.example/test/checkout.git", "git fetch forge", "git remote set-head forge --auto", "retry: orch.py"]}
+  ]
+}

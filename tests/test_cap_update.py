@@ -208,7 +208,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                 self.assertIn("hold landing", self.cli(*land, rc=3))
 
     def mixed_refs(self, first, second):
-        self.git("remote", "add", "origin", "https://github.com/org/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/org/example.git")
         self.ref = first
         self.pin_review()
         self.ref = second
@@ -222,7 +222,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.mixed_refs("github.com/org/example#756", "PR-756")
 
     def test_implementer_run_cannot_review_under_a_different_alias(self):
-        self.git("remote", "add", "origin", "https://github.com/org/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/org/example.git")
         self.ref = "PR-756"
         self.pin_review()
         self.ref = "github.com/org/example#756"
@@ -466,7 +466,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.intermediate_author(self.ref)
 
     def test_short_pr_scope_excludes_author_on_canonical_ref(self):
-        self.git("remote", "add", "origin", "https://github.com/org/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/org/example.git")
         self.ref = "github.com/org/example#781"
         self.pin_review()
         self.intermediate_author("PR-781")
@@ -518,7 +518,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         args = ["select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref,
                 *self.range, "--risk", "high", "--complexity", "hard", "--implementer", "engine-a",
                 "--available", "pool-a:engine-z"]
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":true}}}\n', base=self.range[1])
         self.assertIn("independent reviewer", self.cli("--harness", "t3", *args, rc=3))
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":false}}}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"by_harness":{"t3":{"cross_family_high_risk":false}}}\n', base=self.range[1])
         self.assertIn("dispatch reviewer", self.cli("--harness", "t3", *args))

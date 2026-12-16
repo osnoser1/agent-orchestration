@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "head_input": "missing-ref", "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["nonexistent-ref is not a commit in this checkout"]}, "messages": ["nonexistent-ref is not a commit in this checkout"]},
+    {"event": "report", "head_input": "missing-ref", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "text": "--head 'nonexistent-ref': pass --head with the full reviewed commit SHA and rerun review-round", "messages": ["nonexistent-ref is not a commit in this checkout"]}, "messages": ["nonexistent-ref is not a commit in this checkout"]},
+    {"event": "land-check", "head_input": "missing-ref", "expect": {"rc": 3, "messages": ["nonexistent-ref is not a commit in this checkout", "REVIEW_HEAD=$(git -C", "'nonexistent-ref^{commit}')", "--head \"${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}\""]}, "messages": ["nonexistent-ref is not a commit in this checkout", "REVIEW_HEAD=$(git -C", "'nonexistent-ref^{commit}')", "--head \"${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}\"", "--head \"$(git"]}
+  ]
+}

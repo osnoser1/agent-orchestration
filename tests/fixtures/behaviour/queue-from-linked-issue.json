@@ -139,6 +139,7 @@
       "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
     }
   },
+  "checkout_default_branch": true,
   "checkout_remote": "https://forge.example/test/checkout.git",
   "git": true,
   "forbidden": []

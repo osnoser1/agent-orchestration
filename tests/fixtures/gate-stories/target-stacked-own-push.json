@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}, "commits": {"P": {"parent": "B", "policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}, "Q": {"parent": "P", "policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n"}}, "branches": {"refs/remotes/origin/ex-7": "Q"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "commit", "checkout": "Q", "head": "H2", "expect": {"rc": 0}},
+    {"event": "select", "review_base": "P", "expect": {"rc": 0}},
+    {"event": "report", "run": "review", "result": "clean", "args": ["--reviewer", "pool-c:engine-z@high"], "review_base": "P", "expect": {"rc": 0}},
+    {"event": "land-check", "harness": "t3", "review_base": "P", "expect": {"rc": 3, "messages": ["checkout fetch origin"]}, "messages": ["land now", "checkout fetch origin"]}
+  ]
+}

@@ -145,7 +145,9 @@ def fixture_checkout(cwd, env, *, hook_change=False):
     return base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
-def fixture_target(cwd, env, base):
+def fixture_target(cwd, env, base, *, configure=True):
+    if configure and not fixture_git(cwd, env, "remote"):
+        fixture_git(cwd, env, "remote", "add", "origin", ".")
     fixture_git(cwd, env, "update-ref", "refs/remotes/origin/main", base)
     fixture_git(cwd, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
@@ -208,6 +210,7 @@ def fixture_automatic_merges(cwd, env, base, head, count):
         fixture_git(cwd, env, "merge", "--no-ff", "--quiet", "-m", f"merge base update {index}", base)
         head = fixture_git(cwd, env, "rev-parse", "HEAD")
         updates.append([base, head])
+    fixture_target(cwd, env, base)
     return updates
 
 

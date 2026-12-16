@@ -1,0 +1,14 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "forge.example/test/checkout#41",
+  "target_policy": "- Repo-name: checkout\n- High risk: other.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "messages": []}, "messages": ["risk promoted to high"]},
+    {"event": "report", "run": "review", "result": "clean", "args": ["--reviewer", "pool-c:engine-z@high"], "expect": {"rc": 0, "messages": []}, "messages": ["risk promoted to high"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 0}},
+    {"event": "land-check", "infer_base": true, "harness": "t3", "expect": {"rc": 0}},
+    {"event": "land-check", "harness": "t3", "forge_target": "forge.example/test/checkout#41", "expect": {"rc": 0}}
+  ]
+}

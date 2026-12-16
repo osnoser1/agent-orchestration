@@ -138,7 +138,8 @@ class ContainmentChains(ReceiptFixture, unittest.TestCase):
         self.held()
 
     def test_configured_follow_up_before_cap(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.advance_policy('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        (self.root / "pools.yaml").write_text("preferences: {review: {block_followups_before_cap: false}}\n")
         self.finding("follow-up")
         self.held()
 

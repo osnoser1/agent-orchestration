@@ -10,29 +10,20 @@ if str(REPO_ROOT) not in sys.path:
 from tests._isolation import bind_orch, isolate_module  # noqa: E402
 from tests.test_retro_stack import ORCH, NOW, RetroWorkspace  # noqa: E402
 
+from tests._target_fixture import ReviewCheckout
+
 setUpModule = isolate_module
 
 
-class ReviewConvergenceTests(RetroWorkspace):
+class ReviewConvergenceTests(ReviewCheckout, RetroWorkspace):
     def rows(self):
         return [row for row in super().rows() if row["event"] != "gate" and not row.get("signature")]
 
     def set_target(self, checkout, base):
+        if not self.git("remote", cwd=checkout):
+            self.git("remote", "add", "origin", ".", cwd=checkout)
         self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
-
-    def review_checkout(self):
-        checkout = self.root / "example"
-        checkout.mkdir()
-        self.git("init", "-q", cwd=checkout)
-        return checkout
-
-    def review_commit(self, checkout, text):
-        (checkout / "file.txt").write_text(text, encoding="utf-8")
-        self.git("add", "file.txt", cwd=checkout)
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
-                 "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
-        return self.git("rev-parse", "HEAD", cwd=checkout)
 
     def test_land_check_holds_a_repo_override_that_hides_recorded_findings(self):
         checkout = self.review_checkout()
@@ -574,8 +565,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text(
             '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
-        head = "a" * 40
         signal = self.root / "attestation.json"
+        self.publish_policy()
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Candidate")
+        head = self.git("rev-parse", "HEAD")
         cases = [(result, kind) for result in ("design-gap", "regression") for kind in (None, "accepted-risk", "follow-up")]
         for i, (result, kind) in enumerate(cases):
             ref = f"PR-{i + 10}"
@@ -597,33 +590,36 @@ class ReviewConvergenceTests(RetroWorkspace):
                     self.assertEqual(rc, expected_rc, out)
                     self.assertIn(expected_out, out)
 
-    def test_attested_landing_holds_on_invalid_review_options(self):
+    def test_attested_landing_applies_strictest_defaults_for_invalid_review_options(self):
+        """Row 12 (#991 amendment 6): warn and apply the strictest defaults, so a cross-family review lands."""
         self.assets.write_text("preferences: {review: {max_rounds: 1, after_cap_blocking: []}}\n")
         (self.root / ".agents").mkdir()
-        policy = self.root / ".agents/orchestration.md"
-        signal_policy = "- Review-signal: status:cross-review\n"
+        policy, signal = self.root / ".agents/orchestration.md", self.root / "attestation.json"
+        signal_policy, invalid = "- Review-signal: status:cross-review\n", '- Review-options: {"after_cap_blocking":["data_loss"]}\n'
         policy.write_text(signal_policy)
-        self.review_attempts()
-        head = "a" * 40
-        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "follow-up",
-                            "--head", head, "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
-        self.assertEqual(rc, 0, out)
-        signal = self.root / "attestation.json"
-        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
-                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
-        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--head", head, "--attestation", signal)
-        self.assert_unknown_target(*land)
-        invalid = '- Review-options: {"after_cap_blocking":["data_loss"]}\n'
-        policy.write_text(signal_policy + invalid)
-        rc, out = self.orch(*land)
-        self.assertEqual(rc, 3, out)
-        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
-        policy.write_text("- Review-signal: none\n" + invalid)
-        rc, out = self.orch(*land)
-        self.assertEqual(rc, 3, out)
-        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
-        policy.write_text("- Review-signal: none\n")
-        self.assert_unknown_target(*land)
+        unknown = ("land-check", "--ref", "PR-7", "--risk", "low", "--head", "a" * 40)
+        self.assert_unknown_target(*unknown)
+        for number, text in enumerate((signal_policy + invalid, "- Review-signal: none\n" + invalid), 7):
+            ref, run = f"PR-{number}", f"review-{number}"
+            policy.write_text(text)
+            self.publish_policy()
+            base = self.git("rev-parse", "HEAD")
+            self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Head")
+            head = self.git("rev-parse", "HEAD")
+            self.review_attempts(ref=ref)
+            span = ("--ref", ref, "--base", base, "--head", head)
+            for argv in (("scope", *span, "--author", "pool-a:claude-sonnet-5-5@high", "--author-role", "orchestrator"),
+                         ("review-round", *span, "--run-id", run, "--finding-class", "follow-up", "--evidence",
+                          "checks:green", "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")):
+                self.assertEqual(self.orch(*argv)[0], 0, argv[0])
+            signal.write_text(json.dumps(dict(signal="status:cross-review", run_id=run, author_run_id=run,
+                                              provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
+            rc, out = self.orch("land-check", *span, "--risk", "low", "--attestation", signal)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("warning: repair Review-options in repo policy", out)
+            self.assertIn("action: land now", out)
+        self.git("remote", "remove", "origin")
+        self.assert_unknown_target(*unknown)
 
     def test_review_signal_relay_requires_policy_and_recorded_report(self):
         (self.root / ".agents").mkdir()
@@ -685,6 +681,8 @@ class ReviewConvergenceTests(RetroWorkspace):
         (self.root / "app").mkdir()
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text('- Review-options: {"max_rounds":1}\n')
+        self.git("add", ".agents")
+        self.set_target(self.root, self.review_commit(self.root, "base"))
         args = ("review-round", "--ref", "PR-9", "--result", "findings", "--run-id", "review-1")
         rc, out = self.orch(*args, "--repo", "app")
         self.assertEqual(rc, 0, out)

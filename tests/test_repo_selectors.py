@@ -121,8 +121,7 @@ class RepoSelectorTests(unittest.TestCase):
             env = behaviour.fixture_env(root)
             (checkout / "AGENTS.md").write_text("## Orchestration\n\n- Repo-name: my-app\n", encoding="utf-8")
             base, head = behaviour.fixture_checkout(checkout, env)
-            behaviour.fixture_git(checkout, env, "update-ref", "refs/remotes/origin/main", base)
-            behaviour.fixture_git(checkout, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+            behaviour.fixture_target(checkout, env, base)
             args = ("--ref", "EX-1", "--ledger", str(root / "ledger.jsonl"),
                     "--now", "2026-11-20T21:00:00Z")
 
@@ -158,8 +157,7 @@ class RepoSelectorTests(unittest.TestCase):
             checkout.mkdir()
             base, head = behaviour.fixture_checkout(checkout, env)
             behaviour.fixture_git(checkout, env, "remote", "add", "origin", "https://example.test/team/inferred.git")
-            behaviour.fixture_git(checkout, env, "update-ref", "refs/remotes/origin/main", base)
-            behaviour.fixture_git(checkout, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+            behaviour.fixture_target(checkout, env, base)
             common = ("--ref", "EX-351", "--ledger", str(root / "ledger.jsonl"), "--now", "2026-11-20T21:00:00Z")
             def cli(*args):
                 return run_cli(ORCH, *args, cwd=checkout, env=env, capture_output=True, text=True)
@@ -178,8 +176,7 @@ class RepoSelectorTests(unittest.TestCase):
             checkout = root / "t3-abcdef12"
             checkout.mkdir()
             base, head = behaviour.fixture_checkout(checkout, env)
-            behaviour.fixture_git(checkout, env, "update-ref", "refs/remotes/origin/main", base)
-            behaviour.fixture_git(checkout, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+            behaviour.fixture_target(checkout, env, base)
             (root / "pools.yaml").write_text("preferences: {ledger: {repo_aliases: {t3-abcdef12: app, alternate: app}}}\n")
             common = ("--ledger", str(root / "ledger.jsonl"), "--now", "2026-11-20T21:00:00Z")
             def cli(*args):
@@ -216,6 +213,7 @@ class RepoSelectorTests(unittest.TestCase):
             checkout.mkdir()
             base, _ = behaviour.fixture_checkout(checkout, env)
             (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: declared\n")
+            behaviour.fixture_target(checkout, env, base)
             result = run_cli(ORCH, "land-check", "--ref", "EX-351", "--risk", "low", "--base", base,
                              "--repo-name", "other", cwd=checkout, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
@@ -227,6 +225,7 @@ class RepoSelectorTests(unittest.TestCase):
             env = behaviour.fixture_env(root)
             (root / "AGENTS.md").write_text('## Orchestration\n- Repo-name: local\n- Review-options: {"max_rounds":1}\n')
             base, head = behaviour.fixture_checkout(root, env)
+            behaviour.fixture_target(root, env, base)
             result = run_cli(ORCH, "review-round", "--repo", "other", "--ref", "EX-351", "--run-id", "review",
                              "--result", "clean", "--base", base, "--head", head, "--evidence", "unit:passed",
                              "--ledger", str(root / "ledger.jsonl"), cwd=root, env=env, capture_output=True, text=True)
@@ -240,6 +239,7 @@ class RepoSelectorTests(unittest.TestCase):
             checkout = root / "checkout with spaces"
             checkout.mkdir()
             base, head = behaviour.fixture_checkout(checkout, env)
+            behaviour.fixture_target(checkout, env, base)
             args = ("review-round", "--ref", "EX-450", "--run-id", "review", "--result", "clean",
                     "--base", base, "--head", head, "--evidence", "unit:passed")
             def invoke(*flags):

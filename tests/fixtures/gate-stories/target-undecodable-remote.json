@@ -1,0 +1,13 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "head_policy": "- Repo-name: checkout\n",
+  "non_utf8_remote": ".",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high", "unreadable"]},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "result": "clean", "text": "review complete", "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high", "unreadable"]},
+    {"event": "land-check", "expect": {"rc": 0, "text": "land now"}}
+  ]
+}

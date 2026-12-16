@@ -51,18 +51,67 @@ replay path. Both CLIs must complete each event.
 
 - `topology` names the initial merge base and feature head and identifies the
   target ref. Optional `remotes` maps names to synthetic URLs. The target starts
-  at the merge base. `ref` identifies the item and can change at any event.
+  at the merge base. Each listed remote starts with `<remote>/main` at that base
+  and a symbolic `<remote>/HEAD` pointing to it. `ref` identifies the item and can change at any event.
   Omit `max_rounds` to use the CLI default. `risk` defaults to low.
   Set `pools_fixture` to a filename from `tests/fixtures/behaviour/inputs`
   to replay with a different synthetic pool configuration.
+- Set `target_policy` to the contents of `.agents/orchestration.md` at the
+  initial base. The feature head inherits it unless you supply `head_policy`.
+  Set `ancestor_policy` to insert a parent named `A` before the base.
+  Set `unreadable_target_policy: true` to end the base's policy with a byte
+  that is not valid UTF-8. Set `non_utf8_path: true` to commit a file whose
+  name is not valid UTF-8 on top of the head; that commit becomes `H`.
+  See [the unreadable target policy](input-unreadable-policy.json).
+  Set `non_utf8_remote` to a URL to add a remote whose name is not valid UTF-8.
+  See [the undecodable sole remote](target-undecodable-sole.json).
+- `topology.commits` maps each new name to a `policy` string and a `parent`.
+  Use a previously defined commit name, a list of two or more for a merge, or
+  explicit `null` for an unrelated root with the base tree. See [the merged
+  target](target-advanced-base-merged.json). Set `topology.shallow` to a list
+  of commit names whose parents Git hides, as in a clone made with
+  `--depth=1`. See [the shallow clone](input-base-shallow.json).
+  Set `topology.branches` to map remote-tracking
+  refs to commit names. A value starting with `refs/remotes/` makes a
+  symbolic ref. A null value deletes the ref itself.
+  See [release siblings](target-release-siblings.json).
+  Set `topology.advertised` to map a remote to a commit name. The remote then
+  points at a local bare repository whose `HEAD` advertises `main` at that
+  commit, and the story allows only the `file` transport.
+  See [the CI clone with a stale ref](target-ci-real-new.json).
+  Use `{"commit": NAME, "server_only": true}` to move that commit into the
+  bare repository, so the checkout cannot read it until it fetches.
+  Keep a server-only commit off `topology.branches`.
+  See [the redirect read from a stale ref](target-redirect-moved.json).
 - `scope` records the author. `commit`, `empty`, `merge` and `rebase` create a
   named head and record its scope. Merge and rebase also name a new target
   with `base`. Use `checkout` to detach at a named commit before an event.
   `review_base` pins a command to an earlier base while leaving the current
   target and head intact. See [the capped rebase](capped-rebase-resolution.json).
-  Set `"cwd": "checkout"` on `scope`, `report`, `self-review`, `cap`, `dispatch`
+  Set `"cwd": "checkout"` on `scope`, `select`, `report`, `self-review`, `cap`, `dispatch`
   or `land-check` to run the command from inside the checkout without
   `--repo` or `--repo-dir`. See [the default checkout](default-checkout-proof.json).
+- `select` requests a reviewer for the pinned base and head using synthetic
+  offers. Set `harness` on a command event to prepend `--harness` and its value.
+  Set `forge_branch` on `report` or `land-check` to supply offline forge state
+  with that base branch and the current head. Set `forge_base` with it to the
+  commit name of the forge's base branch tip. It is independent of the
+  review base. Landing also writes a receipt.
+  Use `infer_base: true` on `land-check` to omit `--base` and retain `--head`.
+  Set `head_input` on a command event to pass the head's tree (`tree`), the
+  blob of its `index.txt` (`blob`), a full SHA the checkout lacks
+  (`unfetched`) or a ref that does not exist (`missing-ref`) as `--head`.
+  See [the tree head](input-head-tree.json). Set `base_input` to `tree` or
+  `unfetched` to pass the review base the same way as `--base`.
+  See [the unresolved base](input-base-unresolved.json).
+  Set `missing_objects` on an event to revisions of loose objects to delete
+  from the checkout before it runs, such as `{B}:.agents/orchestration.md`
+  or `{B}:` for the base's root tree.
+  See [the missing policy file](target-missing-object.json).
+- An event's `messages` lists substrings to look for in combined stdout and
+  stderr. Set `expect.messages` to the matching entries in list order.
+  Use an empty expected list to check that none appear. Include enough of
+  the hold reason to distinguish it from a routine advisory.
 - `report`, `cap`, `dispatch`, `observe` and `land-check` call the corresponding
   CLI with synthetic pools. Dispatch defaults to a final reviewer. Set
   `"role": "implementer"` for worker dispatch. Extra `args` accepts commit names in braces.
@@ -82,7 +131,9 @@ Run `python3 tools/repo.py gate-fuzz --base origin/main` after editing a gate.
 The command maps changed Python modules to the inputs their rules read and
 tries every pair of relevant input values on the applicable seeds. It varies
 ref spelling, run identity, report and dispatch order, and whether the cap is
-reached. Each event invokes a fresh CLI against the same ledger, including
+reached. The input dimension gives the `target-fresh` seed each input that
+target facts cannot resolve: a tree or unfetched head, a path that is not
+valid UTF-8, no remote, and an unreadable target policy. Each event invokes a fresh CLI against the same ledger, including
 when a dispatch is retried. The command profiles seed replays on both
 trees and reuses their results within the sweep. A changed module reached
 by either tree gets all dimensions unless `MODULES` narrows that set.

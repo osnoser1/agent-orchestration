@@ -56,6 +56,7 @@ class RetroAdvisory(_OrchCliFixture):
         fixture_git(self.root, env, 'add', 'AGENTS.md')
         fixture_git(self.root, env, 'commit', '-m', 'set retro policy')
         fixture_target(self.root, env, fixture_git(self.root, env, 'rev-parse', 'HEAD'))
+        fixture_git(self.root, env, 'commit', '--allow-empty', '-m', 'candidate')
         self.assertIn('retro due', self.land())
         self.assertIn('retro due', self.done())
 

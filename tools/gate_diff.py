@@ -20,6 +20,10 @@ STORIES = Path("tests/fixtures/gate-stories")
 SKILL = Path(behaviour.SKILL_PATH)
 REVIEWER = "pool-b:engine-b@high"
 AVAILABLE = "pool-a:engine-a,pool-b:engine-b"
+NON_UTF8_PATH = b"bad-\xff"
+NON_UTF8_REMOTE = b"other\xff"
+UNFETCHED_SHA = "f" * 40
+MISSING_REF = "nonexistent-ref"
 GENERATED_CYCLE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 
 
@@ -83,13 +87,19 @@ class History:
                 stream.write(f"preferences: {{review: {{max_rounds: {story['max_rounds']}}}}}\n")
         self.repo = cwd / "checkout"
         shutil.copytree(inputs / "checkout", self.repo)
-        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
-        behaviour.fixture_target(self.repo, self.env, self.base)
+        policy = self.repo / ".agents/orchestration.md"
+        ancestor = self.commit_history(story, policy)
+        behaviour.fixture_target(self.repo, self.env, self.base, configure=False)
         topology = story["topology"]
         self.names = {topology["merge_base"]: self.base, topology["head"]: self.head}
+        if ancestor:
+            self.names["A"] = ancestor
         self.ref = story["ref"]
         self.risk = story.get("risk", "low")
-        for remote, url in topology.get("remotes", {}).items():
+        remotes = dict(topology.get("remotes", {"origin": "."}))
+        if url := story.get("non_utf8_remote"):
+            remotes[os.fsdecode(NON_UTF8_REMOTE)] = url  # Git accepts a remote name that is not valid UTF-8.
+        for remote, url in remotes.items():
             self.git("remote", "add", remote, url)
             self.git("update-ref", f"refs/remotes/{remote}/main", self.base)
             self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
@@ -102,13 +112,117 @@ class History:
             self.names[sibling] = self.git("commit-tree", tree, "-p", self.base, "-m", "Sibling")
         self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
+        for name, spec in topology.get("commits", {}).items():
+            parents = self.parents(name, spec)
+            self.git("checkout", "--detach", parents[0] if parents else self.base)
+            policy.write_text(spec["policy"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md")
+            tree = self.git("write-tree")
+            self.names[name] = self.git("commit-tree", tree, *(arg for sha in parents for arg in ("-p", sha)), "-m", name)
+            self.git("restore", "--staged", "--worktree", ".agents/orchestration.md")
+            self.git("checkout", "--detach", self.head)
+        if shallow := topology.get("shallow"):
+            if not isinstance(shallow, list) or not all(name in self.names for name in shallow):
+                raise ValueError("set topology.shallow to a list of known commits")
+            # Git hides the parents of each listed commit, as in a clone made with --depth=1.
+            (self.repo / ".git/shallow").write_text("".join(self.names[name] + "\n" for name in shallow))
+        for ref, name in topology.get("branches", {}).items():
+            if not ref.startswith("refs/remotes/"):
+                raise ValueError("set topology branches to remote-tracking refs such as refs/remotes/origin/parent")
+            if name is None:
+                self.git("update-ref", "--no-deref", "-d", ref)
+            elif name.startswith("refs/remotes/"):
+                self.git("symbolic-ref", ref, name)
+            else:
+                self.git("update-ref", ref, self.names[name])
+        for remote, spec in topology.get("advertised", {}).items():
+            self.advertise(remote, spec)
         if rows := story.get("initial_rows"):
             (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
+        self.follow_dir = None
         self.cycles = {}
 
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
+
+    def parents(self, name, spec):
+        """Return the parent SHAs of a topology commit: one name, a list of two or more for a merge, or null."""
+        parent = spec.get("parent", ())
+        names = parent if isinstance(parent, list) else [] if parent is None else [parent]
+        if (parent == () or not all(isinstance(item, str) and item in self.names for item in names)
+                or (isinstance(parent, list) and len(names) < 2)):
+            raise ValueError(f"set topology.commits.{name}.parent to a known commit, a list of known commits "
+                             "for a merge, or null for a root")
+        return [self.names[item] for item in names]
+
+    def remove_object(self, revision):
+        """Delete a loose object from the checkout, as a damaged or partial copy of the clone lacks it."""
+        sha = self.git("rev-parse", "--verify", "--end-of-options", revision)
+        loose = self.repo / ".git/objects" / sha[:2] / sha[2:]
+        if not loose.is_file():
+            raise ValueError(f"set missing_objects to loose objects of the checkout; {revision} is not one")
+        loose.unlink()
+
+    def commit_history(self, story, policy):
+        """Commit the base and head with the story's policies; return the ancestor `A`, if any."""
+        if "target_policy" in story:
+            # A trailing 0xff byte makes the base policy invalid UTF-8.
+            unreadable = b"\xff" if story.get("unreadable_target_policy") else b""
+            policy.write_bytes(story["target_policy"].encode() + unreadable)
+        elif "unreadable_target_policy" in story:
+            raise ValueError("set target_policy with unreadable_target_policy")
+        self.base, self.head = behaviour.fixture_checkout(self.repo, self.env)
+        ancestor = None
+        if "ancestor_policy" in story:
+            policy.write_text(story["ancestor_policy"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md")
+            ancestor = self.git("commit-tree", self.git("write-tree"), "-m", "ancestor")
+            self.base = self.git("commit-tree", self.base + "^{tree}", "-p", ancestor, "-m", "base")
+            self.head = self.git("commit-tree", self.head + "^{tree}", "-p", self.base, "-m", "head")
+            self.git("checkout", "--force", "--detach", self.head)
+        if "head_policy" in story:
+            policy.write_text(story["head_policy"], encoding="utf-8")
+            self.git("commit", "--amend", "--no-edit", "-a")
+            self.head = self.git("rev-parse", "HEAD")
+        if story.get("non_utf8_path"):
+            name = os.fsdecode(NON_UTF8_PATH)
+            (self.repo / name).write_text("path name is not valid UTF-8\n", encoding="utf-8")
+            self.git("add", "--", name)
+            self.git("commit", "-m", "Add a path that is not valid UTF-8")
+            self.head = self.git("rev-parse", "HEAD")
+        return ancestor
+
+    def advertise(self, remote, spec):
+        """Point a remote at a local bare repository whose HEAD advertises main at a story commit.
+
+        With `{"commit": NAME, "server_only": true}` the commit object moves into that repository,
+        so the checkout cannot read it until it fetches, like a push it has not fetched yet.
+        """
+        name, server_only = spec, False
+        if isinstance(spec, dict):
+            name, server_only = spec.get("commit"), spec.get("server_only", False)
+        if not isinstance(name, str) or name not in self.names or not isinstance(server_only, bool):
+            raise ValueError(f"set topology.advertised.{remote} to a known commit or {{commit, server_only}}")
+        bare = self.cwd / f"{remote}.git"
+        behaviour.fixture_git(self.cwd, self.env, "init", "--quiet", "--bare", str(bare))
+        (bare / "objects/info/alternates").write_text(str(self.repo / ".git/objects") + "\n", encoding="utf-8")
+        if server_only:
+            self.move_to_server(bare, self.names[name])
+        behaviour.fixture_git(bare, self.env, "update-ref", "refs/heads/main", self.names[name])
+        behaviour.fixture_git(bare, self.env, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("remote", "set-url", remote, str(bare))
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"  # Only local paths; other transports stay disabled.
+
+    def move_to_server(self, bare, sha):
+        """Move a story commit's object out of the checkout; its tree stays shared through alternates."""
+        if self.git("for-each-ref", "--points-at", sha) or self.git("rev-parse", "HEAD") == sha:
+            raise ValueError("keep a server-only commit off the checkout's refs")
+        loose = self.repo / ".git/objects" / sha[:2] / sha[2:]
+        if not loose.is_file():
+            raise ValueError("define a server-only commit under topology.commits")
+        (bare / "objects" / sha[:2]).mkdir(exist_ok=True)
+        shutil.move(loose, bare / "objects" / sha[:2] / sha[2:])
 
     def advance(self, event):
         kind = event["event"]
@@ -142,6 +256,32 @@ class History:
         self.head = self.git("rev-parse", "HEAD")
         self.names[event["head"]] = self.head
 
+    def head_input(self, event):
+        """Return the `--head` value: the head commit, its tree, a blob, a full SHA the checkout lacks or a missing ref."""
+        shape = event.get("head_input")
+        if shape is None:
+            return self.head
+        if shape == "tree":
+            return self.git("rev-parse", f"{self.head}^{{tree}}")
+        if shape == "blob":
+            return self.git("rev-parse", f"{self.head}:index.txt")
+        if shape == "unfetched":
+            return UNFETCHED_SHA
+        if shape == "missing-ref":
+            return MISSING_REF
+        raise ValueError("set head_input to tree, blob, unfetched or missing-ref")
+
+    def base_input(self, event, base):
+        """Return the `--base` value: the review base, its tree, or a full SHA the checkout lacks."""
+        shape = event.get("base_input")
+        if shape is None:
+            return base
+        if shape == "tree":
+            return self.git("rev-parse", f"{base}^{{tree}}")
+        if shape == "unfetched":
+            return UNFETCHED_SHA
+        raise ValueError("set base_input to tree or unfetched")
+
     def expand(self, value):
         return re.sub(r"\{(\w+)\}", lambda match: self.names[match[1]], value)
 
@@ -162,9 +302,11 @@ class History:
         if kind in ("merge", "automatic-merge", "rebase", "commit", "empty", "amend"):
             self.advance(event)
             kind = "scope"
+        for revision in event.get("missing_objects", ()):
+            self.remove_object(self.expand(revision))
         self.ref = event.get("ref", self.ref)
         base = self.names[event["review_base"]] if "review_base" in event else self.base
-        span = ["--base", base, "--head", self.head]
+        span = ["--base", self.base_input(event, base), "--head", self.head_input(event)]
         up = "../" if self.inside(event) else ""
         common = ["--ref", self.ref, "--ledger", up + "ledger.jsonl", "--catalog", up + "catalog.yaml"]
         repo = [] if up else ["--repo-dir", "checkout"]
@@ -174,6 +316,9 @@ class History:
         if kind == "scope":
             args = ["scope", *checkout, "--author", "pool-a:engine-a@high",
                     "--author-role", "orchestrator", *span]
+        elif kind == "select":
+            args = ["select", *repo, *span, "--role", "reviewer", "--implementer", "engine-a",
+                    "--available", "pool-b:engine-b", "--complexity", "hard", "--risk", self.risk, "--run-id", "pick"]
         elif kind == "report":
             if "report" in event:
                 (self.cwd / "report.txt").write_text(event["report"], encoding="utf-8")
@@ -197,6 +342,8 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
+            if event.get("infer_base"):
+                span = span[2:]
             args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)
@@ -205,7 +352,21 @@ class History:
                     args += ["--operation", "merge"]
         else:
             raise ValueError(f"unknown event {kind}")
+        if harness := event.get("harness"):
+            args = ["--harness", harness, *args]
+        if event.get("forge_branch"):
+            args += self.forge_state(event, kind, up)
         return [*args, *common, *(self.expand(arg) for arg in event.get("args", []))]
+
+    def forge_state(self, event, kind, up):
+        """Write offline forge state; its base SHA is the forge's base-branch tip, not the review base."""
+        if event.get("forge_base") not in self.names:
+            raise ValueError("set forge_base to a known commit: the forge base SHA is independent of the review base")
+        state = dict(repo=self.ref.split("#")[0], target=self.ref, base_ref=event["forge_branch"],
+                     base=self.names[event["forge_base"]], head=self.head, checks=[])
+        (self.cwd / "state.json").write_text(json.dumps(state))
+        args = ["--forge-state", up + "state.json"]
+        return args + (["--target", self.ref, "--write-receipt", "receipt.json"] if kind == "land-check" else [])
 
     def follow(self, event):
         """Supply synthetic harness results to the CLI's own next command."""
@@ -261,25 +422,30 @@ class History:
                 args = self.base_arguments(script, args, required, existing)
         ledger = self.cwd / "ledger.jsonl"
         offset = ledger.stat().st_size if ledger.exists() else 0
-        result = self.invoke(script, args, self.repo if self.inside(event) else None)
+        where = self.follow_dir if event["event"] == "follow" else self.repo if self.inside(event) else None
+        result = self.invoke(script, args, where)
         output = result.stdout + result.stderr
         actions = re.findall(r"^action: (.+)$", output, re.M)
         if not actions and event.get("forge_target"):
             actions = re.findall(r"^held: .*?; action: (.+)$", output, re.M)
             if result.returncode == 0 and not actions:
                 actions = re.findall(r"^(queued|merged)$", output, re.M)
-        codes = (0, 1, 3, 4) if args[0] == "select" else (0, 1, 3)
+        command = args[2] if args[0] == "--harness" else args[0]
+        codes = (0, 1, 3, 4) if command == "select" else (0, 1, 3)
         if not actions or result.returncode not in codes:
-            raise ValueError(f"{args[0]} exited {result.returncode}: {output[-400:].strip()}")
+            raise ValueError(f"{command} exited {result.returncode}: {output[-400:].strip()}")
         if event["event"] != "follow":
             self.actions.clear()
+            self.follow_dir = where
         rows = [json.loads(line) for line in ledger.read_bytes()[offset:].splitlines()] if ledger.exists() else []
-        if args[0] == "review-round" and "--cap" in args:
+        if command == "review-round" and "--cap" in args:
             for row in rows:
                 cycle = row.get("cycle")
                 if row["event"] == "review-cap" and isinstance(cycle, str) and GENERATED_CYCLE.fullmatch(cycle):
                     self.cycles.setdefault(cycle, f"{{cycle-{len(self.cycles) + 1}}}")
         decision = observe(result.returncode, output, actions[-1], rows)
+        if "messages" in event:
+            decision["messages"] = [message for message in event["messages"] if message in output]
         self.actions.update(decision["next"])
         encoded = json.dumps(decision).replace(str(self.cwd.resolve()), "<workspace>")
         encoded = encoded.replace(str(script.parents[3]), "<tree>")

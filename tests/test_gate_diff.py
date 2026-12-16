@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,152 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GateDiff(unittest.TestCase):
+    def test_target_topology_and_messages(self):
+        def story(name):
+            return json.loads((ROOT / gates.STORIES / f"target-{name}.json").read_text())
+
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("stale"))
+            self.assertEqual(history.git("rev-parse", "origin/HEAD"), history.git("rev-parse", "HEAD^^"))
+            self.assertEqual(history.git("rev-parse", "origin/topic"), history.head)
+            self.assertNotEqual(history.git("show", "HEAD:.agents/orchestration.md"),
+                                history.git("show", "HEAD^:.agents/orchestration.md"))
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("siblings"), invoke=run_cli)
+            self.assertIn("index.txt", history.git("show", "origin/side:.agents/orchestration.md"))
+            self.assertEqual(history.git("rev-parse", "origin/side^"), history.base)
+            event = {"event": "select", "messages": ["dispatch reviewer", "absent message"]}
+            self.assertEqual(history.run(ROOT / gates.SKILL / "scripts/orch.py", event)["messages"],
+                             ["dispatch reviewer"])
+
+    def test_target_parent_must_be_explicit_and_known(self):
+        for spec in ({"policy": ""}, {"parent": "typo", "policy": ""}, {"parent": ["B"], "policy": ""},
+                     {"parent": ["B", "typo"], "policy": ""}):
+            with self.subTest(spec=spec), tempfile.TemporaryDirectory() as folder:
+                story = json.loads((ROOT / gates.STORIES / "target-siblings.json").read_text())
+                story["topology"]["commits"]["T"] = spec
+                with self.assertRaisesRegex(ValueError, "topology.commits.T.parent"):
+                    gates.History(ROOT, Path(folder), story)
+
+    def test_forge_base_is_independent_of_the_review_base(self):
+        story = json.loads((ROOT / gates.STORIES / "target-live-no-change.json").read_text())
+        land = story["events"][2]
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            args = history.arguments(land)
+            state = json.loads((Path(folder) / "state.json").read_text())
+            self.assertEqual(state["base"], history.names["T"])
+            self.assertEqual(args[args.index("--base") + 1], history.base)
+            with self.assertRaisesRegex(ValueError, "set forge_base"):
+                history.arguments({k: v for k, v in land.items() if k != "forge_base"})
+
+    def test_advertised_remote_serves_its_head_over_the_file_transport(self):
+        story = json.loads((ROOT / gates.STORIES / "target-ci-real-new.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            advertised = subprocess.run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=history.repo,
+                                        env=history.env, capture_output=True, text=True, check=True).stdout
+            self.assertIn("ref: refs/heads/main\tHEAD", advertised)
+            self.assertIn(history.names["T"], advertised)
+            self.assertEqual(history.git("rev-parse", "origin/main"), history.base)
+            self.assertEqual(history.env["GIT_ALLOW_PROTOCOL"], "file")
+
+    def test_server_only_commit_is_absent_until_fetched(self):
+        story = json.loads((ROOT / gates.STORIES / "target-redirect-moved.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            tip = history.names["T"]
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=history.repo, env=history.env, capture_output=True, text=True)
+
+            self.assertNotEqual(git("cat-file", "-e", tip).returncode, 0)
+            self.assertIn(tip, git("ls-remote", "--symref", "origin", "HEAD").stdout)
+            self.assertEqual(history.git("rev-parse", "origin/main"), history.names["F"])
+            self.assertEqual(git("fetch", "--quiet", "origin", "main").returncode, 0)
+            self.assertEqual(git("cat-file", "-e", tip).returncode, 0)
+            self.assertEqual(history.git("rev-parse", "origin/main"), tip)
+        referenced = dict(story, topology=dict(story["topology"], branches={"refs/remotes/origin/main": "T"}))
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "off the checkout's refs"):
+            gates.History(ROOT, Path(folder), referenced)
+
+    def test_failure_inputs_reach_the_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), json.loads(
+                (ROOT / gates.STORIES / "input-non-utf8-path.json").read_text()))
+            changed = subprocess.run(["git", "diff", "--name-only", "-z", history.base, history.head],
+                                     cwd=history.repo, env=history.env, capture_output=True, check=True).stdout
+            self.assertIn(gates.NON_UTF8_PATH + b"\0", changed)
+            tree = history.git("rev-parse", history.head + "^{tree}")
+            blob = history.git("rev-parse", history.head + ":index.txt")
+            for shape, value in (("tree", tree), ("blob", blob), ("unfetched", gates.UNFETCHED_SHA),
+                                 ("missing-ref", gates.MISSING_REF), (None, history.head)):
+                args = history.arguments({"event": "select", **({"head_input": shape} if shape else {})})
+                self.assertEqual(args[args.index("--head") + 1], value)
+            base_tree = history.git("rev-parse", history.base + "^{tree}")
+            for shape, value in (("tree", base_tree), ("unfetched", gates.UNFETCHED_SHA), (None, history.base)):
+                args = history.arguments({"event": "select", **({"base_input": shape} if shape else {})})
+                self.assertEqual(args[args.index("--base") + 1], value)
+            with self.assertRaisesRegex(ValueError, "head_input to tree, blob, unfetched or missing-ref"):
+                history.arguments({"event": "select", "head_input": "branch"})
+            with self.assertRaisesRegex(ValueError, "base_input to tree or unfetched"):
+                history.arguments({"event": "select", "base_input": "blob"})
+        story = json.loads((ROOT / gates.STORIES / "input-unreadable-policy.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            base = subprocess.run(["git", "show", history.base + ":.agents/orchestration.md"], cwd=history.repo,
+                                  env=history.env, capture_output=True, check=True).stdout
+            self.assertEqual(base, story["target_policy"].encode() + b"\xff")
+            self.assertEqual((history.repo / ".agents/orchestration.md").read_text(), story["head_policy"])
+        story.pop("target_policy")
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "set target_policy"):
+            gates.History(ROOT, Path(folder), story)
+
+    def test_damaged_checkout_inputs(self):
+        """#1012 review r1: shallow clones, merge commits, missing objects and remote names that are not UTF-8."""
+        def story(name):
+            return json.loads((ROOT / gates.STORIES / f"{name}.json").read_text())
+
+        def git(history, *args):
+            return subprocess.run(["git", *args], cwd=history.repo, env=history.env, capture_output=True)
+
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("input-base-shallow"))
+            self.assertEqual(history.git("rev-parse", "--is-shallow-repository"), "true")
+            self.assertNotEqual(git(history, "merge-base", history.base, history.head).returncode, 0)
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("target-advanced-base-merged"))
+            parents = history.git("rev-list", "--parents", "-n", "1", history.names["M"]).split()[1:]
+            self.assertEqual(parents, [history.names["T"], history.head])
+            self.assertEqual(history.git("rev-parse", "origin/main"), history.names["M"])
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("target-missing-object"))
+            blob = history.git("rev-parse", history.base + ":.agents/orchestration.md")
+            event = {"event": "select", "missing_objects": ["{B}:.agents/orchestration.md"]}
+            history.arguments(event)
+            self.assertNotEqual(git(history, "cat-file", "-e", blob).returncode, 0)
+            self.assertEqual(git(history, "cat-file", "-e", history.base).returncode, 0)
+            with self.assertRaisesRegex(ValueError, "set missing_objects to loose objects of the checkout"):
+                history.arguments(event)
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("target-undecodable-remote"))
+            self.assertEqual(sorted(git(history, "remote").stdout.split()), [b"origin", gates.NON_UTF8_REMOTE])
+        broken = story("input-base-shallow")
+        broken["topology"]["shallow"] = "B"
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "topology.shallow"):
+            gates.History(ROOT, Path(folder), broken)
+
+    def test_harness_select_records_quota_hold(self):
+        story = json.loads((ROOT / gates.STORIES / "target-default.json").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story)
+            event = {"event": "select", "harness": "t3", "cwd": "checkout"}
+            held = subprocess.CompletedProcess([], 4, "action: wait\n", "")
+            with patch.object(history, "invoke", return_value=held) as invoke:
+                self.assertEqual(history.run(ROOT / gates.SKILL / "scripts/orch.py", event)["rc"], 4)
+            self.assertEqual(invoke.call_args.args[1][:3], ["--harness", "t3", "select"])
+            self.assertEqual(invoke.call_args.args[2], history.repo)
+
     def test_generated_review_cycle_is_stable_across_replays(self):
         story = json.loads((ROOT / gates.STORIES / "reviewer-replacement.json").read_text())
         story["events"] = story["events"][:4]
@@ -23,6 +170,9 @@ class GateDiff(unittest.TestCase):
             after = gates.replay_story(ROOT, ROOT, story)
         self.assertEqual(before, after)
         self.assertEqual([step["ledger_delta"][0]["cycle"] for step in before[2:]], ["{cycle-1}", "{cycle-1}"])
+        story["events"][2]["harness"] = "t3"
+        scoped = gates.replay_story(ROOT, ROOT, story, invoke=run_cli)
+        self.assertEqual([step["ledger_delta"][0]["cycle"] for step in scoped[2:]], ["{cycle-1}", "{cycle-1}"])
 
     def test_empty_delta_mutation(self):
         with tempfile.TemporaryDirectory() as folder:
