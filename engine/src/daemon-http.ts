@@ -5,7 +5,13 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import process from "node:process";
 
-import { deadlineMs, engineRoot, engineVersion, singleLine, validReply } from "./daemon-client.ts";
+import {
+  deadlineMs,
+  singleLine,
+  validReply,
+  engineRoot,
+  engineVersion,
+} from "./daemon-checkout.ts";
 import { maxRequest, oversizeReply } from "./daemon-frames.ts";
 
 type Handle = (

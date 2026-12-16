@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 
+import { assets } from "./assets-path.ts";
 import { record } from "./contracts.ts";
-import { assets, socketPath } from "./daemon-path.ts";
+import { socketPath } from "./daemon-path.ts";
 import { bridge } from "./dispatcher.ts";
 
 type Settings = {

@@ -5,6 +5,7 @@
     "src/index-store/fixture.ts",
     "tooling/guard/pre-tool-use.mjs!",
     "tooling/projection-parity.ts",
+    "tooling/daemon-client-probe.ts",
     "tooling/test-timing/rules.ts",
     "**/*.test.ts"
   ],

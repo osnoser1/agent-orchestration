@@ -10,9 +10,6 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
-
-export { assets } from "./daemon-rpc.ts";
-
 // Keep the path as found: a virtual environment links the binary but loads its own packages.
 export function interpreter(): { path: string; id: string } | undefined {
   const search = process.env.PATH;
@@ -26,10 +23,13 @@ export function interpreter(): { path: string; id: string } | undefined {
       accessSync(path, constants.X_OK);
       const stat = statSync(path, { bigint: true });
       if (!stat.isFile()) continue;
-      const { dev, ino, size, mtimeNs } = stat;
       return {
         path,
-        id: JSON.stringify([path, realpathSync(path), `${dev}:${ino}:${size}:${mtimeNs}`]),
+        id: JSON.stringify([
+          path,
+          realpathSync(path),
+          `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`,
+        ]),
       };
     } catch {
       // Keep searching, as execvp does.
