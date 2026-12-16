@@ -66,7 +66,7 @@ class AutoSignalTests(_OrchCliFixture):
         self.assertNotIn("file an issue", self.board())
 
     def test_expected_landing_holds_do_not_recur_even_from_old_signals(self):
-        for reason in ("stale-base", "target-tip-unknown"):
+        for reason in ("stale-base", "target-tip-unknown", "current-head-required"):
             with self.subTest(reason=reason):
                 args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
                 for ref in ("PR-1", "PR-2"):

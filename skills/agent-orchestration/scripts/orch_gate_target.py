@@ -571,7 +571,8 @@ def admit(core, a, target, gate, replay, repo_dir):
         if target.resolve or target.ask:
             mode = ("--plan",) if core._opt_bool(a, "plan") else ()
             retry = core._land_check_command(replay, *mode, "--repo", repo_dir, omit=("repo", "head")) + f" --head {REVIEW_HEAD}"
-        missing = core._opt_str(replay, "head") is None
+        # Only an omitted --head without a usable binding asks for the PR head; other causes stay target-tip-unknown.
+        missing = core._opt_str(replay, "head") is None and target.reason.startswith("--head omitted")
         return _hold_steps(gate, target.reason, target.resolve or target.fix, retry, ask=target.ask,
                            code="current-head-required" if missing else "target-tip-unknown")
     if target.kind == "unreadable":
