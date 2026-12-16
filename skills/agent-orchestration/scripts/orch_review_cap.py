@@ -440,7 +440,7 @@ def landing_capped(core, policy, entries):
 
 
 def landing_may_cap(core, path, ref, options):
-    """A superset of landing_capped for any repository: every distinct report counts as a round."""
+    """A superset of landing_capped for any repository: every report counts, keyed like remember_round."""
     key, reports = cap_ref_key(core, ref), set()
     reader = core._sibling_module("orch_selection_history")
     for pos, row in reader.ranking_rows(core, path, strict=True, cache_writes=False):
@@ -449,7 +449,7 @@ def landing_may_cap(core, path, ref, options):
             continue
         if row["event"] == "review-cap" or row.get("cap_decision"):
             return True
-        reports.add((row.get("repo"), row.get("run_id") or pos))
+        reports.add((row.get("repo"), row["ref"], core._runs.key(row.get("run_id")) or pos))
     return len(reports) >= options["max_rounds"]
 
 
