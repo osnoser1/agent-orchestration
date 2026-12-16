@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.102.2
+
+- Fix `ledger-check --migrate` to make rewritten ledger segments durable before replacing them.
+
 ## 0.102.1
 
 - Split ledger helpers and audit reports into smaller modules without changing behavior.
