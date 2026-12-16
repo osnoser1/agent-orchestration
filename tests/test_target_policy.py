@@ -71,22 +71,83 @@ class TargetPolicy(ReceiptFixture, unittest.TestCase):
         self.assertIn("independent reviewer", output)
         self.assertNotIn("select-receipt", self.ledger.read_text())
 
-    def test_remote_default_resolves_without_origin_head(self):
-        self.prepare(True)
+    def test_cap_outside_the_named_checkout_holds_for_its_policy(self):
+        """A cap decided outside the named checkout reads that checkout's policy, never skill defaults."""
+        self.configure_target('- Repo-name: example\n- Review-options: {"on_cap": "close-and-redesign"}\n')
+        self.review_limit(1)
+        self.record("r1", self.head, "--finding-class", "regression-vs-base", result="findings")
+        before = self.ledger.read_bytes()
+        cap = ("review-round", "--cap", "--ref", self.ref, "--repo-name", "example")
+        named = '--repo-dir "$REPO_DIR" with a checkout of example as $REPO_DIR'
+        self.assertIn(named, self.cli(*cap, rc=1))
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.assertIn(named, self.cli("dispatch-check", "--ref", self.ref, "--repo-name", "example",
+                                      "--expected", "pool-a:engine-a@high", rc=3))
+        self.assertIn("close or park the PR", self.cli(*cap, "--repo-dir", str(self.checkout)))
+
+    def select_args(self, *extra):
+        return ("select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "pick",
+                "--implementer", "engine-a", "--available", "pool-b:engine-b", "--complexity", "hard", "--risk", "low",
+                *self.range, *extra)
+
+    def drop_target(self, *, remote=None, keep_branch=False):
         self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        if not keep_branch:
+            self.git("update-ref", "-d", "refs/remotes/origin/main")
+        if remote:
+            self.git("remote", "add", "origin", str(remote))
+
+    def test_fetched_target_branch_resolves_without_origin_head(self):
+        """CI checkouts fetch origin/main without origin/HEAD."""
+        self.prepare(True)
+        self.drop_target(remote=self.root / "absent.git", keep_branch=True)
+        self.assertIn("risk promoted to high", self.cli(*self.select_args()))
+        self.assertIn("risk promoted to high", self.record("review", self.head, "--risk", "low"))
+
+    def test_remote_default_resolves_without_fetched_refs(self):
+        self.prepare(True)
         self.git("branch", "published-target", self.base)
         remote = self.root / "remote.git"
         self.git("clone", "--bare", "--branch", "published-target", str(self.checkout), str(remote))
-        self.git("remote", "add", "origin", str(remote))
+        self.drop_target(remote=remote)
         self.assertIn("risk promoted to high", self.record("review", self.head, "--risk", "low"))
         self.assertIn("land now", self.land(risk="low"))
 
     def test_missing_target_stops_before_receipts(self):
         self.prepare(True)
-        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        self.drop_target(remote=self.root / "absent.git")
         before = self.ledger.read_bytes()
-        self.assertIn("fetch", self.record("review", self.head, "--risk", "low", rc=1))
-        self.assertIn("fetch", self.cli("select", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                      "--role", "reviewer", "--implementer", "engine-a", "--risk", "low", "--complexity", "hard",
-                      "--available", "pool-b:engine-b", "--run-id", "pick", *self.range, rc=1))
+        git = f"git -C {self.checkout}"
+        expected = f"cannot verify target policy; run {git} fetch origin and {git} remote set-head origin --auto"
+        self.assertIn(expected, self.record("review", self.head, "--risk", "low", rc=1))
+        self.assertIn(expected, self.cli(*self.select_args(), rc=1))
         self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_checkout_without_remote_keeps_its_own_policy(self):
+        self.prepare(True)
+        self.drop_target()
+        self.assertNotIn("risk promoted", self.cli(*self.select_args()))
+        self.assertNotIn("risk promoted", self.record("review", self.head, "--risk", "low"))
+
+    def stack(self):
+        """Stack a child that drops the High risk rule its parent branch adds."""
+        self.prepare(False)
+        parent = self.head
+        self.git("update-ref", "refs/remotes/origin/parent", parent)
+        self.policy.write_text(self.policy.read_text().replace("index.txt", "other.txt"))
+        self.base = parent
+        self.advance("Child change")
+        return parent
+
+    def test_stacked_child_reads_its_parent_branch(self):
+        self.stack()
+        self.assertIn("risk promoted to high", self.cli(*self.select_args()))
+        self.assertIn("risk promoted to high", self.record("child", self.head, "--risk", "low"))
+
+    def test_forge_state_names_the_stacked_target(self):
+        parent = self.stack()
+        self.git("update-ref", "-d", "refs/remotes/origin/parent")
+        self.assertNotIn("risk promoted", self.record("default", self.head, "--risk", "low"))
+        state = self.root / "forge.json"
+        state.write_text(json.dumps(dict(target=self.ref, head=self.head, base=parent, base_ref="parent", checks=[])))
+        self.assertIn("risk promoted to high", self.record("forge", self.head, "--risk", "low", "--forge-state", str(state)))

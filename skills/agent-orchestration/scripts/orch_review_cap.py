@@ -48,16 +48,18 @@ def recorded_ref(rounds, decision, fallback):
 
 
 def context(core, a, assets, repo=None):
+    """Return the checkout to print only when its policy belongs to the named repository."""
     root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
     aliases = core._repo_aliases(assets)
     if core._opt_str(a, "base") or hasattr(a, "_target_policy"):
         policy = core._sibling_module("orch_review_inputs").review_policy(core, a, root)
-        repo = repo or core._log_repo(a, aliases, root, policy=policy)
     else:
-        local = core._log_repo(None, aliases, root)
-        repo = repo or core._log_repo(a, aliases, root)
-        policy = core._project_options(root) if repo == local or core._opt_str(a, "repo_dir") else {}
-    return root, repo, core._review_options(assets, policy)
+        policy = core._project_options(root)
+    repo = repo or core._log_repo(a, aliases, root, policy=policy)
+    if core._opt_str(a, "repo_dir") or repo == core._log_repo(None, aliases, root, policy=policy):
+        return root, repo, core._review_options(assets, policy), root
+    # The cap decision itself holds outside the named repository's checkout.
+    return root, repo, core._review_options(assets, {}), None
 
 
 def cap_command(core, a, ref, repo, root=None, *range_args):
@@ -67,8 +69,10 @@ def cap_command(core, a, ref, repo, root=None, *range_args):
     )
 
 
-def cap_action(core, a, ref, repo, options, root=None, decision=None):
+def cap_action(core, a, ref, repo, options, root=None, decision=None, *, foreign=False):
     next_command = cap_command(core, a, ref, repo, root)
+    if foreign:
+        next_command += f' --repo-dir "$REPO_DIR" with a checkout of {repo} as $REPO_DIR'
     if (decision or options["on_cap"]) == "ask":
         return f"run {next_command}, then report it to the user with the evidence"
     return f"run {next_command}"
@@ -120,7 +124,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
     final_flag = core._opt_bool(a, "final_review")
     if not ref or (role not in WORKERS and not final_flag):
         return None
-    root, repo, options = context(core, a, assets, repo)
+    root, repo, options, checkout = context(core, a, assets, repo)
 
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
@@ -165,9 +169,8 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 return None
         elif not decision and ordinary_rounds(rounds, options) < options["max_rounds"]:
             return None
-        canonical = recorded_ref(rounds, decision, ref)
-        checkout = root if core._opt_str(a, "repo_dir") else None
-        return cap_action(core, a, canonical, repo, options, checkout, decision.get("decision"))
+        return cap_action(core, a, recorded_ref(rounds, decision, ref), repo, options, checkout, decision.get("decision"),
+                          foreign=checkout is None)
 
     if final_flag and now is not None:
         with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
@@ -440,7 +443,8 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     if not bound:
         return False
     if required is None:
-        policy = a._target_policy
+        policy = getattr(a, "_target_policy", None)
+        policy = core._project_options(root) if policy is None else policy
         required = options["cross_family_high_risk"] and ("high" in (bound.get("risk"), core._opt_str(a, "risk")))
         families = set(bound.get("review_families", ()))
     else:

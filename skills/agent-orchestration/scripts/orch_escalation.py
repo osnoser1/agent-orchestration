@@ -442,15 +442,19 @@ def _escalation_write_error(core, path):
 def _review_cap_action(core, a, assets, ref, path, entries):
     cap = core._sibling_module("orch_review_cap")
     root = core._default_repo_dir(core._opt_str(a, "repo"))
-    repo = _escalation_repo(core, a, core._repo_aliases(assets))
+    aliases = core._repo_aliases(assets)
+    repo = _escalation_repo(core, a, aliases)
     options = core._review_options(assets, core._project_options(root))
     rounds, decision, _ = cap.history(core, path, repo, ref, assets, entries)
     capped = bool(decision) or cap.ordinary_rounds(rounds, options) >= options["max_rounds"]
     ref = cap.recorded_ref(rounds, decision, core._clean_ref(ref))
     if not capped:
         return repo, False, cap.exhausted_escalation_action(core, a, ref, repo, options)
-    checkout = root if core._opt_str(a, "repo") and os.path.isdir(root) else None
-    return repo, True, cap.cap_action(core, a, ref, repo, options, checkout, decision.get("decision"))
+    # Print this checkout only when its policy belongs to the named repository.
+    local = core._opt_str(a, "repo") or repo == core._log_repo(None, aliases, root)
+    checkout = root if local and os.path.isdir(root) else None
+    return repo, True, cap.cap_action(core, a, ref, repo, options, checkout, decision.get("decision"),
+                                      foreign=checkout is None)
 
 
 def _approved_target(core, inputs, assets, catalog, now, fix, grant_notes, *, exclude_coordinator):

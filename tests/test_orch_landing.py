@@ -98,12 +98,13 @@ class TestLandCheck(unittest.TestCase):
         with open(policy, "wb") as fh:
             fh.write(b"- Review-signal: status:cross-review\xff\n")
         self.publish_policy()
-        self.assertEqual(self.run_lc(risk="low")[0], 3)
+        held = "action: hold landing; repair live base policy: cannot read .agents/orchestration.md: "
+        self.assertEqual(self.run_lc(risk="low"), (3, held + "expected UTF-8 policy text\n"))
         os.unlink(policy)
         os.mkdir(policy)
         Path(policy, "child").touch()
         self.publish_policy()
-        self.assertEqual(self.run_lc(risk="low")[0], 3)
+        self.assertEqual(self.run_lc(risk="low"), (3, held + "expected a regular committed policy file\n"))
 
     def test_unrelated_policy_error_does_not_change_the_gate(self):
         _write(os.path.join(self.tmp.name, "AGENTS.md"), "## Orchestration\n- Land:\n- Review-signal: none\n")

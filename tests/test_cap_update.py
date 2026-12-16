@@ -423,7 +423,7 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         _, _, second = self.merge_update(False, old_base=base, old_head=first, scope=False)
         before = self.ledger.read_text()
         out = self.record("partial", second, base=first, rc=1)
-        self.assertIn(f"--base {first} is outside the fetched target history", out)
+        self.assertIn("recover the full range with orch.py land-check", out)
         self.assertEqual(self.ledger.read_text(), before)
 
     def test_partial_receipt_cannot_hide_ineligible_manual_review(self):

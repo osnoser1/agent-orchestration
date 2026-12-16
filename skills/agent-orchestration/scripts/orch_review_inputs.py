@@ -1,5 +1,6 @@
 """Validation and diagnostics for reviewed commits and evidence."""
 
+import os
 import re
 
 
@@ -260,6 +261,61 @@ def reviewed_range(core, a, repo_dir, result, counts):
             "evidence": pointers, **({"delta_from": delta} if delta else {})}
 
 
+def _forge_base(core, a, root, ref, head):
+    """Read the target tip from --forge-state as landing does when it names this item and head."""
+    path = core._opt_str(a, "forge_state")
+    try:
+        state = core._read_json(os.path.expanduser(path)) if path and head else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    if isinstance(state, dict) and state.get("target") == ref and state.get("head") == head:
+        return core._review_commit(root, state.get("base"))
+    return None
+
+
+def _base_branches(core, root, remotes, base, head):
+    """Fetched branch tips that contain the base but not the head, such as a stacked PR's parent."""
+    tips = {}
+    for remote in remotes:
+        rc, out = core._git(root, "--no-replace-objects", "for-each-ref", "--contains", base, "--no-contains", head,
+                            "--format=%(objectname) %(refname)", f"refs/remotes/{remote}/")
+        for tip, _, name in (line.partition(" ") for line in (out.splitlines() if rc == 0 else ())):
+            if name != f"refs/remotes/{remote}/HEAD":
+                tips.setdefault(tip, remote)
+    return tips
+
+
+def _review_target(core, a, root):
+    """Resolve the PR's target tip for a ranged review or selection; None when the checkout has no remote."""
+    ref = core._review_checkout_ref(root, core._opt_str(a, "ref") or "")
+    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    base = core._opt_str(a, "base")
+    commit = core._review_commit(root, base) if base else None
+    if base and not commit:
+        raise ValueError(f"cannot resolve base {base}; pass the full fetched commit SHA with --base")
+    if tip := _forge_base(core, a, root, ref, head):
+        return tip, None
+    remotes, tips = core._landing_preflight._fetched_default_tips(core, root, core.ForgeItem.parse(ref))
+    default = next(iter(tips.items())) if len(tips) == 1 else None
+    if commit and head and not (default and resolve_on_target(core, root, commit, default[0])):
+        stacked = _base_branches(core, root, remotes, commit, head)
+        if commit in stacked or len(stacked) == 1:
+            return (commit, stacked[commit]) if commit in stacked else next(iter(stacked.items()))
+    if default:
+        # A base outside the fetched default still reads the target policy; land-check verifies the base itself.
+        return default
+    configured = [remote for remote in remotes if core._git(root, "remote", "get-url", "--", remote)[0] == 0]
+    if not tips and not configured:
+        return None, None
+    git = core.shlex.join(("git", "-C", root))
+    remote = core.shlex.quote(configured[0] if configured else remotes[0])
+    raise ValueError(f"cannot verify target policy; run {git} fetch {remote} and {git} remote set-head {remote} --auto")
+
+
+def resolve_on_target(core, root, commit, tip):
+    return core._landing_preflight.resolve_review_base(core, root, None, supplied=commit, target_tip=tip).on_target
+
+
 def target_policy(core, a, root, *, tip=None, landing=False):
     """Keep the policy revision distinct from the merge base used for the diff."""
     remote = None
@@ -268,26 +324,9 @@ def target_policy(core, a, root, *, tip=None, landing=False):
             tip, remote = core._landing_preflight._local_landing_range(
                 core, a, root, optional=core._opt_str(a, "base") is not None)
         else:
-            ref = core._review_checkout_ref(root, core._opt_str(a, "ref") or "")
-            _, tips = core._landing_preflight._fetched_default_tips(core, root, core.ForgeItem.parse(ref))
-            if len(tips) == 1:
-                tip, remote = next(iter(tips.items()))
-            if base := core._opt_str(a, "base"):
-                commit = core._review_commit(root, base)
-                if not commit:
-                    raise ValueError(f"cannot resolve base {base}; pass the full fetched commit SHA with --base")
-                head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-                resolved = core._landing_preflight.resolve_review_base(core, root, head, supplied=commit, target_tip=tip)
-                if not resolved.on_target:
-                    if head and core._opt_str(a, "run_id") and hasattr(a, "evidence"):
-                        raise ValueError(_unverified_review_base(core, a, root, commit, head, resolved.merge_base, tip))
-                    git = core.shlex.join(("git", "-C", root, "fetch", remote or "--all"))
-                    raise ValueError(f"cannot verify --base against the fetched target; run {git} and pass the target merge-base with --base")
+            tip, remote = _review_target(core, a, root)
     if not tip:
-        if landing:
-            return None, None, None
-        git = core.shlex.join(("git", "-C", root))
-        raise ValueError(f"cannot verify target policy; run {git} fetch origin and {git} remote set-head origin --auto")
+        return None, None, None
     loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=tip)
     if "Review-options" in loaded["invalid_fields"] and core._opt_bool(a, "text_only"):
         raise ValueError(f"repair Review-options value {loaded['fields'].get('Review-options')!r} in {loaded['source_rel']}")
@@ -300,23 +339,31 @@ def target_policy(core, a, root, *, tip=None, landing=False):
 
 
 def review_policy(core, a, root):
+    """Target policy for a ranged decision; a checkout without any remote keeps its own policy."""
     if not hasattr(a, "_target_policy"):
         tip, _, loaded = target_policy(core, a, root)
         a._target_tip = tip
-        a._target_policy = loaded["parsed"]
+        a._target_policy = loaded["parsed"] if loaded else core._project_options(
+            root, strict_review=core._opt_bool(a, "text_only"))
     return a._target_policy
 
 
 def round_policy(core, a, root, aliases):
-    if a.base:
-        return review_policy(core, a, root)
-    if not a.repo_dir and a.repo and core._log_repo(a, aliases, root) != core._log_repo(None, aliases, root):
-        return {}
-    return core._project_options(root, strict_review=a.text_only)
+    policy = review_policy(core, a, root) if a.base else core._project_options(root, strict_review=a.text_only)
+    if a.repo_dir or not a.repo or core._log_repo(a, aliases, root) == core._log_repo(None, aliases, root, policy=policy):
+        return policy
+    if a.cap or a.close_and_redesign:
+        flags = (*(("--cap",) if a.cap else ()), *(("--close-and-redesign",) if a.close_and_redesign else ()))
+        command = core._orch_command(a, "review-round", *flags, "--ref", a.ref, "--repo-name", a.repo,
+                                     preserve=("base", "head", "assets", "catalog", "ledger"))
+        raise ValueError(f'run {command} --repo-dir "$REPO_DIR" with a checkout of {a.repo} as $REPO_DIR, '
+                         "so its review policy decides the cap")
+    # An ordinary round recorded outside the named repository's checkout keeps skill defaults; caps and landing hold.
+    return policy if a.base else {}
 
 
 def promote(core, a, root, policy, base, head):
-    if not base or not head or core._opt_str(a, "risk") == "high":
+    if not base or not head or not getattr(a, "_target_tip", None) or core._opt_str(a, "risk") == "high":
         return
     if core._landing_check._landing_high_risk(core, a, root, policy, reviewed=(base, head)):
         a.risk = "high"
