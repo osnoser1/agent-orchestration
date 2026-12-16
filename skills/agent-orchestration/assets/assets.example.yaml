@@ -234,6 +234,10 @@ preferences:
     blocking_window_days: 7
     half_life_days: 7
     weights: {recurrence: 3, blocking: 4, severity: 2, reach: 1}
+  worktrees:
+    retire: advise
+    min_idle_hours: 24
+    advise_over: 20
   retro:
     advise_on_land: true
     advise_on_item_done: true

@@ -737,6 +737,9 @@ def board_cmd(core, a):
             view.parts.append(health.ACTION)
     except (OSError, ValueError, core.PauseStateError):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")
+    worktrees = core._sibling_module("orch_worktrees").worktree_advisory(core, a.repo, assets, policy)
+    if worktrees:
+        view.parts.append(worktrees)
     alerts = _board_conversations(core, pdir, view.plans, notes, options) if names is not None else []
     if alerts:
         recover = core._orch_command(a, "board", "--full", *board_flags, preserve=_BOARD_FILTERS)

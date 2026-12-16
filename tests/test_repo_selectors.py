@@ -80,7 +80,7 @@ class RepoSelectorTests(unittest.TestCase):
         expected = {
             "board", "correct-identity", "decide", "dispatch-check", "failure", "handback", "item", "land-check", "ledger-check", "log",
             "plan", "policy", "prod-check", "rebalance", "report", "retro-check",
-            "review-round", "schedule-codex", "scope", "select", "snapshot", "tick", "usage",
+            "review-round", "schedule-codex", "scope", "select", "snapshot", "tick", "usage", "worktrees",
         }
         self.assertEqual({name for name, parser in parsers.items()
                           if "--repo-dir" in parser._option_string_actions}, expected)

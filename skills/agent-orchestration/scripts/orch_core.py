@@ -556,6 +556,7 @@ _COMMAND_HANDLERS = {
     "prod-check": "prod_check_cmd",
     "report": "report_cmd",
     "board": "board_cmd",
+    "worktrees": "orch_worktrees.worktrees_cmd",
 }
 
 

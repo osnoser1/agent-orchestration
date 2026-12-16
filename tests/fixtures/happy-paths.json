@@ -61,6 +61,102 @@
     },
     {
       "git": true,
+      "checkout_remote": "https://forge.example/test/checkout.git",
+      "checkout_default_branch": true,
+      "linked_worktree_branch": "feature",
+      "context": {
+        "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+      },
+      "steps": {
+        "land-retire-advice": [
+          {
+            "orch": [
+              "review-round",
+              "--repo-dir",
+              "checkout",
+              "--ref",
+              "forge.example/test/checkout#41",
+              "--run-id",
+              "review-41",
+              "--result",
+              "clean",
+              "--evidence",
+              "checks:green",
+              "--base",
+              "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+              "--head",
+              "8b2baffcf985433d537d542586eebc51d4c7d637",
+              "--ledger",
+              "ledger.jsonl",
+              "--assets",
+              "pools.yaml",
+              "--now",
+              "2026-11-20T21:00:00Z",
+              "--catalog",
+              "catalog.yaml"
+            ],
+            "response": "action: review complete"
+          },
+          {
+            "orch": [
+              "land-check",
+              "--repo",
+              "checkout",
+              "--ref",
+              "forge.example/test/checkout#41",
+              "--risk",
+              "high",
+              "--available",
+              "pool-a:engine-a,pool-b:engine-b",
+              "--ledger",
+              "ledger.jsonl",
+              "--assets",
+              "pools.yaml",
+              "--catalog",
+              "catalog.yaml",
+              "--adapter",
+              "./landing-adapter",
+              "--target",
+              "forge.example/test/checkout#41",
+              "--write-receipt",
+              "landing.json"
+            ],
+            "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge"
+          },
+          {
+            "orch": [
+              "land-check",
+              "--repo",
+              "checkout",
+              "--ref",
+              "forge.example/test/checkout#41",
+              "--risk",
+              "high",
+              "--available",
+              "pool-a:engine-a,pool-b:engine-b",
+              "--ledger",
+              "ledger.jsonl",
+              "--assets",
+              "pools.yaml",
+              "--catalog",
+              "catalog.yaml",
+              "--adapter",
+              "./landing-adapter",
+              "--target",
+              "forge.example/test/checkout#41",
+              "--receipt",
+              "landing.json",
+              "--operation",
+              "merge"
+            ],
+            "response": "action: merged; from another checkout of the repository run orch.py worktrees --retire --branch feature"
+          }
+        ]
+      }
+    },
+    {
+      "git": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
       "steps": {
         "record-blocking-review-report": [

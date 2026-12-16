@@ -49,6 +49,8 @@ class OrchContract(unittest.TestCase):
         sel = ["select", "--complexity", "standard", "--risk", "low", "--available", avail + ",claude:claude-sonnet-5-5", *w.common(assets)]
         cases = {
             "backlog": backlog_cases(w, assets, NOW),
+            "worktrees": [Case(["worktrees", "--repo", w.dir, "--assets", assets], 1, ORCH_FINAL,
+                               rc=1, env=env, cwd=w.dir)],
             "severity": [Case(["severity", "--assets", assets], 5, re.compile(r"^P4:"), env=env, cwd=w.dir)],
             "classify": [
                 Case(

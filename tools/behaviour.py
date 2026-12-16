@@ -338,6 +338,11 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             if not remote or case.get("checkout_default_branch"):
                 fixture_target(checkout_dir, env, base)
             fixture_branch_updates(case, checkout_dir, env, base, head)
+            if branch := case.get("linked_worktree_branch"):
+                fixture_git(checkout_dir, env, "checkout", "--quiet", "--detach", head)
+                fixture_git(checkout_dir, env, "branch", "-f", "master", base)
+                fixture_git(checkout_dir, env, "worktree", "add", "--quiet", "-b", branch,
+                            str(cwd / "linked-checkout"), head)
             if case.get("candidate_tree"):
                 fixture_git(checkout_dir, env, "reset", "--soft", base)
                 if fixture_git(checkout_dir, env, "write-tree") != case["candidate_tree"]:
