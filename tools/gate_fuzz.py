@@ -153,7 +153,9 @@ def input_story(seed, level):
         # Scope cannot record a path that is not valid UTF-8 on either tree, so the variant starts at select.
         return dict(seed, non_utf8_path=True, events=[event for event in seed["events"] if event["event"] != "scope"])
     if level == "no-remote":
-        return dict(seed, topology=dict(seed["topology"], remotes={}))
+        # As in target-local: no remote and no remote-tracking refs.
+        refs = {ref: None for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main")}
+        return dict(seed, topology=dict(seed["topology"], remotes={}, branches=refs))
     if level == "unreadable-policy":
         return dict(seed, unreadable_target_policy=True, head_policy=seed["target_policy"])
     raise ValueError(f"unknown input {level}")

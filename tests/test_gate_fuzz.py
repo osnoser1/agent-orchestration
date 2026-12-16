@@ -68,6 +68,7 @@ class GateFuzzTests(unittest.TestCase):
         self.assertEqual([event["event"] for event in stories["non-utf8-path"]["events"]],
                          ["select", "report", "land-check"])
         self.assertEqual(stories["no-remote"]["topology"]["remotes"], {})
+        self.assertEqual(set(stories["no-remote"]["topology"]["branches"].values()), {None})
         unreadable = stories["unreadable-policy"]
         self.assertTrue(unreadable["unreadable_target_policy"])
         self.assertEqual(unreadable["head_policy"], unreadable["target_policy"])
