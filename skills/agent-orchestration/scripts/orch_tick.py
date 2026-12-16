@@ -562,7 +562,7 @@ def _batch_tick(core, a, ap, pdir, options):
     active = {row["thread"] for row in observations if row["thread"] in threads
               and row["classification"] not in ("finished-unreported", "not open", "cancelled")}
     if options.get("worktrees_advisory"):
-        decisions.append(options["worktrees_advisory"])
+        print("note: " + options["worktrees_advisory"])
     if tier_actions := core._tick_tier_actions(a, ap, options, now, active):
         core._print_tier_actions(tier_actions, then="; ".join(decisions) or None)
     else:
@@ -621,7 +621,7 @@ def tick_cmd(core, a):
     for detail in core._capped(crossings):
         print("crossing: " + detail)
     if options["worktrees_advisory"]:
-        decision = (decision + "; " if decision != "none" else "") + options["worktrees_advisory"]
+        print("note: " + options["worktrees_advisory"])
     if tier_actions:
         core._print_tier_actions(tier_actions, then=decision if decision != "none" else None)
     else:

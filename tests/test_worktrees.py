@@ -1,5 +1,7 @@
 """Safety cases for disposable Git worktree retirement."""
+from contextlib import redirect_stdout
 import importlib.util
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
@@ -64,18 +66,112 @@ class WorktreeSafetyTests(unittest.TestCase):
         entries = self.mod.inspect_worktrees(self.repo, min_idle_hours=24, pr_state=lambda branch: evidence)
         return next(entry for entry in entries if entry.path == self.wt)
 
-    def test_board_advice_uses_local_metadata_only(self):
-        core = fake_core(_preference=lambda assets, key, default: default,
-                               _preference_container=lambda assets: assets.get('preferences', {}))
-        records = ['worktree /main\0branch refs/heads/main']
-        records.extend(f'worktree /candidate-{n}\0detached' for n in range(21))
-        with patch.object(self.mod, '_worktree_git', return_value='\0\0'.join(records)) as git_call:
-            advice = self.mod.worktree_advisory(core, self.repo, {}, {})
-        self.assertIn('orch.py worktrees --retire', advice)
-        self.assertEqual(git_call.call_count, 1)
-        with patch.object(self.mod, '_worktree_git') as git_call:
-            self.assertIsNone(self.mod.worktree_advisory(core, self.repo, {}, {'Worktrees': {'retire': 'off'}}))
-        git_call.assert_not_called()
+    def test_advice_converges_after_retirement(self):
+        self.git(self.wt, 'checkout', '--detach')
+        self.age()
+        dirty = self.root / 'dirty'
+        self.git(self.repo, 'worktree', 'add', '--detach', str(dirty))
+        (dirty / 'untracked').write_text('keep this')
+        core = fake_core(_preference=lambda assets, key, default: default)
+        policy = {'Worktrees': {'advise_over': 0}}
+        with patch.object(self.mod, '_github', side_effect=AssertionError('forge called')):
+            self.assertIn('orch.py worktrees --retire', self.mod.worktree_advisory(core, self.repo, {}, policy))
+            self.assertEqual(self.run_retire(None, branch=None, adapter=None), 0)
+            self.assertIsNone(self.mod.worktree_advisory(core, self.repo, {}, policy))
+        self.assertTrue(dirty.exists())
+
+    def assert_retirement_off(self, **options):
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire('merged', **options), 0)
+        self.assertTrue(self.wt.exists())
+        self.assertIn('action: retirement disabled', output.getvalue())
+        self.assertIn('preferences.worktrees.retire', output.getvalue())
+
+    def test_assets_off_disables_retirement(self):
+        self.assert_retirement_off(mode='off')
+
+    def test_policy_off_disables_retirement(self):
+        self.assert_retirement_off(policy={'Worktrees': {'retire': 'off'}})
+
+    def add_ignored_directory(self):
+        (self.repo / '.git/info/exclude').write_text('cache/\n')
+        cache = self.wt / 'cache'
+        cache.mkdir()
+        return cache
+
+    def test_nested_registered_worktree_is_kept_even_with_a_branch_filter(self):
+        nested = self.add_ignored_directory() / 'nested'
+        self.git(self.repo, 'worktree', 'add', '-b', 'nested', str(nested))
+        (nested / 'untracked').write_text('keep this')
+        self.age()
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire('merged'), 0)
+        self.assertIn('keep child nested', output.getvalue())
+        self.assertEqual((nested / 'untracked').read_text(), 'keep this')
+        self.assertIn(str(nested), self.git(self.repo, 'worktree', 'list', '--porcelain'))
+
+    def assert_ignored_clone_is_kept(self, *options):
+        nested = self.add_ignored_directory() / 'clone'
+        self.git(self.repo, 'clone', *options, str(self.repo), str(nested))
+        self.age()
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire('merged'), 0)
+        self.assertIn('keep child nested', output.getvalue())
+        self.assertTrue(nested.exists())
+
+    def test_ignored_clone_is_kept(self):
+        self.assert_ignored_clone_is_kept()
+
+    def test_ignored_bare_repository_is_kept(self):
+        self.assert_ignored_clone_is_kept('--bare')
+
+    def test_retirement_preserves_kept_missing_registration(self):
+        missing = self.root / 'missing'
+        self.git(self.repo, 'worktree', 'add', '--detach', str(missing))
+        missing.rename(self.root / 'moved')
+        self.assertEqual(self.run_retire('merged'), 0)
+        self.assertFalse(self.wt.exists())
+        self.assertIn(str(missing), self.git(self.repo, 'worktree', 'list', '--porcelain'))
+
+    def test_hidden_index_edits_are_kept(self):
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                self.git(self.wt, 'update-index', '--' + flag, 'file')
+                (self.wt / 'file').write_text('hidden')
+                self.age()
+                self.assertEqual(self.verdict('merged').reason, 'dirty')
+                self.git(self.wt, 'update-index', '--no-' + flag, 'file')
+                self.git(self.wt, 'restore', 'file')
+
+    def test_non_utf8_worktree_only_keeps_that_entry(self):
+        malformed = self.root / os.fsdecode(b'bad-\xff')
+        self.git(self.repo, 'worktree', 'add', '--detach', str(malformed))
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire('merged', branch=None), 0)
+        self.assertIn('keep bad-%FF unreadable', output.getvalue())
+        self.assertTrue(malformed.exists())
+        self.assertFalse(self.wt.exists())
+
+    def test_duplicate_names_are_distinct_with_or_without_branch_filter(self):
+        other = self.root / 'other' / self.wt.name
+        other.parent.mkdir()
+        self.git(self.repo, 'worktree', 'add', '-b', 'other', str(other))
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire(None, branch=None, adapter=None, retire=False), 0)
+        names = [line.split()[1] for line in output.getvalue().splitlines() if line.startswith('keep child')]
+        self.assertEqual(len(set(names)), 2, output.getvalue())
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire(None, adapter=None, retire=False), 0)
+        self.assertIn(output.getvalue().split()[1], names)
+
+    def test_initialized_submodule_is_kept(self):
+        self.git(self.wt, '-c', 'protocol.file.allow=always', 'submodule', 'add', str(self.repo), 'module')
+        self.git(self.wt, 'commit', '-m', 'add module')
+        self.age()
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.run_retire('merged'), 0)
+        self.assertIn('keep child submodule', output.getvalue())
+        self.assertTrue((self.wt / 'module/.git').exists())
 
     def test_policy_overrides_preferences(self):
         preferences = {'worktrees': {'min_idle_hours': 48}, 'worktrees.min_idle_hours': 48}
@@ -146,18 +242,18 @@ class WorktreeSafetyTests(unittest.TestCase):
         entries = self.mod.inspect_worktrees(self.repo, min_idle_hours=24, pr_state=lambda branch: None)
         self.assertIsNotNone(next(entry for entry in entries if entry.path == self.repo).reason)
 
-    def run_retire(self, state, *, branch='child', adapter='github'):
+    def run_retire(self, state, *, branch='child', adapter='github', policy=None, mode='advise', retire=True):
         head = self.git(self.wt, 'rev-parse', 'HEAD')
         core = fake_core(_begin=lambda args: None, def_assets=lambda: '',
                                _assets_at=lambda path: {}, _project_options=lambda path: {},
                                _opt_str=lambda args, key: getattr(args, key, None),
-                               _preference=lambda assets, key, default: default,
+                               _preference=lambda assets, key, default: mode if key == 'worktrees.retire' else default,
                                _preference_container=lambda assets: assets.get('preferences', {}),
-                               _action=lambda message: None)
+                               _action=lambda message: print("action: " + message))
         args = SimpleNamespace(repo=str(self.repo), branch=branch, adapter=adapter,
-                               assets=None, retire=True)
+                               assets=None, retire=retire)
         with patch.object(self.mod, '_github', return_value={'state': state, 'head': head}), \
-             patch.object(self.mod, 'checked_policy', return_value={}):
+             patch.object(self.mod, 'checked_policy', return_value=policy or {}):
             return self.mod.worktrees_cmd(core, args)
 
     def test_auto_landing_retires_verified_merged_checkout(self):

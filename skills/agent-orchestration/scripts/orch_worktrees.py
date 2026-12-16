@@ -1,5 +1,7 @@
 """Inspect and retire linked worktrees only when all safety evidence is present."""
 
+from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,93 +10,134 @@ import stat
 import subprocess
 import time
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote_from_bytes
 
 
 class Verdict(NamedTuple):
     path: Path
     branch: str | None
     reason: str | None
+    identifier: str
 
 
 def _worktree_git(repo, *args):
-    timeout = None if args[:2] in (('worktree', 'remove'), ('worktree', 'prune')) else 2
+    timeout = None if args[:2] == ('worktree', 'remove') else 2
     return subprocess.run(['git', '-C', str(repo), *args], check=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, timeout=timeout,
+                          stderr=subprocess.PIPE, encoding='utf-8', errors='surrogateescape', timeout=timeout,
                           env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}).stdout.strip()
 
 
-def _idle(path, hours):
+def _index_reason(path):
+    entries = _worktree_git(path, 'ls-files', '-v', '--stage', '-z').split('\0')
+    if any(entry[2:9] == '160000 ' for entry in entries):
+        return 'submodule'
+    if any(entry and (entry[0].islower() or entry[0] == 'S') for entry in entries):
+        return 'dirty'
+    return None
+
+
+def _tree_reason(path, hours):
     gitfile = path / '.git'
     mode = gitfile.lstat().st_mode
     if not stat.S_ISREG(mode) or not mode & 0o444:
-        raise OSError('unreadable git file')
+        return 'unreadable'
     gitdir = Path(_worktree_git(path, 'rev-parse', '--absolute-git-dir'))
-    newest = max(gitfile.stat().st_mtime, (gitdir / 'HEAD').stat().st_mtime,
-                 (gitdir / 'index').stat().st_mtime)
+    cutoff = time.time() - hours * 3600
+    if max(gitfile.stat().st_mtime, (gitdir / 'HEAD').stat().st_mtime,
+           (gitdir / 'index').stat().st_mtime) > cutoff:
+        return 'recent'
 
     def failed(error):
         raise error
 
+    recent = False
     deadline = time.monotonic() + 1
-    cutoff = time.time() - hours * 3600
-    for root, dirs, files in os.walk(path, followlinks=False, onerror=failed):
-        if time.monotonic() > deadline:
-            raise OSError('inspection budget exceeded')
-        dirs[:] = [name for name in dirs if name != '.git']
-        for name in dirs + files:
-            newest = max(newest, (Path(root) / name).lstat().st_mtime)
-            if newest > cutoff:
-                return False
-    return time.time() - newest >= hours * 3600
+    try:
+        for root, dirs, files in os.walk(path, followlinks=False, onerror=failed):
+            if time.monotonic() > deadline:
+                return 'nested'
+            if root == str(path):
+                files.remove('.git')
+            elif '.git' in dirs or '.git' in files or ('HEAD' in files and 'objects' in dirs
+                                                       and ('refs' in dirs or 'config' in files)):
+                return 'nested'
+            if not recent:
+                recent = any((Path(root) / name).lstat().st_mtime > cutoff for name in dirs + files)
+    except (OSError, ValueError):
+        return 'nested'
+    return 'recent' if recent else None
 
 
-def inspect_worktrees(repo, *, min_idle_hours=24, pr_state=None, branch_filter=None, detached_only=False, deadline=None, path_filter=None):
+def _worktree_records(repo):
     output = _worktree_git(repo, 'worktree', 'list', '--porcelain', '-z')
-    records = []
     for record in output.split('\0\0'):
         fields = record.split('\0')
-        if not fields or not fields[0].startswith('worktree '):
+        if fields[0].startswith('worktree '):
+            path = Path(fields[0][9:])
+            branch = next((field[18:] for field in fields if field.startswith('branch refs/heads/')), None)
+            yield path, branch, fields
+
+
+def _registered_parents(records):
+    parents = set()
+    for path, _, _ in records:
+        parents.update(path.parents)
+        try:
+            parents.update(path.resolve().parents)
+        except (OSError, RuntimeError):
             continue
-        path = Path(fields[0][9:])
-        branch = next((x[18:] for x in fields if x.startswith('branch refs/heads/')), None)
-        records.append((path, branch, fields))
+    return parents
+
+
+def _keep_reason(path, branch, fields, *, main, cwd, parents, hours, pr_state):
+    if main or any(field == 'locked' or field.startswith(('locked ', 'prunable')) for field in fields):
+        return 'protected'
+    try:
+        path.as_posix().encode('utf-8')
+        if branch is not None:
+            branch.encode('utf-8')
+        resolved = path.resolve(strict=True)
+        if resolved == cwd or resolved in cwd.parents:
+            return 'protected'
+        if resolved in parents or path in parents:
+            return 'nested'
+        if reason := _index_reason(path):
+            return reason
+        if _worktree_git(path, 'status', '--porcelain', '--untracked-files=normal'):
+            return 'dirty'
+        if reason := _tree_reason(path, hours):
+            return reason
+        head = _worktree_git(path, 'rev-parse', 'HEAD')
+        reachable = bool(_worktree_git(path, 'branch', '-r', '--contains', head))
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        return 'unreadable'
+    if branch is None:
+        return None if reachable else 'unpushed'
+    evidence = pr_state(branch) if pr_state else None
+    if isinstance(evidence, dict):
+        if evidence.get('state') == 'open':
+            return 'open-pr'
+        if evidence.get('state') in ('merged', 'closed'):
+            return None if evidence.get('head') == head else 'unpushed'
+    return 'unknown-pr' if reachable or evidence is not None else 'unpushed'
+
+
+def inspect_worktrees(repo, *, min_idle_hours=24, pr_state=None, branch_filter=None, detached_only=False, path_filter=None):
+    records = list(_worktree_records(repo))
+    parents = _registered_parents(records)
+    names = Counter(path.name for path, _, _ in records)
     cwd = Path.cwd().resolve()
     results = []
     for index, (path, branch, fields) in enumerate(records):
-        if deadline is not None and time.monotonic() > deadline:
-            break
         if (branch_filter is not None and branch != branch_filter or detached_only and branch is not None
                 or path_filter is not None and path != path_filter):
             continue
-        reason = None
-        try:
-            resolved = path.resolve(strict=True)
-            if (index == 0 or resolved == cwd or resolved in cwd.parents
-                    or any(x == 'locked' or x.startswith(('locked ', 'prunable')) for x in fields)):
-                reason = 'protected'
-            elif _worktree_git(path, 'status', '--porcelain', '--untracked-files=normal'):
-                reason = 'dirty'
-            elif not _idle(path, min_idle_hours):
-                reason = 'recent'
-            else:
-                head = _worktree_git(path, 'rev-parse', 'HEAD')
-                reachable = bool(_worktree_git(path, 'branch', '-r', '--contains', head))
-                evidence = pr_state(branch) if branch and pr_state else None
-                if branch and isinstance(evidence, dict) and evidence.get('state') == 'open':
-                    reason = 'open-pr'
-                elif branch and isinstance(evidence, dict) and evidence.get('state') in ('merged', 'closed'):
-                    if evidence.get('head') != head:
-                        reason = 'unpushed'
-                elif branch and pr_state is not None:
-                    reason = 'unpushed' if not reachable and evidence is None else 'unknown-pr'
-                elif not reachable:
-                    reason = 'unpushed'
-                elif branch:
-                    reason = 'unknown-pr'
-        except (OSError, subprocess.SubprocessError, ValueError):
-            reason = 'unknown-pr'
-        results.append(Verdict(path, branch, reason))
+        identifier = quote_from_bytes(os.fsencode(path.name), safe='-._~')
+        if names[path.name] > 1:
+            identifier += '~' + hashlib.sha256(os.fsencode(path)).hexdigest()[:12]
+        reason = _keep_reason(path, branch, fields, main=index == 0, cwd=cwd, parents=parents,
+                              hours=min_idle_hours, pr_state=pr_state)
+        results.append(Verdict(path, branch, reason, identifier))
     return results
 
 
@@ -146,21 +189,10 @@ def worktree_advisory(core, repo, assets, policy):
         cfg = options(core, assets, policy)
         if cfg['retire'] == 'off':
             return None
-        raw = _worktree_git(repo or '.', 'worktree', 'list', '--porcelain', '-z')
-        records = raw.split('\0\0')
-        cwd = Path.cwd().resolve()
-        potential = 0
-        for record in records[1:]:
-            fields = record.split('\0')
-            if not fields[0].startswith('worktree ') or 'detached' not in fields:
-                continue
-            path = Path(fields[0][9:]).resolve()
-            if (path == cwd or path in cwd.parents
-                    or any(field == 'locked' or field.startswith(('locked ', 'prunable')) for field in fields)):
-                continue
-            potential += 1
-        if potential > cfg['advise_over']:
-            return 'worktrees may be retirable; from the repository checkout run orch.py worktrees --retire'
+        entries = inspect_worktrees(repo or '.', min_idle_hours=cfg['min_idle_hours'], detached_only=True)
+        count = sum(item.reason is None for item in entries)
+        if count > cfg['advise_over']:
+            return f'{count} worktrees can be retired; from the repository checkout run orch.py worktrees --retire'
     except (OSError, subprocess.SubprocessError, TypeError, ValueError):
         pass
     return None
@@ -188,15 +220,15 @@ def worktrees_cmd(core, a):
             or isinstance(cfg['min_idle_hours'], bool) or cfg['min_idle_hours'] < 0):
         core._action('fix preferences.worktrees or Worktrees policy and rerun')
         return 1
+    if a.retire and cfg['retire'] == 'off':
+        core._action('retirement disabled; set preferences.worktrees.retire or the Worktrees.retire override to advise to enable it')
+        return 0
     try:
         adapter = (lambda branch: _github(repo, branch)) if a.adapter == 'github' else None
         entries = inspect_worktrees(repo, min_idle_hours=cfg['min_idle_hours'], pr_state=adapter, branch_filter=a.branch)
         failed = False
-        removed = False
         for item in entries:
-            if a.branch and item.branch != a.branch:
-                continue
-            name = quote(item.path.name, safe='-._~')
+            name = item.identifier
             if item.reason:
                 print(f'keep {name} {item.reason}')
             elif not a.retire:
@@ -205,17 +237,15 @@ def worktrees_cmd(core, a):
                 current = inspect_worktrees(repo, min_idle_hours=cfg['min_idle_hours'], pr_state=adapter, branch_filter=item.branch, path_filter=item.path)
                 checked = next((entry for entry in current if entry.path == item.path), None)
                 if checked is None or checked.reason is not None or checked.branch != item.branch:
-                    print(f'keep {name} unknown-pr')
+                    reason = (checked.reason if checked else None) or 'unreadable'
+                    print(f'keep {name} {reason}')
                     continue
                 try:
                     _worktree_git(repo, 'worktree', 'remove', str(item.path))
                     print(f'retire {name}')
-                    removed = True
                 except subprocess.SubprocessError:
                     print(f'keep {name} remove-failed')
                     failed = True
-        if removed:
-            _worktree_git(repo, 'worktree', 'prune')
         core._action('inspect worktrees and retry failed removals' if failed else 'ok')
         return int(failed)
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -254,8 +284,6 @@ def landing_advice(core, a, head):
             if any(entry.path == item.path and entry.reason is None for entry in checked):
                 _worktree_git(repo, 'worktree', 'remove', str(item.path))
                 removed += 1
-        if removed:
-            _worktree_git(repo, 'worktree', 'prune')
         return f'; retired {removed} worktree(s); from another checkout of the repository run {command} to retry kept worktrees'
     except (OSError, subprocess.SubprocessError, ValueError, TypeError):
         return '; inspect worktrees with orch.py worktrees'

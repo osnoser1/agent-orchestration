@@ -298,6 +298,14 @@ def _missing_payload_output(cwd, expected):
     return missing
 
 
+def fixture_linked_worktree(case, checkout, env, base, head):
+    if branch := case.get("linked_worktree_branch"):
+        fixture_git(checkout, env, "checkout", "--quiet", "--detach", head)
+        fixture_git(checkout, env, "branch", "-f", "master", base)
+        fixture_git(checkout, env, "worktree", "add", "--quiet", "-b", branch,
+                    str(checkout.parent / "linked-checkout"), head)
+
+
 def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
     """Run a scenario in order, sharing its disposable assets, plan and ledger."""
     # A random eight-hex suffix looks like a generated worktree to repository discovery.
@@ -338,11 +346,7 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             if not remote or case.get("checkout_default_branch"):
                 fixture_target(checkout_dir, env, base)
             fixture_branch_updates(case, checkout_dir, env, base, head)
-            if branch := case.get("linked_worktree_branch"):
-                fixture_git(checkout_dir, env, "checkout", "--quiet", "--detach", head)
-                fixture_git(checkout_dir, env, "branch", "-f", "master", base)
-                fixture_git(checkout_dir, env, "worktree", "add", "--quiet", "-b", branch,
-                            str(cwd / "linked-checkout"), head)
+            fixture_linked_worktree(case, checkout_dir, env, base, head)
             if case.get("candidate_tree"):
                 fixture_git(checkout_dir, env, "reset", "--soft", base)
                 if fixture_git(checkout_dir, env, "write-tree") != case["candidate_tree"]:

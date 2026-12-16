@@ -185,4 +185,6 @@ When sending a launch, continuation, steer, or cancel request in a harness that 
 
 ## Worktree retirement
 
-After a PR merges, run `scripts/orch.py worktrees --retire --branch <head>` from another checkout. Pass `--adapter github` to verify GitHub PR state. The command keeps uncertain or active worktrees; run `scripts/orch.py worktrees` to inspect first.
+After a PR merges, check the [retirement setting](repo-policy.md#worktrees). If retirement is enabled and cleanup remains, run `scripts/orch.py worktrees --retire --branch <head>` from another checkout. Pass `--adapter github` to verify GitHub PR state.
+
+*Done when*: the checkout is retired or the command gives a reason to keep it, or retirement is disabled.
