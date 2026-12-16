@@ -68,6 +68,27 @@ class OrdinaryRecording(ReceiptFixture, unittest.TestCase):
                 self.assertEqual(self.git("write-tree"), index)
                 self.assertEqual(self.git("rev-parse", "HEAD"), fixed)
 
+    def test_old_git_keeps_main_handling_at_the_cap(self):
+        self.review_limit(1)
+        self.scope()
+        self.record("first", self.head, result="findings")
+        fixed = self.advance("post-cap fix")
+        shim = self.root / "git"
+        shim.write_text(f'#!/bin/sh\ncase "$*" in *patch-id*--verbatim*) exit 129;; esac\nexec {shlex.quote(shutil.which("git"))} "$@"\n')
+        shim.chmod(0o755)
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env.get("PATH", os.environ["PATH"])
+        repo = ("--repo-dir", str(self.checkout), "--ref", self.ref)
+        # A report past the spent rounds and the final review keep main's silent patch identity.
+        outputs = [self.record("late", fixed, rc=1)]
+        self.cli("review-round", "--cap", *repo, "--base", self.base, "--head", fixed)
+        self.cli("dispatch-check", "--repo-dir", str(self.checkout), "--final-review", "--role", "reviewer",
+                 "--expected", "pool-b:engine-b@high", "--worker-run", "final", "--ref", self.ref)
+        outputs.append(self.record("final", fixed))
+        self.assertIn("land-check", outputs[-1])
+        for output in outputs:
+            self.assertNotIn("patch identity needs Git 2.39", output)
+            self.assertNotIn("counted as a new round", output)
+
     def test_temporary_index_distinguishes_same_file_merge_from_conflict(self):
         path = self.checkout / "index.txt"
 
