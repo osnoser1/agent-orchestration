@@ -18,13 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      count: ${{ steps.selection.outputs.count }}
       shards: ${{ steps.selection.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
-      - run: pip install ruff==0.15.6
       - id: selection
         env:
           AO_BASE: ${{ github.event.pull_request.base.sha }}
@@ -35,9 +35,23 @@ jobs:
           fi
           # Keep warnings visible to Actions while capturing the JSON separately.
           exec 3>&1
-          shards=$(python3 -I tools/repo.py unit-shards "${args[@]}" 2>&3)
-          printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$shards"
+          if ! plan=$(python3 -I tools/repo.py unit-shards "${args[@]}" --with-count 2>&3); then
+            printf '::warning::Unit shard selector exited unsuccessfully. Using all 24 shards. Check the traceback and rerun python3 -I tools/repo.py unit-shards'
+            printf ' %q' "${args[@]}" --with-count
+            printf '\n'
+            plan=$(python3 -I -c '
+          import json
+          count = 24
+          print(json.dumps({"count": count, "shards": [f"{i}/{count}" for i in range(1, count + 1)]}))
+          ')
+          fi
+          printf '%s\n' "$plan"
+          python3 -I -c '
+          import json, sys
+          plan = json.load(sys.stdin)
+          print("count=" + json.dumps(plan["count"], separators=(",", ":")))
+          print("shards=" + json.dumps(plan["shards"], separators=(",", ":")))
+          ' <<<"$plan" >> "$GITHUB_OUTPUT"
 
   unit:
     needs: unit_selection
@@ -51,7 +65,7 @@ jobs:
         shard: ${{ fromJSON(needs.unit_selection.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install ruff==0.15.6
@@ -61,7 +75,7 @@ jobs:
           AO_SUITE_CI_TIMINGS: "1"
 
   python_floor:
-    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     name: Python 3.10 compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -163,12 +177,40 @@ jobs:
       - name: Require the checks for this event
         env:
           AO_EVENT: ${{ github.event_name }}
+          AO_BASE: ${{ github.event.pull_request.base.sha }}
           AO_RULES_RESULT: ${{ needs.repo_rules.result }}
           AO_SELECTION_RESULT: ${{ needs.unit_selection.result }}
+          AO_SHARD_COUNT: ${{ needs.unit_selection.outputs.count }}
           AO_SELECTED_SHARDS: ${{ needs.unit_selection.outputs.shards }}
           AO_SUITE_RESULT: ${{ needs.unit.result }}
           AO_PYTHON_FLOOR_RESULT: ${{ needs.python_floor.result }}
         run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import shlex
+
+          pr = os.environ["AO_EVENT"] == "pull_request"
+          base = os.environ.get("AO_BASE")
+          mode = f"--base {shlex.quote(base)}" if pr and base else "--all"
+          try:
+              count = json.loads(os.environ["AO_SHARD_COUNT"])
+              if type(count) is not int or not 1 <= count <= 256:
+                  raise ValueError("the computed shard count must be an integer from 1 to 256")
+              shards = json.loads(os.environ["AO_SELECTED_SHARDS"])
+              expected = {f"{i}/{count}" for i in range(1, count + 1)}
+              if not isinstance(shards, list) or any(type(shard) is not str for shard in shards):
+                  raise ValueError("the shard matrix must be an array of strings")
+              actual = set(shards)
+              if len(actual) != len(shards) or not actual <= expected or (not pr and actual != expected):
+                  requirement = "a unique subset of" if pr else "exactly"
+                  raise ValueError(f"expected {requirement} 1/{count} through {count}/{count}")
+          except (ValueError, RecursionError) as exc:
+              detail = str(exc).splitlines()[0]
+              print(f"::error::Invalid unit shard matrix: {detail}. Compare the selector output with "
+                    f"python3 -I tools/repo.py unit-shards {mode} --with-count and fix the matrix.")
+              raise SystemExit(1) from None
+          PY
           expected_suite=success
           expected_floor=success
           if [ "$AO_EVENT" = pull_request ]; then

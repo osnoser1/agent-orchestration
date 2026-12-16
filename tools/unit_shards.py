@@ -11,12 +11,12 @@ import shlex
 import subprocess
 import sys
 
-from . import performance
+from . import suite_weights
 from .repo_common import VERSIONS_PATH
 
 FALLBACK_COUNT = 24
 CPU_BUDGET = 90
-DEFAULT_TARGET_SECONDS = 62.5
+DEFAULT_TARGET_SECONDS = 55
 DEFAULT_MIN_COUNT = 4
 DEFAULT_MAX_COUNT = 64
 MATRIX_LIMIT = 256
@@ -26,13 +26,14 @@ SHARED = {
     "tools/performance.py",
     "tools/repo.py",
     "tools/repo_common.py",
-    performance.SUITE_WEIGHTS,
+    suite_weights.SUITE_WEIGHTS,
+    "tools/suite_weights.py",
     VERSIONS_PATH,
     "tools/unit_shards.py",
 }
 
 
-def shard_count(weights, settings):
+def shard_count(estimates, settings, *, warn=None):
     if not isinstance(settings, dict):
         raise ValueError("unit_shards policy must be an object")
     target = settings.get("target_seconds", DEFAULT_TARGET_SECONDS)
@@ -42,22 +43,25 @@ def shard_count(weights, settings):
         raise ValueError(f"unit_shards.target_seconds must be between 0 and {CPU_BUDGET} (exclusive)")
     if type(floor) is not int or type(cap) is not int or not 1 <= floor <= cap <= MATRIX_LIMIT:
         raise ValueError(f"unit_shards requires 1 <= min_count <= max_count <= {MATRIX_LIMIT}")
-    return max(floor, min(cap, math.ceil(performance.weight_total(weights) / target)))
+    total = math.fsum(estimates.values())
+    needed = math.ceil(total / target)
+    if warn is not None and needed > cap:
+        warn(f"unit_shards.max_count clamps {needed} shards to {cap}. "
+             f"Estimated mean is {total / cap:.2f} s CPU per shard vs the {CPU_BUDGET} s budget. "
+             f"Adjust unit_shards.max_count in {VERSIONS_PATH}")
+    return max(floor, min(cap, needed))
 
 
 def matrix(count):
     return [f"{index}/{count}" for index in range(1, count + 1)]
 
 
-def read_plan(root):
-    weights = json.loads((root / performance.SUITE_WEIGHTS).read_bytes())
-    try:
-        policy = json.loads((root / VERSIONS_PATH).read_bytes())
-    except FileNotFoundError:
-        policy = {}
-    if not isinstance(policy, dict):
-        raise ValueError(f"{VERSIONS_PATH} must contain a JSON object")
-    return weights, matrix(shard_count(weights, policy.get("unit_shards", {})))
+def read_plan(root, *, warn=None):
+    weights = suite_weights.read_weights(root / suite_weights.SUITE_WEIGHTS)
+    settings = suite_weights.read_policy(root / VERSIONS_PATH)
+    default = suite_weights.unweighted_default(settings)
+    estimates = suite_weights.estimates(weights, discover_ids(root), unweighted_seconds=default)
+    return estimates, shard_count(estimates, settings, warn=warn)
 
 
 def git_paths(root, *args):
@@ -168,10 +172,10 @@ def shared_unit_path(path):
             not (test_file(path) or source_module(path) or documentation_path(path)))
 
 
-def select_shards(root, changed, weights, shards):
+def select_shards(root, changed, estimates, count):
     """Keep broad coverage for data and code with no statically mapped tests."""
     if any(map(shared_unit_path, changed)):
-        return shards
+        return matrix(count)
     code = {path for path in changed if test_file(path) or source_module(path)}
     if not code:
         return []
@@ -183,33 +187,38 @@ def select_shards(root, changed, weights, shards):
     }
     tests = affected_tests(root, code, sources)
     if tests is None:
-        return shards
+        return matrix(count)
     test_modules = {name for path in tests for name in module_names(path)}
-    ids = discover_ids(root)
-    assignments = performance.suite_assignments(weights, len(shards), test_ids=ids)
+    assignments, _ = suite_weights.partition(estimates, count)
     selected = {index for name, index in assignments.items()
                 if any(name.startswith(module + ".") for module in test_modules)}
-    return [shards[index] for index in sorted(selected)] or shards
+    return [f"{index + 1}/{count}" for index in sorted(selected)] or matrix(count)
 
 
-def run_selection(root, base, *, run=False):
+def run_selection(root, base, *, run=False, with_count=False):
     root = Path(root).resolve()
     mode = "--all" if base is None else f"--base {shlex.quote(base)}"
     rerun = f"rerun python3 -I tools/repo.py unit-shards {mode}"
+
+    def warn(detail):
+        print(f"::warning::{detail}, then {rerun}", file=sys.stderr)
+
     try:
-        weights, shards = read_plan(root)
-    except (ArithmeticError, OSError, ValueError, RecursionError) as exc:
-        print(f"::warning::Unit shard count failed ({exc!r}); running all {FALLBACK_COUNT} shards. "
-              f"Check {performance.SUITE_WEIGHTS} and {VERSIONS_PATH}, then {rerun}", file=sys.stderr)
-        shards = matrix(FALLBACK_COUNT)
+        estimates, count = read_plan(root, warn=warn)
+    except (ArithmeticError, OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
+        warn(f"Unit shard count failed ({exc!r}); running all {FALLBACK_COUNT} shards. "
+             f"Check test discovery, {suite_weights.SUITE_WEIGHTS} and {VERSIONS_PATH}")
+        count = FALLBACK_COUNT
+        shards = matrix(count)
     else:
+        shards = matrix(count)
         if base is not None:
             try:
-                shards = select_shards(root, changed_unit_paths(root, base), weights, shards)
+                shards = select_shards(root, changed_unit_paths(root, base), estimates, count)
             except (ArithmeticError, ImportError, OSError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
-                print(f"::warning::Unit shard selection failed ({exc!r}); running all shards. "
-                      f"Verify the Git base and test discovery, then {rerun}", file=sys.stderr)
-    print(json.dumps(shards), flush=True)
+                warn(f"Unit shard selection failed ({exc!r}); running all shards. Verify the Git base and test discovery")
+    output = {"count": count, "shards": shards} if with_count else shards
+    print(json.dumps(output, separators=(",", ":")), flush=True)
     if not run:
         return 0
     failed = False

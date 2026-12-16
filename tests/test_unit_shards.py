@@ -3,10 +3,12 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+from textwrap import dedent
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +16,57 @@ from tests._isolation import isolate_module
 from tools import performance, unit_shards
 
 setUpModule = isolate_module
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/validate.yml"
+
+
+class ValidateMatrix(unittest.TestCase):
+    def validate(self, shards, *, event="merge_group", count=26, suite="success"):
+        aggregate = WORKFLOW.read_text(encoding="utf-8").split("\n  validate:\n", 1)[1]
+        script = dedent(aggregate.split("        run: |\n", 1)[1])
+        return subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                              env=dict(os.environ, AO_EVENT=event, AO_SELECTED_SHARDS=json.dumps(shards),
+                                       AO_SHARD_COUNT=str(count), AO_RULES_RESULT="success", AO_SUITE_RESULT=suite,
+                                       AO_SELECTION_RESULT="success",
+                                       AO_PYTHON_FLOOR_RESULT="skipped" if event == "pull_request" else "success"))
+
+    def test_full_events_require_the_complete_computed_matrix(self):
+        full = [f"{i}/26" for i in range(1, 27)]
+        for event in ("merge_group", "workflow_dispatch", "push"):
+            with self.subTest(event=event):
+                self.assertEqual(self.validate(full, event=event).returncode, 0)
+                for shards in (["1/26"], full[:-1] + ["1/26"], ["1/2", "2/2"]):
+                    result = self.validate(shards, event=event)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("1/26 through 26/26", result.stdout)
+                    self.assertIn("python3 -I tools/repo.py unit-shards --all", result.stdout)
+
+    def test_pr_subset_is_unique_and_matches_the_computed_count(self):
+        self.assertEqual(self.validate(["2/26"], event="pull_request").returncode, 0)
+        self.assertEqual(self.validate([], event="pull_request", suite="skipped").returncode, 0)
+        for shards in (["2/26", "2/26"], ["1/2"], ["27/26"], {"shard": "2/26"}):
+            with self.subTest(shards=shards):
+                self.assertNotEqual(self.validate(shards, event="pull_request").returncode, 0)
+
+    def test_selection_uses_no_ruff(self):
+        selection = WORKFLOW.read_text(encoding="utf-8").split("\n  unit:\n", 1)[0]
+        self.assertNotIn("pip install ruff", selection)
+
+    def test_crashed_selector_yields_a_complete_fallback_plan(self):
+        selection = WORKFLOW.read_text(encoding="utf-8").split("\n  unit:\n", 1)[0]
+        script = dedent(selection.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            (root / "tools/repo.py").write_text("raise RuntimeError('selector crashed')\n", encoding="utf-8")
+            output = root / "github-output"
+            result = subprocess.run(["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True,
+                                    env=dict(os.environ, AO_BASE="", GITHUB_OUTPUT=str(output)))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertIn("::warning::", result.stdout)
+        self.assertIn("python3 -I tools/repo.py unit-shards --all", result.stdout)
+        self.assertEqual(values["count"], "24")
+        self.assertEqual(json.loads(values["shards"]), [f"{i}/24" for i in range(1, 25)])
 
 
 class UnitShards(unittest.TestCase):
@@ -41,28 +94,49 @@ class UnitShards(unittest.TestCase):
     def selected(self, *files):
         with (patch.object(unit_shards, "git_paths", return_value=self.sources),
               patch.object(unit_shards, "discover_ids", return_value=self.ids)):
-            weights, shards = unit_shards.read_plan(self.root)
-            return unit_shards.select_shards(self.root, set(files), weights, shards)
+            estimates, count = unit_shards.read_plan(self.root)
+            return unit_shards.select_shards(self.root, set(files), estimates, count)
 
     def policy(self, **settings):
         self.write("tools/versions.json", json.dumps({"unit_shards": settings}))
 
     def full_matrix(self):
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with (patch.object(unit_shards, "discover_ids", return_value=self.ids),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
             self.assertEqual(unit_shards.run_selection(self.root, None), 0)
         return json.loads(out.getvalue()), err.getvalue()
 
     def test_count_increases_when_weight_crosses_a_target_multiple(self):
         self.assertEqual(self.full_matrix(), (self.all_shards, ""))
-        self.write("tools/suite-weights.json", json.dumps({**self.weights, "test_extra": 0.01}))
+        self.write("tools/suite-weights.json", json.dumps({**self.weights, self.ids[0]: 2.01}))
         self.assertEqual(self.full_matrix(), (["1/4", "2/4", "3/4", "4/4"], ""))
+
+    def test_workflow_count_is_independent_of_the_emitted_list(self):
+        out = io.StringIO()
+        with (patch.object(unit_shards, "discover_ids", return_value=self.ids),
+              patch.object(unit_shards, "matrix", return_value=["1/3"]),
+              contextlib.redirect_stdout(out)):
+            self.assertEqual(unit_shards.run_selection(self.root, None, with_count=True), 0)
+        self.assertEqual(json.loads(out.getvalue()), {"count": 3, "shards": ["1/3"]})
+
+    def test_missing_weights_increase_count_and_stale_weights_do_not(self):
+        self.write("tools/suite-weights.json", json.dumps({**self.weights, "stale_test": 500}))
+        self.assertEqual(self.full_matrix(), (self.all_shards, ""))
+        self.ids = [*self.ids, "test_gamma.Gamma.test_third"]
+        self.assertEqual(len(self.full_matrix()[0]), 5)
+        self.policy(target_seconds=1, min_count=2, max_count=8, unweighted_test_seconds=0.25)
+        self.assertEqual(len(self.full_matrix()[0]), 4)
 
     def test_count_respects_floor_and_cap(self):
         self.policy(target_seconds=2, min_count=4)
         self.assertEqual(self.full_matrix(), ([f"{i}/4" for i in range(1, 5)], ""))
         self.policy(target_seconds=0.01, max_count=5)
-        self.assertEqual(self.full_matrix(), ([f"{i}/5" for i in range(1, 6)], ""))
+        matrix, warning = self.full_matrix()
+        self.assertEqual(matrix, [f"{i}/5" for i in range(1, 6)])
+        for phrase in ("::warning::", "unit_shards.max_count", "300", "5", "0.60", "90",
+                       "python3 -I tools/repo.py unit-shards --all"):
+            self.assertIn(phrase, warning)
 
     def test_bad_weights_or_policy_fall_back_to_fixed_matrix(self):
         for weights in (None, "invalid JSON", "[]", '{}', '{"test":-1}', '{"test":NaN}',
@@ -87,6 +161,8 @@ class UnitShards(unittest.TestCase):
         cases = list(performance.test_cases(suite))
         weights = {case.id(): i for i, case in enumerate(cases[:3])}
         self.write("tools/suite-weights.json", json.dumps(weights))
+        self.ids = [case.id() for case in cases]
+        self.policy(target_seconds=1, min_count=2, max_count=8, unweighted_test_seconds=0)
         shards, _ = self.full_matrix()
         self.assertEqual(shards, self.all_shards)
         with patch.object(performance, "__file__", self.root / "tools/performance.py"):
@@ -140,8 +216,7 @@ class UnitShards(unittest.TestCase):
         self.assertEqual(self.selected(script), self.all_shards)
 
     def test_dynamic_matrix_and_cpu_budget_in_validate_workflow(self):
-        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/validate.yml"
-        text = workflow.read_text(encoding="utf-8")
+        text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("shard: ${{ fromJSON(needs.unit_selection.outputs.shards) }}", text)
         self.assertNotIn('"1/24"', text)
         self.assertEqual(re.findall(r"--suite-seconds (\d+)", text), [str(unit_shards.CPU_BUDGET)])
@@ -149,6 +224,7 @@ class UnitShards(unittest.TestCase):
     def test_failed_git_diff_runs_all_shards(self):
         out, err = io.StringIO(), io.StringIO()
         with (patch.object(unit_shards, "changed_unit_paths", side_effect=subprocess.CalledProcessError(1, "git")),
+              patch.object(unit_shards, "discover_ids", return_value=self.ids),
               contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
             self.assertEqual(unit_shards.run_selection(self.root, "origin/main"), 0)
         self.assertEqual(json.loads(out.getvalue()), self.all_shards)
@@ -156,6 +232,7 @@ class UnitShards(unittest.TestCase):
 
     def test_run_uses_the_ci_budget_and_reports_failure(self):
         with (patch.object(unit_shards, "changed_unit_paths"),
+              patch.object(unit_shards, "discover_ids", return_value=self.ids),
               patch.object(unit_shards, "select_shards", return_value=["2/24"]),
               patch.object(unit_shards.subprocess, "call", return_value=1) as run,
               contextlib.redirect_stdout(io.StringIO())):

@@ -2,12 +2,12 @@
 
 import json
 import math
-import statistics
 from pathlib import Path
 import re
 import sys
 
-from .repo_common import VERSIONS_PATH, load_repo_tool
+from . import suite_weights
+from .repo_common import VERSIONS_PATH
 from .repo_versions import RELEASE_WEIGHTS, changed_paths, git_output
 from .unit_shards import shard_count
 
@@ -23,36 +23,24 @@ DEFAULT_WEIGHT_THRESHOLD_SECONDS = 0.5
 WEIGHTS_RUN_TRAILER = "Weights-Run"
 
 
-def release_shards(policy, weights):
+def release_shards(policy, weights, test_ids=None):
     release = policy.get("release", {})
     if "weight_shards" in release:
         shards = release["weight_shards"]
         if type(shards) is not int or shards < 1:
             raise ValueError("invalid release weight shard count")
         return shards
-    return shard_count(weights, policy.get("unit_shards", {}))
+    return shard_count(release_estimates(policy, weights, test_ids), policy.get("unit_shards", {}))
 
 
-def weight_max_load(weights, shards, test_ids=None):
-    if not isinstance(weights, dict) or not weights or any(
-        not isinstance(k, str) or type(v) not in (int, float) or not 0 <= v < math.inf
-        for k, v in weights.items()
-    ):
-        raise ValueError("invalid suite weights")
-    perf = load_repo_tool("performance")
-    ids = set(weights) if test_ids is None else set(test_ids)
-    assignments = perf.suite_assignments(weights, shards, test_ids=ids)
-    recorded = {name: value for name, value in weights.items() if name in ids}
-    modules = {}
-    for name, value in recorded.items():
-        modules.setdefault(name.rsplit(".", 2)[0], []).append(value)
-    medians = {name: statistics.median(values) for name, values in modules.items()}
-    fallback = statistics.median(recorded.values()) if recorded else perf.EMPTY_SUITE_TEST_SECONDS
-    loads = [0.0] * shards
-    for name, shard in assignments.items():
-        estimate = (perf.BEHAVIOUR_CASE_SECONDS if name.startswith(perf.BEHAVIOUR_CASE_PREFIXES)
-                    else medians.get(name.rsplit(".", 2)[0], fallback))
-        loads[shard] += recorded.get(name, estimate)
+def release_estimates(policy, weights, test_ids=None):
+    suite_weights.weight_total(weights)
+    default = suite_weights.unweighted_default(policy.get("unit_shards", {}))
+    return suite_weights.estimates(weights, test_ids, unweighted_seconds=default)
+
+
+def weight_max_load(weights, shards, test_ids=None, *, policy=None):
+    _, loads = suite_weights.partition(release_estimates(policy or {}, weights, test_ids), shards)
     return max(loads)
 
 
@@ -73,8 +61,8 @@ def refresh_release_weights(checkout, run, state):
             raise ValueError("invalid release weight threshold")
         original = path.read_bytes()
         old_weights = json.loads(original)
-        shards = release_shards(policy, old_weights)
-        weight_max_load(old_weights, shards)
+        release_shards(policy, old_weights)
+        suite_weights.weight_total(old_weights)
         runs = json.loads(_step(checkout, run, ["gh", "run", "list", "--repo", state["repo"],
             "--workflow", "validate.yml", "--event", "merge_group", "--status", "success", "--limit", "100",
             "--json", "databaseId,headSha"]))
@@ -83,9 +71,10 @@ def refresh_release_weights(checkout, run, state):
             raise ValueError("no green merge-group run found for the release base")
         _step(checkout, run, [sys.executable, "-I", "tools/performance.py", "--record-weights-from-ci", str(selected)])
         new_weights = json.loads(path.read_bytes())
+        shards = release_shards(policy, old_weights, new_weights)
         new_shards = release_shards(policy, new_weights)
-        new = weight_max_load(new_weights, new_shards)
-        old = weight_max_load(old_weights, shards, new_weights)
+        new = weight_max_load(new_weights, new_shards, policy=policy)
+        old = weight_max_load(old_weights, shards, new_weights, policy=policy)
         if shards == new_shards and abs(new - old) <= threshold:
             raise ValueError(f"predicted max-shard change {new - old:+.2f}s is at or below {threshold:.2f}s")
         return selected
@@ -111,10 +100,10 @@ def release_weights_body(root, run, state, sha):
         policy = json.loads(git_output(root, run, "show", f"{state['head']}:{VERSIONS_PATH}"))
         old_weights = json.loads(git_output(root, run, "show", f"{state['head']}:{RELEASE_WEIGHTS}"))
         new_weights = json.loads(git_output(root, run, "show", f"{sha}:{RELEASE_WEIGHTS}"))
-        shards = release_shards(policy, old_weights)
+        shards = release_shards(policy, old_weights, new_weights)
         new_shards = release_shards(policy, new_weights)
-        old = weight_max_load(old_weights, shards, new_weights)
-        new = weight_max_load(new_weights, new_shards)
+        old = weight_max_load(old_weights, shards, new_weights, policy=policy)
+        new = weight_max_load(new_weights, new_shards, policy=policy)
         message = git_output(root, run, "log", "-1", "--format=%B", sha)
         matches = re.findall(rf"(?m)^{WEIGHTS_RUN_TRAILER}: ([1-9][0-9]*)$", message)
         source = f"; CI run {matches[0]}" if len(matches) == 1 else ""

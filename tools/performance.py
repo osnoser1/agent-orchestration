@@ -21,6 +21,15 @@ from time import perf_counter, process_time
 import unittest
 from zipfile import ZipFile
 
+if __package__:
+    from . import suite_weights
+else:
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    _weights_spec = spec_from_file_location("suite_weights", Path(__file__).with_name("suite_weights.py"))
+    suite_weights = module_from_spec(_weights_spec)
+    _weights_spec.loader.exec_module(suite_weights)
+
 try:
     from resource import RUSAGE_CHILDREN, getrusage
 except ImportError:
@@ -76,7 +85,6 @@ ENTRY = Path(SKILL_PATH) / "scripts/orch.py"
 DEFAULT_BASE = "origin/main"
 CI_WEIGHT_REFRESH = ("after a full validate run, refresh weights with python3 -I tools/performance.py "
                      "--record-weights-from-ci <run-id of a green full validate run for this commit>")
-SUITE_WEIGHTS = "tools/suite-weights.json"
 
 
 def measure_sample(orch, inputs, name, argv, *, engine=None):
@@ -464,7 +472,7 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
         if missing > missing_weight_warning:
             out(f"warning: {CI_WEIGHT_REFRESH}")
     if "timings" in result:
-        weights = partition_weights(Path(root) / SUITE_WEIGHTS)
+        weights = suite_weights.partition_weights(Path(root) / suite_weights.SUITE_WEIGHTS)
         for name, cpu_time in sorted(result["timings"].items()):
             weight = weights.get(name)
             if cpu_time > (max(3 * weight, weight + 10) if weight is not None else 10):
@@ -564,62 +572,19 @@ class ProfiledSuite(unittest.TestSuite):
         self.fixtures.append((suite_cpu() - started, f"class setup {cls.__module__}.{cls.__qualname__}"))
 
 
-BEHAVIOUR_CASE_SECONDS = 4.0
-BEHAVIOUR_CASE_PREFIXES = (
-    "test_repo_output_contract.RepoContract.test_behaviour_case_",
-    "test_repo_output_contract.RepoContract.test_behaviour_workflow_",
-)
-EMPTY_SUITE_TEST_SECONDS = 0.01
-
-
-def weight_total(weights):
-    if not isinstance(weights, dict) or not weights or any(
-        type(weight) not in (int, float) or not 0 <= weight < math.inf for weight in weights.values()):
-        raise ValueError("invalid suite weights")
-    return math.fsum(weights.values())
-
-
-def partition_weights(path):
-    try:
-        weights = json.loads(path.read_bytes())
-        weight_total(weights)
-    except (OSError, ArithmeticError, ValueError, RecursionError):
-        return {}
-    return weights
-
-
-def suite_assignments(weights, count, *, test_ids=None):
-    """Place recorded tests by descending cost, then unweighted tests by ID."""
-    test_ids = weights.keys() if test_ids is None else set(test_ids)
-    recorded = {name: weight for name, weight in weights.items() if name in test_ids}
-    ordered = sorted(recorded.items(), key=lambda item: (-item[1], item[0]))
-    missing = sorted(test_ids - recorded.keys())
-    if missing:
-        module_weights = {}
-        for name, weight in recorded.items():
-            module = name.rsplit(".", 2)[0]
-            module_weights.setdefault(module, []).append(weight)
-        medians = {module: statistics.median(values) for module, values in module_weights.items()}
-        fallback = statistics.median(recorded.values()) if recorded else EMPTY_SUITE_TEST_SECONDS
-        ordered.extend((name, BEHAVIOUR_CASE_SECONDS if name.startswith(BEHAVIOUR_CASE_PREFIXES)
-                        else medians.get(name.rsplit(".", 2)[0], fallback)) for name in missing)
-
-    loads = [0.0] * count
-    assignments = {}
-    for name, weight in ordered:
-        shard = min(range(count), key=lambda i: (loads[i], i))
-        assignments[name] = shard
-        loads[shard] += weight
-    return assignments
-
-
 def suite_shard(suite, index, count, *, weights=None):
     if count == 1:
         return ProfiledSuite(test_cases(suite))
+    root = Path(__file__).resolve().parents[1]
     if weights is None:
-        weights = partition_weights(Path(__file__).with_name("suite-weights.json"))
+        weights = suite_weights.partition_weights(root / suite_weights.SUITE_WEIGHTS)
+    try:
+        default = suite_weights.unweighted_default(suite_weights.read_policy(root / "tools/versions.json"))
+    except (OSError, ValueError, RecursionError):
+        default = None
     cases = [(test.id(), test) for test in test_cases(suite)]
-    assignments = suite_assignments(weights, count, test_ids=(name for name, _ in cases))
+    estimates = suite_weights.estimates(weights, (name for name, _ in cases), unweighted_seconds=default)
+    assignments, _ = suite_weights.partition(estimates, count)
     return ProfiledSuite(test for name, test in cases if assignments[name] == index - 1)
 
 
@@ -642,7 +607,7 @@ def profile_suite(index, count, weights_path=None):
     with contextlib.redirect_stdout(stream):
         discovered = unittest.defaultTestLoader.discover("tests")
         cases = list(test_cases(discovered))
-        weights = partition_weights(Path(__file__).with_name("suite-weights.json"))
+        weights = suite_weights.partition_weights(Path(__file__).with_name("suite-weights.json"))
         suite = suite_shard(discovered, index, count, weights=weights)
         result = unittest.TextTestRunner(stream=stream, resultclass=TimedResult).run(suite)
     if not result.wasSuccessful():

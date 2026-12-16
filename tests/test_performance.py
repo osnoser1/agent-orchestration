@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "skills/agent-orchestration/scripts"))
 import orch  # noqa: E402
 from tests import _projected_load  # noqa: E402
 from tests._isolation import isolate_module, run_cli  # noqa: E402
-from tools import performance, repo  # noqa: E402
+from tools import performance, repo, suite_weights  # noqa: E402
 
 setUpModule = isolate_module
 
@@ -562,17 +562,18 @@ class PerformanceGuard(unittest.TestCase):
     def test_partition_weights_reads_weights_and_tolerates_unreadable_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             weights = Path(tmp) / "suite-weights.json"
-            self.assertEqual(performance.partition_weights(weights), {})
+            self.assertEqual(suite_weights.partition_weights(weights), {})
             weights.write_text("<<<<<<< ours\n{}\n=======\n", encoding="utf-8")
-            self.assertEqual(performance.partition_weights(weights), {})
+            self.assertEqual(suite_weights.partition_weights(weights), {})
             recorded = {"a": 1.0, "stale": 2.0}
             weights.write_text(json.dumps(recorded), encoding="utf-8")
-            self.assertEqual(performance.partition_weights(weights), recorded)
+            self.assertEqual(suite_weights.partition_weights(weights), recorded)
 
     def test_weighted_assignments_balance_and_break_ties_deterministically(self):
         weights = {"heavy": 9.0, "other": 8.0, "medium": 2.0, "light": 1.0}
-        assigned = performance.suite_assignments(weights, 2)
-        self.assertEqual(assigned, performance.suite_assignments(dict(reversed(list(weights.items()))), 2))
+        assigned, _ = suite_weights.partition(suite_weights.estimates(weights), 2)
+        reversed_weights = dict(reversed(list(weights.items())))
+        self.assertEqual(assigned, suite_weights.partition(suite_weights.estimates(reversed_weights), 2)[0])
         loads = [sum(weight for name, weight in weights.items() if assigned[name] == index) for index in range(2)]
         self.assertEqual(loads, [10.0, 10.0])
 
