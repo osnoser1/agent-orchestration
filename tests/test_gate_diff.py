@@ -15,6 +15,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GateDiff(unittest.TestCase):
+    def test_target_topology_and_messages(self):
+        def story(name):
+            return json.loads((ROOT / gates.STORIES / f"target-{name}.json").read_text())
+
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("stale"))
+            self.assertEqual(history.git("rev-parse", "origin/HEAD"), history.git("rev-parse", "HEAD^^"))
+            self.assertEqual(history.git("rev-parse", "origin/topic"), history.head)
+            self.assertNotEqual(history.git("show", "HEAD:.agents/orchestration.md"),
+                                history.git("show", "HEAD^:.agents/orchestration.md"))
+        with tempfile.TemporaryDirectory() as folder:
+            history = gates.History(ROOT, Path(folder), story("siblings"), invoke=run_cli)
+            self.assertIn("index.txt", history.git("show", "origin/side:.agents/orchestration.md"))
+            self.assertEqual(history.git("rev-parse", "origin/side^"), history.base)
+            event = {"event": "select", "messages": ["dispatch reviewer", "absent message"]}
+            self.assertEqual(history.run(ROOT / gates.SKILL / "scripts/orch.py", event)["messages"],
+                             ["dispatch reviewer"])
+
     def test_generated_review_cycle_is_stable_across_replays(self):
         story = json.loads((ROOT / gates.STORIES / "reviewer-replacement.json").read_text())
         story["events"] = story["events"][:4]

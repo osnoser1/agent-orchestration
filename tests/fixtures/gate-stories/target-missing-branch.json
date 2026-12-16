@@ -1,0 +1,11 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "forge.example/test/checkout#41",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "known_failure": "#991",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "review", "result": "clean", "forge_branch": "release", "expect": {"rc": 1, "messages": ["git fetch origin release"]}, "messages": ["git fetch origin release"], "known_actual": {"rc": 0, "messages": []}},
+    {"event": "land-check", "forge_branch": "release", "expect": {"rc": 3, "messages": ["git fetch origin release"]}, "messages": ["git fetch origin release"], "known_actual": {"rc": 0, "messages": []}}
+  ]
+}
