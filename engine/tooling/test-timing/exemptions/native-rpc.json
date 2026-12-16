@@ -1,0 +1,6 @@
+{
+  "path": "tooling/native-rpc.process.test.ts",
+  "rule": "no-skipped-node-tests",
+  "line": 180,
+  "request": "#622"
+}

@@ -47,14 +47,18 @@ before(() => {
   copyFileSync(built, binary);
 });
 
-void test("scriptc covers the daemon client with Node islands off", () => {
-  const result = spawnSync(
-    scriptc,
-    ["coverage", "src/daemon-client.ts", ...flags, "--fail-on", "divergences"],
-    { env, encoding: "utf8" },
-  );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-});
+void test(
+  "scriptc covers the daemon client with Node islands off",
+  { skip: built === undefined && "run pnpm test:daemon-native with scriptc installed" },
+  () => {
+    const result = spawnSync(
+      scriptc,
+      ["coverage", "src/daemon-client.ts", ...flags, "--fail-on", "divergences"],
+      { env, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  },
+);
 
 if (built !== undefined) {
   void test("installed compiled probe resolves checkout identity outside the source cwd", () => {
