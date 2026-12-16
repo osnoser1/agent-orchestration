@@ -31,8 +31,8 @@ Fill the common line and your role's line. Use `FIELD: value` on its own line. S
 - **All roles** — `GOAL`, `CONTEXT / KNOWN FACTS`, `VERIFICATION`, `OWNER_LANGUAGE`, `ACKS`, `SELECTION`, `SERVICE_TIER`, `CONSTRAINTS`, `WAITING`, `REPORT`, `IF BLOCKED`.
 - **Implementer** — `PUBLISH_MODE`, `LANDING`, `WORKER_SELF_REVIEW`, and `SELF_REVIEW_CAP` for cheap or full self-review.
 - **Orchestrator** — `PUBLISH_MODE` and `LANDING`.
-- **Fix round** (implementer) — add `COUNTEREXAMPLES`: for each rule the reviewer prescribed, one test input that the rule gets wrong, from real input shapes and committed before or alongside the fix. See [fix rounds](review.md#re-reviews-and-evidence-packs).
-- **Format rule** (any role that fixes URL or ref parsing, ids, or similar) — add `INPUT_SHAPES` first: an inventory of real inputs from the forges and trackers the skill already supports, gathered before the rule is chosen. Turn the inventory into gate stories under `tests/fixtures/gate-stories/`. A rule picked from one shape breaks the others.
+- **Fix round** (implementer) — add `COUNTEREXAMPLES`: one test per reviewer-prescribed rule, as [fix rounds](review.md#re-reviews-and-evidence-packs) define it.
+- **Format rule** (any role that fixes URL or ref parsing, ids, or similar) — add `INPUT_SHAPES` first: an inventory of real inputs from the forges and trackers the skill already supports, gathered before the rule is chosen. Turn the inventory into tests in the project's own suite. A rule picked from one shape breaks the others.
 - **Reviewer** — `REVIEWED HEAD`, `PRIOR FINDINGS`, `REVIEWED RANGES`, `REVIEW VERIFICATION`, `REVIEW FINDINGS`, `DELTA BLOCKING CLASSES`, `VERDICT`. Use the [review rules](review.md#re-reviews-and-evidence-packs).
 
 Use `orch.py launch --check-brief FILE --brief-role ROLE` when the engine is available. The role defaults to a `ROLE:` block or is inferred from reviewer fields. Existing briefs can keep `REPORT (short, required):` with the landing directions in `CONSTRAINTS:` and the four `REVIEWER ONLY:` blocks.
