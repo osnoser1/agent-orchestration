@@ -65,8 +65,18 @@ exec python3 "$@"
     const err: Buffer[] = [];
     child.stdout.on("data", (b: Buffer) => out.push(b));
     child.stderr.on("data", (b: Buffer) => err.push(b));
+    let writeError: NodeJS.ErrnoException | undefined;
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      writeError = error;
+    });
     child.stdin.end(input);
     await once(child, "close");
+    // A rejected environment or a non-RPC command can exit before reading stdin.
+    if (
+      writeError &&
+      (writeError.code !== "EPIPE" || (args[0] === "--rpc" && child.exitCode !== 2))
+    )
+      throw writeError;
     return {
       code: child.exitCode,
       stdout: Buffer.concat(out).toString(),
@@ -256,10 +266,11 @@ void test("A9 unsafe inputs stay local", options, async (t) => {
   for (const input of [unkeyed, "[" + raw + "," + unkeyed + "]", "{", Buffer.from([255])]) {
     assert.deepEqual(await f.run(input), await f.run(input, { AO_NO_DAEMON: "1" }));
   }
-  assert.deepEqual(
-    await f.run(raw, { BAD: "�" }),
-    await f.run(raw, { BAD: "�", AO_NO_DAEMON: "1" }),
-  );
+  const rejected = await f.run(raw, { BAD: "�" });
+  assert.equal(rejected.code, 2);
+  assert.equal(rejected.stdout, "");
+  assert.match(rejected.stderr, /^action: use UTF-8 arguments and environment without U\+FFFD/u);
+  assert.deepEqual(rejected, await f.run(raw, { BAD: "�", AO_NO_DAEMON: "1" }));
   assert.equal(f.connections(), 0);
   assert.equal(f.count(), 8);
 });
