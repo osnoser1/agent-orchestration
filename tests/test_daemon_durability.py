@@ -354,6 +354,52 @@ sys.setprofile(rotate)""")
         self.assertEqual(self.serve(request)[0], first)
         self.assertIn(self.inode(state), self.synced())
 
+    def removed_by_design(self, keyed, remove, output):
+        """F1 (#1016 r2): a later command removes this output by design, so a same-key retry returns the result."""
+        self.assets("preferences:\n  daemon:\n    durability: on\n")
+        first = self.cli_result(keyed)
+        self.assertTrue(output.exists(), first.stdout + first.stderr)
+        cleanup = remove()
+        self.assertEqual(cleanup.returncode, 0, cleanup.stdout + cleanup.stderr)
+        self.assertFalse(output.exists())
+        self.synced()
+        retry = self.cli_result(keyed)
+        self.assertEqual((retry.returncode, retry.stdout), (first.returncode, first.stdout))
+        self.assertIn(self.inode(next((self.home / ".idempotency").glob("*.json"))), self.synced())
+        return first
+
+    def test_removed_gate_index_replays_its_hold(self):
+        (self.home / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example\n- Prod: prod.example\n")
+        for args in (["init", "-q"], ["remote", "add", "origin", "https://example.invalid/repo.git"],
+                     ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base"],
+                     ["update-ref", "refs/remotes/origin/main", "HEAD"],
+                     ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]):
+            subprocess.run(["git", *args], cwd=self.home, env=self.env, check=True, capture_output=True)
+        target = ("--target", "prod.example")
+        first = self.removed_by_design(
+            self.request("prod-check", *target, "--now", "2026-11-20T21:00:00Z", "--idempotency-key", "K1"),
+            lambda: self.cli_result(self.request("prod-check", *target, "--landed", "--now", "2026-11-20T21:10:00Z")),
+            self.home / "ledger.jsonl.gates.json")
+        self.assertEqual(first.returncode, 3, first.stdout)
+
+    def test_removed_tick_state_replays_its_result(self):
+        threads = self.home / "plans/work.threads.json"
+        threads.parent.mkdir()
+
+        def snapshot(state):
+            threads.write_text(json.dumps({"repo": "example", "threads": [
+                {"id": "lead", "ref": "PR-4", "role": "orchestrator", "state": state}]}))
+
+        def close():
+            snapshot("closed")
+            return self.cli_result(self.request("tick", str(threads), "--now", "2026-11-20T21:11:00Z"))
+
+        snapshot("running")
+        first = self.removed_by_design(
+            self.request("tick", str(threads), "--now", "2026-11-20T21:00:02Z", "--idempotency-key", "T1"),
+            close, self.home / "plans/work.tick.json")
+        self.assertEqual((first.returncode, first.stdout), (0, "action: none\n"))
+
     @unittest.skipUnless(os.name == "posix", "flock")
     def test_replay_keeps_lock_through_order_receipt_and_folder(self):
         self.assets("preferences:\n  ledger:\n    layout: split\n")

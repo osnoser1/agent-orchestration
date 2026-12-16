@@ -119,6 +119,49 @@ class HotPathCost(unittest.TestCase):
                         else:
                             self.assertEqual(small["decoded"] + large["decoded"], 0)
 
+    def test_keyed_local_mutation_parses_assets_like_an_unkeyed_one(self):
+        """#1016 r2: with the skill's template, durability off adds no assets parse to a keyed write or its replay."""
+        template = (ROOT / "skills/agent-orchestration/assets/assets.example.yaml").read_text(encoding="utf-8")
+        self.assertEqual(template.count("    durability: off"), 1)
+        original = orch._assets._parse_assets
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            assets = work / "assets.yaml"
+            assets.write_text(template, encoding="utf-8")
+            env = {**os.environ, "AGENT_ORCHESTRATION_ASSETS": str(assets), "AO_NO_DAEMON": "1", "PATH": ""}
+
+            def parses(ref, *key):
+                calls = []
+                argv = ["log", "--ledger", str(work / "ledger.jsonl"), "--ref", ref, "--complexity", "standard",
+                        "--risk", "low", "--provider", "codex", "--model", "gpt-6.2-sol", "--effort", "low", *key]
+                with patch.object(orch._assets, "_parse_assets", side_effect=lambda *a, **k: calls.append(1) or original(*a, **k)):
+                    rc, output = run_orch(orch, ORCH, argv, work, env)
+                self.assertEqual(rc, 0, output)
+                return len(calls)
+
+            unkeyed = parses("plain")
+            self.assertGreater(unkeyed, 0)
+            self.assertEqual(parses("keyed", "--idempotency-key", "K1"), unkeyed)
+            self.assertEqual(parses("keyed", "--idempotency-key", "K1"), 0)
+            assets.write_text(template.replace("    durability: off", "    durability: on"), encoding="utf-8")
+            self.assertTrue(orch._sibling_module("orch_idempotency")._local_durable(orch, str(assets)))
+
+    def test_durability_prefilter_parses_every_shape_that_may_say_on(self):
+        may_say_on = orch._sibling_module("orch_idempotency")._may_say_on
+        for text, expected in (
+                (b"preferences:\n  daemon:\n    durability: on\n", True),
+                (b"preferences: {daemon: {durability: on}}\n", True),
+                (b'{"preferences": {"daemon": {"durability": "on"}}}', True),
+                (b"    durability : 'on'\n", True),
+                (b"    durability:\n      on\n", True),
+                (b"    durability: offline\n", True),
+                (b"# durability: on\n", True),
+                (b"    durability: off  # on syncs\r\n", False),
+                (b"preferences: {daemon: {durability: off, mode: on}}", False),
+                (b"    group_commit_ms: 2  # With durability on, wait\n", False)):
+            with self.subTest(text=text):
+                self.assertIs(may_say_on(text), expected)
+
     def test_warm_correction_lookup_reads_only_appended_rows(self):
         proven = {"version": 1, "kind": "pr", "authority": "github.com", "repo_path": "team/example", "item_id": "7",
                   "proof": {"fetch": "github.com/team/example"}}
