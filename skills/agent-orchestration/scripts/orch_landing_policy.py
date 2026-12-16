@@ -249,12 +249,13 @@ def _cap_applies(core, a, ap, assets, repo_dir, target, tip):
         if explicit is not None and not core._typed_process_field("Repo-name", explicit.strip()):
             return True  # The policy rejects --repo-name after main's admission.
         aliases = core._repo_aliases(assets)
-        identity = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)["parsed"]
-        inputs = SimpleNamespace(loaded={"identity": identity}, replay=a, item=None, local_tip=tip, repo_dir=repo_dir)
-        name, _ = _landing_repo_identity(core, inputs)
-        requested = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
-        repo = _ledger_repo(core, aliases, requested, name, identity, repo_dir)
-        return cap.landing_capped(core, path, repo, ref, assets, options)
+        with core._refs.unobserved():  # Main's readers record their ref shadows later, in main's order.
+            identity = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)["parsed"]
+            inputs = SimpleNamespace(loaded={"identity": identity}, replay=a, item=None, local_tip=tip, repo_dir=repo_dir)
+            name, _ = _landing_repo_identity(core, inputs)
+            requested = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
+            repo = _ledger_repo(core, aliases, requested, name, identity, repo_dir)
+            return cap.landing_capped(core, path, repo, ref, assets, options)
     except (OSError, UnicodeError, ValueError, TypeError, core._policy_module.PolicyReadError):
         return True  # Main's landing reads the same inputs next and reports the failure.
 
