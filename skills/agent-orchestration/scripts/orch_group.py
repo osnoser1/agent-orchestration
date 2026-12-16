@@ -50,21 +50,10 @@ class Group:
     @contextmanager
     def command(self):
         self.keys = set()
-        self.paths = set()
-        self.streams = set()
         try:
             yield
         finally:
             self.keys = None
-
-    def outputs(self):
-        """Omit transient outputs removed by their own command, such as a completed queue attempt."""
-        for path in self.paths:
-            try:
-                os.lstat(path)
-            except FileNotFoundError:
-                continue
-            yield path
 
     def directory(self, folder):
         if self.keys is not None:
@@ -78,33 +67,28 @@ class Group:
         self.directory(os.path.dirname(path))
 
     def touch(self, path, fd, *, replace=False):
-        """Keep the latest writer fd in each active slot under the writer lock.
-
-        Local rewrites between commands make the displaced data durable themselves.
-        A replace always gets its own pin, even for a repeated destination.
-        """
+        """Share a sync only while both open descriptors prove it is the same file."""
         if self.keys is None:
             return
         path = os.path.abspath(path)
         self.directory(os.path.dirname(path))
-        if len(self.files) >= self.limit and (replace or path not in self.active):
+        if not replace and path in self.active:
+            key = self.active[path]
+            if os.path.samestat(os.fstat(self.files[key]), os.fstat(fd)):
+                self.keys.add(key)
+                return
+        if len(self.files) >= self.limit:
             self._drain()
-        if replace:
-            self.paths.add(path)
-            key = object()
-        else:
-            self.streams.add(path)
-            key = self.active.setdefault(path, object())
+        key = object()
         self.keys.add(key)
         try:
-            pin = os.dup(fd)
+            self.files[key] = os.dup(fd)
         except OSError:
             self.failed.add(key)
             return
-        previous = self.files.get(key)
-        self.files[key] = pin
-        if previous is not None:
-            os.close(previous)
+        if not replace:
+            # Another installation can rotate without notifying us. Keep the old pin too.
+            self.active[path] = key
 
     def _drain(self):
         """Bound pins even inside one large array or multi-file command."""
@@ -162,16 +146,14 @@ def _segments(path):
         raise FileNotFoundError(path)
 
 
-def sync_replay(ledger, path, receipt, data, command):
+def sync_replay(ledger, path, receipt, data):
     """Rebuild stream obligations from the entire retained set while writers are excluded."""
-    streams = data.get("streams")
-    if streams is None:
-        if command != "log":
-            raise DurableReplayError("inspect the original receipt and local state before relying on this result")
-        streams = [path]
+    streams = data.get("streams", [path])
     files = data.get("files", [])
-    if not all(isinstance(names, list) and all(isinstance(p, str) and os.path.isabs(p) for p in names)
-               for names in (streams, files)):
+    if (not isinstance(streams, list) or not all(isinstance(p, str) and os.path.isabs(p) for p in streams)
+            or not isinstance(files, list) or not all(
+                isinstance(item, dict) and isinstance(item.get("path"), str) and os.path.isabs(item["path"])
+                and isinstance(item.get("transient"), bool) for item in files)):
         raise DurableReplayError("inspect the invalid idempotency receipt before retrying the mutation")
     try:
         if streams and (os.path.realpath(path) != path or
@@ -190,8 +172,16 @@ def sync_replay(ledger, path, receipt, data, command):
                 except FileNotFoundError:
                     if path + ".order" in streams:
                         raise
-            for name in [*files, receipt]:
-                _sync(name)
+            _sync(receipt)
+            folders.update(_folders(os.path.dirname(receipt)))
+            for item in files:
+                name = item["path"]
+                try:
+                    _sync(name)
+                except FileNotFoundError as exc:
+                    if item["transient"]:
+                        continue
+                    raise DurableReplayError(f"restore {name} before retrying with the same key") from exc
                 folders.update(_folders(os.path.dirname(name)))
             for folder in sorted(folders, key=len, reverse=True):
                 _sync(folder, directory=True)

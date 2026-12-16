@@ -156,11 +156,13 @@ If `ledger-check --migrate` reports unconfirmed durability after replacing
 segments, restore directory access and rerun the command. It retries the
 directory sync even when all aliases have already been applied.
 
-Set `preferences.daemon.durability: on` to wait for a group sync before
-the daemon acknowledges keyed mutations. Start the daemon with
-`daemon --foreground`. New writes that fall back to local execution do
-not have this guarantee. Each command takes its usual locks. Local writers
-can run between commands.
+Set `preferences.daemon.durability: on` to sync keyed mutations before
+success on every transport. Start or restart the daemon with
+`daemon --foreground` to load the setting. The CLI, local `--rpc`,
+`AO_NO_DAEMON=1` and daemon-down fallback use the same barrier with one
+command per group. Local execution reads the setting for each invocation.
+If preferences are unreadable, replay falls back to the default `off`.
+Each command takes its usual locks. Local writers can run between commands.
 
 Keyed mutations wait up to `preferences.daemon.group_commit_ms` (0–25 ms,
 default 2). Zero runs each request alone. Up to 128 requests share a group,
@@ -171,23 +173,24 @@ Only keyed mutations participate, including those inside arrays.
 
 The worker holds a duplicate of the writer descriptor for each active
 stream and each replacement. It syncs those descriptors even after
-unlink, then the affected directories up to the caller's home, project,
-temporary or XDG root. For an external path outside those roots, it stops
-at the top-level directory. Concurrent appends share a sync. Each key
+unlink, then the affected directories up to the caller's home, working directory,
+temporary directory, `XDG_STATE_HOME` or `XDG_CONFIG_HOME`. For an external path outside those roots, it stops
+at the top-level directory. Appends share a sync only
+when the two open descriptors refer to the same file. Each key
 still needs a separate receipt sync.
 
 If a sync fails, only affected commands fail. Restore storage access and
 retry with the same key. With `on`, a replay syncs the active and retained
 segments, the order file if present, the receipt and directories under
 the ledger lock before returning a stored stream result. It syncs atomic
-outputs by path. Restore missing outputs or a missing stream before retrying.
-A local replay also honors the configured durability mode.
+outputs by path. Replay skips a missing queue attempt or cleaned landing
+receipt. Restore other missing outputs or a missing stream before retrying.
 
-New receipts in both modes save the resolved ledger path. Changing a
-symlink later leaves replay pointed at the original stream. Old log
-receipts lack the path and use today's target, so keep ledger links stable
-until those receipts expire. When the worker cannot reconstruct the
-outputs of an older command, it asks for inspection.
+New receipts in both modes save the resolved ledger path, written streams
+and atomic outputs. Changing a symlink later leaves replay pointed at the
+original stream. Old receipts lack this information. Replay syncs today's
+stream and the receipt and cannot verify other outputs. Keep ledger links
+stable until those receipts expire.
 
 An unacknowledged write can be read by other processes before its group fsync, the same as today. Only acknowledged writes are durable.
 

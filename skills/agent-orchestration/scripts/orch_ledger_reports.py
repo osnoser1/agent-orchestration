@@ -63,7 +63,7 @@ class _MigrationDirectoryError(OSError):
     """The directory barrier failed after publication or on a retry."""
 
 
-def _publish_migration(core, folder, staged):
+def _publish_migration(core, paths, staged):
     """Retry the directory sync even when an earlier attempt already applied every alias."""
     migrated = 0
     total = sum(changed for changed, _, _ in staged)
@@ -71,11 +71,12 @@ def _publish_migration(core, folder, staged):
         for changed, tmp, name in staged:
             if changed:
                 os.replace(tmp, name)
+                core._ledger._record_stream(paths[1] if name.startswith(paths[1]) else paths[0])
                 migrated += changed
     finally:
         if migrated or (staged and not total):
             try:
-                core._ledger._sync_directory(folder)
+                core._ledger._sync_directory(os.path.dirname(paths[0]))
             except OSError as exc:
                 state = f"migration applied to {migrated} of {total} row(s)" if migrated else "no rows changed"
                 raise _MigrationDirectoryError(f"{state}, durability unconfirmed: {exc}") from exc
@@ -113,7 +114,7 @@ def _migrate_ledger(core, path, aliases):
                 continue
             if any((core._ledger._rollup(stream) or {}).get("sources") for stream in paths):
                 raise _MigrationConflict
-            return _publish_migration(core, os.path.dirname(path), staged)
+            return _publish_migration(core, paths, staged)
 
 
 def _ledger_retry(core, a, path=None, *, repair=False):

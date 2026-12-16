@@ -27,14 +27,14 @@ def execute(core, args, invoke):
     _sweep(core, root, now, expiry)
     fingerprint = _fingerprint(args)
     group = core._ledger._group
+    durable = group or _local_durable(core, assets)
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
             _check_fingerprint(receipt, fingerprint)
-            if group or (not getattr(core._ledger, "_direct_worker", False)
-                         and core._preference(core._assets_at(assets), "daemon.durability") == "on"):
+            if durable:
                 ledger = receipt.get("ledger") or _ledger_path(core, args, assets)
-                core._sibling_module("orch_group").sync_replay(core._ledger, ledger, path, receipt, args.cmd)
+                core._sibling_module("orch_group").sync_replay(core._ledger, ledger, path, receipt)
             if "result" not in receipt:
                 raise ValueError("inspect the interrupted mutation and its receipt before retrying with a fresh key")
             return receipt["result"]
@@ -42,17 +42,47 @@ def execute(core, args, invoke):
         receipt = {"fingerprint": fingerprint, "ledger": _ledger_path(core, args, assets)}
         core._atomic_text(path, json.dumps(receipt), mode=0o600)
         if group:
-            with group.command():
-                result = invoke(args)
-                receipt.update(result=result, streams=sorted(group.streams),
-                               files=sorted(group.outputs()))
-                core._atomic_text(path, json.dumps(receipt), mode=0o600)
-                group.owners.append((result, group.keys))
+            return _write(core, args, invoke, path, receipt, group)
+        if durable:
+            groups = core._sibling_module("orch_group")
+            with groups.group_transaction(), groups.tracking(core._ledger) as single:
+                result = _write(core, args, invoke, path, receipt, single)
+                if single.sync():
+                    raise groups.DurableReplayError("restore storage access and retry with the same idempotency key")
                 return result
-        result = invoke(args)
-        receipt["result"] = result
-        core._atomic_text(path, json.dumps(receipt), mode=0o600)
+        return _record(core, args, invoke, path, receipt)
+
+
+def _local_durable(core, assets):
+    if getattr(core._ledger, "_direct_worker", False):
+        return False
+    try:
+        return core._preference(core._assets_at(assets), "daemon.durability") == "on"
+    except (core._AssetsReadError, core._AssetsChoiceError, ValueError):
+        # A stored result remains usable if local preferences are unavailable.
+        return False
+
+
+def _write(core, args, invoke, path, receipt, group):
+    with group.command():
+        result = _record(core, args, invoke, path, receipt)
+        group.owners.append((result, group.keys))
         return result
+
+
+def _record(core, args, invoke, path, receipt):
+    # The worker dispatches one command at a time, including inside arrays.
+    streams, files = set(), {}
+    previous = core._ledger._outputs
+    core._ledger._outputs = streams, files
+    try:
+        result = invoke(args)
+    finally:
+        core._ledger._outputs = previous
+    receipt.update(result=result, streams=sorted(streams),
+                   files=[{"path": name, "transient": files[name]} for name in sorted(files)])
+    core._atomic_text(path, json.dumps(receipt), mode=0o600)
+    return result
 
 
 def _ledger_path(core, args, assets):
