@@ -434,9 +434,11 @@ def cap_reached(rounds, decision, options):
     return bool(decision) or ordinary_rounds(rounds, options) >= options["max_rounds"]
 
 
-def landing_capped(core, policy, entries):
-    rounds, decision, _ = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
-    return cap_reached(rounds, decision, policy.options)
+def landing_capped(core, path, repo, ref, assets, options):
+    """landing_recovery's cap predicate, read before the landing policy exists."""
+    entries = list(core._sibling_module("orch_protocol_advisories").review_entries(core._ledger.backend(path).iter_entries()))
+    rounds, decision, _ = history(core, path, repo, ref, assets, entries)
+    return cap_reached(rounds, decision, options)
 
 
 def landing_may_cap(core, path, ref, options):

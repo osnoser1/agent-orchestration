@@ -206,9 +206,13 @@ def land_plan_cmd(core, a, landing_inputs, landing_policy, review_evidence, revi
     a = argparse.Namespace(**vars(a))
     gate = _PlanGate(core, a)
     preflight = landing_inputs(core, a, gate_factory=lambda *args, **kwargs: gate)
-    policy = preflight if isinstance(preflight, int) else landing_policy(core, a, preflight)
-    if isinstance(policy, int):
+    if isinstance(preflight, int):
         if gate.action:
             core._action(gate.action)
         return 0 if gate.reason == "current-head-required" else 1
+    policy = landing_policy(core, a, preflight)
+    if isinstance(policy, int):
+        if gate.action:
+            core._action(gate.action)
+        return 1
     return _plan_range(core, a, preflight, policy, review_evidence, review_approval)
