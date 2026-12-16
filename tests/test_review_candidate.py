@@ -117,6 +117,14 @@ class CandidateReviewTests(RetroWorkspace):
                 self.assertIn("orch.py land-check", out)
                 self.assertNotIn("review-round", out)
 
+    def test_replaying_after_commit_keeps_the_original_candidate_parent(self):
+        self.record()
+        self.git("commit", "-m", "candidate")
+        self.record()
+        rows = [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row.get("candidate_sha256")]
+        self.assertEqual([row["candidate_parent"] for row in rows], [self.parent])
+        self.assertIn("land now", self.orch(*self.land)[1])
+
     def test_recorded_after_commit(self):
         self.git("commit", "-m", "candidate")
         self.record()
