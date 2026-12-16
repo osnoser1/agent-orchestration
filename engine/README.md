@@ -145,6 +145,68 @@ dispatcher with those privileges. A five-second timeout or invalid reply
 can follow a committed write. Check history or reuse the idempotency key
 before retrying.
 
+### Durable daemon writes
+
+With the default `preferences.daemon.durability: off`, requests go straight
+to the worker. Replaying a key returns its stored result without a sync,
+even if a previous run used `on`. This applies to the daemon, local
+`--rpc`, `AO_NO_DAEMON=1` and the CLI. Ledger maintenance, including
+migration and rotation, syncs its own output in either mode.
+If `ledger-check --migrate` reports unconfirmed durability after replacing
+segments, restore directory access and rerun the command. It retries the
+directory sync even when all aliases have already been applied.
+
+Set `preferences.daemon.durability: on` to sync keyed mutations before
+success on every transport. Start or restart the daemon with
+`daemon --foreground` to load the setting. The CLI, local `--rpc`,
+`AO_NO_DAEMON=1` and daemon-down fallback use the same barrier with one
+command per group. Each process reads durability once from the global
+assets file (`AGENT_ORCHESTRATION_ASSETS` or the default path).
+Neither `--assets` nor a harness override changes durability.
+If preferences are unreadable, replay falls back to the default `off`.
+Each command takes its usual locks. Local writers can run between commands.
+
+Keyed mutations wait up to `preferences.daemon.group_commit_ms` (0–25 ms,
+default 2). Zero runs each request alone. Up to 128 requests share a group,
+limited to a quarter of the worker's soft file descriptor limit. Large
+arrays and multi-file commands can force earlier syncs. Queries, unkeyed
+mutations and JSON-RPC arrays close the previous group and run alone.
+Only keyed mutations participate, including those inside arrays.
+
+The worker holds a duplicate of the writer descriptor for each active
+stream and each replacement. It syncs those descriptors even after
+unlink, then the affected directories up to the caller's home, working directory,
+temporary directory, `XDG_STATE_HOME` or `XDG_CONFIG_HOME`. For an external path outside those roots, it stops
+at the top-level directory. Appends share a sync only
+when the two open descriptors refer to the same file. Each key
+still needs a separate receipt sync.
+
+If a sync fails, only affected commands fail. Restore storage access and
+retry with the same key. With `on`, a replay syncs the active and retained
+segments, the order file if present, the receipt and directories under
+the ledger lock before returning a stored stream result. It syncs atomic
+outputs by path. Replay skips outputs removed by design, including a consumed
+queue attempt, a cleaned landing receipt, the gate index removed by
+`prod-check --landed` and tick state consumed when all items close.
+Restore other missing outputs or a missing stream before retrying.
+
+New receipts in both modes save the resolved ledger path, written streams
+and atomic outputs. Changing a symlink later leaves replay pointed at the
+original stream. Old receipts lack this information. Replay syncs today's
+stream and the receipt and cannot verify other outputs. Keep ledger links
+stable until those receipts expire.
+
+An unacknowledged write can be read by other processes before its group fsync, the same as today. Only acknowledged writes are durable.
+
+The normal reader skips malformed JSON. An append starts a fresh line after
+a torn tail. Validation can still report the damaged line. A crash before a
+result receipt is complete leaves a reservation for manual inspection.
+
+Run the full crash series from `engine/` with
+`AO_CHAOS_RUNS=50 node --test src/daemon-group.process.test.ts`.
+The regular suite runs one kill per process type. The test inserts its
+pre-sync barrier only in a disposable copy.
+
 ### Reading committed events
 
 Send a standalone JSON-RPC request on either transport, for example

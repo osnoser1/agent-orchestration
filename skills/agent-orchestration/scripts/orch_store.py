@@ -317,14 +317,18 @@ class JsonlStore(StorageBackend):
                     mode = stream.read(1)
                     if not repair or mode in (b"S", b"M"):
                         if end < size:
-                            stream.truncate(end)
+                            self._repair_order(stream, end)
                         return mode
                     end -= 1
                 if size and not os.path.exists(self.usage):
-                    stream.truncate(0)
+                    self._repair_order(stream, 0)
                 return None
         except FileNotFoundError:
             return None
+
+    def _repair_order(self, stream, size):
+        stream.truncate(size)
+        self.ledger._record_stream(self.order, stream)
 
     def _reserve(self, mode):
         """O_APPEND assigns a unique batch number even across independent stream locks.
@@ -335,6 +339,7 @@ class JsonlStore(StorageBackend):
         with open(self.order, "ab", buffering=0) as stream:
             if stream.write(mode) != 1:
                 raise OSError("could not reserve ledger batch")
+            self.ledger._record_stream(self.order, stream)
             return stream.tell()
 
     @contextmanager
@@ -505,6 +510,9 @@ class JsonlStore(StorageBackend):
                         stream.flush()
                         os.fsync(stream.fileno())
                     os.replace(temporary, path)
+                    self.ledger._record_output(path)
+                    if self.ledger._group is not None:
+                        self.ledger._group.directory(os.path.dirname(path))
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)

@@ -212,7 +212,7 @@ def _persist_tick_quality(core, *, state_path, options, plan, snapshot, crossing
             new_state["quality_claims"] = {day: sorted(seen | claim_rows.keys())}
         claim_rows = {key: row for key, row in claim_rows.items() if key not in seen}
     if new_state != state:
-        core._atomic_text(state_path, json.dumps(new_state) + "\n")
+        core._atomic_text(state_path, json.dumps(new_state) + "\n", transient=True)
         if note := core._append_quality_claims(quality_ledger, claim_rows.values()):
             print("note: " + note)
 

@@ -367,7 +367,8 @@ def check_pinned(root, report):
 # ---------- rule: knobs ----------
 
 def preference_examples(text, namespaces):
-    """YAML fields are defaults. Comment prose and examples are ignored by the same loader orch.py uses."""
+    """Count opt-in examples of the form '# key: value  # help' alongside active fields."""
+    text = re.sub(r"^( +)# (?=[a-z_]+: [^\s#]+  # )", r"\1", text, flags=re.MULTILINE)
     config = load_orch().load_yaml(text)["preferences"]
 
     def visit(group, prefix=""):

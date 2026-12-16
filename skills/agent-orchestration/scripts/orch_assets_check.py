@@ -103,6 +103,10 @@ def _catalog_model_errors(core, c, errs):
 def _harness_issues(core, loaded_assets, errs):
     harness_errors, harness_notes = core._harness_config().configuration_issues(loaded_assets)
     errs.extend(harness_errors)
+    absent = object()
+    if any(core._preference(scope, "daemon.durability", absent) is not absent
+           for scope in core._map(loaded_assets.get("harnesses")).values()):
+        harness_notes.insert(0, "remove durability from harness overlays and set preferences.daemon.durability globally")
     if core._has_scoped_legacy_item_refs(loaded_assets):
         errs.append(f"assets: {core._LEGACY_REFS_BASE_ONLY}")
     if not harness_errors:

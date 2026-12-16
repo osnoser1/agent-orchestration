@@ -26,15 +26,89 @@ def execute(core, args, invoke):
     expiry = now - _retention_days() * 86400
     _sweep(core, root, now, expiry)
     fingerprint = _fingerprint(args)
+    group = core._ledger._group
+    durable = group or _local_durable(core)
     with core._file_lock(_receipt_lock(root, name)):
         receipt = _read_receipt(path)
         if receipt is not None and not _expired_result(path, receipt, expiry):
-            return _replay(receipt, fingerprint)
+            _check_fingerprint(receipt, fingerprint)
+            if durable:
+                ledger = receipt.get("ledger") or _ledger_path(core, args, assets)
+                core._sibling_module("orch_group").sync_replay(core._ledger, ledger, path, receipt)
+            if "result" not in receipt:
+                raise ValueError("inspect the interrupted mutation and its receipt before retrying with a fresh key")
+            return receipt["result"]
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
-        core._atomic_text(path, json.dumps({"fingerprint": fingerprint}), mode=0o600)
-        result = invoke(args)
-        core._atomic_text(path, json.dumps({"fingerprint": fingerprint, "result": result}), mode=0o600)
+        receipt = {"fingerprint": fingerprint, "ledger": _ledger_path(core, args, assets)}
+        core._atomic_text(path, json.dumps(receipt), mode=0o600)
+        if group:
+            return _grouped_mutation(core, args, invoke, path, receipt, group)
+        if durable:
+            groups = core._sibling_module("orch_group")
+            with groups.group_transaction(), groups.tracking(core._ledger) as single:
+                result = _grouped_mutation(core, args, invoke, path, receipt, single)
+                if single.sync():
+                    raise groups.DurableReplayError("restore storage access and retry with the same idempotency key")
+                return result
+        return _record_mutation(core, args, invoke, path, receipt)
+
+
+_durable = None
+
+
+def _local_durable(core):
+    global _durable
+    if _durable is None:
+        _durable = _read_durability(core)
+    return _durable
+
+
+def _read_durability(core):
+    if getattr(core._ledger, "_direct_worker", False):
+        return False
+    assets = core.def_assets()
+    try:
+        with open(assets, "rb") as handle:
+            text = handle.read()
+        if not _may_say_on(text):
+            return False
+        raw = core._assets._parse_assets(text.decode("utf-8"), assets)
+        return core._preference(raw, "daemon.durability") == "on"
+    except (OSError, core._AssetsReadError, core._AssetsChoiceError, ValueError):
+        return False
+
+
+def _may_say_on(text):
+    """Only full-line comments can safely hide the key from the YAML reader."""
+    return b"durability" in text and any(
+        "durability" in line and not line.lstrip(" \t").startswith("#")
+        for line in text.decode("utf-8").splitlines()
+    )
+
+
+def _grouped_mutation(core, args, invoke, path, receipt, group):
+    with group.command():
+        result = _record_mutation(core, args, invoke, path, receipt)
+        group.owners.append((result, group.keys))
         return result
+
+
+def _record_mutation(core, args, invoke, path, receipt):
+    streams, files = set(), {}
+    previous = core._ledger._outputs
+    core._ledger._outputs = streams, files
+    try:
+        result = invoke(args)
+    finally:
+        core._ledger._outputs = previous
+    receipt.update(result=result, streams=sorted(streams),
+                   files=[{"path": name, "transient": files[name]} for name in sorted(files)])
+    core._atomic_text(path, json.dumps(receipt), mode=0o600)
+    return result
+
+
+def _ledger_path(core, args, assets):
+    return os.path.realpath(core._opt_str(args, "ledger") or core.def_ledger(assets))
 
 
 def _retention_days():
@@ -58,6 +132,7 @@ def _read_receipt(path):
     except ValueError as exc:
         raise ValueError("inspect the unreadable idempotency receipt before retrying the mutation") from exc
     if (not isinstance(receipt, dict) or not isinstance(receipt.get("fingerprint"), str)
+            or ("ledger" in receipt and not (isinstance(receipt["ledger"], str) and os.path.isabs(receipt["ledger"])))
             or ("result" in receipt and not _valid_result(receipt["result"]))):
         raise ValueError("inspect the invalid idempotency receipt before retrying the mutation")
     return receipt
@@ -110,10 +185,6 @@ def _fingerprint(args):
     return hashlib.sha256(payload).hexdigest()
 
 
-def _replay(receipt, fingerprint):
+def _check_fingerprint(receipt, fingerprint):
     if receipt["fingerprint"] != fingerprint:
         raise ValueError("reuse the original command and arguments for this key or pass a new --idempotency-key")
-    result = receipt.get("result")
-    if result is None:
-        raise ValueError("inspect the interrupted mutation and its receipt before retrying with a fresh key")
-    return result

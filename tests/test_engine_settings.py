@@ -121,6 +121,8 @@ class EngineSettings(TestCase):
         assets = Path.home() / "daemon.yaml"
         for key, values, repair in (
             ("mode", ("true", "banana", "null"), "off, auto or on"),
+            ("group_commit_ms", ("-1", "abc", "true", "26", "null"), "an integer from 0 to 25"),
+            ("durability", ("true", "yes", "null", "1"), "off or on"),
             ("event_capacity", ("0", "abc", "true", "65537", "null"), "an integer from 1 to 65536"),
             ("http_port", ("-1", "abc", "true", "65536"), "null or an integer from 0 to 65535"),
             ("idle_exit_seconds", ("-5", "abc", "true", "2147484"), "an integer from 1 to 2147483"),

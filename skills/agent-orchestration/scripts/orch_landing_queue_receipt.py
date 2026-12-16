@@ -26,7 +26,7 @@ def save_queued_receipt(core, a, decision, enqueued_at=None):
     if enqueued_at:
         queued["enqueued_at"] = enqueued_at
     try:
-        core._atomic_text(path, json.dumps(queued, sort_keys=True) + "\n", mode=0o600)
+        core._atomic_text(path, json.dumps(queued, sort_keys=True) + "\n", mode=0o600, transient=True)
     except OSError:
         print("advisory: queued but receipt update failed; run the status command above before retrying")
         return False
@@ -100,7 +100,7 @@ def queue_with_executable(core, a, current, live, saved, decision, attestation):
             raise module.LandingRetry("no unresolved queue attempt for this receipt and head")
         module.check_adapter_pending(live)
         # Record the attempt before calling an adapter that can write and then lose its response.
-        core._atomic_text(attempt, "queue\n", mode=0o600)
+        core._atomic_text(attempt, "queue\n", mode=0o600, transient=True)
         try:
             core._landing_forge_call(a, "queue", current, attestation=attestation, recover_queue=True)
         except module.QueueOutcomeUnknown as exc:
