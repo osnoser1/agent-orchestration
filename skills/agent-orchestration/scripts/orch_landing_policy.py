@@ -55,9 +55,9 @@ def _missing_target(core, a, root, gate):
     if core._opt_str(a, "repo_name") and core._git(root, "rev-parse", "--git-dir")[0]:
         return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
     item = core.ForgeItem.parse(a.ref)
-    _, names = core._git(root, "remote")
-    remote = next(core._checkout_forge_remotes(root, item.repo, names), None) if item else (
-        "origin" if "origin" in names.splitlines() else None)
+    rc, names = core._git(root, "remote")
+    remotes = core._checkout_forge_remotes(root, item.repo, names) if item else names.splitlines()
+    remote = next(iter(remotes), None) if not rc else None
     cd = core.shlex.join(("cd", root))
     retry = core._land_check_command(a, "--repo", root, omit=("repo",))
     if remote:
