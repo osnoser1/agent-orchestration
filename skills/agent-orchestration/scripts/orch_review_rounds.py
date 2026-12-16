@@ -237,8 +237,10 @@ def _moved_review(core, peers, record, aliases):
 def _check_repeat(record, previous, added, explicit, retry):
     if previous:
         record.pop("supplied_base", None)
-    if previous and record.get("candidate_parent") and not previous.get("candidate_parent"):
-        raise ValueError("review the committed range with a new reviewer turn ID")
+        if record.get("candidate_parent"):
+            if not previous.get("candidate_parent"):
+                raise ValueError("review the committed range with a new reviewer turn ID")
+            record.pop("candidate_parent")
     changes = {k: v for k, v in record.items() if k not in ("repo", "resolves")}
     if previous and (any(previous.get(k) not in (None, val) for k, val in changes.items())
                      or (added and any(previous.get(k) != val for k, val in changes.items()))):
