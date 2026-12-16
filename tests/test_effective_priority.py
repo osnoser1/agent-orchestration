@@ -367,3 +367,13 @@ class EffectivePriorityTest(_OrchCliFixture):
         self.write_assets('  retro: {max_groups_per_day: 1}\n')
         self.cli('retro-check', '--repo', 'demo-app', '--dispatch', '#8')
         self.assertIn('exempt from the daily cap', self.cli('retro-check', '--repo', 'demo-app', '--dispatch', 'demo/demo-app#7'))
+
+    def test_r1_disabled_repo_policy_keeps_legacy_missing_ref_advice(self):
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        subprocess.run(['git', '-C', str(self.root), 'remote', 'add', 'origin', 'https://github.com/demo/demo-app.git'], check=True)
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Repo-name: demo-app\n- Priority: {"enabled":false}\n')
+        self.seed({'event': 'friction', 'repo': 'demo-app', 'issue': 'demo/demo-app#7',
+                   'ref': 'PR-7', 'ts': CLI_NOW})
+        out = self.cli('backlog', '--repo', 'demo/demo-app', '--repo-dir', str(self.root), '--full')
+        self.assertIn('board --reconcile --forge-repo demo/demo-app', out)

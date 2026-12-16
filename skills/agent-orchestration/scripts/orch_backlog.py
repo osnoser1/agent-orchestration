@@ -770,7 +770,7 @@ def backlog_cmd(core, a):
     diagnostics = list(core._capped(core._sibling_module("orch_backlog_board").missing_notes(core, a, backlog, ranked, plan=name), limit=3))
     notes = ([note] if note else []) + diagnostics
     for line in notes:
-        if not backlog.priority_config["enabled"] and not core._FULL and len(line) > core.PLAN_LINE_MAX - len("note: "):
+        if not core._sibling_module("orch_backlog_board").target_config(backlog)["enabled"] and not core._FULL and len(line) > core.PLAN_LINE_MAX - len("note: "):
             line = "rerun backlog with --full to show all missing forge refs and reconciliation commands"
         print("note: " + line)
     for line in core._capped((core._sibling_module("orch_backlog_board")._line(item, quiet=backlog.quiet(item)) for item in ranked), limit=core.CAP - len(notes)):

@@ -10,6 +10,13 @@ def item_config(backlog, item):
     return backlog.global_priority_config
 
 
+def target_config(backlog):
+    if (backlog.policy_repo and backlog.policy_repo == backlog.target
+            and (not backlog.forge_target or backlog.forge_target == backlog.policy_forge)):
+        return backlog.priority_config
+    return backlog.global_priority_config
+
+
 def _legacy_missing_notes(core, a, backlog, ranked, *, plan=None):
     scoped = {item.ref for item in ranked}
     qualified, unqualified = defaultdict(list), []
@@ -31,7 +38,7 @@ def _legacy_missing_notes(core, a, backlog, ranked, *, plan=None):
 
 
 def missing_notes(core, a, backlog, ranked, *, plan=None):
-    cfg = next((item.priority_config for item in ranked if item.priority_config), backlog.global_priority_config)
+    cfg = target_config(backlog)
     if not cfg["enabled"]:
         yield from _legacy_missing_notes(core, a, backlog, ranked, plan=plan)
         return
