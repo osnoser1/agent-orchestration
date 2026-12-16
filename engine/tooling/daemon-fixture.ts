@@ -95,10 +95,10 @@ export function direct(input: string | Uint8Array): string {
   return result.stdout;
 }
 
-export async function client(dir: string): Promise<typeof import("../src/daemon-client.ts")> {
+export async function client(dir: string): Promise<typeof import("../src/daemon-checkout.ts")> {
   return (await import(
-    dir + "/engine/src/daemon-client.ts"
-  )) as typeof import("../src/daemon-client.ts");
+    dir + "/engine/src/daemon-checkout.ts"
+  )) as typeof import("../src/daemon-checkout.ts");
 }
 
 export function mutation(ledger: string): string {

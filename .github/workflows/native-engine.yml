@@ -111,6 +111,7 @@ jobs:
           export HOME="$scratch"
           (cd engine && scriptc coverage tooling/projection-parity.ts --node-islands off --fail-on divergences)
           (cd engine && scriptc coverage src/index-store/entry.ts --node-islands off --fail-on divergences)
+          (cd engine && pnpm test:daemon-native)
           (cd engine && node tooling/native-build.ts native "$scratch/orch")
           printf '{"event":"probe"}' | "$scratch/orch" hook probe
           if printf '[]' | "$scratch/orch" hook probe; then

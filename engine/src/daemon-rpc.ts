@@ -1,18 +1,12 @@
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import process from "node:process";
 
+import { assets } from "./assets-path.ts";
 import { record } from "./contracts.ts";
 import { dispatch, emitReply, lossy, lossyEnvironment } from "./dispatcher.ts";
 
-// Keep the off-mode path free of daemon-only modules.
-export const assets = (): string =>
-  resolve(
-    process.env.AGENT_ORCHESTRATION_ASSETS ??
-      join(homedir(), ".config/agent-orchestration/assets.yaml"),
-  );
+export { assets };
 
 export async function settings(server = false): Promise<{
   enabled: boolean;
@@ -83,7 +77,7 @@ export async function rpcDispatch(): Promise<number | undefined> {
     } catch {
       return dispatch(["--rpc"], input);
     }
-    const { remote } = await import("./daemon-client.ts");
+    const { remote } = await import("./daemon-checkout.ts");
     const reply = await remote(raw);
     if (reply !== undefined) {
       emitReply(reply, true);

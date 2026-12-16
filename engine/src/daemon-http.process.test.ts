@@ -7,7 +7,7 @@ import process from "node:process";
 import test from "node:test";
 
 import { client, direct, isolate, mutation, query } from "../tooling/daemon-fixture.ts";
-import { engineVersion, runtimePath, socketPath } from "./daemon-client.ts";
+import { runtimePath, socketPath, engineVersion } from "./daemon-checkout.ts";
 import { maxRequest } from "./daemon-frames.ts";
 
 type Start = ReturnType<typeof isolate>["start"];

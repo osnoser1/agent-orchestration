@@ -19,13 +19,13 @@ import test, { type TestContext } from "node:test";
 
 import { client, direct, isolate, query } from "../tooling/daemon-fixture.ts";
 import {
+  remote as localRemote,
+  socketPath,
   engineId,
   scriptsId,
   engineRoot,
   engineVersion,
-  remote as localRemote,
-  socketPath,
-} from "./daemon-client.ts";
+} from "./daemon-checkout.ts";
 import { settings } from "./daemon-rpc.ts";
 
 async function launchCopy(t: TestContext, edit = false) {
