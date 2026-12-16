@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,8 +22,9 @@ class BootstrapTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("gh", "npm"):
-            shutil.copyfile(FAKE, self.home / name)
-            (self.home / name).chmod(0o755)
+            executable = self.home / name
+            executable.write_text(f"#!{sys.executable}\n" + FAKE.read_text())
+            executable.chmod(0o755)
         self.registry = self.home / "registry.json"
         self.set_registry()
 
@@ -35,11 +35,11 @@ class BootstrapTests(unittest.TestCase):
 
     def bootstrap(self, *args):
         env = {**os.environ, "HOME": str(self.home),
-               "PATH": f"{self.home}:{os.environ['PATH']}"}
+               "PATH": f"{self.home}:{os.environ['PATH']}",
+               "npm_config_offline": "true", "npm_config_registry": "http://127.0.0.1:9"}
         for key in ("T3CODE_THREAD_ID", "T3CODE_SESSION_ID", "CODEX_THREAD_ID",
                     "AO_NPM_PACKAGES_MANIFEST"):
             env.pop(key, None)
-        # Exercise the apply entry point only inside this fake-registry fixture.
         program = "from tools.npm_bootstrap import main; import sys; sys.exit(main(sys.argv[1:]))"
         result = subprocess.run([sys.executable, "-c", program, *args], env=env, cwd=ROOT,
                                 text=True, capture_output=True, timeout=15)
@@ -131,6 +131,6 @@ class BootstrapTests(unittest.TestCase):
     def test_denied_environment_continues(self):
         self.set_registry(dict.fromkeys(NAMES, [TRUST]), deny_environment=True)
         result = self.bootstrap("--apply")
-        self.assert_ok(result)
+        self.assertEqual(result.returncode, 1)
         self.assertIn("need: gh api repos/swarm-ax/agent-orchestration/environments/npm-release "
                       "--method PUT", result.stdout)

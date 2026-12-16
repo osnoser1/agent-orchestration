@@ -1,0 +1,51 @@
+{
+  "wrapper": {
+    "name": "@swarm-ax/agent-orchestration",
+    "bin": "orch"
+  },
+  "platforms": [
+    {
+      "name": "@swarm-ax/agent-orchestration-linux-x64-gnu",
+      "os": ["linux"],
+      "cpu": ["x64"],
+      "libc": ["glibc"]
+    },
+    {
+      "name": "@swarm-ax/agent-orchestration-linux-x64-musl",
+      "os": ["linux"],
+      "cpu": ["x64"],
+      "libc": ["musl"]
+    },
+    {
+      "name": "@swarm-ax/agent-orchestration-linux-arm64-gnu",
+      "os": ["linux"],
+      "cpu": ["arm64"],
+      "libc": ["glibc"]
+    },
+    {
+      "name": "@swarm-ax/agent-orchestration-linux-arm64-musl",
+      "os": ["linux"],
+      "cpu": ["arm64"],
+      "libc": ["musl"]
+    },
+    {
+      "name": "@swarm-ax/agent-orchestration-darwin-arm64",
+      "os": ["darwin"],
+      "cpu": ["arm64"]
+    },
+    {
+      "name": "@swarm-ax/agent-orchestration-darwin-x64",
+      "os": ["darwin"],
+      "cpu": ["x64"]
+    }
+  ],
+  "trusted_publisher": {
+    "repository": "swarm-ax/agent-orchestration",
+    "file": "npm-publish.yml",
+    "environment": "npm-release"
+  },
+  "placeholder": {
+    "version": "0.0.0",
+    "tag": "reserved"
+  }
+}

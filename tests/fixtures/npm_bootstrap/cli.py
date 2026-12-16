@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Fake npm and gh. All effects stay in the test's temporary HOME."""
 
 import json
@@ -9,7 +8,9 @@ import sys
 state_path = Path(os.environ["HOME"]) / "registry.json"
 state = json.loads(state_path.read_text())
 tool = Path(sys.argv[0]).name
-args = sys.argv[1:]
+if tool == "npm":
+    assert not sys.argv[1].startswith("-"), "npm trust requires the command before global flags"
+args = [arg for arg in sys.argv[1:] if arg not in ("--logs-max=0", "--no-update-notifier")]
 with state_path.with_name("calls.jsonl").open("a") as log:
     log.write(json.dumps([tool, *args]) + "\n")
 
@@ -42,6 +43,8 @@ elif args[:1] == ["view"]:
     # npm view can exit successfully with no result when latest is absent.
     if args[1] not in state.get("reservations", {}):
         print('"1.0.0"')
+elif args[:2] == ["dist-tag", "ls"]:
+    print("reserved: 0.0.0")
 elif args[:2] == ["trust", "list"]:
     for entry in state["packages"][args[2]]:
         print(json.dumps(entry, indent=2))
