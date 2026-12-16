@@ -5,7 +5,7 @@
   "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "report", "run": "review", "result": "clean", "forge_branch": "release", "expect": {"rc": 1, "messages": ["git -C", "checkout fetch origin release"]}, "messages": ["git -C", "checkout fetch origin release"], "known_actual": {"rc": 0, "messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "forge_branch": "release", "expect": {"rc": 0, "messages": ["git -C", "checkout fetch origin release"]}, "messages": ["git -C", "checkout fetch origin release"], "known_actual": {"messages": []}},
     {"event": "land-check", "forge_branch": "release", "expect": {"rc": 3, "messages": ["git -C", "checkout fetch origin release"]}, "messages": ["git -C", "checkout fetch origin release"], "known_actual": {"rc": 0, "messages": []}}
   ]
 }

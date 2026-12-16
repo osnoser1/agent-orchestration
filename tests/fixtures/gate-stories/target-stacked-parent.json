@@ -6,8 +6,8 @@
   "known_failure": "#991",
   "events": [
     {"event": "commit", "head": "C", "review_base": "H", "expect": {"rc": 0}},
-    {"event": "select", "review_base": "H", "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high"], "known_actual": {"messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "review_base": "H", "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high"], "known_actual": {"messages": []}},
+    {"event": "select", "review_base": "H", "expect": {"rc": 0, "messages": ["checkout fetch origin"]}, "messages": ["risk promoted to high", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "review_base": "H", "forge_branch": "parent", "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high", "checkout fetch origin"], "known_actual": {"messages": []}},
     {"event": "land-check", "review_base": "H", "forge_branch": "parent", "expect": {"rc": 0}}
   ]
 }

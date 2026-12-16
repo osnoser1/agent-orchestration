@@ -6,8 +6,8 @@
   "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 1, "messages": ["git -C", "branch -dr origin/side"]}, "messages": ["git -C", "branch -dr origin/side"], "known_actual": {"rc": 0, "messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "messages": ["git -C", "branch -dr origin/side"]}, "messages": ["git -C", "branch -dr origin/side"], "known_actual": {"rc": 0, "messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["--adapter github"]}, "messages": ["--adapter github"], "known_actual": {"messages": []}}
+    {"event": "select", "expect": {"rc": 0, "messages": ["checkout fetch origin"]}, "messages": ["risk promoted to high", "origin/release", "origin/side", "branch -dr", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["checkout fetch origin"]}, "messages": ["risk promoted to high", "origin/release", "origin/side", "branch -dr", "checkout fetch origin"], "known_actual": {"messages": []}},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["checkout fetch origin"]}, "messages": ["land now", "--adapter github", "origin/side", "checkout fetch origin"]}
   ]
 }

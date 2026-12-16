@@ -1,0 +1,13 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "target_policy": "- Repo-name: checkout\n- Review-options: {\"max_rounds\":1,\"on_cap\":\"close-and-redesign\"}\n",
+  "head_policy": "- Repo-name: renamed\n- Review-options: {\"max_rounds\":1,\"on_cap\":\"close-and-redesign\"}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "first", "result": "findings", "args": ["--finding-class", "regression-vs-base"], "expect": {"rc": 0, "messages": ["--repo-name renamed"]}, "messages": ["--repo-name renamed", "--repo-name checkout"]},
+    {"event": "dispatch", "role": "implementer", "run": "fix", "cwd": "checkout", "expect": {"rc": 3}},
+    {"event": "cap", "expect": {"rc": 0}},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3}}
+  ]
+}

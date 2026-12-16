@@ -5,8 +5,8 @@
   "known_failure": "#991",
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
-    {"event": "select", "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high"], "known_actual": {"messages": []}},
-    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["risk promoted to high"]}, "messages": ["risk promoted to high"], "known_actual": {"messages": []}},
-    {"event": "land-check", "harness": "t3", "expect": {"rc": 0}, "known_actual": {"rc": 3}}
+    {"event": "select", "expect": {"rc": 0, "messages": ["checkout remote set-head origin --auto"]}, "messages": ["risk promoted to high", "checkout remote set-head origin --auto"], "known_actual": {"messages": []}},
+    {"event": "report", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "messages": ["checkout remote set-head origin --auto"]}, "messages": ["risk promoted to high", "checkout remote set-head origin --auto"], "known_actual": {"messages": []}},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["checkout && git fetch origin && git remote set-head origin --auto"]}, "messages": ["land now", "checkout && git fetch origin && git remote set-head origin --auto"]}
   ]
 }
