@@ -779,7 +779,7 @@ def board_ranking(core, a, assets, ap, now, options, plans):
         lines.append("quiet: " + ", ".join(quiet[:3]) + (f" (+{len(quiet) - 3} more)" if len(quiet) > 3 else ""))
     proposal = next(((label, item.closed_ref) for label, item, unmatched in items
                      if unmatched and item.window_count >= (1 if item.closed_ref else backlog.threshold)), None)
-    return lines, notes, proposal
+    return lines, notes, proposal, entries
 
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError):

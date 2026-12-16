@@ -243,26 +243,6 @@ def _board_conversations(core, pdir, plans, notes, options):
         return []
 
 
-def _board_conversation_lines(core, a, pdir, alerts, now):
-    for alert in alerts[:None if core._FULL else core.CAP]:
-        activity = core._ts({"ts": alert.get("last_activity_at")})
-        stamp = activity or core._ts({"ts": alert["observed_at"]})
-        age = max(0, int((now - stamp).total_seconds() // 60))
-        label = "activity" if activity else "observed"
-        plan = alert["plan"]
-        recipient = alert["owning_thread"] or "unassigned"
-        if not core._FULL:
-            plan, recipient = core._shown(plan, 40), core._shown(recipient, 40)
-        yield f"conversation: {plan}/{alert['item']} | {alert['classification']} | {label} {age}m ago | recipient {recipient}"
-        if core._FULL:
-            if alert["thread"]:
-                yield f"  Worker ID: {alert['thread']}"
-            for step in core._conversation_steps(a, pdir, [alert]):
-                yield "  " + step
-    if not core._FULL and len(alerts) > core.CAP:
-        yield core._more(len(alerts) - core.CAP)
-
-
 def _board_item_json(core, row, keys, path):
     data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
     if row["thread_harnesses"]:
@@ -428,11 +408,13 @@ def _board_records(core, a, pdir, options):
         names = os.listdir(pdir)
     except OSError:
         names = None
-    records, skipped, unreadable = {}, 0, {}
+    records, all_plans, skipped, unreadable = {}, {}, 0, {}
     for n, path, snapshot_path in core._board_paths(pdir, names):
         source = path or snapshot_path
         try:
             plan = core.read_pause_plan(path) if path else None
+            if plan and plan["span"]:
+                all_plans[n] = plan
             if plan and plan["closed"]:
                 continue
             source = snapshot_path or path
@@ -448,7 +430,7 @@ def _board_records(core, a, pdir, options):
             continue
         if a.mine is None or core._owning_thread(plan, snapshot, options["thread_id_max_chars"]) == a.mine:
             records[n] = plan, snapshot
-    return names, records, skipped, unreadable
+    return names, records, all_plans, skipped, unreadable
 
 
 class _BoardProjection(NamedTuple):
@@ -462,6 +444,7 @@ class _BoardProjection(NamedTuple):
     parts: list
     backlog: tuple = ()
     proposal: tuple[str, str] | None = None
+    entries: tuple = ()
 
 
 def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
@@ -524,8 +507,7 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
         selections = {}
         protocol = core._sibling_module("orch_protocol_advisories")
         ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-        entries = (list(protocol.review_entries(core._ledger.backend(ledger).iter_entries())) if threads else
-                   core._sibling_module("orch_selection_history").ranking_rows(core, ledger))
+        entries = list(protocol.review_entries(view.entries))
         for _, _, _, action in protocol.review_actions(core, a, entries, {key[:2] for key in threads}, assets,
                                              core._review_options(assets, core._project_options(a.repo)), ledger, cap_repos=repos):
             notes.append("advisory: " + action)
@@ -645,7 +627,7 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
         earlier_lines.append(note)
     for note in core._capped(earlier_lines):
         print(note)
-    for line in _board_conversation_lines(core, a, pdir, alerts, now):
+    for line in core._sibling_module("orch_board_display")._board_conversation_lines(core, a, pdir, alerts, now):
         print(line)
     lines = _board_row_lines(core, view, cell, unreadable)
     for line in core._capped(lines):
@@ -713,7 +695,7 @@ def board_cmd(core, a):
     if a.nudge and publish:
         print("error: 1 problem(s); action: run --nudge separately from --publish")
         return 1
-    names, records, skipped, unreadable = _board_records(core, a, pdir, options)
+    names, records, all_plans, skipped, unreadable = _board_records(core, a, pdir, options)
     if repo := core._opt_str(a, "board_repo"):
         records = {name: record for name, record in records.items()
                    if _board_record_repo(core, record, options) == core._forge_repo(repo)}
@@ -745,9 +727,14 @@ def board_cmd(core, a):
     notes.extend([nudge_note] if nudge_note else [])
     backlog = core._sibling_module("orch_backlog")
     try:
-        lines, ranking_notes, proposal = backlog.board_ranking(core, a, assets, ap, now, options, records)
-        view = view._replace(backlog=tuple(lines), proposal=proposal)
+        lines, ranking_notes, proposal, entries = backlog.board_ranking(core, a, assets, ap, now, options, records)
+        view = view._replace(backlog=tuple(lines), proposal=proposal, entries=tuple(entries))
         notes.extend(ranking_notes)
+        health = core._sibling_module("orch_child_health")
+        health_lines, alert = health.board(core, a, pdir, assets, options, now, policy, entries, all_plans)
+        view = view._replace(backlog=(*view.backlog, *health_lines))
+        if alert:
+            view.parts.append(health.ACTION)
     except (OSError, ValueError, core.PauseStateError):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")
     alerts = _board_conversations(core, pdir, view.plans, notes, options) if names is not None else []

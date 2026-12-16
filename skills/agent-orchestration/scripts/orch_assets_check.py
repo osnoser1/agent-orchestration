@@ -242,6 +242,9 @@ def _orchestrator_preference_errors(core, loaded_assets, errs):
 
 
 def _phase_and_escalation_errors(core, loaded_assets, errs):
+    child_health = core._preference(loaded_assets, "supervision.child_health")
+    if child_health is not None and not core._PROCESS_MAPS["Supervision"]["child_health"](child_health):
+        errs.append("assets preferences.supervision.child_health: expected off or a map of supported positive integer thresholds")
     warn = core._preference(loaded_assets, "plans.warn_blocked_without_friction")
     if warn is not None and not isinstance(warn, bool):
         errs.append(f"assets preferences.plans.warn_blocked_without_friction: bad value {warn} (expected true|false)")

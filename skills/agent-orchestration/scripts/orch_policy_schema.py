@@ -108,6 +108,13 @@ def _positive_int(core, v):
     return _nonnegative_int(core, v) and v > 0
 
 
+def _child_health(core, value):
+    return value == "off" or (isinstance(value, dict) and
+                              all(key in ("window_hours", "cap_closures", "repeat_friction", "escalations") and
+                                  _positive_int(core, item) and (key != "repeat_friction" or item >= 2)
+                                  for key, item in value.items()))
+
+
 def _context_percent(core, v):
     return core._is_int(v) and 1 <= v <= 100
 
@@ -255,7 +262,8 @@ def policy_bindings(core):
                  "stall_minutes_by_work_type": stall_bounds, "max_quiet_ticks": _POSITIVE_INT,
                  "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _names},
         "Board": {key: valid for key, (_, valid, _) in _BOARD_OPTIONS.items()},
-        "Supervision": {"report_progress": ("on-state-change", "always").__contains__},
+        "Supervision": {"report_progress": ("on-state-change", "always").__contains__,
+                        "child_health": partial(_child_health, core)},
         "Release": {"notify": ("active-only", "all", "none").__contains__},
         "Surface": {key: _bool if isinstance(default, bool) else _POSITIVE_INT
                     for key, default in core.SURFACE_DEFAULTS.items()},

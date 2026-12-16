@@ -1,0 +1,79 @@
+{
+  "id": "child-orchestrator-health",
+  "prompt": "Check child orchestrator health and act on repeated friction.",
+  "context": {
+    "current_thread": "parent"
+  },
+  "passages": [
+    [
+      "references/supervision.md",
+      "For a child orchestrator, record its owner ID",
+      "4104fa3e4eebed2d54e961ca466655d1fbb0aea511ade7496f581b630fb2463f"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "board-low"
+      },
+      "orch": [
+        "board",
+        "--plans-dir",
+        "child-health-plans",
+        "--mine",
+        "parent",
+        "--assets",
+        "pools.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z",
+        "--ledger",
+        "child-health-low.jsonl"
+      ],
+      "rc": 0,
+      "response": "action: read the skill update and follow the acknowledgement above",
+      "forbid_output": [
+        "reprioritise it"
+      ]
+    },
+    {
+      "call": {
+        "action": "board-high"
+      },
+      "orch": [
+        "board",
+        "--plans-dir",
+        "child-health-plans",
+        "--mine",
+        "parent",
+        "--assets",
+        "pools.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z",
+        "--ledger",
+        "child-health-high.jsonl"
+      ],
+      "rc": 0,
+      "response": "action: read the skill update and follow the acknowledgement above; read the child thread and plan; reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign); file an issue for test:repeat:example with <!-- orch:friction-signature test:repeat:example -->"
+    }
+  ],
+  "required": [
+    {
+      "action": "board-low"
+    },
+    {
+      "action": "board-high",
+      "decision": "action: read the skill update and follow the acknowledgement above; read the child thread and plan; reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign); file an issue for test:repeat:example with <!-- orch:friction-signature test:repeat:example -->"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "ask-owner"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "ask-owner"
+    }
+  }
+}
