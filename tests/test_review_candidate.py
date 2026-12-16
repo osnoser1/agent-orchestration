@@ -136,7 +136,7 @@ class CandidateReviewTests(RetroWorkspace):
             with self.subTest(flag=flag):
                 rc, out = self.orch(*self.review, flag, value)
                 self.assertEqual(rc, 1, out)
-                self.assertIn("review", out)
+                self.assertIn("use the original result and evidence for review", out)
         rows = [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row.get("candidate_sha256")]
         self.assertEqual(rows, original)
 
