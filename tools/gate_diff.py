@@ -138,8 +138,8 @@ class History:
                 self.git("symbolic-ref", ref, name)
             else:
                 self.git("update-ref", ref, self.names[name])
-        for remote, name in topology.get("advertised", {}).items():
-            self.advertise(remote, name)
+        for remote, spec in topology.get("advertised", {}).items():
+            self.advertise(remote, spec)
         if rows := story.get("initial_rows"):
             (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.actions = {}
@@ -149,17 +149,36 @@ class History:
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
 
-    def advertise(self, remote, name):
-        """Point a remote at a local bare repository whose HEAD advertises main at a story commit."""
-        if name not in self.names:
-            raise ValueError(f"set topology.advertised.{remote} to a known commit")
+    def advertise(self, remote, spec):
+        """Point a remote at a local bare repository whose HEAD advertises main at a story commit.
+
+        With `{"commit": NAME, "server_only": true}` the commit object moves into that repository,
+        so the checkout cannot read it until it fetches, like a push it has not fetched yet.
+        """
+        name, server_only = spec, False
+        if isinstance(spec, dict):
+            name, server_only = spec.get("commit"), spec.get("server_only", False)
+        if not isinstance(name, str) or name not in self.names or not isinstance(server_only, bool):
+            raise ValueError(f"set topology.advertised.{remote} to a known commit or {{commit, server_only}}")
         bare = self.cwd / f"{remote}.git"
         behaviour.fixture_git(self.cwd, self.env, "init", "--quiet", "--bare", str(bare))
         (bare / "objects/info/alternates").write_text(str(self.repo / ".git/objects") + "\n", encoding="utf-8")
+        if server_only:
+            self.move_to_server(bare, self.names[name])
         behaviour.fixture_git(bare, self.env, "update-ref", "refs/heads/main", self.names[name])
         behaviour.fixture_git(bare, self.env, "symbolic-ref", "HEAD", "refs/heads/main")
         self.git("remote", "set-url", remote, str(bare))
         self.env["GIT_ALLOW_PROTOCOL"] = "file"  # Only local paths; other transports stay disabled.
+
+    def move_to_server(self, bare, sha):
+        """Move a story commit's object out of the checkout; its tree stays shared through alternates."""
+        if self.git("for-each-ref", "--points-at", sha) or self.git("rev-parse", "HEAD") == sha:
+            raise ValueError("keep a server-only commit off the checkout's refs")
+        loose = self.repo / ".git/objects" / sha[:2] / sha[2:]
+        if not loose.is_file():
+            raise ValueError("define a server-only commit under topology.commits")
+        (bare / "objects" / sha[:2]).mkdir(exist_ok=True)
+        shutil.move(loose, bare / "objects" / sha[:2] / sha[2:])
 
     def advance(self, event):
         kind = event["event"]
