@@ -47,6 +47,7 @@ POLICY_KEYS = (
     "Owner-language",
     "Report-acks",
     "Retro",
+    "Worktrees",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 REVIEW_GATE_FIELDS = ("Review-signal", "Review-attest", "Review-options")
@@ -261,6 +262,8 @@ def policy_bindings(core):
         "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT,
                  "stall_minutes_by_work_type": stall_bounds, "max_quiet_ticks": _POSITIVE_INT,
                  "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _names},
+        "Worktrees": {"retire": ("advise", "auto", "off").__contains__,
+                      "min_idle_hours": _NONNEGATIVE_INT, "advise_over": _NONNEGATIVE_INT},
         "Board": {key: valid for key, (_, valid, _) in _BOARD_OPTIONS.items()},
         "Supervision": {"report_progress": ("on-state-change", "always").__contains__,
                         "child_health": partial(_child_health, core)},

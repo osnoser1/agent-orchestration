@@ -165,6 +165,10 @@ def _execute_one_call(core, a, current, use_queue, attestation, gate):
         return gate.hold("checks-pending" if pending else "receipt-or-forge", f"hold landing; {detail}")
     _save_admission(core, a, current)
     gate.passed()
+    if not use_queue:
+        advice = core._sibling_module("orch_worktrees").landing_advice(core, a, current["head"])
+        if advice:
+            print("advisory: " + advice.removeprefix("; "))
     print("queued" if use_queue else "merged")
     return 0
 

@@ -1,0 +1,6 @@
+{
+  "path": "tooling/daemon-client-native.process.test.ts",
+  "rule": "no-skipped-node-tests",
+  "line": 52,
+  "request": "#622"
+}

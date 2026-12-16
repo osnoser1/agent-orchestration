@@ -448,6 +448,8 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
             else:
                 _landing_forge_call(core, a, operation, current, attestation=adapter_attestation)
                 final_action = ("queued" if operation == "queue" else "merged") + suffix
+                if operation == "merge":
+                    final_action += core._sibling_module("orch_worktrees").landing_advice(core, a, current["head"])
     except OSError:
         gate.inputs = None
         return gate.hold("receipt-unwritable", "hold landing; make the landing receipt path writable")

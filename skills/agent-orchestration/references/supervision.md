@@ -182,3 +182,9 @@ For a managed dispatch mismatch, remove the stopped child's assignment with `orc
 ## Idempotent child messages
 
 When sending a launch, continuation, steer, or cancel request in a harness that supports idempotency keys (`references/harnesses.md`), derive the key deterministically from the target, action, and the child's last observed turn or message ID (for example `continue-<childId>-<lastTurnId>` or `launch-<batchRef>-<itemSlug>`) so retries for the same observed child state carry the identical key and deduplicate into a single turn.
+
+## Worktree retirement
+
+After a PR merges, check the [retirement setting](repo-policy.md#worktrees). If retirement is enabled and cleanup remains, run `scripts/orch.py worktrees --retire --branch <head>` from another checkout. Pass `--adapter github` to verify GitHub PR state.
+
+*Done when*: the checkout is retired or the command gives a reason to keep it, or retirement is disabled.

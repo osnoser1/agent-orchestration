@@ -4,19 +4,19 @@ import process from "node:process";
 
 import { assets } from "./assets-path.ts";
 import { record } from "./contracts.ts";
+import type { Settings } from "./daemon-settings.ts";
 import { dispatch, emitReply, lossy, lossyEnvironment } from "./dispatcher.ts";
 
 export { assets };
 
-export async function settings(server = false): Promise<{
-  enabled: boolean;
-  idle: number;
-  capacity: number;
-  delay: number;
-  durable: boolean;
-  port?: number;
-}> {
-  const defaults = { enabled: false, idle: 1800, capacity: 4096, delay: 2, durable: false };
+export async function settings(server = false): Promise<Settings> {
+  const defaults: Settings = {
+    enabled: false,
+    idle: 1800,
+    capacity: 4096,
+    delay: 2,
+    durable: false,
+  };
   if (process.env.AO_NO_DAEMON === "1") return defaults;
   try {
     const input = readFileSync(assets(), "utf8");

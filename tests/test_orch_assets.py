@@ -93,7 +93,7 @@ class TestCheckExtensions(unittest.TestCase):
                 "preferences: {select: {count_design_block: true, count_design_bloks: false}}\n",
                 encoding="utf-8",
             )
-            result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+            result = run_cli(ORCH, "check", "--assets", assets.name, cwd=tmp, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1, result)
             action = result.stdout.splitlines()[-1]
             self.assertIn("rename unknown key 'count_design_block' to 'count_design_blocks'", action)

@@ -29,6 +29,12 @@ function probe(): number {
   }
 }
 
+function useDaemonClient(): boolean {
+  return (
+    process.argv.length === 3 && process.argv[2] === "--rpc" && process.env.AO_NO_DAEMON !== "1"
+  );
+}
+
 export async function main(): Promise<number | undefined> {
   if (process.platform === "win32") {
     console.error("Windows is not supported; supported platforms are Linux and macOS");
@@ -64,6 +70,10 @@ export async function main(): Promise<number | undefined> {
     const { run } = await import("./index-store/session.ts");
     run();
     return 0;
+  }
+  if (useDaemonClient()) {
+    const { rpcDispatch } = await import("./daemon-rpc.ts");
+    return rpcDispatch();
   }
   if (process.argv[2] !== "hook") {
     return dispatch(process.argv.slice(2));

@@ -49,6 +49,8 @@ class OrchContract(unittest.TestCase):
         sel = ["select", "--complexity", "standard", "--risk", "low", "--available", avail + ",claude:claude-sonnet-5-5", *w.common(assets)]
         cases = {
             "backlog": backlog_cases(w, assets, NOW),
+            "worktrees": [Case(["worktrees", "--repo", w.dir, "--assets", assets], 1, ORCH_FINAL,
+                               rc=1, env=env, cwd=w.dir)],
             "severity": [Case(["severity", "--assets", assets], 5, re.compile(r"^P4:"), env=env, cwd=w.dir)],
             "classify": [
                 Case(
@@ -215,7 +217,7 @@ class OrchContract(unittest.TestCase):
         cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
         cap_ledger = w.write("", "review-caps.jsonl")
         cap_round = ["review-round", "--repo", "app", "--ref", "PR-8", "--run-id", "round-1",
-                     "--ledger", cap_ledger, *w.common(cap_assets)]
+                     "--ledger", os.path.basename(cap_ledger), *w.common(os.path.basename(cap_assets))]
         cases["review-round"] = [
             Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
                           "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,

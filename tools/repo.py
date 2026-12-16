@@ -374,6 +374,13 @@ def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, ou
 
 
 def main(argv=None):
+    from .test_scratch import test_scratch
+
+    with test_scratch():
+        return _main(argv)
+
+
+def _main(argv):
     parser = build_parser()
     a = parser.parse_args(argv)
     if a.cmd == "lint":
