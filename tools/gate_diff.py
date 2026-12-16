@@ -21,7 +21,9 @@ SKILL = Path(behaviour.SKILL_PATH)
 REVIEWER = "pool-b:engine-b@high"
 AVAILABLE = "pool-a:engine-a,pool-b:engine-b"
 NON_UTF8_PATH = b"bad-\xff"
+NON_UTF8_REMOTE = b"other\xff"
 UNFETCHED_SHA = "f" * 40
+MISSING_REF = "nonexistent-ref"
 GENERATED_CYCLE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 
 
@@ -94,7 +96,10 @@ class History:
             self.names["A"] = ancestor
         self.ref = story["ref"]
         self.risk = story.get("risk", "low")
-        for remote, url in topology.get("remotes", {"origin": "."}).items():
+        remotes = dict(topology.get("remotes", {"origin": "."}))
+        if url := story.get("non_utf8_remote"):
+            remotes[os.fsdecode(NON_UTF8_REMOTE)] = url  # Git accepts a remote name that is not valid UTF-8.
+        for remote, url in remotes.items():
             self.git("remote", "add", remote, url)
             self.git("update-ref", f"refs/remotes/{remote}/main", self.base)
             self.git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
@@ -108,16 +113,19 @@ class History:
         self.git("update-ref", topology["target"], tip)
         self.target = topology["target"]
         for name, spec in topology.get("commits", {}).items():
-            if "parent" not in spec or (spec["parent"] is not None and spec["parent"] not in self.names):
-                raise ValueError(f"set topology.commits.{name}.parent to a known commit or null for a root")
-            parent = self.names[spec["parent"]] if spec["parent"] is not None else None
-            self.git("checkout", "--detach", parent or self.base)
+            parents = self.parents(name, spec)
+            self.git("checkout", "--detach", parents[0] if parents else self.base)
             policy.write_text(spec["policy"], encoding="utf-8")
             self.git("add", ".agents/orchestration.md")
             tree = self.git("write-tree")
-            self.names[name] = self.git("commit-tree", tree, *(("-p", parent) if parent else ()), "-m", name)
+            self.names[name] = self.git("commit-tree", tree, *(arg for sha in parents for arg in ("-p", sha)), "-m", name)
             self.git("restore", "--staged", "--worktree", ".agents/orchestration.md")
             self.git("checkout", "--detach", self.head)
+        if shallow := topology.get("shallow"):
+            if not isinstance(shallow, list) or not all(name in self.names for name in shallow):
+                raise ValueError("set topology.shallow to a list of known commits")
+            # Git hides the parents of each listed commit, as in a clone made with --depth=1.
+            (self.repo / ".git/shallow").write_text("".join(self.names[name] + "\n" for name in shallow))
         for ref, name in topology.get("branches", {}).items():
             if not ref.startswith("refs/remotes/"):
                 raise ValueError("set topology branches to remote-tracking refs such as refs/remotes/origin/parent")
@@ -137,6 +145,24 @@ class History:
 
     def git(self, *args):
         return behaviour.fixture_git(self.repo, self.env, *args)
+
+    def parents(self, name, spec):
+        """Return the parent SHAs of a topology commit: one name, a list of two or more for a merge, or null."""
+        parent = spec.get("parent", ())
+        names = parent if isinstance(parent, list) else [] if parent is None else [parent]
+        if (parent == () or not all(isinstance(item, str) and item in self.names for item in names)
+                or (isinstance(parent, list) and len(names) < 2)):
+            raise ValueError(f"set topology.commits.{name}.parent to a known commit, a list of known commits "
+                             "for a merge, or null for a root")
+        return [self.names[item] for item in names]
+
+    def remove_object(self, revision):
+        """Delete a loose object from the checkout, as a damaged or partial copy of the clone lacks it."""
+        sha = self.git("rev-parse", "--verify", "--end-of-options", revision)
+        loose = self.repo / ".git/objects" / sha[:2] / sha[2:]
+        if not loose.is_file():
+            raise ValueError(f"set missing_objects to loose objects of the checkout; {revision} is not one")
+        loose.unlink()
 
     def commit_history(self, story, policy):
         """Commit the base and head with the story's policies; return the ancestor `A`, if any."""
@@ -231,15 +257,30 @@ class History:
         self.names[event["head"]] = self.head
 
     def head_input(self, event):
-        """Return the `--head` value: the head commit, its tree, or a full SHA the checkout lacks."""
+        """Return the `--head` value: the head commit, its tree, a blob, a full SHA the checkout lacks or a missing ref."""
         shape = event.get("head_input")
         if shape is None:
             return self.head
         if shape == "tree":
             return self.git("rev-parse", f"{self.head}^{{tree}}")
+        if shape == "blob":
+            return self.git("rev-parse", f"{self.head}:index.txt")
         if shape == "unfetched":
             return UNFETCHED_SHA
-        raise ValueError("set head_input to tree or unfetched")
+        if shape == "missing-ref":
+            return MISSING_REF
+        raise ValueError("set head_input to tree, blob, unfetched or missing-ref")
+
+    def base_input(self, event, base):
+        """Return the `--base` value: the review base, its tree, or a full SHA the checkout lacks."""
+        shape = event.get("base_input")
+        if shape is None:
+            return base
+        if shape == "tree":
+            return self.git("rev-parse", f"{base}^{{tree}}")
+        if shape == "unfetched":
+            return UNFETCHED_SHA
+        raise ValueError("set base_input to tree or unfetched")
 
     def expand(self, value):
         return re.sub(r"\{(\w+)\}", lambda match: self.names[match[1]], value)
@@ -261,9 +302,11 @@ class History:
         if kind in ("merge", "automatic-merge", "rebase", "commit", "empty", "amend"):
             self.advance(event)
             kind = "scope"
+        for revision in event.get("missing_objects", ()):
+            self.remove_object(self.expand(revision))
         self.ref = event.get("ref", self.ref)
         base = self.names[event["review_base"]] if "review_base" in event else self.base
-        span = ["--base", base, "--head", self.head_input(event)]
+        span = ["--base", self.base_input(event, base), "--head", self.head_input(event)]
         up = "../" if self.inside(event) else ""
         common = ["--ref", self.ref, "--ledger", up + "ledger.jsonl", "--catalog", up + "catalog.yaml"]
         repo = [] if up else ["--repo-dir", "checkout"]

@@ -1,0 +1,10 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git", "backup": "https://forge.example/test/checkout.git"}, "commits": {"T": {"policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n", "parent": "B"}}, "branches": {"refs/remotes/origin/main": "T", "refs/remotes/backup/main": "T"}},
+  "ref": "forge.example/test/checkout#41",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"by_harness\":{\"t3\":{\"cross_family_high_risk\":true}}}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "harness": "t3", "review_base": "T", "run": "review", "result": "clean", "args": [], "expect": {"rc": 0, "result": "clean", "range": "{B}..{H}", "text": "review complete", "messages": ["(merge-base)", "preferences.prod_remote"]}, "messages": ["(merge-base)", "preferences.prod_remote", "cannot verify --base"]},
+    {"event": "land-check", "harness": "t3", "expect": {"rc": 3, "messages": ["preferences.prod_remote"]}, "messages": ["preferences.prod_remote", "land now"]}
+  ]
+}

@@ -61,9 +61,12 @@ class GateFuzzTests(unittest.TestCase):
         cases = [(levels, story) for name, levels, story in gate_fuzz.variants(ROOT, {gate_fuzz.INPUT})]
         self.assertEqual([levels for levels, _ in cases], [{gate_fuzz.INPUT: level} for level in gate_fuzz.INPUTS])
         stories = dict(zip(gate_fuzz.INPUTS, (story for _, story in cases), strict=True))
-        for shape in ("tree", "unfetched"):
+        for shape in ("tree", "blob", "unfetched", "missing-ref"):
             events = stories["head-" + shape]["events"]
             self.assertEqual([event.get("head_input") for event in events], [None, shape, shape, shape])
+        self.assertEqual([event.get("base_input") for event in stories["base-unfetched"]["events"]],
+                         [None, "unfetched", "unfetched", "unfetched"])
+        self.assertEqual(stories["undecodable-remote"]["non_utf8_remote"], ".")
         self.assertTrue(stories["non-utf8-path"]["non_utf8_path"])
         self.assertEqual([event["event"] for event in stories["non-utf8-path"]["events"]],
                          ["select", "report", "land-check"])

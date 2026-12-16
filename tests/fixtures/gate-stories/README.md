@@ -63,9 +63,15 @@ replay path. Both CLIs must complete each event.
   that is not valid UTF-8. Set `non_utf8_path: true` to commit a file whose
   name is not valid UTF-8 on top of the head; that commit becomes `H`.
   See [the unreadable target policy](input-unreadable-policy.json).
+  Set `non_utf8_remote` to a URL to add a remote whose name is not valid UTF-8.
+  See [the undecodable sole remote](target-undecodable-sole.json).
 - `topology.commits` maps each new name to a `policy` string and a `parent`.
-  Use a previously defined commit name or explicit `null` for an unrelated
-  root with the base tree. Set `topology.branches` to map remote-tracking
+  Use a previously defined commit name, a list of two or more for a merge, or
+  explicit `null` for an unrelated root with the base tree. See [the merged
+  target](target-advanced-base-merged.json). Set `topology.shallow` to a list
+  of commit names whose parents Git hides, as in a clone made with
+  `--depth=1`. See [the shallow clone](input-base-shallow.json).
+  Set `topology.branches` to map remote-tracking
   refs to commit names. A value starting with `refs/remotes/` makes a
   symbolic ref. A null value deletes the ref itself.
   See [release siblings](target-release-siblings.json).
@@ -92,9 +98,16 @@ replay path. Both CLIs must complete each event.
   commit name of the forge's base branch tip. It is independent of the
   review base. Landing also writes a receipt.
   Use `infer_base: true` on `land-check` to omit `--base` and retain `--head`.
-  Set `head_input` on a command event to pass the head's tree (`tree`) or a
-  full SHA the checkout lacks (`unfetched`) as `--head`.
-  See [the tree head](input-head-tree.json).
+  Set `head_input` on a command event to pass the head's tree (`tree`), the
+  blob of its `index.txt` (`blob`), a full SHA the checkout lacks
+  (`unfetched`) or a ref that does not exist (`missing-ref`) as `--head`.
+  See [the tree head](input-head-tree.json). Set `base_input` to `tree` or
+  `unfetched` to pass the review base the same way as `--base`.
+  See [the unresolved base](input-base-unresolved.json).
+  Set `missing_objects` on an event to revisions of loose objects to delete
+  from the checkout before it runs, such as `{B}:.agents/orchestration.md`
+  or `{B}:` for the base's root tree.
+  See [the missing policy file](target-missing-object.json).
 - An event's `messages` lists substrings to look for in combined stdout and
   stderr. Set `expect.messages` to the matching entries in list order.
   Use an empty expected list to check that none appear. Include enough of

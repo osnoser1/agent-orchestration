@@ -66,8 +66,10 @@ REFS = ("example#7", "github.com/team/example#7",
         "https://github.com/team/example/pull/7", "https://github.com/team/example/issues/7")
 RUNS = ("final", RAW_RUN, ENCODED_RUN, "initial")
 ORDERS = ("interposed", "seed", "late-negative", "retry")
-# Inputs that target fact gathering cannot resolve. See the input-* stories.
-INPUTS = ("head-tree", "head-unfetched", "non-utf8-path", "no-remote", "unreadable-policy")
+# Inputs that target fact gathering cannot resolve. See the input-* stories. Inputs on which the
+# base's land-check raises, such as missing target objects, have stories that stop at review-round.
+INPUTS = ("head-tree", "head-blob", "head-unfetched", "head-missing-ref", "base-unfetched", "non-utf8-path",
+          "no-remote", "undecodable-remote", "unreadable-policy")
 
 
 def changed_modules(root, start, changed):
@@ -145,9 +147,9 @@ def linked_variants(root, active):
 
 def input_story(seed, level):
     """Give the target seed's select, report and land-check one input that target facts cannot resolve."""
-    if level in ("head-tree", "head-unfetched"):
-        shape = level.removeprefix("head-")
-        return dict(seed, events=[event if event["event"] == "scope" else dict(event, head_input=shape)
+    if level.startswith(("head-", "base-")):
+        field, shape = level.split("-", 1)
+        return dict(seed, events=[event if event["event"] == "scope" else dict(event, **{f"{field}_input": shape})
                                   for event in seed["events"]])
     if level == "non-utf8-path":
         # Scope cannot record a path that is not valid UTF-8 on either tree, so the variant starts at select.
@@ -156,6 +158,9 @@ def input_story(seed, level):
         # As in target-local: no remote and no remote-tracking refs.
         refs = {ref: None for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main")}
         return dict(seed, topology=dict(seed["topology"], remotes={}, branches=refs))
+    if level == "undecodable-remote":
+        # A second remote whose name is not valid UTF-8 beside origin.
+        return dict(seed, non_utf8_remote=".")
     if level == "unreadable-policy":
         return dict(seed, unreadable_target_policy=True, head_policy=seed["target_policy"])
     raise ValueError(f"unknown input {level}")
