@@ -219,7 +219,7 @@ class Totality(unittest.TestCase):
                                      ("empty", "", "--head is empty")):
             asked = gate.project_head("origin", "/repo", value, shape)
             self.assertEqual((asked.reason, asked.resolve, asked.fix, asked.ask),
-                             (reason, "", "", "set REVIEW_HEAD to the reviewed commit SHA"))
+                             (reason, "", "", "set REVIEW_HEAD to the current PR head SHA"))
         self.assertEqual(gate.project_remote([], None, (), {}, None, "/repo", None, (tree, "tree")).kind, "no-remote")
 
     def test_gather_turns_a_failure_into_an_unknown_target(self):
@@ -427,7 +427,7 @@ class Consumers(unittest.TestCase):
 
     def test_failure_input_holds_print_commands_that_parse(self):
         root, parser = Path(__file__).resolve().parents[1], orch.build_parser()
-        asked = "${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}"
+        asked = "${REVIEW_HEAD:?set REVIEW_HEAD to the current PR head SHA}"
         heads = {"head-tree": asked, "head-blob": asked, "head-missing-ref": asked, "head-empty": asked,
                  "head-unfetched": asked, "non-utf8-path": None}
         setups = {"head-tree": "REVIEW_HEAD=$(commit=$(git -C", "head-missing-ref": "REVIEW_HEAD=$(git -C"}
