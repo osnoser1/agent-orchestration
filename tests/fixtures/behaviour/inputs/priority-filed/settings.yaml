@@ -1,0 +1,4 @@
+version: 1
+preferences:
+  retro: {max_groups_per_day: 1}
+providers: []

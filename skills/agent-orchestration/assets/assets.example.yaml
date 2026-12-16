@@ -238,6 +238,11 @@ preferences:
     retire: advise
     min_idle_hours: 24
     advise_over: 20
+  priority:
+    enabled: true
+    default_reach: repo  # repo | skill
+    skill_reach: 2  # minimum reach count for skill-wide issues
+    thresholds: {P0: 20, P1: 10, P2: 5}  # backlog scores
   retro:
     advise_on_land: true
     advise_on_item_done: true

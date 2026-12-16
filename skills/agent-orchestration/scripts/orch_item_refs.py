@@ -73,7 +73,7 @@ def _github_graphql(core, repo, query, timeout, *variables, strict=False):
 
 def _github_states(core, repo, numbers, timeout):
     """One GraphQL query per batch. Return known states, even in a partial response."""
-    fields = " ".join(f"r{n}: issueOrPullRequest(number:{n}) {{ ... on Issue {{ issueState: state createdAt }} "
+    fields = " ".join(f"r{n}: issueOrPullRequest(number:{n}) {{ ... on Issue {{ issueState: state createdAt body }} "
                       "... on PullRequest { pullState: state } }" for n in numbers)
     query = "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) { " + fields + " } }"
     nodes = _github_graphql(core, repo, query, timeout)
@@ -83,6 +83,8 @@ def _github_states(core, repo, numbers, timeout):
         state = node.get("pullState") or node.get("issueState")
         if state in ("OPEN", "CLOSED", "MERGED"):
             result[n] = {"state": state.lower()}
+            if isinstance(body := node.get("body"), str):
+                result[n]["priority_fields"] = core._sibling_module("orch_backlog").issue_fields(body)
             if isinstance(created := node.get("createdAt"), str):
                 result[n]["created_at"] = created
     return result
@@ -200,7 +202,8 @@ def _open_issues(core, repo, timeout, oldest=None):
             if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str):
                 return None, False
             signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
-            issues[str(number)] = {"state": "open", "created_at": node.get("createdAt"), "signatures": signatures}
+            issues[str(number)] = {"state": "open", "created_at": node.get("createdAt"), "signatures": signatures,
+                                   "priority_fields": core._sibling_module("orch_backlog").issue_fields(body)}
         if not info["hasNextPage"]:
             break
         cursor = info.get("endCursor")

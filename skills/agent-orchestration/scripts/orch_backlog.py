@@ -17,6 +17,47 @@ _SECONDS_PER_DAY = 86400
 _CLOSED_STATES = ("closed", "merged")
 _VERIFY_ISSUE_STATE = "add issue refs to a plan and run orch.py board --reconcile"
 _LEVELS = {"low": 1, "medium": 2, "high": 3}
+_ISSUE_FIELDS = re.compile(r"^[ \t]*(Priority|Reach|Recurs|Effort):[ \t]*([^\r\n]*)$", re.I | re.M)
+_PRIORITY_DEFAULTS = {"enabled": True, "default_reach": "repo", "skill_reach": 2,
+                      "thresholds": {"P0": 20, "P1": 10, "P2": 5}}
+
+def issue_fields(body):
+    """Keep only unambiguous supported values, never issue body text."""
+    found = defaultdict(list)
+    if isinstance(body, str):
+        for match in _ISSUE_FIELDS.finditer(body):
+            found[match[1].lower()].append(match[2].strip().lower())
+    allowed = {"priority": {"p0", "p1", "p2", "p3"}, "reach": {"skill", "repo"},
+               "recurs": {"by-design"}, "effort": {"s", "m", "l"}}
+    return {key: values[0] for key, values in found.items() if len(values) == 1 and values[0] in allowed[key]}
+
+def priority_valid(key, value):
+    return ((key == "enabled" and type(value) is bool)
+            or (key == "default_reach" and value in ("repo", "skill"))
+            or (key == "skill_reach" and type(value) is int and 1 < value <= 1000)
+            or (key == "thresholds" and isinstance(value, dict) and value.keys() <= {"P0", "P1", "P2"}
+                and all(positive_number(v) and v <= 1e100 for v in value.values())))
+
+def priority_config(core, assets, policy):
+    cfg = dict(_PRIORITY_DEFAULTS)
+    project = core._map(policy.get("Priority"))
+    invalid = False
+    local_values = {"enabled": core._preference(assets, "priority.enabled"),
+                    "default_reach": core._preference(assets, "priority.default_reach"),
+                    "skill_reach": core._preference(assets, "priority.skill_reach"),
+                    "thresholds": core._preference(assets, "priority.thresholds")}
+    for source in (local_values, project):
+        for key in cfg:
+            value = source.get(key)
+            if value is not None and not priority_valid(key, value):
+                invalid = True
+            elif value is not None:
+                cfg[key] = {**cfg[key], **value} if key == "thresholds" else value
+    levels = cfg["thresholds"]
+    if invalid or not levels["P0"] >= levels["P1"] >= levels["P2"]:
+        cfg["enabled"] = False
+    return cfg
+
 _COST = re.compile(r"\b(effort|risk)\s*[:=]\s*(low|medium|high)\b", re.I)
 _PRIORITY = re.compile(r"\bP[0-3]\b", re.I)
 _NUMBER = r"[1-9][0-9]{0,9}"
@@ -24,19 +65,15 @@ _ISSUE = re.compile(rf"(?:(?P<repo>[\w.-]+/[\w.-]+)#|#)(?P<number>{_NUMBER})")
 _LEGACY_ISSUE = re.compile(rf"https:-github\.com-(?P<repo>[\w.-]+)-issues-(?P<number>{_NUMBER})", re.I)
 _LEGACY_QUALIFIED = re.compile(rf"(?P<repo>[\w.-]+)#(?P<number>{_NUMBER})")
 
-
 def positive_number(value):
     return type(value) in (int, float) and 0 < value <= sys.float_info.max
-
 
 def valid_weights(weights):
     return (isinstance(weights, dict) and weights.keys() <= WEIGHTS.keys()
             and all(type(v) in (int, float) and (v == 0 or positive_number(v)) for v in weights.values()))
 
-
 def positive_int(value):
     return type(value) is int and value > 0
-
 
 def preference_errors(core, assets):
     fields = (
@@ -47,9 +84,16 @@ def preference_errors(core, assets):
         ("weights", core._preference(assets, "backlog.weights"), valid_weights,
          "map of recurrence, blocking, severity and reach to non-negative finite numbers"),
     )
-    return [f"assets preferences.backlog.{key}: expected {expected}"
-            for key, value, valid, expected in fields if value is not None and not valid(value)]
-
+    errors = [f"assets preferences.backlog.{key}: expected {expected}"
+              for key, value, valid, expected in fields if value is not None and not valid(value)]
+    values = {"enabled": core._preference(assets, "priority.enabled"),
+              "default_reach": core._preference(assets, "priority.default_reach"),
+              "skill_reach": core._preference(assets, "priority.skill_reach"),
+              "thresholds": core._preference(assets, "priority.thresholds")}
+    for key, value in values.items():
+        if value is not None and not priority_valid(key, value):
+            errors.append(f"assets preferences.priority.{key}: invalid value; fix the setting and rerun orch.py check")
+    return errors
 
 def issue_ref(core, raw, *, legacy=False):
     if not isinstance(raw, str):
@@ -69,21 +113,17 @@ def issue_ref(core, raw, *, legacy=False):
         return None
     return (repo.casefold() if repo else None, int(number)) if int(number) < 2**31 else None
 
-
 def _stored_issue(raw):
     return "#" + raw if isinstance(raw, str) and re.fullmatch(_NUMBER, raw) else raw
-
 
 def _failure(row):
     return row.get("event") == "failure" or (
         row.get("event") == "complete" and (row.get("outcome") in ("failed", "quota", "stall", "rework") or bool(row.get("failure_class"))))
 
-
 def _group(row):
     category, component = row.get("category"), row.get("component") or "project"
     if isinstance(category, str) and category not in ("unknown", "other") and isinstance(component, str):
         return category, component
-
 
 def _remember_first(mapping, key, value):
     if key not in mapping or value < mapping[key]:
@@ -110,6 +150,9 @@ class Item:
     effort: int = 0
     risk: int = 0
     score: float = 0
+    level_score: float = 0
+    neutral_effort: bool = False
+    priority_config: dict = field(default_factory=dict)
     reasons: tuple = ()
     opened: object = None
     qualified: str = ""
@@ -117,6 +160,11 @@ class Item:
     window_count: int = 0
     last_seen: object = None
     closed_ref: str = ""
+    filed_priority: str = ""
+    issue_reach: str = ""
+    by_design: bool = False
+    structural_added: bool = False
+    skill_reach: int = 0
 
     def can_dispatch(self):
         return (not (self.stale_state or self.dispatched or self.owner_held)
@@ -144,10 +192,12 @@ class Item:
     def finish(self, weights):
         full, delta = self._extra_reviews()
         blocking = len(self.blocked) + full + delta + self.escalation + len(self.owners)
-        reach = len(self.repos) + len(self.threads)
+        reach = max(len(self.repos), self.skill_reach) + len(self.threads)
+        effort = self.effort or (2 if self.neutral_effort else 1)
         self.score = math.fsum(value * weights[key] for key, value in (
             ("recurrence", self.recurrence), ("blocking", blocking), ("severity", self.priority), ("reach", reach)
-        )) / ((self.effort or 1) * (self.risk or 1))
+        )) / (effort * (self.risk or 1))
+        self.level_score = self.score * effort / 2
         reasons = (
             (weights["blocking"] * len(self.blocked), f"blocks {len(self.blocked)} item(s)/PR(s)"),
             (weights["blocking"] * full, f"{full} extra full review(s)"),
@@ -162,17 +212,22 @@ class Item:
 
 
 class Backlog:
-    def __init__(self, core, assets, ap, now, *, repo):
+    def __init__(self, core, assets, ap, now, *, repo, policy=None):
         self.core, self.now = core, now
         self.aliases = core._repo_aliases(assets)
         self.options = core._board_options(assets, {})
         self.target = self.repo(repo)
+        self.priority_config = priority_config(core, assets, policy or {})
+        self.global_priority_config = priority_config(core, assets, {})
+        self.policy_repo = self.repo((policy or {}).get("_priority_repo"))
+        self.policy_forge = (policy or {}).get("_priority_forge")
         upstream = core._sibling_module("orch_retro_upstream")
         self.routes = upstream.component_routes(core, upstream.configured_repos(core, assets), self.aliases)
         self.forge_target = core._forge_repo(repo)
         self.signals, self.closed_signatures = {}, {}
         self.signatures = {}
         self.opened = {}
+        self.issue_metadata = {}
         self.missing = {}
         self.states = self._cached_states(ap)
         self.state_repos = defaultdict(list)
@@ -230,6 +285,7 @@ class Backlog:
                 created = self.core._ts({"ts": entry.get("created_at")}, require_offset=True)
                 if state == "open":
                     self.opened[identity] = created if created and created <= self.now else None
+                self.issue_metadata[identity] = self.core._map(entry.get("priority_fields"))
                 signal.index_cached_signatures(self, entry, identity)
         return observations
 
@@ -349,6 +405,21 @@ class Backlog:
         if qualified:
             item.qualified = qualified
             item.opened = self.opened.get((qualified, item.ref[1]))
+            item.priority_config = self.core._sibling_module("orch_backlog_board").item_config(self, item)
+            if item.priority_config["enabled"]:
+                raw = self.issue_metadata.get((qualified, item.ref[1]), {})
+                fields = issue_fields("\n".join(f"{key}: {value}" for key, value in raw.items()
+                                                 if isinstance(key, str) and isinstance(value, str)))
+                filed = fields.get("priority", "").upper()
+                if filed in ("P0", "P1", "P2", "P3"):
+                    item.filed_priority = filed
+                    item.metadata({"severity": filed})
+                item.issue_reach = fields.get("reach") or item.priority_config["default_reach"]
+                item.skill_reach = item.priority_config["skill_reach"] if item.issue_reach == "skill" else 0
+                item.by_design = fields.get("recurs") == "by-design"
+                effort = {"s": "low", "m": "medium", "l": "high"}.get(fields.get("effort"))
+                if effort:
+                    item.metadata({"effort": effort})
         if state is None:
             self.missing[item.ref] = qualified
         else:
@@ -617,14 +688,35 @@ class Backlog:
         items = [item for key, item in self.items.items() if (not self.target or key[0] == self.target)
                  and (not plan or plan in item.scope)]
         for item in items:
+            item.neutral_effort = item.priority_config.get("enabled", self.global_priority_config["enabled"])
+            if item.by_design and not item.structural_added:
+                item.recurrence += self.threshold
+                item.occurrences += self.threshold
+                item.structural_added = True
             item.finish(self.weights)
+        if any(item.priority_config.get("enabled", self.global_priority_config["enabled"]) for item in items):
+            level = self.core._sibling_module("orch_backlog_board").effective_priority
+            return sorted(items, key=lambda item: (level(item, item.priority_config or self.global_priority_config) or "P3", -item.score, item.ref[1], item.ref[0]))
         return sorted(items, key=lambda item: (-item.score, item.ref[1], item.ref[0]))
 
-
-def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=None, plans=None):
-    backlog = Backlog(core, assets, ap, now, repo=repo)
+def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=None, plans=None, policy=None):
+    if policy is None:
+        policy_root = core._opt_str(a, "repo_dir")
+        if getattr(a, "cmd", "") == "board":
+            policy_root = policy_root or core._opt_str(a, "repo")
+        _, source = core._policy_module._selected_repo_policy(core, policy_root or core._default_repo_dir(), check_fs=False)
+        if source.get("read_error"):
+            raise core._policy_module.PolicyReadError(policy_root)
+        policy = {key: value for key, value in source["parsed"].items() if value is not None}
+        policy["_priority_repo"] = core._log_repo(None, core._repo_aliases(assets), policy_root)
+        rc, url = core._git(policy_root or core._default_repo_dir(), "remote", "get-url", "origin")
+        remote = core._landing_remote_repo(url.strip()) if not rc else None
+        policy["_priority_forge"] = core._forge_repo(remote.removeprefix("github.com/")) if remote and remote.startswith("github.com/") else None
+        if "Priority" in source.get("invalid_fields", ()):
+            policy["Priority"] = {"enabled": False}
+    backlog = Backlog(core, assets, ap, now, repo=repo, policy=policy)
     if plans is None:
-        plans = _load_plans(core, a, ap)
+        plans = core._sibling_module("orch_backlog_board").load_plans(core, a, ap)
     if extra_plan:
         name, (plan, _) = extra_plan
         if name not in plans or os.path.realpath(plans[name][0]["path"]) != plan["path"]:
@@ -639,35 +731,6 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
     backlog.add_ledger(entries, closed=closed)
     return backlog
 
-
-def _load_plans(core, a, ap):
-    path = core._plans_dir(a, ap)
-    try:
-        names = os.listdir(path)
-    except FileNotFoundError:
-        names = []
-    plans = {}
-    for name, plan_file, snapshot_file in core._board_paths(path, names):
-        if plan_file:
-            try:
-                plan = core.read_pause_plan(plan_file)
-                snapshot = core._read_snapshot(snapshot_file) if snapshot_file else {}
-            except FileNotFoundError:
-                continue
-            plans[name] = plan, snapshot
-    return plans
-
-def _line(item, *, quiet=False):
-    label = f"#{item.ref[1]}: " + ("unverified, " if item.stale_state else "")
-    if quiet:
-        label += "quiet, "
-    if item.signatures and item.occurrences:
-        link = f"https://github.com/{item.qualified}/issues/{item.ref[1]}"
-        return (label + f"{item.window_count} occurrence(s), decay {item.recurrence:.2f}, "
-                f"last seen {item.last_seen.isoformat()} | {link}")
-    return label + (", ".join(item.reasons) if item.reasons else "no ranking signals")
-
-
 def backlog_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -676,113 +739,47 @@ def backlog_cmd(core, a):
     try:
         if a.plan:
             path = core._item_path(a, a.plan, ap)
-            plan = core.read_pause_plan(path)
+            try:
+                plan = core.read_pause_plan(path)
+            except (OSError, UnicodeError) as exc:
+                raise core._sibling_module("orch_backlog_board").PlanReadError(path) from exc
             name = os.path.basename(path).removesuffix(".md")
             extra_plan = name, (plan, {})
         backlog = load(core, a, core._assets_at(ap), ap, now, repo=a.repo,
                        extra_plan=extra_plan)
-    except (OSError, ValueError, core.PauseStateError):
+    except core._sibling_module("orch_backlog_board").PlanReadError as exc:
+        try:
+            probe = load(core, a, core._assets_at(ap), ap, now, repo=a.repo, plans={}, entries=[])
+            disabled = not core._sibling_module("orch_backlog_board").target_config(probe)["enabled"]
+        except (OSError, ValueError, core.PauseStateError, core._policy_module.PolicyReadError):
+            disabled = False
+        if disabled:
+            print("note: unable to read backlog evidence; check access to the assets, plans and ledger")
+            core._action("none")
+            return 1
+        command = core._orch_command(a, "backlog", "--repo", a.repo, preserve=("repo_dir", "plan", "assets", "ledger", "plans_dir", "now"))
+        core._action(f"restore access to plan {core.shlex.quote(str(exc))}; rerun {command}")
+        return 1
+    except (OSError, ValueError, core.PauseStateError, core._policy_module.PolicyReadError):
         print("note: unable to read backlog evidence; check access to the assets, plans and ledger")
         core._action("none")
         return 1
     ranked = backlog.ranked(name)
     note = backlog.state_note(ranked, plan=name)
-    diagnostics = list(core._capped(missing_notes(core, a, backlog, ranked, plan=name), limit=3))
+    diagnostics = list(core._capped(core._sibling_module("orch_backlog_board").missing_notes(core, a, backlog, ranked, plan=name), limit=3))
     notes = ([note] if note else []) + diagnostics
     for line in notes:
-        if not core._FULL and len(line) > core.PLAN_LINE_MAX - len("note: "):
+        if not core._sibling_module("orch_backlog_board").target_config(backlog)["enabled"] and not core._FULL and len(line) > core.PLAN_LINE_MAX - len("note: "):
             line = "rerun backlog with --full to show all missing forge refs and reconciliation commands"
         print("note: " + line)
-    for line in core._capped((_line(item, quiet=backlog.quiet(item)) for item in ranked), limit=core.CAP - len(notes)):
+    for line in core._capped((core._sibling_module("orch_backlog_board")._line(item, quiet=backlog.quiet(item)) for item in ranked), limit=core.CAP - len(notes)):
         print(line)
     number = next((item.ref[1] for item in ranked if item.can_dispatch()), None)
     core._action(f"dispatch #{number} next" if number is not None else "none")
     return 0
 
-
-def missing_notes(core, a, backlog, ranked, *, plan=None):
-    scoped = {item.ref for item in ranked}
-    qualified, unqualified = defaultdict(list), []
-    for key, repo in sorted(backlog.missing.items()):
-        if key not in scoped and (plan or key[0] != backlog.target):
-            continue
-        if repo:
-            qualified[repo].append(f"{repo}#{key[1]}")
-        else:
-            unqualified.append(f"#{key[1]}")
-    for repo, refs in sorted(qualified.items()):
-        command = core._orch_command(a, "board", "--reconcile", "--forge-repo", repo,
-                                     preserve=("assets", "ledger", "plans_dir", "now"))
-        yield "missing forge observation for " + ", ".join(refs) + "; run " + command
-    if unqualified:
-        yield ("missing forge observation for " + ", ".join(unqualified)
-               + "; run orch.py board --reconcile --forge-repo <owner/repo> for the repository")
-
-
-def _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo):
-    forge = core._sibling_module("orch_item_refs")
-    repos = {repo} if repo else {name for plan, _ in plans.values() if (name := core._plan_repo(plan, options))}
-    has_signals = any(row.get("signature") for _, row in entries)
-    if not repos and has_signals:
-        rc, remote = core._git(a.repo or core._default_repo_dir(), "remote", "get-url", "origin")
-        if not rc and (identity := core._landing_remote_repo(remote.strip())) and identity.startswith("github.com/"):
-            if inferred := core._forge_repo(identity.removeprefix("github.com/")):
-                repos.add(inferred)
-    wanted = defaultdict(set)
-    aliases = core._repo_aliases(assets)
-    by_name = defaultdict(set)
-    for name in repos:
-        by_name[core._alias_repo(core._repo_key(name), aliases).casefold()].add(name)
-    for _, row in entries:
-        if (stamp := core._ts(row)) and stamp <= now and (
-                parsed := issue_ref(core, _stored_issue(row.get("issue")), legacy=True)):
-            qualified, number = parsed
-            raw_repo = row.get("repo")
-            alias = core._alias_repo(core._repo_key(raw_repo), aliases).casefold() if isinstance(raw_repo, str) else None
-            candidates = by_name.get(alias, ())
-            qualified = core._forge_repo(qualified) or (next(iter(candidates)) if len(candidates) == 1 else None)
-            if qualified and (not repo or qualified == repo):
-                wanted[qualified].add(number)
-    states = core._forge_states(wanted, options, ap, now)
-    missing = [f"{name}#{n}" for name, numbers in sorted(wanted.items()) for n in sorted(numbers)
-               if (name, n) not in states]
-    repos.update(wanted)
-    missing_repos = forge.reconcile_issue_signatures(core, ap, options, now, repos, core._sibling_module("orch_friction_signal").oldest_in_window(core, assets, now, entries, BLOCKING_WINDOW_DAYS)) if repo or has_signals else set()
-    return [*sorted(missing_repos),
-            *(["forge reconciliation incomplete for " + ", ".join(missing)] if missing else [])]
-
-
-def board_ranking(core, a, assets, ap, now, options, plans):
-    repo = core._forge_repo(core._opt_str(a, "forge_repo"))
-    ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    entries = core._sibling_module("orch_selection_history").ranking_rows(
-        core, ledger, backlog=True, cache_writes=getattr(a, "_read_only_query", False) is not True)
-    notes = _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo) if (
-        a.reconcile or options["reconcile"]) else []
-    backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, plans=plans)
-    ranked = backlog.ranked()
-    items = [(f"https://github.com/{item.qualified}/issues/{item.ref[1]}" if item.qualified
-              else f"{item.ref[0]}#{item.ref[1]}", item, False) for item in ranked if item.window_count > 1]
-    for signature, item in backlog.signals.items():
-        if item.window_count >= (1 if item.closed_ref else min(2, backlog.threshold)):
-            item.finish(backlog.weights)
-            items.append((signature, item, True))
-    items.sort(key=lambda entry: (-entry[1].score, -entry[1].last_seen.timestamp(), entry[0]))
-    lines = []
-    for label, item, _ in items[:3]:
-        detail = f" | {item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
-        if not core._FULL:
-            label = core._shown(label, core.PLAN_LINE_MAX - len("recurring: " + detail))
-        lines.append("recurring: " + label + detail)
-    quiet = [f"{item.qualified}#{item.ref[1]}" for item in ranked if item.qualified and backlog.quiet(item)]
-    if quiet:
-        lines.append("quiet: " + ", ".join(quiet[:3]) + (f" (+{len(quiet) - 3} more)" if len(quiet) > 3 else ""))
-    proposal = next(((label, item.closed_ref) for label, item, unmatched in items
-                     if unmatched and item.window_count >= (1 if item.closed_ref else backlog.threshold)), None)
-    return lines, notes, proposal, entries
-
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):
-    with suppress(OSError, ValueError, core.PauseStateError):
+    with suppress(OSError, ValueError, core.PauseStateError, core._policy_module.PolicyReadError):
         backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, closed=core._closed_issues(a))
         ranked = backlog.ranked()
         note = backlog.state_note(ranked)
@@ -790,7 +787,7 @@ def retro_advice(core, a, assets, ap, now, repo, entries, rows):
             matches = {key for row in rows if not row.get("issue") and (key := backlog.match(row, row["line"]))}
             top = ranked[0]
             label = f"#{top.ref[1]}" + (" (unverified)" if top.stale_state else "")
-            reference = "backlog: " + (_line(top) if core._FULL else label)
+            reference = "backlog: " + (core._sibling_module("orch_backlog_board")._line(top) if core._FULL else label)
             if top.stale_state and not core._FULL:
                 return f"{reference}; {_VERIFY_ISSUE_STATE}"
             if match := next((item for item in ranked if not item.stale_state and item.ref in matches), None):

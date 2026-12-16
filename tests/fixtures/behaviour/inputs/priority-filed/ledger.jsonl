@@ -1,0 +1,12 @@
+{"event": "filing", "repo": "example", "ref": "group", "issue": "#7", "severity": "P3", "rows": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "ts": "2026-11-20T10:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-1", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-2", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-3", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-4", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-5", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-6", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-7", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-8", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-9", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "friction", "repo": "example", "issue": "#7", "ref": "PR-10", "severity": "P3", "ts": "2026-11-20T20:00:00Z"}
+{"event": "dispatch", "repo": "example", "ref": "#8", "ts": "2026-11-20T20:30:00Z"}

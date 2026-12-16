@@ -725,7 +725,7 @@ def board_cmd(core, a):
         view.parts.append("send the listed daily nudges" if a.nudge else "claim nudges with " + claim)
     notes = [core._FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in view.plans.values()) else []
     notes.extend([nudge_note] if nudge_note else [])
-    backlog = core._sibling_module("orch_backlog")
+    backlog = core._sibling_module("orch_backlog_board")
     try:
         lines, ranking_notes, proposal, entries = backlog.board_ranking(core, a, assets, ap, now, options, records)
         view = view._replace(backlog=tuple(lines), proposal=proposal, entries=tuple(entries))
