@@ -23,9 +23,9 @@ def authorizes(identity):
     return identity.relation is c.SameItem.SAME
 
 
-def same_item(request: c.Row, candidate: c.Row) -> c.Identity:
+def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
     """The first argument supplies the requested project and its verified aliases."""
-    a, b = request, candidate
+    a, b = request.row, candidate.row
     if set(a.keys).isdisjoint(b.keys):
         return DISTINCT
     if not a.project or not b.project:
@@ -149,10 +149,10 @@ class Scope:
                 if pair not in self.lineages:
                     self.lineages[pair] = _lineage(core, change.root, row, self.head)
                 facts = replace(facts, on_lineage=self.lineages[pair])
-        identity = same_item(self.request, facts)
+        identity = same_item(c.Request(self.request), c.Candidate(facts))
         if identity == DISTINCT:
             for linked in self.linked:
-                identity = same_item(linked, facts)
+                identity = same_item(c.Request(linked), c.Candidate(facts))
                 if identity != DISTINCT:
                     break
         self.identities[marker] = row, identity
@@ -215,7 +215,8 @@ class Scope:
                                or cap.ordinary_rounds(unique.values(), options) >= limit)
         controls = self.conflicts or (self.uncertain if self.restricted else ())
         clear = c.Inapplicable()
-        result = gate.combine(c.Evaluation(answer, clear, clear, clear, clear, tuple(controls)))
+        operation = c.Operation.LAND if self.change.args.cmd == "land-check" else c.Operation.SELECT
+        result = gate.combine(c.Evaluation(answer, clear, clear, clear, clear, tuple(controls), operation))
         self.blocked = isinstance(result, c.GateHold)
         return answer
 

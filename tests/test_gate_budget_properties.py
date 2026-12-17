@@ -61,7 +61,7 @@ class IdentityProperties(unittest.TestCase):
     def test_cross_product(self):
         killed = set()
         for assignment, a, b, expected in samples():
-            identity = scope.same_item(a, b)
+            identity = scope.same_item(c.Request(a), c.Candidate(b))
             actual = "conflict" if isinstance(identity.reason, c.LabelConflict) else identity.relation.value
             if actual != expected:
                 self.fail((SEED, assignment, a, b, expected, actual))
