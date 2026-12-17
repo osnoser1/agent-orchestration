@@ -374,7 +374,7 @@ def _usage_history(core, a, ledger, role, last, assets_path):
             return 1
     else:
         lines = module.report(rows, a.hide_amounts, core._capped, by=a.by)
-    if core._sibling_module("orch_runtime_evidence").signals(runtime_rows, core.get_now(core._opt_str(a, "now"))):
+    if core._sibling_module("orch_runtime_signals").signals(runtime_rows, core.get_now(core._opt_str(a, "now"))):
         print("advisory: runtime evidence needs review; run " + core._orch_command(a, "runtime-evidence", "--ledger", ledger))
     actions = _history_tier_actions(core, a, assets_path, ledger, rows)
     if actions:
