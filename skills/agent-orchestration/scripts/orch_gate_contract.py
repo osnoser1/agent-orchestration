@@ -2,8 +2,35 @@
 
 from dataclasses import dataclass, fields
 from enum import Enum, auto
-import re
 from typing import Protocol, get_args, get_origin
+
+
+class IdentityValue(str):
+    """Opaque data. Renderers quote it when constructing a shell argument."""
+
+    __slots__ = ()
+
+    def __new__(cls, value):
+        if not isinstance(value, str):
+            raise TypeError("expected text")
+        if not value.strip() or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value):
+            raise ValueError("empty identity or control character")
+        return super().__new__(cls, value)
+
+
+class ProjectLabel(IdentityValue):
+    __slots__ = ()
+
+
+def _typed_data(value, expected):
+    if get_origin(expected) is tuple and type(value) is tuple:
+        element, _ = get_args(expected)
+        return tuple(_typed_data(item, element) for item in value)
+    if isinstance(value, str):
+        for kind in get_args(expected) or (expected,):
+            if kind in (IdentityValue, ProjectLabel):
+                return kind(value)
+    return value
 
 
 def _matches(value, expected):
@@ -24,52 +51,44 @@ class _Record:
 
     def __post_init__(self):
         for field in fields(self):
+            value = getattr(self, field.name)
+            data = _typed_data(value, field.type)
+            if data is not value:
+                object.__setattr__(self, field.name, data)
             if not _matches(getattr(self, field.name), field.type):
                 raise TypeError(f"invalid gate fact: {field.name}")
 
 
-class _Identifiers(_Record):
-    __slots__ = ()
-
-    def __post_init__(self):
-        super().__post_init__()
-        for field in fields(self):
-            value = getattr(self, field.name)
-            for part in value if type(value) is tuple else (value,):
-                if type(part) is str and not re.fullmatch(r"[\w./:@+#%=-]*", part):
-                    raise ValueError(f"expected identifier: {field.name}")
-
-
 @dataclass(frozen=True, slots=True)
 class Row(_Record):
-    project: str | None
-    keys: tuple[str, ...]
-    namespace: str | None = None
-    local_id: str | None = None
-    authority: str | None = None
-    repo_path: str | None = None
-    kind: str | None = None
+    project: ProjectLabel | None
+    keys: tuple[IdentityValue, ...]
+    namespace: IdentityValue | None = None
+    local_id: IdentityValue | None = None
+    authority: IdentityValue | None = None
+    repo_path: IdentityValue | None = None
+    kind: IdentityValue | None = None
     number: int | None = None
     project_verified: bool = False
     path_verified: bool = False
     kind_verified: bool = False
     on_lineage: bool | None = None
-    verified_aliases: tuple[str, ...] = ()
+    verified_aliases: tuple[ProjectLabel, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Supplied(_Record):
-    base: str | None = None
-    head: str | None = None
+    base: IdentityValue | None = None
+    head: IdentityValue | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Resolved(_Record):
-    target: str
-    tip: str | None
-    merge_base: str | None
-    head: str | None
-    tree: str | None
+    target: IdentityValue
+    tip: IdentityValue | None
+    merge_base: IdentityValue | None
+    head: IdentityValue | None
+    tree: IdentityValue | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,16 +114,16 @@ class Reason(Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class LabelConflict(_Identifiers):
-    requested: str
-    recorded: str
+class LabelConflict(_Record):
+    requested: ProjectLabel
+    recorded: ProjectLabel
 
 
 @dataclass(frozen=True, slots=True)
-class Identity(_Identifiers):
+class Identity(_Record):
     relation: SameItem
     reason: Reason | LabelConflict
-    verified_candidates: tuple[str, ...] = ()
+    verified_candidates: tuple[ProjectLabel, ...] = ()
 
     def __post_init__(self):
         super(Identity, self).__post_init__()
@@ -139,24 +158,24 @@ class Comparison(_Record):
 
 
 @dataclass(frozen=True, slots=True, order=True)
-class Key(_Identifiers):
-    kind: str
-    scope: tuple[str, ...]
-    origin: tuple[str, ...]
+class Key(_Record):
+    kind: IdentityValue
+    scope: tuple[IdentityValue, ...]
+    origin: tuple[IdentityValue, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Obligation(_Identifiers):
+class Obligation(_Record):
     key: Key
-    authority: str
+    authority: IdentityValue
     position: int
     requires: tuple[Key, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
-class GateEvidence(_Identifiers):
+class GateEvidence(_Record):
     key: Key
-    authority: str
+    authority: IdentityValue
     identity: Identity
 
 
@@ -240,13 +259,13 @@ class Phase(Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class Budget(_Identifiers):
+class Budget(_Record):
     count: int
     remaining: int
     phase: Phase
     denial: Blocker | None
-    attempt: str | None = None
-    consumed: tuple[str, ...] = ()
+    attempt: IdentityValue | None = None
+    consumed: tuple[IdentityValue, ...] = ()
     obligations: tuple[Obligation, ...] = ()
 
     @property
@@ -260,8 +279,8 @@ Answer = Inapplicable | Problem | Verified | Denied | Stop | Budget
 @dataclass(frozen=True, slots=True)
 class GateObservation(_Record):
     spend: Spend
-    family: str
-    eligible_families: tuple[str, ...]
+    family: IdentityValue
+    eligible_families: tuple[IdentityValue, ...]
     findings: tuple[Obligation, ...]
     checkout: str
     remote: str
