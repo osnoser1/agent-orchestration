@@ -55,10 +55,8 @@ class ReceiptFixture(TargetFixture):
             f"preferences: {{review: {{max_rounds: {maximum}}}}}\n", encoding="utf-8")
 
     def cli(self, command, *args, rc=0):
-        result = self.cli_runner(
-            SKILL / "scripts/orch.py", command, *args, "--catalog", str(self.catalog),
-            cwd=self.root, env=self.env, capture_output=True, text=True,
-        )
+        result = self.cli_runner(SKILL / "scripts/orch.py", command, *args, "--catalog", str(self.catalog),
+                                 cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
         return result.stdout
 
