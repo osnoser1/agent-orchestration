@@ -35,8 +35,10 @@ class _PlanGate:
         self.steps = ()
         self.replan = False
         self.action = None
+        self.reason = None
 
     def hold(self, reason, action=None):
+        self.reason = reason
         self.action = action
         return 3
 
@@ -67,7 +69,7 @@ def review_advisory(core, gate, a, error):
 
 def _checkout_range(core, a, root):
     base = core._review_commit(root, core._opt_str(a, "base"))
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    head = core._review_commit(root, core._opt_str(a, "head"))
     return (base, head) if base and head else None
 
 
@@ -207,7 +209,7 @@ def land_plan_cmd(core, a, landing_inputs, landing_policy, review_evidence, revi
     if isinstance(preflight, int):
         if gate.action:
             core._action(gate.action)
-        return 1
+        return 0 if gate.reason == "current-head-required" else 1
     policy = landing_policy(core, a, preflight)
     if isinstance(policy, int):
         if gate.action:

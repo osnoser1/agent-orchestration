@@ -116,10 +116,12 @@ class History:
             parents = self.parents(name, spec)
             self.git("checkout", "--detach", parents[0] if parents else self.base)
             policy.write_text(spec["policy"], encoding="utf-8")
-            self.git("add", ".agents/orchestration.md")
+            if "index" in spec:
+                (self.repo / "index.txt").write_text(spec["index"], encoding="utf-8")
+            self.git("add", ".agents/orchestration.md", "index.txt")
             tree = self.git("write-tree")
             self.names[name] = self.git("commit-tree", tree, *(arg for sha in parents for arg in ("-p", sha)), "-m", name)
-            self.git("restore", "--staged", "--worktree", ".agents/orchestration.md")
+            self.git("restore", "--staged", "--worktree", ".agents/orchestration.md", "index.txt")
             self.git("checkout", "--detach", self.head)
         if shallow := topology.get("shallow"):
             if not isinstance(shallow, list) or not all(name in self.names for name in shallow):
@@ -138,7 +140,7 @@ class History:
         for remote, spec in topology.get("advertised", {}).items():
             self.advertise(remote, spec)
         if rows := story.get("initial_rows"):
-            (cwd / "ledger.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            (cwd / "ledger.jsonl").write_text("".join(self.expand(json.dumps(row)) + "\n" for row in rows))
         self.actions = {}
         self.follow_dir = None
         self.cycles = {}
@@ -243,10 +245,10 @@ class History:
             self.base = self.git("rev-parse", "HEAD")
             self.git("cherry-pick", f"{previous}..{self.head}")
         elif kind == "amend":
-            (self.repo / "index.txt").write_text(event["head"] + "\n")
+            (self.repo / "index.txt").write_text(event.get("content", event["head"]) + "\n")
             self.git("commit", "--amend", "-am", event["head"])
         elif kind == "commit":
-            (self.repo / "index.txt").write_text(event["head"] + "\n")
+            (self.repo / "index.txt").write_text(event.get("content", event["head"]) + "\n")
             self.git("commit", "-am", event["head"])
         elif kind == "empty":
             self.git("commit", "--allow-empty", "-m", "empty")
@@ -259,6 +261,8 @@ class History:
     def head_input(self, event):
         """Return the `--head` value: the head commit, its tree, a blob, a full SHA the checkout lacks or a missing ref."""
         shape = event.get("head_input")
+        if "review_head" in event:
+            return self.names[event["review_head"]]
         if shape is None:
             return self.head
         if shape == "tree":
@@ -295,8 +299,18 @@ class History:
             raise ValueError(f"cwd is not supported on {event['event']} events with these fields")
         return where == "checkout"
 
+    @staticmethod
+    def landing_span(event, span):
+        if event.get("infer_base"):
+            span = span[2:]
+        return span[:-2] if event.get("omit_head") else span
+
     def arguments(self, event):
         kind = event["event"]
+        if "stage" in event:
+            (self.repo / "index.txt").write_text(event["stage"] + "\n")
+            self.git("add", "index.txt")
+            self.names[event["stage"]] = self.git("write-tree")
         if "checkout" in event:
             self.git("checkout", "--detach", self.names[event["checkout"]])
         if kind in ("merge", "automatic-merge", "rebase", "commit", "empty", "amend"):
@@ -330,7 +344,7 @@ class History:
         elif kind == "self-review":
             args = ["review-round", "--self", *repo, "--run-id", event["run"]]
         elif kind == "cap":
-            args = ["review-round", "--cap", *repo, *span]
+            args = ["review-round", "--cap", *repo, *(span[:2] if event.get("omit_head") else span)]
         elif kind == "dispatch" and event.get("role") == "implementer":
             args = ["dispatch-check", *repo, "--role", "implementer",
                     "--expected", "pool-a:engine-a@high", "--worker-run", event["run"]]
@@ -342,8 +356,7 @@ class History:
             args = ["--harness", "t3", "dispatch-check", "--expected", "pool-a:engine-a@high",
                     "--observed", "observed.json"]
         elif kind == "land-check":
-            if event.get("infer_base"):
-                span = span[2:]
+            span = self.landing_span(event, span)
             args = ["land-check", *checkout, "--risk", self.risk, *span, "--available", AVAILABLE]
             if target := event.get("forge_target"):
                 shutil.copy(self.inputs / "landing-adapter", self.cwd)

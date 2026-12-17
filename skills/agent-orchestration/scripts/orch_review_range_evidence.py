@@ -27,6 +27,19 @@ def dropped_base_merge(core, root, base, old_merges, new_merges):
 def _review_patch_id(core, root, base, head, *, files=None):
     if not core._review_commit(root, base) or not core._review_commit(root, head):
         return None
+    return patch_pair(root, base, head, files=files) or None
+
+
+def verbatim_patch_ids(root):
+    """Whether this Git has `patch-id --verbatim` (2.39+); asked only after a failed read."""
+    try:
+        return subprocess.run(["git", "patch-id", "--verbatim"], input=b"", cwd=root, capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def patch_pair(root, base, head, *, files=None):
+    """Verified endpoints only. An empty tuple means an empty diff, None a failed read."""
     try:
         diff = subprocess.run(
             ["git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
@@ -34,6 +47,8 @@ def _review_patch_id(core, root, base, head, *, files=None):
              "--submodule=short", "--ignore-submodules=none", base, head, "--"],
             cwd=root, capture_output=True, check=True,
         ).stdout
+        if not diff:
+            return ()
         # Stable patch IDs normally ignore whitespace. Verbatim mode retains it.
         out = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, cwd=root,
                              capture_output=True, check=True).stdout.split()

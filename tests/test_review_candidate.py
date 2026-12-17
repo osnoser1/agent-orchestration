@@ -117,6 +117,29 @@ class CandidateReviewTests(RetroWorkspace):
                 self.assertIn("orch.py land-check", out)
                 self.assertNotIn("review-round", out)
 
+    def test_replaying_after_commit_keeps_the_original_candidate_parent(self):
+        self.record()
+        self.git("commit", "-m", "candidate")
+        self.record()
+        rows = [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row.get("candidate_sha256")]
+        self.assertEqual([row["candidate_parent"] for row in rows], [self.parent])
+        self.assertIn("land now", self.orch(*self.land)[1])
+
+    def test_replay_after_restaging_preserves_proof_and_rejects_changed_evidence(self):
+        self.record()
+        original = [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row.get("candidate_sha256")]
+        self.git("commit", "-m", "candidate")
+        self.file.write_bytes(b"next")
+        self.git("add", self.file.name)
+        self.record()
+        for flag, value in (("--head", self.git("write-tree")), ("--evidence", "different")):
+            with self.subTest(flag=flag):
+                rc, out = self.orch(*self.review, flag, value)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("use the original result and evidence for review", out)
+        rows = [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row.get("candidate_sha256")]
+        self.assertEqual(rows, original)
+
     def test_recorded_after_commit(self):
         self.git("commit", "-m", "candidate")
         self.record()
@@ -126,9 +149,8 @@ class CandidateReviewTests(RetroWorkspace):
         other = self.root / "other"
         self.git("worktree", "add", "--detach", other, self.base)
         rc, out = self.orch(*self.review, "--repo-dir", other, "--repo-name", self.root.name)
-        self.assertEqual(rc, 0, out)
-        self.git("commit", "-m", "candidate")
-        self.held(reason="parent differs")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("stage the reviewed tree", out)
 
     def test_candidate_defers_forge_checks(self):
         rc, out = self.orch(*self.review, "--forge-state", self.root / "missing.json")
@@ -218,6 +240,21 @@ class CandidateReviewTests(RetroWorkspace):
         self.git("commit", "-m", "unchanged")
         self.held()
 
+    def test_candidate_never_binds_by_telemetry(self):
+        self.record()
+        self.git("commit", "-m", "candidate")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        row = next(r for r in rows if r.get("candidate_sha256"))
+        self.assertEqual(row["candidate_parent"], self.parent)
+        for value in (None, self.base, self.parent, {"malformed": True}):
+            row["checkout_head"] = value
+            self.ledger.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            self.assertIn("land now", self.orch(*self.land)[1])
+        row.pop("candidate_parent")
+        row["checkout_head"] = self.parent
+        self.ledger.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.held(reason="missing candidate parent proof")
+
     def test_changed_candidate(self):
         self.record()
         for change in ("byte", "mode", "gitlink", "extra", "removed", "symlink"):
@@ -254,9 +291,9 @@ class CandidateReviewTests(RetroWorkspace):
     def test_index_changed_while_reviewing(self):
         self.file.write_bytes(b"concurrent edit")
         self.git("add", self.file.name)
-        self.record()
-        self.git("commit", "-m", "concurrent")
-        self.held()
+        rc, out = self.orch(*self.review)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("stage the reviewed tree", out)
 
     def test_dirty_or_partial_review_cannot_bind(self):
         for flags in (("--dirty",), ("--delta-from", self.parent), ("--rebase-from", self.parent),

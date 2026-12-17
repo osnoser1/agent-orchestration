@@ -6,6 +6,7 @@ import argparse
 import os
 import re
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, NamedTuple, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -88,8 +89,12 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
             core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
+        elif not core._opt_str(a, "head"):
+            a._manual_review_ledger = gate.path
         reader = core._sibling_module("orch_gate_target")
         target = reader.gather(core, a, repo_dir, view, state=prepared.state if prepared else None)
+        if target.held and not _cap_applies(core, a, ap, view, repo_dir, target, target.tip if infer else None):
+            target = target.held
         if infer and target.tip and not target.base:
             raise ValueError("pass --base and a checkout containing the head and a unique merge base")
         if (held := reader.admit(core, a, target, gate, replay, repo_dir)) is not None:
@@ -99,7 +104,9 @@ def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
         if target.error:
             a.risk = "high"
         if infer:
-            a.base, a.head = target.base, target.head
+            a.base = target.base
+        a.head = target.head
+        a._review_target = target
         local_tip = target.tip if infer else None
         # Identity keeps main's revisions until #908: forge base, inferred target tip, else the checkout.
         identity_tip = prepared.state["base"] if prepared is not None else local_tip
@@ -175,8 +182,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         gate.repo, gate.now = expected_repo, now
         return gate.hold("repo-identity", f"ask the owner to decide whether to map {explicit.strip()} to {expected_repo} "
                          "in preferences.ledger.repo_aliases")
-    repo = (requested_repo or expected_repo or core._alias_repo(loaded["identity"].get("Repo-name"), aliases)
-            or core._log_repo(None, aliases, preflight.repo_dir))
+    repo = _ledger_repo(core, aliases, requested_repo, name, loaded["identity"], preflight.repo_dir)
     names.update([repo] if repo else [])
     trusted_names.update([repo] if repo else [])
     legacy_item = None
@@ -224,6 +230,38 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         ledger_path=path, options=options, required=required,
     )
 
+
+def _ledger_repo(core, aliases, requested, name, identity, repo_dir):
+    """The ledger repository of a landing: --repo-name, else the checkout identity, else the checkout remote."""
+    return (requested or core._alias_repo(name, aliases) or core._alias_repo(identity.get("Repo-name"), aliases)
+            or core._log_repo(None, aliases, repo_dir))
+
+
+# The review cap keeps main's checkout HEAD default until #910. Before admission, main's exact cap predicate for
+# the repository _landing_policy resolves decides it; a ledger superset skips that work when no cap can apply.
+def _cap_applies(core, a, ap, assets, repo_dir, target, tip):
+    cap = core._sibling_module("orch_review_cap")
+    options = core._review_options({}, {}) if target.error else core._review_options(assets, target.policy)
+    path, ref, explicit = core._opt_str(a, "ledger") or core.def_ledger(ap), core._clean_ref(a.ref), core._opt_str(a, "repo_name")
+    try:
+        if not cap.landing_may_cap(core, a._manual_review_ledger, ref, options):
+            return False
+        if explicit is not None and not core._typed_process_field("Repo-name", explicit.strip()):
+            return True  # The policy rejects --repo-name after main's admission.
+        aliases = core._repo_aliases(assets)
+        with core._refs.unobserved():  # Main's readers record their ref shadows later, in main's order.
+            identity = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)["parsed"]
+            inputs = SimpleNamespace(loaded={"identity": identity}, replay=a, item=None, local_tip=tip, repo_dir=repo_dir)
+            name, _ = _landing_repo_identity(core, inputs)
+            requested = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
+            repo = _ledger_repo(core, aliases, requested, name, identity, repo_dir)
+            if not repo:
+                return True  # An unresolved repository keeps main's order; main's landing reports it next.
+            entries = core._sibling_module("orch_protocol_advisories").review_entries(core._ledger.backend(path).iter_entries())
+            return cap.landing_capped(core, path, repo, ref, assets, options, list(entries))
+    except (OSError, UnicodeError, ValueError, TypeError, core._policy_module.PolicyReadError):
+        return True  # Main's landing reads the same inputs next and reports the failure.
+
 def _landing_high_risk(core, a, root, policy):
     if a.risk == "high":
         return True
@@ -231,8 +269,9 @@ def _landing_high_risk(core, a, root, policy):
     matches = paths.risk_path_matcher(core, policy)
     if not matches:
         return False
-    base = core._review_commit(root, core._opt_str(a, "base"))
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    target = getattr(a, "_review_target", None)
+    base = (target.span.base or target.span.supplied) if target and target.span else core._review_commit(root, core._opt_str(a, "base"))
+    head = target.head if target else core._review_commit(root, core._opt_str(a, "head"))
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
     try:

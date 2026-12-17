@@ -386,6 +386,16 @@ def change_input(core, args):
         _current.reset(token)
 
 
+@contextmanager
+def unobserved():
+    """Read history without shadow telemetry, for a predicate that a later reader repeats in main's order."""
+    token = _current.set(None)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
 def current_change():
     return _current.get()
 

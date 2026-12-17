@@ -1,0 +1,18 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "forge.example/test/checkout#41",
+  "max_rounds": 1,
+  "events": [
+    {"event": "scope", "expect": {"rc": 0, "action": "ok", "range": "{B}..{H}"}},
+    {"event": "report", "run": "initial", "result": "findings", "expect": {"rc": 0, "action": "cap", "budget": "1/1", "result": "findings"}},
+    {"event": "commit", "head": "F", "expect": {"rc": 0, "range": "{B}..{F}"}},
+    {"event": "land-check", "infer_base": true, "omit_head": true, "expect": {"rc": 3, "action": "cap", "output": ["advisory: forge.example/test/checkout#41 (checkout) current=same shadow=unresolved", "advisory: PR-41: review cap decision needed; run orch.py review-round --cap --ref 'forge.example/test/checkout#41' --repo-name checkout --repo-dir <workspace>/checkout --ledger ledger.jsonl --catalog catalog.yaml --ledger ledger.jsonl", "review evidence: stale {B}..{H}", "action: hold landing; run orch.py review-round --cap --ref 'forge.example/test/checkout#41' --repo-name checkout --repo-dir <workspace>/checkout --catalog catalog.yaml --ledger ledger.jsonl"]}},
+    {"event": "land-check", "infer_base": true, "omit_head": true, "args": ["--plan"], "expect": {"rc": 0, "action": "cap", "output": ["advisory: forge.example/test/checkout#41 (checkout) current=same shadow=unresolved", "advisory: PR-41: review cap decision needed; run orch.py review-round --cap --ref 'forge.example/test/checkout#41' --repo-name checkout --repo-dir <workspace>/checkout --ledger ledger.jsonl --catalog catalog.yaml --ledger ledger.jsonl", "review evidence: stale {B}..{H}", "action: hold landing; run orch.py review-round --cap --ref 'forge.example/test/checkout#41' --repo-name checkout --repo-dir <workspace>/checkout --catalog catalog.yaml --ledger ledger.jsonl"]}},
+    {"event": "cap", "omit_head": true, "expect": {"rc": 3, "action": "cap", "ledger_delta": []}},
+    {"event": "cap", "expect": {"rc": 0, "action": "select", "decision": "final-review", "range": "{B}..{F}"}},
+    {"event": "dispatch", "run": "final", "expect": {"rc": 0, "worker_run": "final", "range": "{B}..{F}"}},
+    {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0, "action": "land-check", "cap_decision": "land", "range": "{B}..{F}"}},
+    {"event": "land-check", "infer_base": true, "omit_head": true, "expect": {"rc": 0, "action": "land now", "output": ["advisory: forge.example/test/checkout#41 (checkout) current=same shadow=unresolved", "review receipt: cross-family; run final; author role orchestrator; head {F}", "advisory: run git fetch origin immediately before land-check to verify the current target", "action: land now"]}},
+    {"event": "land-check", "infer_base": true, "omit_head": true, "args": ["--plan"], "expect": {"rc": 0, "action": "land-check", "output": ["advisory: forge.example/test/checkout#41 (checkout) current=same shadow=unresolved", "review receipt: cross-family; run final; author role orchestrator; head {F}", "action: run orch.py land-check --repo <workspace>/checkout --ref 'forge.example/test/checkout#41' --risk low --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml to verify landing"]}}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "topology": {
+    "merge_base": "B",
+    "head": "H",
+    "target": "refs/remotes/origin/main"
+  },
+  "ref": "EX-7",
+  "events": [
+    {"event": "report", "run": "candidate", "result": "clean", "review_head": "C", "stage": "C", "expect": {"rc": 0, "budget": "1/3", "range": "{B}..{C}"}},
+    {"event": "commit", "head": "C1", "content": "C", "expect": {"rc": 0, "range": "{B}..{C1}"}},
+    {"event": "report", "run": "candidate", "result": "clean", "review_head": "C", "stage": "D", "expect": {"rc": 0, "budget": "1/3", "range": "{B}..{C}", "run_id": {"$missing": true}}}
+  ]
+}
