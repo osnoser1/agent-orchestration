@@ -312,6 +312,7 @@ class PerformanceGuard(unittest.TestCase):
             tmpdir.mkdir()
             retained = tmpdir / "caller-owned"
             retained.touch()
+            cleanup = tempfile.TemporaryDirectory.cleanup
 
             for error in (None, KeyboardInterrupt, RuntimeError):
                 with self.subTest(error=error):
@@ -327,6 +328,8 @@ class PerformanceGuard(unittest.TestCase):
 
                     with (patch.dict(os.environ, HOME=str(home), TMPDIR=str(tmpdir)),
                           patch.object(tempfile, "tempdir", None),
+                          patch.object(tempfile.TemporaryDirectory, "cleanup", autospec=True,
+                                       side_effect=cleanup) as cleanup_spy,
                           patch.object(performance.subprocess, "run", side_effect=run_profile)):
                         if error is None:
                             self.assertEqual(performance.run_suite(ROOT, 1, 1), {"count": 1})
@@ -335,6 +338,7 @@ class PerformanceGuard(unittest.TestCase):
                                 performance.run_suite(ROOT, 1, 1)
                         self.assertEqual(os.environ["TMPDIR"], str(tmpdir))
                         self.assertEqual(list(tmpdir.iterdir()), [retained])
+                        cleanup_spy.assert_called_once()
 
     @unittest.skipUnless(shutil.which("git"), "land-check benchmark requires Git")
     def test_land_check_sample_has_a_resolvable_target(self):
