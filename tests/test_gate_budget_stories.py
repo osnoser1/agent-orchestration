@@ -171,6 +171,8 @@ class BudgetStories(unittest.TestCase):
         for case, spec in STORIES.items():
             codes = spec["expect"].split()
             layouts = {7: LAYOUTS, 3: LAYOUTS[4:], 1: ("P",)}[len(codes)]
+            if "layout" in spec:
+                layouts = (spec["layout"],)
             if layout not in layouts or case.startswith("pre"):
                 continue
             if "Rb" in case and not rebased:
@@ -195,6 +197,18 @@ class BudgetStories(unittest.TestCase):
                           "--available pool-b:engine-b --complexity hard --risk low")
                 record = f"review-round --repo-dir {root} {self.bounds} --run-id r3 --result clean {E}"
                 typed = case.startswith(("proof", "missing", "samelabel"))
+                if "layout" in spec:
+                    pools = self.ws / "pools.yaml"
+                    saved = pools.read_text()
+                    if "alias" in spec:
+                        pools.write_text(saved.replace("max_rounds: 2}", "max_rounds: 2}, ledger: {repo_aliases: {zzz: "+project+"}}"))
+                    try:
+                        for cmd in (select + f" --repo {project}", record + named, land + " " + self.bounds + named):
+                            with self.subTest(command=cmd.split()[0]):
+                                self.invoke(cmd, spec.get("ref", ref), spec["expect"])
+                    finally:
+                        pools.write_text(saved)
+                    continue
                 if case.endswith("S") or case in ("rnF0", "rnFRb0", "xo2"):
                     cmd = select + ("" if case == "rnS" else f" --repo {project}")
                 elif case.endswith("C"):
@@ -229,7 +243,7 @@ class BudgetStories(unittest.TestCase):
             before = ledger.read_bytes()
             status, output = run_orch(orch, ORCH, [*args, "next", "--repo-name", "other"], ws, self.env)
             self.assertEqual(ledger.read_bytes(), before)
-            self.assertEqual(status, 3, output)
+            self.assertEqual(status, int(STORIES[checkout.name]["expect"].split("/")[0]), output)
             self.assertEqual(output.splitlines()[-1],
                              "action: ask the owner to decide whether to map other to 'Example Project' "
                              "in preferences.ledger.repo_aliases")

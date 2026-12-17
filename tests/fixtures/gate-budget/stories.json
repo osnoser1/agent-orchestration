@@ -49,5 +49,14 @@
   "rnFRb1": {"expect": "3/29 3/29 3/29"},
   "rnFRb2": {"expect": "3/29 3/29 3/29"},
   "xoRb": {"expect": "3/29"},
-  "xoRbL": {"expect": "3/29"}
+  "xoRbL": {"expect": "3/29"},
+  "xoRbDot": {"layout": "P", "ref": "./EX-7", "expect": "3/29"},
+  "xoRbShort": {"layout": "D", "ref": "#41", "expect": "3/29"},
+  "xoRbHost": {"layout": "D", "ref": "Forge.Example/test/checkout#41", "expect": "3/29"},
+  "xoRbPath": {"layout": "D", "ref": "forge.example/test/Checkout#41", "expect": "3/29"},
+  "rnFRbDot": {"layout": "Pp", "ref": "./EX-7", "expect": "3/29"},
+  "rnFRbShort": {"layout": "Dp", "ref": "#41", "expect": "3/29"},
+  "xoRbAlias": {"layout": "P", "alias": "zzz", "expect": "3/29"},
+  "rnFRbAlias": {"layout": "Pp", "alias": "zzz", "expect": "3/29"},
+  "Example Project": {"layout": "spaces", "expect": "3/29"}
 }
