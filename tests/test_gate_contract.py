@@ -4,6 +4,7 @@ from dataclasses import FrozenInstanceError, replace
 from itertools import permutations
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from typing import get_args
 import unittest
 from unittest.mock import Mock, patch
@@ -72,6 +73,16 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 build()
         self.assertEqual(hash(snapshot), hash(replace(snapshot)))
+
+    def test_combine_requires_frozen_evidence(self):
+        facts = c.GateObservation(c.Spend(1, 3), "peer", ("peer",), (WORK,), "H", "origin", c.CheckFacts(), c.CheckFacts())
+        fake = SimpleNamespace(key=KEY, authority="reviewer", identity=SimpleNamespace(relation=c.SameItem.SAME))
+        for operation in c.Operation:
+            self.assertEqual(core.combine(operation, facts), c.Need(WORK))
+            self.assertEqual(core.combine(operation, facts, (PROOF,)), c.Continue())
+            for evidence in ((fake,), [PROOF], (PROOF, fake)):
+                with self.subTest(operation=operation, evidence=evidence), self.assertRaises(TypeError):
+                    core.combine(operation, facts, evidence)
 
     def test_evidence_needs_exact_key_and_authority(self):
         for wrong in (replace(KEY, kind=c.ObligationKind.FINDING), replace(KEY, scope=("other",)),
