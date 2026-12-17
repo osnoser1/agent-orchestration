@@ -101,7 +101,9 @@ The command has a 900-second wait budget by default. Use `--wait-seconds N` to c
 
 On branches without a merge queue, land the release PR through the repository's usual route, update your checkout and rerun `release --publish` to tag and publish.
 
-The suite CPU advisory in `python3 tools/repo.py check --base origin/main` estimates the cost of added and edited test methods using recorded weights and the unit-shard default for unweighted methods. The warning threshold is `suite_cpu.warning_seconds` in `tools/versions.json` and defaults to 3 seconds.
+The suite CPU advisory in `python3 tools/repo.py check --base origin/main` reports the cost of added unittest methods. It uses recorded weights where available and runs unweighted additions once in a separate interpreter. Selected methods in the same class and module share unittest fixtures. CPU includes reaped subprocesses and setup and cleanup during the run. Recorded per-test weights include instance setup and cleanup but exclude shared class and module fixtures.
+
+Set `suite_cpu.warning_seconds` (default 3 s CPU) or `suite_cpu.measure_timeout_seconds` (default 60 s wall time) in `tools/versions.json`. When a run times out or fails, the advisory lists the unmeasured additions and the command to rerun. Edited tests and identical moves show their recorded cost separately. The detector compares methods defined on top-level classes. Edits to shared fixtures, inherited copies of methods, and generated cases fall outside the estimate.
 
 For a CLI latency investigation, run `python3 tools/repo.py perf` and include the relevant timings in the PR. Run `repo.py perf --suite` for test timings. It reports unweighted discovered tests and warns above 20; override that threshold with `--missing-weight-warning N`. Refresh the CI CPU weights from a successful full `validate` run for the commit being measured. Use `python3 -I tools/performance.py --record-weights-from-ci RUN_ID` from the repository root and review `tools/suite-weights.json`. The `--record-weights` fallback records local CPU seconds; do not commit those as the CI weight contract.
 

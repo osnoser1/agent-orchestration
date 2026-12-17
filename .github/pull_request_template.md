@@ -18,9 +18,9 @@
 
 <!-- When a scenario is added or retired, a happy-path budget increases, or a command gains a flag in an existing scenario, list the affected scenarios as `- scenario: before -> after` (orch.py calls). Add ` | reason` for each retirement, budget increase or added flag, even when the call count stays the same. Use 0 on the missing side for a new or retired scenario. -->
 
-<!-- Report estimated suite CPU growth from the suite-cpu line in check --base output. -->
-
 ## Verification
+
+<!-- Report estimated suite CPU growth from the suite-cpu line in check --base output. -->
 
 <!-- Include red-to-green evidence for script changes and the golden-diff output when snapshots change. -->
 

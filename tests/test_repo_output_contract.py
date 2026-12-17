@@ -99,7 +99,6 @@ class RepoContract(unittest.TestCase):
             self.assertEqual(set(actual), expected)
             outcomes = [actual.get(row[0], row) for row in outcomes]
 
-        # The general contract exercises the global scenarios. Each selected case runs only its own fixture.
         release = self.repo.release_queue_scenario() if selected is None else "pass"
         recovery = self.repo.pr_recovery_scenario() if selected is None else "pass"
 

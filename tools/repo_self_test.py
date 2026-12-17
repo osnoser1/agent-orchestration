@@ -374,14 +374,17 @@ def suite_cpu_warning_scenario():
         path = "tests/test_sample.py"
         name = "test_sample.Sample.test_changed"
         _write(tmp, path, "class Sample:\n    def test_changed(self): return 1\n")
-        _write(tmp, "tools/suite-weights.json", json.dumps({name: 6.5}))
+        new_name = "test_sample.Sample.test_added"
+        _write(tmp, "tools/suite-weights.json", json.dumps({name: 12.0, new_name: 6.5}))
         _git_repo(tmp)
         _edit(tmp, path, "return 1", "return 2")
+        _append(tmp, path, "    def test_added(self): return 1\n")
         lines = []
         rc = cmd_check(tmp, "HEAD", out=lines.append)
-        summary = f"suite-cpu: +6.5 s (1 new/changed tests; heaviest: {name} 6.5 s)"
+        summary = f"suite-cpu: +6.5 s (1 new tests; heaviest: {new_name} 6.5 s)"
         warning = next((line for line in lines if line.startswith("warning: suite-cpu:")), "")
-        if rc == 0 and summary in lines and "action: share a fixture" in warning and lines[-1].startswith("ok:"):
+        if (rc == 0 and summary in lines and "changed: 1 tests, recorded 12.0 s" in lines
+                and "action: share a fixture" in warning and lines[-1].startswith("ok:")):
             return "pass"
         return "expected a suite CPU warning and a successful check decision"
 

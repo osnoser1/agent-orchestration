@@ -640,6 +640,26 @@ def profile_suite(index, count, weights_path=None):
     return 0
 
 
+
+def measure_tests(names):
+    """Run the named methods in one suite so unittest shares class and module fixtures."""
+    if getrusage is None:
+        print("child CPU accounting is unavailable", file=sys.stderr)
+        return 1
+    root = Path.cwd()
+    sys.path[:0] = [str(root / "tests"), str(root)]
+    with contextlib.redirect_stdout(sys.stderr):
+        suite = unittest.TestLoader().loadTestsFromNames(names)
+        cpu = suite_cpu()
+        result = unittest.TextTestRunner(stream=sys.stderr, resultclass=TimedResult).run(suite)
+        total = suite_cpu() - cpu
+    timings = {name: elapsed for _, elapsed, name in result.timings}
+    if not result.wasSuccessful() or result.skipped or timings.keys() != set(names):
+        return 1
+    print("\n" + json.dumps({"timings": timings, "cpu": total}))
+    return 0
+
+
 def _ledger_module(tree):
     from importlib.util import module_from_spec, spec_from_file_location
 
@@ -760,6 +780,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--list-tests"]:
         print(json.dumps([case.id() for case in test_cases(unittest.defaultTestLoader.discover("tests"))]))
         sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] == "--measure-tests":
+        sys.exit(measure_tests(sys.argv[2:]))
     if sys.argv[1:] == ["--record-weights"]:
         sys.exit(profile_suite(1, 1, Path(__file__).with_name("suite-weights.json")))
     sys.exit(profile_suite(*map(int, sys.argv[1:])))
