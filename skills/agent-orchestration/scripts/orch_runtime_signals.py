@@ -40,7 +40,7 @@ def signals(rows, now):
 
 
 
-def report(core, args, ledger, rows):
+def report_runtime_signals(core, args, ledger, rows):
     active = signals(rows, core.get_now(core._opt_str(args, "now")))
     if active:
         for signal in core._capped(active):

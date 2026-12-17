@@ -374,7 +374,7 @@ def _usage_history(core, a, ledger, role, last, assets_path):
             return 1
     else:
         lines = module.report(rows, a.hide_amounts, core._capped, by=a.by)
-    core._sibling_module("orch_runtime_signals").report(core, a, ledger, runtime_rows)
+    core._sibling_module("orch_runtime_signals").report_runtime_signals(core, a, ledger, runtime_rows)
     actions = _history_tier_actions(core, a, assets_path, ledger, rows)
     if actions:
         closing = lines.pop()
