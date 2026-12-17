@@ -21,7 +21,7 @@ from .unit_shards import module_names, test_file
 DEFAULT_WARNING_SECONDS = 3
 DEFAULT_MEASURE_TIMEOUT_SECONDS = 60
 MEASURE_ROOT_ENV = "AO_SUITE_CPU_MEASURE_ROOT"
-PERFORMANCE = Path(__file__).with_name("performance.py").resolve()
+MEASUREMENT_WORKER = Path(__file__).with_name("suite_cpu_worker.py").resolve()
 
 
 def test_methods(path, source):
@@ -73,7 +73,7 @@ def changed_methods(root, commit, run, unreadable):
     return added, edited, moved
 
 
-def read_policy(path):
+def read_suite_cpu_policy(path):
     policy = json.loads(path.read_bytes())
     advisory = policy.get("suite_cpu", {}) if isinstance(policy, dict) else None
     if not isinstance(advisory, dict):
@@ -88,11 +88,11 @@ def read_policy(path):
 
 
 def measurement_command(root, names):
-    script = PERFORMANCE.relative_to(root) if PERFORMANCE.is_relative_to(root) else PERFORMANCE
+    script = MEASUREMENT_WORKER.relative_to(root) if MEASUREMENT_WORKER.is_relative_to(root) else MEASUREMENT_WORKER
     return [sys.executable, "-I", str(script), "--measure-tests", *sorted(names)]
 
 
-def measure(root, command, names, timeout):
+def measure_new_test_cpu(root, command, names, timeout):
     if os.environ.get(MEASURE_ROOT_ENV) == str(root):
         raise ValueError("already measuring this checkout")
     posix = os.name == "posix"
@@ -146,7 +146,7 @@ def check_suite_cpu(root, report, base, run):
 
     try:
         commit = git_output(root, run, "merge-base", "--", base, "HEAD").strip()
-        threshold, timeout = read_policy(root / VERSIONS_PATH)
+        threshold, timeout = read_suite_cpu_policy(root / VERSIONS_PATH)
         weights = suite_weights.read_weights(weights_path)
         added, edited, moved = changed_methods(root, commit, run, unreadable)
     except (ArithmeticError, OSError, ValueError, RecursionError) as exc:
@@ -161,7 +161,7 @@ def check_suite_cpu(root, report, base, run):
     if unweighted:
         command = measurement_command(root, unweighted)
         try:
-            timings, measured = measure(root, command, unweighted, timeout)
+            timings, measured = measure_new_test_cpu(root, command, unweighted, timeout)
         except (ArithmeticError, OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError) as exc:
             reason = f"timed out after {timeout:g} s" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
             exact = f"cd {shlex.quote(str(root))} && " if root != Path.cwd() else ""
