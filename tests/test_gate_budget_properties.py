@@ -193,7 +193,7 @@ class DerivationTests(unittest.TestCase):
             entry = dict(row, event="review-round", run_id="old", result="clean")
             current = scope.Scope(change, "checkout", {})
             with patch.object(orch._refs, "_observe"):
-                rounds = list(current.collect([(0, entry)], lambda _: legacy))
+                rounds = list(current.collect([(0, entry)], lambda _, legacy=legacy: legacy))
             self.assertEqual(rounds, [(0, entry)] if legacy else [])
             current.evaluate([r for _, r in rounds], None, {"max_rounds": 1}, orch._sibling_module("orch_review_cap"))
             self.assertTrue(current.restricted)
