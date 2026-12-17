@@ -123,3 +123,35 @@ class IdentityProperties(unittest.TestCase):
             self.assertEqual(data.getvalue(), """verified projects: 'Example Project', 'O'"'"'Brien'\n""")
             self.assertIn('--repo-name "$CANONICAL_PROJECT"', action)
             self.assertNotIn("Example Project", action)
+
+    def test_registry_projection_and_roles(self):
+        from tests._orch_test_support import orch
+
+        for label in ("unknown", " unknown ", "", None):
+            self.assertIsNone(scope.project_label(orch, label))
+        for label in (".", "..", "bad\tlabel", "bad\nlabel"):
+            self.assertIsInstance(scope.project_label(orch, label), c.Problem)
+        for label in (" Example Project ", "folder/Example Project", "dir\\Example Project/"):
+            self.assertEqual(scope.project_label(orch, label), "Example Project")
+        row = c.Row("Example Project", ("EX-7",))
+        with self.assertRaises(TypeError):
+            scope.same_item(c.Candidate(row), c.Request(row))
+
+    def test_snapshot_normalizes_both_projects_and_holds_invalid_labels(self):
+        from argparse import Namespace
+        from tests._orch_test_support import orch
+
+        args = Namespace(cmd="select", repo="checkout", ref="EX-7")
+        with orch._refs.change_input(orch, args):
+            current = scope.Scope(orch._refs.current_change(), "  dir/checkout  ", {})
+            self.assertEqual(current.request.project, "checkout")
+            for project in (" checkout ", "dir/checkout"):
+                match = current.compare(dict(ref="EX-7", repo=project))
+                self.assertEqual(match, scope.SAME)
+            self.assertEqual(current.compare(dict(ref="EX-7", repo="unknown")).reason, c.Reason.MISSING_PROJECT)
+            for label in (".", "..", "bad\tlabel"):
+                bad = scope.Scope(orch._refs.current_change(), label, {})
+                self.assertIsInstance(bad.problem, c.Problem)
+                self.assertIsNone(bad.request.project)
+                self.assertEqual(current.compare(dict(ref="EX-7", repo=label)).relation, c.SameItem.UNRESOLVED)
+                self.assertIsInstance(current.problem, c.Problem)

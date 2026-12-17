@@ -280,3 +280,20 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(pair.candidate.row.project, "Y")
         with self.assertRaises(TypeError):
             c.Comparison(candidate, request)
+
+
+class ProductionGateTests(unittest.TestCase):
+    def test_rejects_supplied_answers(self):
+        for op in c.Operation:
+            for changes in (dict(eligibility=c.Inapplicable()), dict(findings=c.Inapplicable()),
+                            dict(budget=c.Budget(99, 5, c.Phase.ORDINARY, None)),
+                            dict(budget=c.Budget(3, 0, c.Phase.CAPPED, None)),
+                            dict(budget=BASE.budget)):
+                with self.subTest(operation=op, changes=changes), self.assertRaises(TypeError):
+                    core.combine(replace(BASE, operation=op, **changes))
+
+    def test_final_finding_stops_from_observation(self):
+        facts = c.GateObservation(c.Spend(3, 3), "peer", ("peer",), (), "H", "origin", None, None,
+                                  blocking_final=True)
+        for op in c.Operation:
+            self.assertEqual(core.combine(op, facts), c.Stop(c.Blocker.BLOCKING_FINAL))
