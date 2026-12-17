@@ -1,6 +1,7 @@
 """Pure gate contract before any command consumes it."""
 
 from dataclasses import FrozenInstanceError, replace
+from itertools import permutations
 from pathlib import Path
 import sys
 from typing import get_args
@@ -137,16 +138,88 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(decide(controlling=(DISTINCT,)), c.Continue())
 
     def test_one_fact_changes_only_its_answer_before_combination(self):
-        def answers(limit=3, family="peer", findings=(), checkout="H", remote="origin"):
-            eligibility = CLEAR if family != "author" else c.Denied(c.Blocker.INELIGIBLE)
-            return (budget.evaluate_budget(c.Spend(2, limit)), eligibility, c.Verified(findings))
+        facts = c.Observation(c.Spend(2, 3), "peer", ("peer",), (), "H", "origin", CLEAR, c.Inapplicable())
+        baseline = core.evaluate(c.Operation.LAND, facts)
+        self.assertEqual(baseline, replace(BASE, budget=budget.evaluate_budget(facts.spend)))
+        for changes, expected in (
+            (dict(spend=c.Spend(2, 2)), dict(budget=c.Budget(2, 0, c.Phase.CAPPED, c.Blocker.LIMIT))),
+            (dict(family="author"), dict(eligibility=c.Denied(c.Blocker.INELIGIBLE))),
+            (dict(findings=(WORK,)), dict(findings=c.Verified((WORK,)))),
+            (dict(checkout="F"), {}), (dict(remote="upstream"), {}), ({}, {}),
+        ):
+            actual = core.evaluate(c.Operation.LAND, replace(facts, **changes))
+            self.assertEqual(actual, replace(baseline, **expected))
+        self.assertIsInstance(decide(budget=budget.evaluate_budget(c.Spend(2, 2))), c.Denied)
 
-        baseline = answers()
-        for changes, changed in ((dict(limit=2), [0]), (dict(family="author"), [1]),
-                                 (dict(findings=(WORK,)), [2]), (dict(checkout="F"), []),
-                                 (dict(remote="upstream"), []), ({}, [])):
-            actual = answers(**changes)
-            self.assertEqual([i for i, answer in enumerate(actual) if answer != baseline[i]], changed)
-        self.assertEqual(answers(limit=2)[0].remaining, 0)
-        self.assertTrue(answers(limit=2)[0].capped)
-        self.assertIsInstance(decide(budget=answers(limit=2)[0]), c.Denied)
+    def test_equal_position_uses_stable_key(self):
+        a, b = (replace(WORK, key=replace(KEY, kind=k)) for k in ("az", "ba"))
+        for pair in ((a, b), (b, a)):
+            self.assertEqual(decide(*pair), c.Need(a))
+
+    def test_final_stop_precedes_budget_denial(self):
+        final = c.Stop(c.Blocker.BLOCKING_FINAL)
+        self.assertEqual(decide(findings=final), final)
+        self.assertEqual(decide(findings=final, budget=c.Denied(c.Blocker.LIMIT)), final)
+
+    def test_evaluation_cannot_retain_mutable_answers(self):
+        with self.assertRaises(TypeError):
+            replace(BASE, coverage=[WORK])
+        with self.assertRaises(FrozenInstanceError):
+            BASE.coverage = None
+
+    def test_budget_rejects_invalid_spend(self):
+        for spend in (c.Spend(-1, 3), c.Spend(0, 0)):
+            answer = budget.evaluate_budget(spend)
+            self.assertIsInstance(answer, c.Problem)
+            self.assertEqual(answer.failure, c.GateFailure.UNKNOWN)
+
+    def test_identity_hold_is_permutation_invariant(self):
+        later = replace(CONFLICT, reason=c.LabelConflict("X", "Z"))
+        missing = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
+        for group, expected in (((later, UNKNOWN, CONFLICT), CONFLICT),
+                                ((missing, UNKNOWN, CONFLICT), missing)):
+            for order in permutations(group):
+                hold = c.GateHold(c.GateFailure.IDENTITY, identity=expected)
+                self.assertEqual(decide(controlling=order), hold)
+                self.assertEqual(decide(WORK, evidence=tuple(replace(PROOF, identity=i) for i in order)), hold)
+
+    def test_missing_input_and_verified_projects_reach_renderer(self):
+        for fact in (c.Fact.HEAD, c.Fact.LEDGER, c.Fact.TARGET_POLICY):
+            problem = c.Problem(c.GateFailure.MISSING, fact)
+            self.assertEqual(decide(budget=problem).missing, fact)
+        missing = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT, ("B", "A"))
+        other = replace(missing, verified_candidates=("C", "A"))
+        for order in permutations((missing, other)):
+            self.assertEqual(decide(controlling=order).identity.verified_candidates, ("A", "B", "C"))
+        with self.assertRaises(ValueError):
+            replace(UNKNOWN, verified_candidates=("X",))
+
+    def test_required_budget_cannot_be_disclaimed(self):
+        self.assertIsInstance(decide(budget=c.Inapplicable()), c.GateHold)
+        facts = c.Observation(c.Spend(1, 2), "peer", ("peer",), (), "H", "origin", None, None)
+        for op in (c.Operation.SELECT, c.Operation.LAND):
+            answers = core.evaluate(op, facts)
+            self.assertEqual(answers.budget, budget.evaluate_budget(facts.spend))
+            self.assertIsInstance(core.combine(replace(answers, budget=c.Inapplicable())), c.GateHold)
+            with patch.object(core, "budget_rule", None):
+                self.assertEqual(core.combine(core.evaluate(op, facts)).rule, c.Rule.BUDGET)
+        self.assertEqual(core.combine(core.evaluate(c.Operation.SELECT, facts)), c.Continue())
+        self.assertEqual(core.combine(core.evaluate(c.Operation.LAND, facts)).rule, c.Rule.COVERAGE)
+
+    def test_answer_identifiers_reject_commands(self):
+        command = "python3 orch.py land --merge 1056"
+        for value, change in ((KEY, dict(kind=command)), (KEY, dict(scope=(command,))),
+                              (KEY, dict(origin=(command,))), (WORK, dict(authority=command)),
+                              (BASE.budget, dict(attempt=command)), (BASE.budget, dict(consumed=(command,))),
+                              (CONFLICT.reason, dict(recorded=command))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                replace(value, **change)
+
+    def test_request_and_candidate_are_directional(self):
+        request = c.Request(c.Row("X", ("41",)))
+        candidate = c.Candidate(c.Row("Y", ("41",), project_verified=True))
+        pair = c.Comparison(request, candidate)
+        self.assertEqual(pair.request.row.project, "X")
+        self.assertEqual(pair.candidate.row.project, "Y")
+        with self.assertRaises(TypeError):
+            c.Comparison(candidate, request)
