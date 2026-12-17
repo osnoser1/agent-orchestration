@@ -214,14 +214,14 @@ class ContractTests(unittest.TestCase):
             select: (rule.BUDGET, rule.ELIGIBILITY, rule.FINDINGS),
             land: (rule.BUDGET, rule.ELIGIBILITY, rule.COVERAGE, rule.FINDINGS, rule.EXTERNAL),
         })
-        facts = c.GateObservation(c.Spend(1, 3), "author", ("peer",), (WORK,), "H", "origin", CLEAR, CLEAR)
+        facts = c.GateObservation(c.Spend(1, 3), "author", ("peer",), (WORK,), "H", "origin", c.CheckFacts(), c.CheckFacts())
         answers = core.evaluate_gate(select, facts)
         self.assertEqual((answers.operation, answers.coverage, answers.external),
                          (select, c.Inapplicable(), c.Inapplicable()))
-        self.assertEqual(core.combine(answers), c.Denied(c.Blocker.INELIGIBLE))
-        self.assertEqual(core.combine(core.evaluate_gate(select, replace(facts, family="peer"))), c.Need(WORK))
+        self.assertEqual(core.combine(select, facts), c.Denied(c.Blocker.INELIGIBLE))
+        self.assertEqual(core.combine(select, replace(facts, family="peer")), c.Need(WORK))
         stop = c.Stop(c.Blocker.REDESIGN)
-        self.assertEqual(core.combine(replace(answers, coverage=stop)), stop)
+        self.assertEqual(core.combine(select, replace(facts, coverage=c.CheckFacts(stop=stop.reason))), stop)
         with self.assertRaises(TypeError):
             replace(answers, operation="select")
 
@@ -306,7 +306,8 @@ class ProductionGateTests(unittest.TestCase):
                 core.combine(op, BASE)
             for slot in ("coverage", "external"):
                 stop = c.Stop(c.Blocker.REDESIGN)
-                self.assertEqual(core.combine(op, replace(facts, **{slot: stop})), stop)
-                for answer in (BASE.budget, CLEAR, c.Inapplicable()):
+                self.assertEqual(core.combine(op, replace(facts, **{slot: c.CheckFacts(stop=stop.reason)})), stop)
+                for answer in (BASE.budget, CLEAR, c.Inapplicable(), stop, c.Denied(c.Blocker.LIMIT),
+                               c.Problem(c.GateFailure.FAILED)):
                     with self.assertRaises(TypeError):
                         replace(facts, **{slot: answer})

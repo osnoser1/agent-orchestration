@@ -28,12 +28,11 @@ def evaluate_gate(operation: c.Operation, facts: c.GateObservation) -> c.Evaluat
     required = _REQUIRED[operation]
 
     def check(rule, observed):
-        if isinstance(observed, c.Stop):
-            return observed
+        if observed is not None and observed.stop is not None:
+            return c.Stop(observed.stop)
         if rule not in required:
             return c.Inapplicable()
-        return c.Verified(observed.obligations) if isinstance(observed, c.CheckFacts) else observed
-
+        return c.Verified(observed.obligations) if observed is not None else None
 
     budget = budget_rule.evaluate_budget(facts.spend) if budget_rule is not None else None
     eligible = facts.family in facts.eligible_families
