@@ -48,6 +48,8 @@ class OrchContract(unittest.TestCase):
         env = w.env
         sel = ["select", "--complexity", "standard", "--risk", "low", "--available", avail + ",claude:claude-sonnet-5-5", *w.common(assets)]
         cases = {
+            "runtime-evidence": [Case(["runtime-evidence", "--ledger", os.path.join(w.dir, "runtime-evidence.jsonl")],
+                                      1, ORCH_FINAL, env=env, cwd=w.dir)],
             "backlog": backlog_cases(w, assets, NOW),
             "worktrees": [Case(["worktrees", "--repo", w.dir, "--assets", assets], 1, ORCH_FINAL,
                                rc=1, env=env, cwd=w.dir)],
@@ -107,10 +109,6 @@ class OrchContract(unittest.TestCase):
         ]
         usage_ledger = os.path.join(w.dir, "usage-ledger.jsonl")
         usage_assets = w.write("preferences:\n  ledger:\n    usage_enabled: true\n", "usage-assets.yaml")
-        cases["runtime-evidence"] = [
-            Case(["runtime-evidence", "--ledger", os.path.join(w.dir, "runtime-evidence.jsonl")],
-                 1, ORCH_FINAL, env=env, cwd=w.dir),
-        ]
         cases["usage"] = [
             Case(["usage", "--from", "manual", "--run-id", "run-1", "--role", "reviewer",
                   "--ledger", usage_ledger, *w.common(usage_assets)], 1, CHECK_FINAL, env=env, cwd=w.dir),
