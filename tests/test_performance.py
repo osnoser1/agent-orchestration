@@ -5,6 +5,7 @@ from collections import Counter
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import statistics
@@ -303,6 +304,42 @@ class Scaling(unittest.TestCase):
 
 
 class PerformanceGuard(unittest.TestCase):
+    def test_run_suite_cleans_scratch_on_success_and_exception(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home, tmpdir = root / "home", root / "tmp"
+            home.mkdir()
+            tmpdir.mkdir()
+            retained = tmpdir / "caller-owned"
+            retained.touch()
+            cleanup = tempfile.TemporaryDirectory.cleanup
+
+            for error in (None, KeyboardInterrupt, RuntimeError):
+                with self.subTest(error=error):
+                    def run_profile(*_args, env, error=error, **_kwargs):
+                        scratch = Path(env["TMPDIR"])
+                        self.assertEqual(scratch.parent, tmpdir)
+                        self.assertEqual(Path(env["HOME"]), home)
+                        (scratch / "fixture").mkdir()
+                        (scratch / "fixture" / "data").touch()
+                        if error is not None:
+                            raise error("profile interrupted")
+                        return subprocess.CompletedProcess([], 0, stdout='{"count": 1}')
+
+                    with (patch.dict(os.environ, HOME=str(home), TMPDIR=str(tmpdir)),
+                          patch.object(tempfile, "tempdir", None),
+                          patch.object(tempfile.TemporaryDirectory, "cleanup", autospec=True,
+                                       side_effect=cleanup) as cleanup_spy,
+                          patch.object(performance.subprocess, "run", side_effect=run_profile)):
+                        if error is None:
+                            self.assertEqual(performance.run_suite(ROOT, 1, 1), {"count": 1})
+                        else:
+                            with self.assertRaisesRegex(error, "profile interrupted"):
+                                performance.run_suite(ROOT, 1, 1)
+                        self.assertEqual(os.environ["TMPDIR"], str(tmpdir))
+                        self.assertEqual(list(tmpdir.iterdir()), [retained])
+                        cleanup_spy.assert_called_once()
+
     @unittest.skipUnless(shutil.which("git"), "land-check benchmark requires Git")
     def test_land_check_sample_has_a_resolvable_target(self):
         with tempfile.TemporaryDirectory() as tmp:
