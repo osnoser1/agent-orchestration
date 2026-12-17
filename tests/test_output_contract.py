@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import isolate_module, run_cli  # noqa: E402
+from tests._isolation import isolate_module  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
 from tests._output_contract import (  # noqa: E402
@@ -720,6 +720,7 @@ class OrchContract(unittest.TestCase):
         self.assertEqual(sorted({*self.cases(), "hook"}), sorted(sub.choices), "add a contract case for every orch.py subcommand")
 
     def test_compact_output_is_bounded_and_ends_with_one_decision(self):
+        from tests._orch_test_support import run_orch_in_process
         from tests.test_behaviour import INPUTS, SKILL, behaviour, case_named
 
         orch = load_module("orch_contract_output", ORCH)
@@ -738,7 +739,7 @@ class OrchContract(unittest.TestCase):
                         check_gate(name, rc, "\n".join(output), input_validation=case.input_validation)
         for name in ("recover-dispatch", "completion-driven-recovery", "queue-one-step", "sensitive-land-receipts"):
             with self.subTest(scenario=name):
-                for recorded, actual in behaviour.replay_rows(case_named(name), SKILL, INPUTS, run_cli):
+                for recorded, actual in behaviour.replay_rows(case_named(name), SKILL, INPUTS, run_orch_in_process):
                     if args := recorded.get("orch"):
                         check_gate(args[0], actual["rc"], actual["response"])
         w = OrchWorld(self, NOW)

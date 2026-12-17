@@ -152,35 +152,47 @@ def cli_shim(directory, script, env=None):
 
 
 def run_orch(module, script, args, cwd, env):
-    """Run a fixture through orch.main without recompiling the CLI for each snapshot."""
+    result = _run_in_process(module, script, *args, cwd=cwd, env=env, stderr_to_stdout=True)
+    return result.returncode, result.stdout
+
+
+def run_in_process(module, script, *args, cwd, env=None):
+    """Capture separate streams with the same fixture environment as run_cli."""
+    return _run_in_process(module, script, *args, cwd=cwd, env=_cli_env(env))
+
+
+def _run_in_process(module, script, *args, cwd, env, stderr_to_stdout=False):
     import io
+    import subprocess
     from unittest.mock import patch
 
     if not _protected:
         raise AssertionError("register isolate_module as setUpModule before running a CLI test")
-    if os.environ.get("ORCH_BIN"):
-        import subprocess
-
-        result = run_cli(script, *args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        return result.returncode, result.stdout
+    if os.environ.get("ORCH_BIN") and os.path.basename(script) == "orch.py":
+        return run_cli(script, *args, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE, text=True)
     output = io.StringIO()
+    errors = output if stderr_to_stdout else io.StringIO()
     old_cwd = os.getcwd()
     try:
         os.chdir(cwd)
         with ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, env, clear=True))
             stack.enter_context(patch.object(sys, "argv", [script, *args]))
-            stack.enter_context(patch.object(module, "_FULL", False))
-            stack.enter_context(patch.object(module, "_CURRENT_HARNESS", None))
+            if os.path.basename(script) == "orch.py":
+                stack.enter_context(patch.object(module, "_FULL", False))
+                stack.enter_context(patch.object(module, "_CURRENT_HARNESS", None))
             stack.enter_context(redirect_stdout(output))
-            stack.enter_context(redirect_stderr(output))
+            stack.enter_context(redirect_stderr(errors))
             try:
                 rc = module.main()
             except SystemExit as exc:
                 rc = exc.code
     finally:
         os.chdir(old_cwd)
-    return rc or 0, output.getvalue()
+    return subprocess.CompletedProcess(
+        [script, *args], rc or 0, output.getvalue(), None if stderr_to_stdout else errors.getvalue(),
+    )
 
 
 def bind_orch(script, workspace, *flags):

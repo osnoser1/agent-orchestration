@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import smoke_each_command
 
 setUpModule = isolate_module
 ORCH = Path(__file__).resolve().parents[1] / 'skills/agent-orchestration/scripts/orch.py'
@@ -15,8 +16,10 @@ MODEL = 'gpt-6.2-sol'
 
 
 class MalformedReadersTests(unittest.TestCase):
+    cli_runner = staticmethod(run_cli)
+
     def cli(self, root, assets, *args):
-        return run_cli(ORCH, *args, '--assets', str(assets), cwd=root, capture_output=True, text=True)
+        return self.cli_runner(ORCH, *args, '--assets', str(assets), cwd=root, capture_output=True, text=True)
 
     def test_model_choosers_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -101,6 +104,7 @@ class MalformedReadersTests(unittest.TestCase):
                             self.assertNotIn('action: dispatch example/', out)
 
     def test_other_readers_match_valid_provider_exit(self):
+        self.cli_runner = smoke_each_command()
         commands = (('usage', '--from', 'manual', '--run-id', 'turn', '--role', 'orchestrator'),
                     ('land-check', '--ref', 'PR-42', '--risk', 'low'),
                     ('retro-check', '--repo', 'demo-app'), ('status', 'example', 'ok'),

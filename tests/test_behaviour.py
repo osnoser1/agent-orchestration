@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from tests._isolation import isolate_module, run_cli  # noqa: E402
+from tests._orch_test_support import smoke_each_command  # noqa: E402
 from tests.hold_actions import assert_gate_action, assert_hold_action  # noqa: E402
 
 setUpModule = isolate_module
@@ -119,7 +120,7 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(behaviour.decision(actual["response"]), expected["response"])
 
     def test_happy_paths_stay_within_budget(self):
-        results = behaviour.replay_happy_paths(ROOT, run_cli)
+        results = behaviour.replay_happy_paths(ROOT, smoke_each_command())
         self.assertEqual({failure for _, _, _, failure, _ in results}, {None}, results)
 
     def test_happy_flags_distinguish_commands_and_ignore_values(self):
