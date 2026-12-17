@@ -126,6 +126,7 @@ from .repo_self_test import (
     _write as _write,
     cmd_self_test,
     pr_recovery_scenario,
+    suite_cpu_warning_scenario,
     release_queue_scenario,
     write_fixture as write_fixture,
 )
@@ -162,6 +163,7 @@ def cmd_behaviour(args, out=print, *, cli=None):
         if not args.live:
             results = behaviour.replay(root, cli)
             results.append(("queue-safe-release", release_queue_scenario()))
+            results.append(("suite-cpu-warning", suite_cpu_warning_scenario()))
             from .npm_bootstrap import DEFAULT_MANIFEST, load_npm_manifest
             tag = load_npm_manifest(DEFAULT_MANIFEST)[1]["tag_pattern"][:-1] + "1.2.3"
             for switch, code, message in (("", 0, "npm: disabled"), ("1", 1, "action: gh issue view 622")):

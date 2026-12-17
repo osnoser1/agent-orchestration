@@ -178,6 +178,32 @@ class TestBaseGuard(unittest.TestCase):
                 _, rc, lines = self.guards(root, self.COMPLETE_BODY + friction)
                 self.assertEqual(rc, 0, lines)
 
+    def test_skill_pr_accepts_the_template_suite_cpu_report(self):
+        root = git_fixture(self)
+        fixtures = "tests/fixtures/happy-paths.json"
+        write(root, fixtures, '{"workflows": [{"steps": {"base-step": [{}]}}]}')
+        write(root, "tools/happy-path-budgets.json", '{"default": 1, "overrides": {}}')
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "baseline for suite CPU report")
+        write(root, fixtures, '{"workflows": [{"steps": {"base-step": [{}], "new-step": [{}]}}]}')
+        repo._append(root, repo.SKILL_PATH + "SKILL.md", "\nDocument the new step.\n")
+        write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+
+        template = Path(__file__).resolve().parents[1] / ".github/pull_request_template.md"
+        body = template.read_text()
+        for section, value in (
+            ("Generality", "Any provider."), ("Configurability", "Uses existing settings."),
+            ("Determinism", "Replay a fixed fixture."), ("Friction", "- new-step: 0 -> 1 | Record the receipt."),
+            ("Verification", "Offline checks passed."), ("Not verified", "No gaps."),
+        ):
+            body = body.replace(f"## {section}\n", f"## {section}\n\n{value}\n", 1)
+        guidance = "<!-- Report estimated suite CPU growth from the suite-cpu line in check --base output. -->"
+        self.assertIn(guidance, body)
+        body = body.replace(guidance, "- Estimated suite CPU: 0.0 s -> 1.2 s | One new test.")
+        errors, rc, lines = self.guards(root, body)
+        self.assertFalse(errors)
+        self.assertEqual(rc, 0, lines)
+
     def test_budget_only_increase_needs_a_reason(self):
         root = git_fixture(self)
         write(root, "tests/fixtures/happy-paths.json", '{"workflows": [{"steps": {"decide": [{}]}}]}')

@@ -79,12 +79,16 @@ class Report:
         if compact:
             self.compact_notes.append("note: " + msg)
 
+    def info(self, msg):
+        self.lines.append(("", msg))
+        self.compact_notes.append(msg)
+
     @property
     def errors(self):
         return [t for k, t in self.lines if k == "error"]
 
     def render(self):
-        return ["%s: %s" % (k, t) for k, t in self.lines]
+        return [f"{k}: {t}" if k else t for k, t in self.lines]
 
     def render_compact(self, full=False):
         """Group and cap error and warning lines per rule, plus selected notes."""
