@@ -1,6 +1,6 @@
 # Codex CLI scheduling
 
-Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the command the service will execute and follow the final `action:` line. Rendering is a dry run. Install a timer, cron entry, or scheduled agent task only when the user explicitly asks. Install a timer by running the printed `timer:` command.
+Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the command the service will execute and follow the final `action:` line. Rendering is a dry run. Install a timer by running the printed `timer:` command only when authorized. Install persistent user units, cron entries, and `at` jobs only when authorized.
 
 ## Resume after quota renewal
 
@@ -18,7 +18,7 @@ Before printing the timer command, the scheduler checks:
 
 Follow the `action:` line to fix validation errors. For a managed plan outside the default plans directory, pass its existing board root with `--plans-dir DIR`. The scheduler resolves relative `--plans-dir` paths from the directory where you render the timer.
 
-Read `runs:` when rendering the timer to verify its command. When the timer fires, `launch` resolves offer and model compatibility in the timer environment. It also attempts the quota probe, resolves effort and service tier, checks the selected account configuration and confirms the session is still idle after a quota stop. If the rollout is unreadable, verify the stopped session before continuing manually. Pass the original `--codex-profile` for a profiled session. Cancel the timer with `systemctl --user stop worker-quota.timer` after a manual resume.
+Read `runs:` when rendering the timer to verify its command. When the timer fires, `launch` resolves offer and model compatibility in the timer environment. It also attempts the quota probe, resolves effort and service tier, checks the selected account configuration and confirms the session is still idle after a quota stop. If the rollout is unreadable, verify the stopped session before continuing manually. Pass the original `--codex-profile` for a profiled session. After a manual resume, [remove the timer](#remove).
 
 ## Refresh board and supervise workers
 
@@ -34,4 +34,13 @@ Set `owner_id` to the owning conversation. The third example uses the configured
 
 Install a one-shot timer before its `--at` timestamp. A timer installed after that time never fires. If quota is still exhausted at wakeup, the one-shot timer does not rearm. Read the unit journal and follow the supervision tick or render a new timer.
 
-Use a user systemd manager with `systemd-run` 254+ and run the printed timer command from an authenticated shell with a stable PATH. Read its output with `journalctl --user -u <unit>.service`. The transient timer lasts as long as the user manager. Remove it with `systemctl --user stop <unit>.timer`. For persistent units, disable the timer with `systemctl --user disable --now <unit>.timer` and remove its unit files. For recurring work that must survive a restart, configure persistent user units or use the printed `runs:` command in cron with an explicit working directory, PATH, and log destination. Remove a cron entry with `crontab -e`. Cron treats `%` specially, so put the command in a script before referencing it from crontab. Where `at` is installed, it can run that script once. Confirm its timezone and daemon before relying on it; remove a pending job with `atrm <job-id>`.
+Use a user systemd manager with `systemd-run` 254+ and run the printed timer command from an authenticated shell with a stable PATH. Read its output with `journalctl --user -u <unit>.service`. The transient timer lasts as long as the user manager. For recurring work that must survive a restart, configure persistent user units or use the printed `runs:` command in cron with an explicit working directory, PATH, and log destination. Cron treats `%` specially, so put the command in a script before referencing it from crontab. Where `at` is installed, it can run that script once. Confirm its timezone and daemon before relying on it.
+
+## Remove
+
+- Transient `systemd-run` timer: `systemctl --user stop <unit>.timer`.
+- Persistent user timer: `systemctl --user disable --now <unit>.timer`, then remove its unit files.
+- Cron entry: remove it with `crontab -e`.
+- Pending `at` job: `atrm <job-id>`.
+
+`schedule-codex` renders transient `systemd-run` timers; the other options are manual alternatives.
