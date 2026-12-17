@@ -73,6 +73,7 @@ class Row(_Record):
     repo_path: IdentityValue | None = None
     kind: IdentityValue | None = None
     number: int | None = None
+    item_id: IdentityValue | None = None
     project_verified: bool = False
     path_verified: bool = False
     kind_verified: bool = False
@@ -80,6 +81,7 @@ class Row(_Record):
     verified_aliases: tuple[ProjectLabel, ...] = ()
     # The ref names a repository the normalizer cannot qualify. It carries no authority or path.
     unqualified: bool = False
+    transport_url: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +116,7 @@ class SameItem(Enum):
 class Reason(Enum):
     VERIFIED = auto()
     DIFFERENT = auto()
+    NO_SHARED_KEY = auto()
     MISSING_PROJECT = auto()
     MISSING_PROOF = auto()
     CONTRADICTORY = auto()

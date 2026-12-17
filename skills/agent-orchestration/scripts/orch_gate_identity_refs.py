@@ -97,6 +97,8 @@ def _claim(core, value):
                 repo = core._landing_remote_repo(f"{url.scheme}://{url.netloc}/{path}")
                 if repo := _repository(repo):
                     return repo, "issue" if route[2].lower() == "issues" else "pr", route[3]
+                # The route still supplies a candidate ID, never repository proof.
+                return "", None, route[3]
         except ValueError:
             pass
         return "", None, ""

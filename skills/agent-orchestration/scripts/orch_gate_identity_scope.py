@@ -15,6 +15,7 @@ finally:
 counts = rule.counts
 SAME = c.Identity(c.SameItem.SAME, c.Reason.VERIFIED)
 DISTINCT = c.Identity(c.SameItem.DISTINCT, c.Reason.DIFFERENT)
+OUTSIDE = c.Identity(c.SameItem.UNRESOLVED, c.Reason.NO_SHARED_KEY)
 UNKNOWN = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROOF)
 
 
@@ -27,41 +28,41 @@ def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
     if type(request) is not c.Request or type(candidate) is not c.Candidate:
         raise TypeError("expected request then candidate")
     a, b = request.row, candidate.row
-    if set(a.keys).isdisjoint(b.keys):
+    overlap = not set(a.keys).isdisjoint(b.keys)
+    local = bool(a.local_id and b.local_id and a.namespace and b.namespace)
+    aliases = set(a.verified_aliases) | {a.project}
+    foreign = b.project not in aliases
+    paths = a.path_verified and b.path_verified
+    path = a.authority and b.authority and a.authority.lower() == b.authority.lower() and a.repo_path == b.repo_path
+    # Validate the comparable key before allowing any distinction. The stored spelling
+    # matters even when its normalized candidate key collides or its display label was cut.
+    short = all(not (r.authority or r.repo_path or r.unqualified) for r in (a, b))
+    complete = local or all(
+        r.item_id and r.item_id.isascii() and r.item_id.isdigit() and not r.item_id.startswith("0")
+        and len(r.item_id) < 32 and not r.unqualified and (short or r.authority and r.repo_path)
+        for r in (a, b))
+    # An exact local ID or a transport URL has no forge route to compare. With
+    # disjoint keys it is outside candidate discovery, not evidence of difference.
+    if not overlap and ((a.local_id or a.transport_url) and b.item_id
+                        or (b.local_id or b.transport_url) and a.item_id):
+        return OUTSIDE
+    if complete and not local and a.item_id != b.item_id:
         return DISTINCT
-    if a.number and b.number and a.number != b.number:
-        return DISTINCT
-    local = a.local_id and b.local_id
-    if local and a.local_id != b.local_id:
-        return UNKNOWN if a.local_id in b.keys or b.local_id in a.keys else DISTINCT
     if not a.project or not b.project:
         return c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
-    aliases = set(a.verified_aliases) | {a.project}
-    host = a.authority and b.authority and a.authority.lower() == b.authority.lower()
-    path = host and a.repo_path and a.repo_path == b.repo_path
-    if b.project not in aliases:
-        if b.on_lineage or path or (local and not a.project_verified):
-            return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
-        # Unless both paths are verified, an unqualified repository, a partial claim, another authority
-        # spelling or a case variant can deny a fresh budget, never prove distinct or a join.
-        full = bool(a.repo_path), bool(b.repo_path)
-        if not a.project_verified and not (a.path_verified and b.path_verified) and (
-                a.unqualified or b.unqualified or a.number and b.number and (
-                    full[0] != full[1] or all(full) and a.repo_path.casefold() == b.repo_path.casefold())):
-            return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
-        return DISTINCT
+    if local and a.local_id != b.local_id:
+        return UNKNOWN if a.local_id in b.keys or b.local_id in a.keys else DISTINCT
+    ambiguous = not a.project_verified if local else not complete or not (paths or short)
+    if foreign and overlap and (b.on_lineage or path or ambiguous):
+        return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
+    if not complete:
+        return UNKNOWN
     if local:
-        if not (a.namespace and b.namespace):
-            return UNKNOWN
-        return SAME if a.namespace == b.namespace or {a.namespace, b.namespace} <= aliases else DISTINCT
-    if a.path_verified and b.path_verified:
-        if not path:
-            return DISTINCT
-        if a.kind_verified and b.kind_verified and a.kind and b.kind:
-            if a.kind != b.kind:
-                return DISTINCT
-            if a.number and b.number:
-                return SAME
+        return SAME if not foreign and (a.namespace == b.namespace or {a.namespace, b.namespace} <= aliases) else DISTINCT
+    if foreign or paths and not path:
+        return DISTINCT
+    if paths and a.kind_verified and b.kind_verified and a.kind and b.kind:
+        return SAME if a.kind == b.kind else DISTINCT
     return UNKNOWN
 
 
@@ -82,12 +83,14 @@ def _row(change, label, project, fact, key, **kwargs):
     core, refs = change.core, change.core._refs
     claim = refs._claim(core, label)
     keys = {label, core._clean_ref(label)} if label else set()
-    if claim and claim[2]:
-        keys.add("item:" + (claim[2].lstrip("0") or "0"))
     info = fact if isinstance(fact, dict) else {}
-    item = info.get("item_id")
-    if isinstance(item, str) and item:
-        keys.add("item:" + item)
+    item = info.get("item_id", claim and claim[2])
+    if not isinstance(item, str):
+        item = None
+    verified = bool(key and key[0] in ("pr", "issue", "unknown", "github"))
+    for value in (claim and claim[2], item, key[2] if verified else None):
+        if value:
+            keys.add("item:" + (value.lstrip("0") or "0"))
     if key and key[0] in ("legacy", "local"):
         local_id = refs._local_identity(project, label)["local_id"]
         if key[0] == "legacy":
@@ -96,16 +99,15 @@ def _row(change, label, project, fact, key, **kwargs):
             return c.Row(project, tuple(sorted(keys | {key[2]})), **kwargs)
         keys.add(key[2])
         return c.Row(project, tuple(sorted(keys)), key[1], key[2], **kwargs)
-    verified = bool(key and key[0] in ("pr", "issue", "unknown", "github"))
     if verified:
         kind, name, item = key
-        keys.add("item:" + item)
         if kind == "github" or refs.shared_numbers(name):
             kind = "pr"
     else:
         kind = None
         name = info.get("claim") or (claim and claim[0]) or ""
-        item = item or (claim and claim[2])
+        kwargs["transport_url"] = label.lower().startswith(("ssh://", "git://", "git+ssh://", "ssh+git://"))
+        kwargs["unqualified"] = bool(not name and ("://" in label or label.lower().startswith(("https:-", "http:-"))))
         if isinstance(name, str) and name:
             # Reject control and format characters in the raw claim, but take authority and path
             # facts only from a repository #908 qualifies.
@@ -114,7 +116,8 @@ def _row(change, label, project, fact, key, **kwargs):
     host, _, path = name.partition("/") if isinstance(name, str) else ("", "", "")
     number = int(item) if isinstance(item, str) and item.isascii() and item.isdigit() and len(item) < 32 else None
     return c.Row(project, tuple(sorted(keys)), authority=host or None, repo_path=path or None,
-                 number=number, kind=kind, path_verified=verified, kind_verified=kind in ("pr", "issue"), **kwargs)
+                 number=number, item_id=item or None, kind=kind, path_verified=verified,
+                 kind_verified=kind in ("pr", "issue"), **kwargs)
 
 
 def _lineage(core, root, row, head):
@@ -276,7 +279,7 @@ class Scope:
                 self.observations.append((row, admitted, match))
                 if change.args.cmd != "review-round" or getattr(change.args, "cap", False):
                     self.observe_cap()
-            if match.relation is c.SameItem.DISTINCT:
+            if match in (DISTINCT, OUTSIDE):
                 continue
             self.possible.append((pos, row))
             if match.relation is c.SameItem.UNRESOLVED:
@@ -304,7 +307,7 @@ class Scope:
 
     def match(self, row, legacy, reader):
         identity = self.compare(row)
-        if identity == DISTINCT and self.linked:
+        if identity in (DISTINCT, OUTSIDE) and self.linked:
             return any(link.match(row, legacy, reader) for link in self.linked)
         if reader == "linked-issue":
             legacy = legacy and self.change.core._alias_repo(row.get("repo"), self.aliases) == self.project
