@@ -161,11 +161,13 @@ class Broken(unittest.TestCase):
                             and "--measure-tests test_no_cpu.Sample.test_existing" in line for line in lines), lines)
 
     def test_ci_estimates_and_local_opt_out_does_not_run_new_tests(self):
-        for mode, github_actions, summary in (
-            ("auto", "true", "+17.7 s"), ("off", "", "+0.0 s"),
+        for mode, github_actions, recorded, summary in (
+            ("auto", "true", False, "+17.7 s"), ("auto", "true", True, "+4.2 s"), ("off", "", False, "+0.0 s"),
         ):
-            with self.subTest(mode=mode):
+            with self.subTest(mode=mode, recorded=recorded):
                 root = self.fixture(measure=mode)
+                if recorded:
+                    write(root, WEIGHTS, json.dumps({"test_do_not_run.Sample.test_existing": 4.2}))
                 write(root, "tests/test_do_not_run.py",
                       TEST_SOURCE.replace("return 1", "self.fail('test must not run')"))
                 lines = self.check(root, github_actions=github_actions)

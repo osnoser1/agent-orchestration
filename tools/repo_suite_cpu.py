@@ -193,11 +193,11 @@ def check_suite_cpu(root, report, base, run):
     total = math.fsum(costs.values())
     unweighted = added - weights.keys()
     details = ""
-    if unweighted and os.environ.get("GITHUB_ACTIONS") == "true":
+    if added and os.environ.get("GITHUB_ACTIONS") == "true":
         estimates = suite_weights.estimates(weights, weights.keys() | unweighted)
         costs.update((name, estimates[name]) for name in unweighted)
         total = math.fsum(costs.values())
-        details = f"; {len(unweighted)} estimated (CI)"
+        details = f"; {len(added)} estimated (CI)"
     elif unweighted and mode == "off":
         details = f"; {len(unweighted)} unmeasured (suite_cpu.measure=off)"
         report.info(f"suite-cpu: action: run {measurement_replay(root, unweighted)}")
