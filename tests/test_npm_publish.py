@@ -19,6 +19,7 @@ class PackCases:
     failure = "E403"
     stderr_only = False
     store_then_fail = False
+    failure_summary = ""
 
     def setUp(self):
         self.now = 0
@@ -68,7 +69,7 @@ class PackCases:
         if len(self.writes) == self.fail_at:
             if self.stderr_only:
                 return CompletedProcess(argv, 1, "", f"npm error code {self.failure}\n")
-            return result({"error": {"code": self.failure}}, 1)
+            return result({"error": {"code": self.failure, "summary": self.failure_summary}}, 1)
         self.writes.append(name)
         self.registry[name] = self.record(name)
         if self.store_then_fail:
@@ -212,9 +213,12 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_auth_deadline_before_first_read(self):
         self.fail_at = 0
+        self.failure_summary = "Forbidden: Bearer npm_PrivateFixture"
         with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
             line = self.invoke(expected=1)[0]
         self.assertIn("registry propagation timed out", line)
+        self.assertIn("last publish error: npm error code E403 | Forbidden:", line)
+        self.assertNotIn("npm_PrivateFixture", line)
         self.assertNotIn("--renew-trust", line)
         self.assertEqual(self.reads, self.names)
 
@@ -228,10 +232,65 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_auth_readback_inconclusive(self):
         self.fail_at = 0
+        self.failure_summary = "Forbidden: https://registry.example.com/-/v1/done?token=fixture"
         with patch.object(publish, "view", side_effect=[None] * len(self.names) + [TimeoutExpired("npm", 1)]):
             line = self.invoke(expected=1)[0]
         self.assertIn("gh run rerun 123", line)
+        self.assertIn("last publish error: npm error code E403 | Forbidden:", line)
+        self.assertNotIn("registry.example.com", line)
         self.assertNotIn("--renew-trust", line)
+
+    def test_reserved_timeout_excludes_resolved_publish_error(self):
+        first, second = self.names[:2]
+        npm = self.npm
+
+        def scripted_npm(argv, *, timeout=None):
+            result = npm(argv, timeout=timeout)
+            if argv[1] == "publish":
+                if self.writes == [first]:
+                    return CompletedProcess(argv, 1, "", "npm error code E403\nnpm error 403 original error")
+                if self.writes == [first, second]:
+                    del self.registry[second]
+            return result
+
+        with patch.object(publish.NpmCommand, "read", side_effect=scripted_npm):
+            line = self.invoke(expected=1)[0]
+        self.assertIn(f"registry propagation timed out for {second}", line)
+        self.assertNotIn("last publish error", line)
+        self.assertNotIn("original error", line)
+
+    def test_publish_error_redaction(self):
+        npm = publish.NpmCommand(["npm"], "http://localhost/", [])
+        reason = "403 Forbidden - PUT https://registry.example.com/@scope/pkg - access denied"
+        message = ("403 Forbidden - PUT https://user:pass@registry.example.com/@scope/pkg?key=hide-query"
+                   "#hide-fragment - \x1b[31maccess denied\x1b[0m: Bearer npm_LiveSecretToken999"
+                   " Basic ZmFrZTpwYXNz== npm_PrivateFixture ghp_GithubFixture token=hide-token"
+                   " otp=123456 password=\"hide pass\" 654321"
+                   " https://registry.example.com/auth/cli/xyz?token=abc"
+                   " https://auth.example.com/login?token=secret"
+                   " https://registry.example.com/-/v1/done?otp=234567"
+                   " //user:hidden('pw')@mirror.example.com/pkg?raw-query"
+                   " /auth/cli/raw-challenge Basic 'hide-quoted'"
+                   " \x1b]8;;https://auth.example.com/login\x1b\\n\x1b]8;;\x1b\\"
+                   " npm_Se\x00cretFixture \u202eend")
+        batch = {"@scope/pkg": (Path("package.tgz"), "digest")}
+        for output in (
+            CompletedProcess([], 1, json.dumps({"error": {"code": "E403", "summary": message}}), ""),
+            CompletedProcess([], 1, "", f"\x1b[31mnpm error code E403\x1b[0m\n"
+                                        f"\x1b[31mnpm error 403\x1b[0m {message}\n"),
+        ):
+            with self.subTest(stream="json" if output.stdout else "stderr"):
+                with patch.object(npm, "read", return_value=output), patch.object(
+                        publish, "check_latest"), patch.object(publish, "verified", return_value=False), \
+                        self.assertRaises(publish.Hold) as caught:
+                    publish.publish_batch(npm, batch, "1.2.3", ["retry"], [], 1)
+                line = caught.exception.reason
+                self.assertIn("npm error code E403", line)
+                self.assertIn(reason, line)
+                self.assertIn("//mirror.example.com/pkg", line)
+                self.assertNotRegex(line, r"(?i)bearer|basic|npm_(?:live|private|secret)|ghp_|"
+                                          r"hide|hidden|user:pass|123456|654321|234567|/auth/|/login|/-/v1/|"
+                                          r"raw-query|ZmFrZTpwYXNz|[\x00-\x1f\x7f-\x9f\u202e]")
 
     def test_latest_semver(self):
         npm = publish.NpmCommand(["npm"], "http://localhost/", [])

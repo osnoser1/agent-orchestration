@@ -98,37 +98,61 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.registry.published, self.names)
 
     def test_release_authorization_forbidden_fails_without_readback(self):
-        message = "You do not have permission to publish this package"
+        secret = (" Bearer npm_LiveSecretToken999 at"
+                  " https://registry.example.com/auth/cli/xyz?token=abc otp=123456")
+        for reason in ("You do not have permission to publish this package",
+                       "You cannot publish over the previously published versions without 2FA",
+                       "You do not have permission to overwrite previously published versions",
+                       "Forbidden:"):
+            message = reason + (secret if reason == "Forbidden:" else "")
 
-        def deny(handler):
-            handler.body()
-            handler.respond({"error": message + "\nExtra registry details"}, 403)
+            def deny(handler, message=message):
+                handler.body()
+                handler.respond({"error": message + "\nExtra registry details"}, 403)
 
-        with patch.object(Handler, "do_PUT", deny), patch.object(
-                publish, "wait_for_registry", wraps=publish.wait_for_registry) as wait:
-            out = self.invoke(failure="publish failed")
-        self.assertIn("npm error code E403", out)
-        self.assertIn(message, out)
-        self.assertNotIn("Extra registry details", out)
-        wait.assert_not_called()
+            with self.subTest(reason=reason), patch.object(Handler, "do_PUT", deny), patch.object(
+                    publish, "wait_for_registry", wraps=publish.wait_for_registry) as wait:
+                out = self.invoke(failure="publish failed")
+                self.assertIn("npm error code E403", out)
+                self.assertIn(reason, out)
+                self.assertNotRegex(out, r"Extra registry details|npm_LiveSecretToken999|registry\.example\.com|123456")
+                wait.assert_not_called()
         self.sleep.assert_not_called()
 
     def test_release_timeout_keeps_publish_error(self):
         errors = [
-            (403, "You cannot publish over the previously published versions: 1.2.3"),
-            (409, "revision conflict"),
+            (403, "You cannot publish over the previously published versions: 1.2.3",
+             " (Bearer npm_Secret777 https://auth.example.com/login?token=secret)"),
+            (409, "Conflict:", " Bearer npm_LiveSecretToken999 https://registry.example.com/auth/cli/xyz?token=abc"),
         ]
-        for status, message in errors:
-            def conflict(handler, status=status, message=message):
+        for status, reason, detail in errors:
+            def conflict(handler, status=status, message=reason + detail):
                 handler.body()
                 handler.respond({"error": message}, status)
 
+            self.now = 0
             self.sleep.reset_mock()
             with self.subTest(status=status), patch.object(Handler, "do_PUT", conflict):
                 out = self.invoke(failure="registry propagation timed out")
                 self.assertIn(f"npm error code E{status}", out)
-                self.assertIn(message, out)
+                self.assertIn(reason, out)
+                self.assertNotRegex(out, r"Bearer|npm_(?:Secret|LiveSecret)|(?:auth|registry)\.example\.com")
                 self.sleep.assert_called()
+
+    def test_release_timeout_excludes_resolved_publish_error(self):
+        first, second = self.names[:2]
+        original = Handler.do_PUT
+
+        def put(handler):
+            handler.server.conflict = handler.key == first
+            handler.server.lag = 20 if handler.key == second else 0
+            return original(handler)
+
+        with patch.object(Handler, "do_PUT", put):
+            out = self.invoke(failure=f"registry propagation timed out for {second}")
+        self.assertEqual(self.registry.published, [first, second])
+        self.assertNotIn("last publish error", out)
+        self.assertNotIn("E409", out)
 
     def test_bad_conflict(self):
         self.registry.conflict = "corrupt"

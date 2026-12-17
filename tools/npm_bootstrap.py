@@ -25,6 +25,12 @@ AUTH_PROMPT = b"Authenticate your account at:"
 AUTH_URL = re.compile(rb"(?:Authenticate your account at:\s*(https?://[^\s]+)|"
                       rb"^[ \t]*(https?://[^\s/]+/auth/cli/[A-Za-z0-9_-]+))[\r\n]", re.MULTILINE)
 TERMINAL_PREFIX = re.compile(r"(?m)^(?:[\u2800-\u28ff]|\x1b\[(?:1G|0K)|\r)+")
+ANSI_ESCAPE = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|(?:\x1b[\]PX^_]|\x90|\x98|\x9d|\x9e|\x9f)[^\r\n]*?(?:\x07|\x1b\\|\x9c|(?=\r?$))"
+    r"|\x1b[ -/]*[@-Z\\-_]",
+    re.MULTILINE,
+)
 OTP = b"Enter OTP:"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 PLACEHOLDER = "0.0.0"
@@ -161,7 +167,7 @@ def read(command, env=None, options=(), *, cwd=None, timeout=None):
 def npm_codes(result):
     """Reconstruct only code fields. npm can append credentials or challenge URLs."""
     output = (result.stdout or "") + "\n" + (result.stderr or "")
-    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    output = ANSI_ESCAPE.sub("", output)
     codes = re.findall(r"(?m)^npm error code (E[A-Z0-9_]{1,48})(?=\s|$)", output)
     return [code for code in codes if not re.search(r"NPM_|BEARER|OTP_?[0-9]{6}", code)]
 

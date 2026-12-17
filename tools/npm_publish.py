@@ -11,11 +11,46 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+import unicodedata
+from urllib.parse import unquote, urlsplit
 
-from .npm_bootstrap import (DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
+from .npm_bootstrap import (ANSI_ESCAPE, DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
                             error_code, has_provenance, load_npm_manifest, manifest_arguments, npm_failure,
                             view, view_records, wait_for_registry)
 from .repo_markdown import load_orch
+
+AUTH_PATH = re.compile(r"/(?:-/v1|auth|login)(?=[/;)'.,]|$)", re.IGNORECASE)
+ERROR_URL = re.compile(
+    r"""(?:[a-z][a-z0-9+.-]*:)?//[^\s<>"]+|/(?:-/v1|auth|login)(?=[/?#;)'.,\s]|$)[^\s<>"]*""",
+    re.IGNORECASE,
+)
+ERROR_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s,;()<>"']+)"""
+ERROR_CREDENTIAL = re.compile(
+    rf"\b(?:Bearer|Basic)\s+{ERROR_VALUE}|\b(?:token|otp|password)\s*=\s*{ERROR_VALUE}"
+    r"|\b(?:npm_|gh[pousr]_)[a-z0-9_-]+"
+    r"|\botp[ _]+[0-9]{6,}\b|(?<![0-9])[0-9]{6}(?![0-9])",
+    re.IGNORECASE,
+)
+VERSION_CONFLICT = re.compile(
+    r"(?:403 [^-]*- PUT \S+ - )?(?:you )?cannot publish over the previously published version(?:\(s\)|s)?"
+    r"(?:\.?$|:\s*[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?(?=$|[.]$|\s+\())",
+    re.IGNORECASE,
+)
+
+
+def public_error_url(match):
+    try:
+        url = urlsplit(match[0])
+    except ValueError:
+        return "[redacted]"
+    if not url.netloc or AUTH_PATH.search(unquote(url.path)):
+        return "[redacted]"
+    return url._replace(netloc=url.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
+
+
+def redact_publish_error(message):
+    message = ERROR_URL.sub(public_error_url, message)
+    return ERROR_CREDENTIAL.sub("[redacted]", message)
 
 
 def release_plan_line(run, root, repo, switch=DEFAULT_SWITCH):
@@ -168,15 +203,16 @@ def publish_error_message(result, code):
         summary = json.loads(result.stdout)["error"]["summary"]
     except (ValueError, KeyError, TypeError):
         summary = None
-    if isinstance(summary, str) and summary.strip():
-        return summary.strip().splitlines()[0]
-    stderr = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr or "")
-    if code == "E401":
-        match = re.search(r"(?m)^npm error code E401\nnpm error (?!Log files)(.+)", stderr)
-    else:
-        label = {"E403": "403", "E404": "404", "E409": "409", "ENEEDAUTH": "need auth"}.get(code)
-        match = re.search(rf"(?m)^npm error {label} (.+)", stderr) if label else None
-    return match[1] if match else ""
+    if not isinstance(summary, str) or not summary.strip():
+        stderr = ANSI_ESCAPE.sub("", result.stderr or "")
+        if code == "E401":
+            match = re.search(r"(?m)^npm error code E401\nnpm error (?!Log files)(.+)", stderr)
+        else:
+            label = {"E403": "403", "E404": "404", "E409": "409", "ENEEDAUTH": "need auth"}.get(code)
+            match = re.search(rf"(?m)^npm error {label} (.+)", stderr) if label else None
+        summary = match[1] if match else ""
+    line = ANSI_ESCAPE.sub("", summary).lstrip("\r\n").partition("\n")[0].replace("\t", " ")
+    return "".join(char for char in line if unicodedata.category(char) not in ("Cc", "Cf", "Zl", "Zp")).strip()
 
 
 def publish_batch(npm, batch, version, retry, options, timeout):
@@ -192,32 +228,28 @@ def publish_batch(npm, batch, version, retry, options, timeout):
 
     if not reserved and missing and missing[0] == next(iter(batch)):
         missing.append(missing.pop(0))
-    publish_error = ""
     for name in missing:
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
                               "--ignore-scripts", "--tag", tag, "--no-dry-run")
         result = npm.read(command)
         if not result.returncode:
             if not reserved:
-                wait_for_registry([name], timeout, retry, visible, publish_error=publish_error)
+                wait_for_registry([name], timeout, retry, visible)
             continue
         code = error_code(result)
-        message = publish_error_message(result, code)
+        summary = publish_error_message(result, code)
+        message = redact_publish_error(summary)
         publish_error = " | ".join(part for part in (f"npm error code {code}" if code else "", message) if part)
         if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
             renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
             wait_for_registry([name], timeout, retry, visible, absent=renew, publish_error=publish_error)
             continue
-        conflict = code == "E409" or (
-            code == "E403" and re.match(
-                r"(?:403 Forbidden - PUT \S+ - )?(?:you )?cannot publish over the previously published "
-                r"version(?:\(s\)|s)?(?=[:.\s]|$)", message, re.IGNORECASE)
-        )
+        conflict = code == "E409" or (code == "E403" and VERSION_CONFLICT.match(summary))
         if not conflict:
             raise npm_failure(result, f"publish failed for {name}", retry, message=message if code == "E403" else "")
         wait_for_registry([name], timeout, retry, visible, publish_error=publish_error)
     if reserved:
-        wait_for_registry(batch, timeout, retry, visible, publish_error=publish_error)
+        wait_for_registry(batch, timeout, retry, visible)
     for name, (_, digest) in batch.items():
         print(f"verified: {name}@{version} {tag} provenance {digest}")
 
