@@ -92,16 +92,22 @@ elif args[:1] == ["view"]:
         if not marker:
             fail("E404")
         print(json.dumps(marker))
+    elif selector == ">=0.0.0":
+        assert args[2:4] == ["version", "dist"]
+        print(json.dumps(state.get("versions", {}).get(name, ["0.0.0"])))
     elif "time" in args:
         when = state.get("published", {}).get(name)
         if selector == "0.0.0" and not when:
             fail("E404")
         time = {"0.0.0": when} if when else {}
         deprecated = state.get("deprecated", {}).get(name)
-        if state.get("collapse_metadata") and deprecated is None:
-            print(json.dumps([time]))
+        if deprecated is None:
+            print(json.dumps([time] if state.get("collapse_metadata") else time))
         else:
-            print(json.dumps({"time": time, "deprecated": deprecated}))
+            print(json.dumps({"time": time, **({"deprecated": deprecated} if deprecated else {})}))
+    elif "deprecated" in args:
+        message = state.get("deprecated", {}).get(name)
+        print(json.dumps([message] if state.get("collapse_metadata") else message))
     else:
         version = state.get("latest", {}).get(name, "1.0.0")
         print(json.dumps(version))
@@ -110,8 +116,15 @@ elif args[:2] == ["dist-tag", "ls"]:
     tag = state.get("published_tags", {}).get(name, "latest")
     print(f"{tag}: 0.0.0")
 elif args[:2] == ["trust", "list"]:
+    if state.get("trust_notices") and "--no-json" in args:
+        print('npm warn Unknown user config "always-auth".', file=sys.stderr, flush=True)
+        print("npm notice New major version available", flush=True)
     if state.get("trust_2fa"):
         challenge()
+        if state.get("trust_timeout"):
+            print("\x1b[1mnpm\x1b[22m \x1b[31merror\x1b[39m code E404 -/v1/done/private")
+            print("\x1b[1mnpm\x1b[22m \x1b[31merror\x1b[39m code EOTP npm_private otp 123456")
+            raise SystemExit(1)
     entries = state["packages"][args[2]]
     if state.get("trust_spinner"):
         sleep(0.1)
@@ -119,14 +132,24 @@ elif args[:2] == ["trust", "list"]:
             print("⠙\x1b[1G\x1b[0K", file=sys.stderr, end="", flush=True)
     if state.get("trust_controls"):
         print("\x1b[1G\r⠙\x1b[1G\x1b[0K", file=sys.stderr, end="", flush=True)
-    if "--no-json" in args:
+    if "--no-json" in args or state.get("text_only"):
         if not entries:
             print(f"No trust configurations found for package ({args[2]})")
         for entry in entries:
-            for key, value in entry.items():
+            keys = ("type", "id", "file", "repository", "environment", "permissions")
+            if state.get("trust_reordered"):
+                keys = ("type", "id", "repository", "file", "environment", "permissions")
+            for key in keys:
+                if key not in entry:
+                    continue
+                value = entry[key]
                 if key == "permissions":
                     value = ", ".join({"createPackage": "publish",
                                        "createStagedPackage": "stage publish"}.get(p, p) for p in value)
+                if "--color=always" in args:
+                    if key not in ("type", "id"):
+                        key = f"\x1b[0m{key}\x1b[0m"
+                    value = "\n".join(f"\x1b[32m{part}\x1b[39m" for part in value.split("\n"))
                 print(f"{key}: {value}")
             print()
     else:
@@ -140,6 +163,12 @@ elif args[:1] == ["publish"]:
     name = package["name"]
     if name in state["packages"]:
         fail("EPUBLISHCONFLICT")
+    if state.get("approval_timeout"):
+        print("npm error code EOTP123456", file=sys.stderr)
+        print("npm error code E404 https://registry.example/-/v1/done/private", file=sys.stderr)
+        print("npm error code EOTP npm_private Bearer hidden otp 12345678", file=sys.stderr)
+        print("npm error http://example.test/login", file=sys.stderr)
+        raise SystemExit(1)
     if state.get("two_factor") and not state["packages"]:
         challenge()
     if state.get("otp"):
@@ -161,6 +190,8 @@ elif args[:1] == ["deprecate"]:
     name, version = args[1].rsplit("@", 1)
     assert version == "0.0.0" and args[2] == "reserved; not yet released"
     assert name in state["published"] and name not in state.get("deprecated", {})
+    if state.get("silent_failure") or "--no-dry-run" not in args:
+        raise SystemExit(0)
     if state.pop("deprecate_fail_once", False):
         save()
         fail("E503")

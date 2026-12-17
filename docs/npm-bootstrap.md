@@ -15,17 +15,51 @@ and approve it in the browser. For `need: npm-2fa otp`, enter the authenticator
 code in the same terminal. A classic OTP challenge requires interactive stdin.
 The bootstrap waits for the npm client to finish the challenge.
 
-A fresh default `--apply` for all seven names performs exactly **21 npm
-writes**: seven publishes, seven deprecations, and seven trust creations.
-Each can prompt for 2FA. The seven trust readbacks can also prompt if the
-registry challenges reads. The separate login, if needed, is outside this
-count. npm documents a five-minute 2FA skip option for batching trust
-configuration. Publish, deprecate, and trust all use the CLI's same web-auth
-retry helper. Whether the service applies one five-minute approval across all
-three operations, or how many prompts an account will see, remains unverified
-against the public registry. [npm trust](https://docs.npmjs.com/cli/commands/npm-trust/)
-· [npm 2FA](https://docs.npmjs.com/about-two-factor-authentication/)
-· [npm CLI authentication helper](https://github.com/npm/cli/blob/v12.2.3/lib/utils/auth.js)
+## Approvals and order of operations
+
+During the **2026-12-17 public registry session** for [#622](https://github.com/swarm-ax/agent-orchestration/issues/622),
+the operator approved five prompts and about five more links expired.
+The session stopped after two packages were fully configured and the
+third was published. Each publish, deprecation and `trust github` write
+asked for web approval unless npm reused a recent approval. The
+`trust list` read also asked for approval.
+
+The [five-minute skip option](https://docs.npmjs.com/cli/commands/npm-trust/)
+worked inconsistently. One approval covered trust creation, the trust
+readback and the next publish. Another approval for a read did not cover
+a deprecation 30 seconds later. After five minutes without approval npm
+returned `E404` on `-/v1/done`, then `EOTP`. The bootstrap reports
+`2FA approval expired; rerun the same command to resume` with the error
+codes and omits sensitive details. Rerun the original command to continue.
+
+The plan shows the effective tag pattern and expected prompts. Both
+planning and applying inspect existing trust before any writes. The
+bootstrap batches writes to target **about three approvals** for seven
+packages when npm reuses approvals. This is an estimate for the new order.
+
+1. **Phase A** publishes all missing placeholders in manifest order.
+2. **Wait** until the registry returns `0.0.0` for each new package.
+   Visibility took about four minutes in the public session.
+3. **Phase B** deprecates every pending placeholder, then creates the
+   missing trust entries. Renewal revokes each matching unvalidated
+   entry by ID before creating its replacement. No verification reads
+   interrupt these writes.
+4. **Phase C** reads back dist-tags and deprecations, then verifies the
+   changed trust entries last.
+
+Without reuse, allow one prompt per write and one per trust read.
+These single-pass counts exclude login, separate plans and retries.
+
+| Seven-package operation | npm writes | Trust reads | Maximum prompts |
+| --- | ---: | ---: | ---: |
+| Fresh `--apply` | 21 | 7 | 28 |
+| Resume the session above (4 publishes, 5 deprecations, 5 trust creations) | 14 | 8 | 22 |
+| `--apply --renew-trust`, seven matching unvalidated entries | 14 | 14 | 28 |
+| Fresh `--apply --skip-trust` | 14 | 0 | 14 |
+| Add trust after `--skip-trust` | 7 | 14 | 21 |
+
+A fresh run writes seven publishes, seven deprecations and seven trust
+creations. A validated entry needs only the initial trust read.
 
 ## Settings
 
@@ -46,6 +80,18 @@ the unscoped registry flag, so they use that flag and the scoped environment
 configuration. The plan shows the registry it uses.
 `reservation_max_age_hours` is a positive integer and defaults to 36.
 
+`propagation_timeout_seconds` is a positive integer and defaults to 600.
+The bootstrap polls the manifest registry with `npm view <package>@0.0.0 version`
+every 12 seconds, sharing one deadline across new packages. If the deadline
+expires, rerun the same command to resume the pending deprecations.
+
+New trust entries request `--allow-publish --no-allow-stage-publish`.
+The public registry also returned staging permission for a publish request.
+The bootstrap accepts exactly publish alone or publish and stage publish
+together, in either order. Staging alone or any other permission stops
+the batch. On interactive reads the bootstrap uses npm's formatted field
+boundaries to distinguish keys from multiline values.
+
 The script creates the GitHub environment with a custom deployment policy
 allowing only branch `main` for the reservation and tags matching `v*` for releases.
 It checks existing policies before setting up trust. If GitHub
@@ -57,15 +103,17 @@ administrator. Rerun after the administrator completes that step.
 
 The first manual publication is `0.0.0` under `latest`. Its only files
 are `package.json` and a README directing readers to the release page.
-It has no `bin` or lifecycle scripts. The bootstrap immediately
-deprecates the version with `reserved; not yet released` and reports
+It has no `bin` or lifecycle scripts. After propagation, the bootstrap
+deprecates the version with `reserved; not yet released`, verifies the
+message by reading the exact version back, and reports
 whether `latest` points to it. A rerun skips the publish for existing
 names and skips deprecation once the registry shows the exact message.
 The first real release will replace `latest`.
 
 Before writing, the bootstrap checks the registry for `0.0.1-reserved.0`
-under the `reserved` tag with provenance metadata. If this marker is
-absent and the placeholder is more than 36 hours old, the plan reports
+under the `reserved` tag or a real release with SLSA provenance. Either
+validates the package and prevents revocation even with `--renew-trust`.
+If neither exists and the placeholder is more than 36 hours old, the plan reports
 `action: renew trust (--renew-trust)` with the affected packages and
 exits non-zero. The same check runs in dry runs.
 
@@ -75,7 +123,7 @@ no more than two days before the first OIDC publish. This explicitly
 acknowledges the renewal action and replaces matching publisher entries
 by ID, then verifies their replacements. If any publisher differs from
 the target, the bootstrap holds the batch before writing. For seven
-already claimed and deprecated packages with seven matching entries,
+already claimed and deprecated packages with seven matching unvalidated entries,
 renewal performs **14 npm writes** (seven revocations and seven creations).
 Each can prompt for 2FA, as can the trust reads. The OIDC marker publish
 belongs to the release workflow.
@@ -84,7 +132,10 @@ Use `--apply --skip-trust` to claim and deprecate names and configure the
 GitHub environment while omitting all trust operations. From fresh state,
 it performs **14 npm writes** (seven publishes and seven deprecations),
 each of which can prompt. The 36-hour guard still applies. A later
-explicit renewal can create the missing trust entries.
+explicit renewal creates the missing trust entries with **seven writes**.
+The guard uses the original placeholder timestamp. After renewal it keeps
+reporting overdue placeholders until a provenanced marker or release exists.
+Publish the marker within two days instead of renewing again.
 
 After the first successful trusted publish, enable **Require two-factor
 authentication and disallow tokens** in each package's **Publishing
@@ -111,14 +162,27 @@ access** settings. [Trusted publisher expiry](https://docs.npmjs.com/trusted-pub
    SLSA provenance as required by the bootstrap guard. The marker must
    never become `latest`. A failed run prints an `action:` command. Inspect
    mismatches before retrying. Never overwrite a published version.
-4. If the 36-hour guard fires or the first publish fails with no marker
-   present, check for expired trust. To renew, run
+4. Follow the printed action. An authorization error (`E401`, `E403`, `E404`
+   or `ENEEDAUTH`) with the marker still absent on readback prompts renewal,
+   even after partial success. Other publish failures prompt a run retry.
+   When the guard or publisher prompts renewal, run
    `python3 tools/npm_bootstrap.py --apply --renew-trust` and dispatch again
    promptly. A partial run resumes with the same command from step 2.
 
 PRs changing npm inputs run `python3 -m tools.npm_publish check` to dry-pack
 and hash the manifest packages without registry writes or OIDC. A weekly
 run checks the same command with `npm@latest`.
+
+Run `python3 -m tools.npm_publish verify` to dry-pack the inert markers
+and check each registry record without OIDC, writes or the release lock.
+Missing versions print `not reserved yet`. Existing versions must pass
+the same integrity, tag and provenance checks as the publisher.
+
+For a loopback rehearsal run
+`AO_TEST_REAL_NPM=1 python3 -m unittest -v tests.test_npm_consumer.RealNpmTests`.
+It downloads the CLI with `npx -y npm@latest` into a temporary cache,
+uses both manifests and simulates GitHub, OIDC and provenance. It skips
+if the CLI is unavailable.
 
 In the checked-in manifest, `trusted_publisher.branch` defaults to `main`
 and `trusted_publisher.tag_pattern` defaults to `v*` (a literal prefix
@@ -161,7 +225,9 @@ options to the bootstrap and publisher. CLI values take precedence.
 | `--entrypoint` | `entrypoint` | `dist/cli.js` |
 | `--enable-switch` | `enable_switch` | `AO_NPM_PUBLISH` |
 
-Use a literal tag prefix ending in one wildcard. The switch names the
+If both `tag_prefix` and `trusted_publisher.tag_pattern` are present, they
+must match even when the CLI overrides the prefix. Use a literal tag
+prefix ending in one wildcard. The switch names the
 environment variable whose value must be `1` for real releases. Match it
 to the repository variable in the workflow. Keep the workflow's tag filter
 and the bootstrap environment policy aligned.

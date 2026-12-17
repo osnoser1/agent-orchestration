@@ -1,3 +1,6 @@
+tag pattern: v*
+Phase A: publish missing placeholders. Wait for registry propagation. Phase B: deprecate, then configure or renew trust. Phase C: verify, with trust reads last.
+2FA: target about 3 approvals for seven packages if five-minute windows hold.
 {"name": "@swarm-ax/agent-orchestration", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
 {"name": "@swarm-ax/agent-orchestration-linux-x64-gnu", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
 {"name": "@swarm-ax/agent-orchestration-linux-x64-musl", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
@@ -5,6 +8,7 @@
 {"name": "@swarm-ax/agent-orchestration-linux-arm64-musl", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
 {"name": "@swarm-ax/agent-orchestration-darwin-arm64", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
 {"name": "@swarm-ax/agent-orchestration-darwin-x64", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+2FA: 21 writes + 7 trust reads. Up to 28 approvals without reuse.
 environment: npm-release absent
 packed: @swarm-ax/agent-orchestration hash-@swarm-ax/agent-orchestration
 packed: @swarm-ax/agent-orchestration-linux-x64-gnu hash-@swarm-ax/agent-orchestration-linux-x64-gnu
