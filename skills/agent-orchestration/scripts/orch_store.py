@@ -23,7 +23,7 @@ class StorageBackend(Protocol):
     def has_idempotency_key(self, key, *, shard=None): ...
 
 
-TELEMETRY = ("usage", "quota-sample")
+TELEMETRY = ("usage", "quota-sample", "runtime-evidence")
 _RECHECK_BYTES = 64 * 1024
 _HOST_WARNED = set()
 _ORDER = re.compile(r'^\{"_ledger_order":(\d{1,20}),')

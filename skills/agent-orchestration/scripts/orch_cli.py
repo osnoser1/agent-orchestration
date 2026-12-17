@@ -52,6 +52,7 @@ CLI_DESCRIPTION = """  orch.py check     [--available provider:model[,...]] [--c
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--revision SHA] [--remote NAME] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
+  orch.py runtime-evidence [--kind KIND --event-id ID --version V --target TARGET --evidence TEXT] [--since ISO | --seconds N] [--ledger F] [--now ISO]
   orch.py board     [--mine THREAD] [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
@@ -105,6 +106,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "review-round": 'review-round --ref PR-42 --run-id "$REVIEW_RUN_ID" --base "$base" --head "$head" --evidence unit:passed --result clean',
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
+    "runtime-evidence": "runtime-evidence",
     "board": "board --mine owner-thread",
     "decide": 'decide plan.md item-a "Use the current scope" --source coordinator',
 }
@@ -563,6 +565,15 @@ def _build_command(ap, sub, n, core):
     p._core = core
     p._command = n
     p._validating_example = ap._validating_example
+    if n == "runtime-evidence":
+        p.add_argument("--kind", choices=("compiler-gap", "upgrade-failed", "upgrade-success", "target-missing", "native-build", "slice-missed", "slice-success", "primary-outage", "npm-need"))
+        p.add_argument("--event-id")
+        p.add_argument("--version")
+        p.add_argument("--target")
+        p.add_argument("--evidence")
+        p.add_argument("--since")
+        p.add_argument("--seconds", type=float)
+        p.add_argument("--ledger")
     if n == "worktrees":
         p.add_argument("--repo", metavar="DIR")
         p.add_argument("--retire", action="store_true")

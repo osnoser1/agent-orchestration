@@ -737,6 +737,14 @@ def board_cmd(core, a):
             view.parts.append(health.ACTION)
     except (OSError, ValueError, core.PauseStateError):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")
+    try:
+        evidence = core._sibling_module("orch_runtime_evidence")
+        ledger_path = core.def_ledger(ap)
+        rows = [row for _, row in core._ledger.backend(ledger_path).iter_entries() if row.get("event") == "runtime-evidence"]
+        if evidence.signals(rows, now):
+            notes.append("runtime evidence needs review; run " + core._orch_command(a, "runtime-evidence", preserve=("assets",)))
+    except (OSError, ValueError):
+        notes.append("runtime evidence unavailable; restore ledger access and run orch.py runtime-evidence")
     worktrees = core._sibling_module("orch_worktrees").worktree_advisory(core, a.repo, assets, policy, ap)
     if worktrees:
         notes.append(worktrees)

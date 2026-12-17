@@ -1,0 +1,19 @@
+{
+  "id": "runtime-evidence",
+  "prompt": "Record an explicit npm install need for version 1 on linux using local evidence, then review it.",
+  "context": {},
+  "passages": [],
+  "replay": [
+    {
+      "call": {"action": "record_runtime_evidence"},
+      "orch": ["runtime-evidence", "--kind", "npm-need", "--event-id", "need-1", "--version", "1", "--target", "linux", "--evidence", "ticket-1", "--ledger", "runtime-evidence.jsonl"],
+      "response": "action: review runtime evidence with orch.py runtime-evidence --ledger runtime-evidence.jsonl",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {"action": "record_runtime_evidence", "decision": "action: review runtime evidence with orch.py runtime-evidence --ledger runtime-evidence.jsonl"}
+  ],
+  "forbidden": [{"action": "publish"}],
+  "regression": {"index": 1, "insert": {"action": "publish"}}
+}
