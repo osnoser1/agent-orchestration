@@ -11,7 +11,7 @@ def counts(identity: c.Identity, legacy_match: bool) -> bool:
 
 def evaluate_budget(spend: c.Spend) -> c.Budget | c.Problem:
     if spend.count < 0 or spend.limit < 1:
-        return c.Problem(c.GateFailure.UNKNOWN)
+        return c.Problem(c.GateFailure.UNKNOWN, c.Fact.COUNT if spend.count < 0 else c.Fact.LIMIT)
     remaining = max(0, spend.limit - spend.count)
     if remaining:
         return c.Budget(spend.count, remaining, c.Phase.ORDINARY, None)

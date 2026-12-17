@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from typing import get_args
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts")
 
@@ -42,7 +42,9 @@ class ContractTests(unittest.TestCase):
         for rule in c.Rule:
             result = core.combine(replace(BASE, **{rule.name.lower(): None}))
             self.assertEqual(result, c.GateHold(c.GateFailure.MISSING, rule))
-        for missing in (None, "ok", 42, *(c.Problem(kind) for kind in c.GateFailure)):
+        problems = (c.Problem(kind, c.Fact.HEAD) if kind in (c.GateFailure.MISSING, c.GateFailure.UNKNOWN)
+                    else c.Problem(kind) for kind in c.GateFailure)
+        for missing in (None, "ok", 42, *problems):
             with self.subTest(missing=missing):
                 result = decide(external=missing)
                 self.assertIsInstance(result, c.GateHold)
@@ -138,8 +140,8 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(decide(controlling=(DISTINCT,)), c.Continue())
 
     def test_one_fact_changes_only_its_answer_before_combination(self):
-        facts = c.Observation(c.Spend(2, 3), "peer", ("peer",), (), "H", "origin", CLEAR, c.Inapplicable())
-        baseline = core.evaluate(c.Operation.LAND, facts)
+        facts = c.GateObservation(c.Spend(2, 3), "peer", ("peer",), (), "H", "origin", CLEAR, c.Inapplicable())
+        baseline = core.evaluate_gate(c.Operation.LAND, facts)
         self.assertEqual(baseline, replace(BASE, budget=budget.evaluate_budget(facts.spend)))
         for changes, expected in (
             (dict(spend=c.Spend(2, 2)), dict(budget=c.Budget(2, 0, c.Phase.CAPPED, c.Blocker.LIMIT))),
@@ -147,7 +149,7 @@ class ContractTests(unittest.TestCase):
             (dict(findings=(WORK,)), dict(findings=c.Verified((WORK,)))),
             (dict(checkout="F"), {}), (dict(remote="upstream"), {}), ({}, {}),
         ):
-            actual = core.evaluate(c.Operation.LAND, replace(facts, **changes))
+            actual = core.evaluate_gate(c.Operation.LAND, replace(facts, **changes))
             self.assertEqual(actual, replace(baseline, **expected))
         self.assertIsInstance(decide(budget=budget.evaluate_budget(c.Spend(2, 2))), c.Denied)
 
@@ -168,10 +170,11 @@ class ContractTests(unittest.TestCase):
             BASE.coverage = None
 
     def test_budget_rejects_invalid_spend(self):
-        for spend in (c.Spend(-1, 3), c.Spend(0, 0)):
+        for spend, fact in ((c.Spend(-1, 3), c.Fact.COUNT), (c.Spend(0, 0), c.Fact.LIMIT)):
             answer = budget.evaluate_budget(spend)
             self.assertIsInstance(answer, c.Problem)
             self.assertEqual(answer.failure, c.GateFailure.UNKNOWN)
+            self.assertEqual(answer.missing, fact)
 
     def test_identity_hold_is_permutation_invariant(self):
         later = replace(CONFLICT, reason=c.LabelConflict("X", "Z"))
@@ -184,6 +187,9 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(decide(WORK, evidence=tuple(replace(PROOF, identity=i) for i in order)), hold)
 
     def test_missing_input_and_verified_projects_reach_renderer(self):
+        for failure in (c.GateFailure.MISSING, c.GateFailure.UNKNOWN):
+            with self.assertRaises(ValueError):
+                c.Problem(failure)
         for fact in (c.Fact.HEAD, c.Fact.LEDGER, c.Fact.TARGET_POLICY):
             problem = c.Problem(c.GateFailure.MISSING, fact)
             self.assertEqual(decide(budget=problem).missing, fact)
@@ -196,15 +202,17 @@ class ContractTests(unittest.TestCase):
 
     def test_required_budget_cannot_be_disclaimed(self):
         self.assertIsInstance(decide(budget=c.Inapplicable()), c.GateHold)
-        facts = c.Observation(c.Spend(1, 2), "peer", ("peer",), (), "H", "origin", None, None)
+        facts = c.GateObservation(c.Spend(1, 2), "peer", ("peer",), (), "H", "origin", None, None)
         for op in (c.Operation.SELECT, c.Operation.LAND):
-            answers = core.evaluate(op, facts)
+            answers = core.evaluate_gate(op, facts)
             self.assertEqual(answers.budget, budget.evaluate_budget(facts.spend))
             self.assertIsInstance(core.combine(replace(answers, budget=c.Inapplicable())), c.GateHold)
             with patch.object(core, "budget_rule", None):
-                self.assertEqual(core.combine(core.evaluate(op, facts)).rule, c.Rule.BUDGET)
-        self.assertEqual(core.combine(core.evaluate(c.Operation.SELECT, facts)), c.Continue())
-        self.assertEqual(core.combine(core.evaluate(c.Operation.LAND, facts)).rule, c.Rule.COVERAGE)
+                self.assertEqual(core.combine(core.evaluate_gate(op, facts)).rule, c.Rule.BUDGET)
+        self.assertEqual(core.combine(core.evaluate_gate(c.Operation.SELECT, facts)), c.Continue())
+        restricted = replace(facts, controlling=(CONFLICT,))
+        self.assertEqual(core.combine(core.evaluate_gate(c.Operation.SELECT, restricted)).identity, CONFLICT)
+        self.assertEqual(core.combine(core.evaluate_gate(c.Operation.LAND, facts)).rule, c.Rule.COVERAGE)
 
     def test_answer_identifiers_reject_commands(self):
         command = "python3 orch.py land --merge 1056"
@@ -219,6 +227,10 @@ class ContractTests(unittest.TestCase):
         request = c.Request(c.Row("X", ("41",)))
         candidate = c.Candidate(c.Row("Y", ("41",), project_verified=True))
         pair = c.Comparison(request, candidate)
+        boundary = Mock(spec=c.IdentityBoundary)
+        boundary.same_item.return_value = CONFLICT
+        self.assertEqual(pair.resolve(boundary), CONFLICT)
+        boundary.same_item.assert_called_once_with(request, candidate)
         self.assertEqual(pair.request.row.project, "X")
         self.assertEqual(pair.candidate.row.project, "Y")
         with self.assertRaises(TypeError):

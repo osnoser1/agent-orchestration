@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, fields
 from enum import Enum, auto
+import re
 from typing import Protocol, get_args, get_origin
 
 
@@ -25,6 +26,18 @@ class _Record:
         for field in fields(self):
             if not _matches(getattr(self, field.name), field.type):
                 raise TypeError(f"invalid gate fact: {field.name}")
+
+
+class _Identifiers(_Record):
+    __slots__ = ()
+
+    def __post_init__(self):
+        super().__post_init__()
+        for field in fields(self):
+            value = getattr(self, field.name)
+            for part in value if type(value) is tuple else (value,):
+                if type(part) is str and not re.fullmatch(r"[\w./:@+#%=-]*", part):
+                    raise ValueError(f"expected identifier: {field.name}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,36 +95,58 @@ class Reason(Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class LabelConflict(_Record):
+class LabelConflict(_Identifiers):
     requested: str
     recorded: str
 
 
 @dataclass(frozen=True, slots=True)
-class Identity(_Record):
+class Identity(_Identifiers):
     relation: SameItem
     reason: Reason | LabelConflict
+    verified_candidates: tuple[str, ...] = ()
 
     def __post_init__(self):
         super(Identity, self).__post_init__()
+        if self.verified_candidates and self.reason is not Reason.MISSING_PROJECT:
+            raise ValueError("only a missing project carries verified candidates")
         expected = {Reason.VERIFIED: SameItem.SAME, Reason.DIFFERENT: SameItem.DISTINCT}
         if self.relation is not expected.get(self.reason, SameItem.UNRESOLVED):
             raise ValueError("inconsistent identity reason")
 
 
+@dataclass(frozen=True, slots=True)
+class Request(_Record):
+    row: Row
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate(_Record):
+    row: Row
+
+
 class IdentityBoundary(Protocol):
-    def same_item(self, row_a: Row, row_b: Row) -> Identity: ...
+    def same_item(self, request: Request, candidate: Candidate) -> Identity: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison(_Record):
+    request: Request
+    candidate: Candidate
+
+    def resolve(self, boundary: IdentityBoundary) -> Identity:
+        return boundary.same_item(self.request, self.candidate)
 
 
 @dataclass(frozen=True, slots=True, order=True)
-class Key(_Record):
+class Key(_Identifiers):
     kind: str
     scope: tuple[str, ...]
     origin: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Obligation(_Record):
+class Obligation(_Identifiers):
     key: Key
     authority: str
     position: int
@@ -119,10 +154,23 @@ class Obligation(_Record):
 
 
 @dataclass(frozen=True, slots=True)
-class GateEvidence(_Record):
+class GateEvidence(_Identifiers):
     key: Key
     authority: str
     identity: Identity
+
+
+class Operation(Enum):
+    SELECT = auto()
+    LAND = auto()
+
+
+class Fact(Enum):
+    HEAD = auto()
+    LEDGER = auto()
+    TARGET_POLICY = auto()
+    COUNT = auto()
+    LIMIT = auto()
 
 
 class Rule(Enum):
@@ -157,6 +205,12 @@ class Inapplicable(_Record):
 @dataclass(frozen=True, slots=True)
 class Problem(_Record):
     failure: GateFailure
+    missing: Fact | None = None
+
+    def __post_init__(self):
+        super(Problem, self).__post_init__()
+        if self.failure in (GateFailure.MISSING, GateFailure.UNKNOWN) and self.missing is None:
+            raise ValueError("identify the missing or unknown input")
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +240,7 @@ class Phase(Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class Budget(_Record):
+class Budget(_Identifiers):
     count: int
     remaining: int
     phase: Phase
@@ -204,6 +258,19 @@ Answer = Inapplicable | Problem | Verified | Denied | Stop | Budget
 
 
 @dataclass(frozen=True, slots=True)
+class GateObservation(_Record):
+    spend: Spend
+    family: str
+    eligible_families: tuple[str, ...]
+    findings: tuple[Obligation, ...]
+    checkout: str
+    remote: str
+    coverage: Answer | None
+    external: Answer | None
+    controlling: tuple[Identity, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Evaluation(_Record):
     budget: Answer | None
     eligibility: Answer | None
@@ -211,9 +278,12 @@ class Evaluation(_Record):
     findings: Answer | None
     external: Answer | None
     controlling: tuple[Identity, ...] = ()
+    operation: Operation = Operation.LAND
 
     def __post_init__(self):
         """Leave unknown immutable rule answers to the combiner for a scoped hold."""
+        if type(self.operation) is not Operation:
+            raise TypeError("unknown operation")
         if not _matches(self.controlling, tuple[Identity, ...]):
             raise TypeError("invalid controlling identities")
         if not all(_immutable(getattr(self, f.name)) for f in fields(self)):
@@ -226,6 +296,7 @@ class GateHold(_Record):
     rule: Rule | None = None
     key: Key | None = None
     identity: Identity | None = None
+    missing: Fact | None = None
 
 
 @dataclass(frozen=True, slots=True)
