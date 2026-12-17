@@ -28,7 +28,7 @@ CLI_DESCRIPTION = """  orch.py check     [--available provider:model[,...]] [--c
   orch.py handback --ref ITEM (--report FILE [--receipt FILE] [--expect-pr] [--design-block] | --query errors|summary)
   orch.py digest   --from codex --input FILE | --from t3 --run-id ID [--state-db FILE]
   orch.py export-sessions --from t3 --out FILE [--state-db FILE]
-  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
+  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE) | orch.py runtime-evidence [options]
   orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
   orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
@@ -52,7 +52,6 @@ CLI_DESCRIPTION = """  orch.py check     [--available provider:model[,...]] [--c
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--revision SHA] [--remote NAME] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
-  orch.py runtime-evidence [--kind KIND --event-id ID --version V --target TARGET --evidence TEXT] [--since ISO | --seconds N] [--ledger F] [--now ISO]
   orch.py board     [--mine THREAD] [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
