@@ -593,7 +593,12 @@ def run_suite(root, index, count, *, full=False):
     argv = [sys.executable, "-I", __file__, str(index), str(count)]
     env = dict(os.environ)
     env.pop("AO_SUITE_CI_TIMINGS", None)
-    result = subprocess.run(argv, cwd=root, capture_output=True, text=True, env=env)
+    scratch = tempfile.TemporaryDirectory(prefix="ao-suite-")
+    try:
+        env["TMPDIR"] = scratch.name
+        result = subprocess.run(argv, cwd=root, capture_output=True, text=True, env=env)
+    finally:
+        scratch.cleanup()
     if result.returncode:
         if full:
             print(result.stderr, file=sys.stderr, end="")
