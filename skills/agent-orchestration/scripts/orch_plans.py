@@ -441,7 +441,7 @@ def _write_items(core, plan, rows, now, *, options=None, close_note=None):
         expected = "".join(current["lines"]).encode("utf-8")
         if core._atomic_text(current["path"], text, mode=current["mode"], expected=expected):
             plan["items_written"] = True
-            return
+            return text
         if attempt:
             break
         current = _read_plan(core, plan["path"], strict=True)
@@ -567,7 +567,8 @@ def _plan_owner(core, plan, limit):
 def plan_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
-    options = core._board_options(core._assets_at(ap), core._project_options(a.repo))
+    assets = core._assets_at(ap)
+    options = core._board_options(assets, core._project_options(a.repo))
     path = _item_path(core, a, a.plan, ap)
     note = (a.note or "").strip()
     if a.operation == "reopen" and (a.note is not None or a.outcome is not None):
@@ -576,6 +577,7 @@ def plan_cmd(core, a):
     if a.operation == "close" and (not note or not note.isprintable()):
         core._action("give --note a single-line closing reason")
         return 1
+    closed_text = None
     try:
         os.stat(path)
         with core._file_lock(path + ".items.lock"):
@@ -599,7 +601,7 @@ def plan_cmd(core, a):
                         if _state_kind(row["state"], options) != "done":
                             row["changes"]["state"] = ("dropped" if (a.outcome or DEFAULT_PLAN_CLOSE_OUTCOME) == "dropped" else
                                                        options["state_prefixes"]["done"][0])
-                _write_items(core, plan, rows, core.get_now(a.now), options=options, close_note=note)
+                closed_text = _write_items(core, plan, rows, core.get_now(a.now), options=options, close_note=note)
             core._retire_item_dispatches(path, {row["id"] for row in rows})
     except (OSError, UnicodeError):
         core._action("restore read and write access to the plan and its receipts")
@@ -608,6 +610,10 @@ def plan_cmd(core, a):
         core._action(str(exc))
         return 1
     core._action("none; plan closed")
+    if closed_text is not None:
+        core._sibling_module("orch_evidence_sink").put_text(
+            core, assets, os.path.basename(path), closed_text, checkout=os.path.expanduser(a.repo or "."),
+            repo=_plan_repo(core, plan, options))
     return 0
 
 

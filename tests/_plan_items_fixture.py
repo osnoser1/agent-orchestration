@@ -26,11 +26,14 @@ class PlanItemsFixture:
         self.plan = self.plans / "sample.md"
         self.plan.write_text(HEADER, encoding="utf-8")
 
-    def run_orch(self, command, *args, now=NOW, want=0, env=None, input=None, cwd=None):
+    def run_orch(self, command, *args, now=NOW, want=0, env=None, input=None, cwd=None, evidence=False):
         p = run_cli(ORCH, command, *map(str, args), "--assets", str(self.assets), "--now", now,
                     cwd=cwd or self.root, env=env, capture_output=True, text=True, input=input)
         self.assertEqual(p.returncode, want, p.stdout + p.stderr)
-        self.assertEqual(p.stderr, "")
+        if evidence:
+            self.assertRegex(p.stderr, r"\A(?:evidence: [^\n]+\n)?\Z")
+        else:
+            self.assertEqual(p.stderr, "")
         return p.stdout
 
     def board(self, *args, **kwargs):

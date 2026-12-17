@@ -1,4 +1,5 @@
 preferences:
+  evidence: {command: ./missing-evidence-cli}
   ledger:
     daily_min_baseline_rows: 2
     daily_timezone: UTC

@@ -121,6 +121,8 @@ def _harness_issues(core, loaded_assets, errs):
                       if not (scale_errors and error.startswith("assets preferences.severity_scale:"))]
             for error in (*errors, *scale_errors):
                 errs.append(error.replace("assets preferences.", f"assets harnesses.{harness}.preferences.", 1))
+            for error in core._sibling_module("orch_evidence_sink").evidence_preference_errors(core, scoped):
+                errs.append(error.replace("assets preferences.", f"assets harnesses.{harness}.preferences.", 1))
     return harness_notes
 
 
@@ -183,6 +185,7 @@ def _preference_errors(core, c, loaded_assets, errs):
         errs.append(
             f"assets preferences.evidence: bad value {ev} (expected non-empty string, list, or map)"
         )
+    errs.extend(core._sibling_module("orch_evidence_sink").evidence_preference_errors(core, loaded_assets))
     uct = core._preference(loaded_assets, "usage_cache_ttl_seconds")
     if uct is not None and (isinstance(uct, bool) or not isinstance(uct, (int, float)) or uct < 0):
         errs.append(f"assets preferences.usage_cache_ttl_seconds: bad value {uct} (expected number >= 0)")

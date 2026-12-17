@@ -12,7 +12,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 
-from tests._isolation import run_cli, run_orch  # noqa: E402
+from tests._isolation import run_cli, run_in_process, run_orch  # noqa: E402
 
 MORE = "more (rerun with --full)"
 ESC = "\x1b"
@@ -54,7 +54,11 @@ def run(script, case, *, module=None):
             continue
         env = {**os.environ, **case.env}
         argv = case.argv() if callable(case.argv) else case.argv  # a callable builds a fresh fixture per run
-        if module is not None:
+        if module is not None and argv[0] in ("plan", "retro-check"):
+            result = run_in_process(module, script, *argv, *extra, cwd=case.cwd or os.getcwd(), env=env)
+            diagnostic = re.fullmatch(r"evidence: [^\n]+\n", result.stderr)
+            rc, output = result.returncode, result.stdout + ("" if diagnostic else result.stderr)
+        elif module is not None:
             rc, output = run_orch(module, script, [*argv, *extra], case.cwd or os.getcwd(), env)
         else:
             p = run_cli(script, *argv, *extra, cwd=case.cwd, env=env, stdout=subprocess.PIPE,

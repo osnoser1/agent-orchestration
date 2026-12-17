@@ -70,7 +70,14 @@ preferences:
   quota_reset_timezone: null
   relative_reset_lag_minutes: 60  # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
   land_hold_hours: 4  # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
-  evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
+  # Evidence priorities can still use a string, list, or custom map entries under evidence.
+  # When the store is unavailable, disabled, or fails, orch.py reports one evidence: line on stderr.
+  evidence:
+    enabled: auto  # auto uses the command when found on PATH; true enables it; false disables it
+    command: swarmready evidence  # executable and non-secret arguments before put
+    producer: agent-orchestration  # lowercase letters, digits, and hyphens
+    repo: null  # use the command's repo or checkout; override with host/path, owner/repo, or local-<sha12>
+    timeout_seconds: 2  # above 0 and at most 60
   tier_floors: {T1: 20, T2: 40, T3: 50, T4: 57}
   handback:
     auto_classify: true  # false prints the recording command for manual execution

@@ -311,9 +311,11 @@ class TestRetroLoop(unittest.TestCase):
         self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
 
     def cli(self, *args):
-        p = run_cli(ORCH, *args, "--ledger", self.ledger, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    universal_newlines=True, cwd=self.tmp.name)
-        return p.returncode, p.stdout
+        p = run_cli(ORCH, *args, "--ledger", self.ledger, capture_output=True, text=True, cwd=self.tmp.name)
+        errors = p.stderr
+        if args[0] == "retro-check" and errors.startswith("evidence: ") and errors.count("\n") == 1:
+            errors = ""
+        return p.returncode, p.stdout + errors
 
     def friction(self, sev="P2", repo="my-app", cat="tool-economy", note="polled gh pr checks"):
         return self.cli("log", "--event", "friction", "--repo", repo, "--ref", "PR-1", "--category", cat, "--severity", sev, "--note", note)

@@ -49,11 +49,14 @@ class PlanIntegrity(unittest.TestCase):
     def text(self):
         return self.plan.read_bytes().decode()
 
-    def cli(self, *args, now=NOW, want=0, input=None):
+    def cli(self, *args, now=NOW, want=0, input=None, evidence=False):
         p = run_cli(ORCH, *map(str, args), "--assets", str(self.assets), "--now", now,
                     cwd=self.root, env=self.env, capture_output=True, text=True, input=input)
         self.assertEqual(p.returncode, want, p.stdout + p.stderr)
-        self.assertEqual(p.stderr, "")
+        if evidence:
+            self.assertRegex(p.stderr, r"\A(?:evidence: [^\n]+\n)?\Z")
+        else:
+            self.assertEqual(p.stderr, "")
         return p.stdout
 
     def receipts(self):
@@ -122,7 +125,7 @@ class PlanIntegrity(unittest.TestCase):
     def test_close_clears_owner_questions_on_done_rows_and_retires_dispatches(self):
         self.write(HEADER + FULL + ROW_A + "| d | Done | done |  | yes: still? |  |  |  |\n")
         self.cli("item", "sample", "a", "--dispatch", "impl")
-        self.cli("plan", "close", "sample", "--note", "bye")
+        self.cli("plan", "close", "sample", "--note", "bye", evidence=True)
         self.assertNotIn("yes: still?", self.text())
         self.assertEqual([r.get("retired") for r in self.receipts().values()], ["item closed"])
 

@@ -685,8 +685,17 @@ def _review_round(core, a):
         return 1
     except ValueError as exc:
         return _report_review_record_error(core, exc)
+    _store_imported_report(core, a, assets, aliases, repo, repo_dir)
     return _finish_recording(core, a, path, repo_dir, repo, ref, options, gate, self_limit,
                              n, recorded, row, retry, ci, report)
+
+
+def _store_imported_report(core, a, assets, aliases, repo, repo_dir):
+    if not a.from_report:
+        return
+    local = a.repo is None or a.repo_dir is not None or repo == core._log_repo(None, aliases, repo_dir)
+    core._sibling_module("orch_evidence_sink").put_file(
+        core, assets, a.from_report, checkout=repo_dir if local else None, repo=repo)
 
 
 def _finding_total(core, path, repo, ref, implementer, aliases, pending=None):

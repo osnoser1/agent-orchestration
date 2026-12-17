@@ -113,7 +113,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         (self.plans / "brief.md").write_text("# Brief\n")
         output = self.run_orch("board")
         self.assertNotIn("skipped", output)
-        self.run_orch("plan", "close", "sample", "--outcome", "dropped", "--note", "Scope dropped")
+        self.run_orch("plan", "close", "sample", "--outcome", "dropped", "--note", "Scope dropped", evidence=True)
         stored = self.plan.read_text()
         self.assertIn("| dropped |", stored)
         self.assertIn("Existing context", stored)
