@@ -4,12 +4,15 @@ import io
 import json
 import os
 from pathlib import Path
+import random
+import string
 from subprocess import CompletedProcess, TimeoutExpired, run
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import patch
 
+from tests.fixtures.npm_bootstrap.publish_payloads import BYPASS_PAYLOADS, BYPASS_SECRETS, PUT_PATH
 from tools import npm_publish as publish
 from tools.npm_bootstrap import DEFAULT_MANIFEST, OIDC_MARKER, load_npm_manifest
 
@@ -19,6 +22,7 @@ class PackCases:
     failure = "E403"
     stderr_only = False
     store_then_fail = False
+    failure_summary = ""
 
     def setUp(self):
         self.now = 0
@@ -29,7 +33,9 @@ class PackCases:
         self.writes = []
         self.reads = []
         self.dry_packs = []
+        self.lock = Path(self.enterContext(TemporaryDirectory())) / "orchestration-release.lock"
         self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="123", AO_NPM_PUBLISH="",
+                                     AO_NPM_RELEASE_LOCK=str(self.lock),
                                      GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
                                      GITHUB_REPOSITORY="swarm-ax/agent-orchestration"))
         self.enterContext(patch.object(publish.NpmCommand, "read", side_effect=self.npm))
@@ -66,7 +72,7 @@ class PackCases:
         if len(self.writes) == self.fail_at:
             if self.stderr_only:
                 return CompletedProcess(argv, 1, "", f"npm error code {self.failure}\n")
-            return result({"error": {"code": self.failure}}, 1)
+            return result({"error": {"code": self.failure, "summary": self.failure_summary}}, 1)
         self.writes.append(name)
         self.registry[name] = self.record(name)
         if self.store_then_fail:
@@ -162,6 +168,86 @@ class KeyedPackTests(PackCases, unittest.TestCase):
     keyed = True
 
 
+class PublishDiagnosticTests(unittest.TestCase):
+    def render(self, code, *, summary=None, stderr=""):
+        npm = publish.NpmCommand(["npm"], "http://localhost/", [])
+        batch = {"@scope/pkg": (Path("package.tgz"), "digest")}
+        output = CompletedProcess([], 1, json.dumps({"error": {"code": code, "summary": summary}})
+                                  if summary is not None else "", stderr)
+        with patch.object(npm, "read", return_value=output), patch.object(publish, "check_latest"), patch.object(
+                publish, "verified", return_value=False), self.assertRaises(publish.Hold) as caught:
+            publish.publish_batch(npm, batch, "1.2.3", ["retry"], [], 1)
+        return caught.exception.reason
+
+    def test_json_summary_does_not_echo_registry_payloads(self):
+        for label, payload in {**BYPASS_PAYLOADS, "PUT path": "Forbidden: access denied"}.items():
+            path = PUT_PATH if label == "PUT path" else "package"
+            with self.subTest(payload=label):
+                line = self.render("E403", summary=f"403 Forbidden - PUT https://example.test/{path} - {payload}")
+                self.assertEqual([secret for secret in BYPASS_SECRETS if secret in line], [])
+                self.assertIn("npm error code E403 | 403 Forbidden - PUT @scope/pkg - ", line)
+
+    def test_captured_npm_first_lines(self):
+        fixtures = Path(__file__).parent / "fixtures/npm_bootstrap/npm-publish-errors.json"
+        samples = json.loads(fixtures.read_text())
+        rejected = "authorization or trusted publisher rejected"
+        otp = "two-factor authentication (OTP) required"
+        expected = {
+            "e403-conflict": ("403 Forbidden", "version already published", True),
+            "e409-conflict": ("409 Conflict", "other npm error", False),
+            "e403-permission": ("403 Forbidden", rejected, False),
+            "e403-trusted-publisher": ("403 Forbidden", rejected, False),
+            "e403-otp": ("403 Forbidden", otp, False),
+            "e403-scope": ("403 Forbidden", "no access to the package scope", False),
+            "e404": ("404 Not Found", "other npm error", False),
+            "e401": ("401 Unauthorized", rejected, False),
+            "e401-otp-challenge": ("", otp, False),
+        }
+        for version, records in samples.items():
+            for record in records:
+                code = record["code"]
+                status, category, conflict = expected[record["case"]]
+                shown = f"{status} - " if status else ""
+                stdout = json.dumps({"error": {"code": code, "summary": record["summary"]}})
+                stderr = f"npm error code {code}\n{record['stderr_first']}\n"
+                for stream, output in (("json", CompletedProcess([], 1, stdout, "")),
+                                       ("stderr", CompletedProcess([], 1, "", stderr))):
+                    with self.subTest(npm=version, case=record["case"], stream=stream):
+                        self.assertEqual(publish.error_code(output), code)
+                        raw = publish.publish_error_line(output, code)
+                        self.assertEqual(publish.publish_diagnostic("@scope/pkg", code, raw),
+                                         (conflict, f"{shown}PUT @scope/pkg - {category}"))
+
+    def test_diagnostic_never_copies_generated_registry_text(self):
+        rng = random.Random(1088)
+        templates = (
+            "403 Forbidden - PUT https://example.test/pkg%2fnpm_{token} - Forbidden",
+            "403 Forbidden - PUT https://example.test/pkg - Bearer%20{token} ghp%5F{token}",
+            "403 Forbidden - PUT https://example.test/pkg - ^[]8;;https://example.test/login/{token}^[\\click",
+            "403 Forbidden - PUT https://example.test/pkg - Bearer \"{token}\nnext",
+            "403 Forbidden - PUT https://example.test/pkg - token='{token}\nnext",
+            "403 Forbidden - PUT https://example.test/pkg - Bearer\u2028{token}",
+            "403 Forbidden - PUT https://example.test/pkg - Bearer\r{token}",
+            "403 Forbidden - PUT https://example.test/pkg - github_pat_{token}",
+            "403 Forbidden - PUT https://example.test/pkg - {token}",
+            "403 {token} - PUT https://example.test/pkg - Forbidden",
+        )
+        for _ in range(12):
+            token = "".join(rng.choices(string.ascii_letters, k=15))
+            for template in templates:
+                line = self.render("E403", summary=template.format(token=token))
+                self.assertNotIn(token, line)
+                self.assertNotIn("example.test", line)
+
+    def test_publish_error_reads_ansi_stderr(self):
+        stderr = ("\x1b[31mnpm error code E403\x1b[0m\n"
+                  "\x1b[31mnpm error 403\x1b[0m 403 Forbidden - PUT https://example.test/pkg"
+                  " - No matching trusted publisher configuration found\n")
+        line = self.render("E403", stderr=stderr)
+        self.assertEqual(line, "publish failed for @scope/pkg | npm error code E403"
+                               " | 403 Forbidden - PUT @scope/pkg - authorization or trusted publisher rejected")
+
+
 class PublishTests(PackCases, unittest.TestCase):
     def test_release_lock_locations_and_contention(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -210,9 +296,13 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_auth_deadline_before_first_read(self):
         self.fail_at = 0
+        self.failure_summary = "Forbidden: Bearer npm_PrivateFixture"
         with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
             line = self.invoke(expected=1)[0]
         self.assertIn("registry propagation timed out", line)
+        self.assertIn(f"last publish error: npm error code E403 | PUT {self.names[0]}"
+                      " - authorization or trusted publisher rejected", line)
+        self.assertNotIn("npm_PrivateFixture", line)
         self.assertNotIn("--renew-trust", line)
         self.assertEqual(self.reads, self.names)
 
@@ -226,10 +316,33 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_auth_readback_inconclusive(self):
         self.fail_at = 0
+        self.failure_summary = "Forbidden: https://registry.example.com/-/v1/done?token=fixture"
         with patch.object(publish, "view", side_effect=[None] * len(self.names) + [TimeoutExpired("npm", 1)]):
             line = self.invoke(expected=1)[0]
         self.assertIn("gh run rerun 123", line)
+        self.assertIn(f"last publish error: npm error code E403 | PUT {self.names[0]}"
+                      " - authorization or trusted publisher rejected", line)
+        self.assertNotIn("registry.example.com", line)
         self.assertNotIn("--renew-trust", line)
+
+    def test_reserved_timeout_excludes_resolved_publish_error(self):
+        first, second = self.names[:2]
+        npm = self.npm
+
+        def scripted_npm(argv, *, timeout=None):
+            result = npm(argv, timeout=timeout)
+            if argv[1] == "publish":
+                if self.writes == [first]:
+                    return CompletedProcess(argv, 1, "", "npm error code E403\nnpm error 403 original error")
+                if self.writes == [first, second]:
+                    del self.registry[second]
+            return result
+
+        with patch.object(publish.NpmCommand, "read", side_effect=scripted_npm):
+            line = self.invoke(expected=1)[0]
+        self.assertIn(f"registry propagation timed out for {second}", line)
+        self.assertNotIn("last publish error", line)
+        self.assertNotIn("original error", line)
 
     def test_latest_semver(self):
         npm = publish.NpmCommand(["npm"], "http://localhost/", [])
@@ -270,7 +383,7 @@ class PublishTests(PackCases, unittest.TestCase):
             lock = load.return_value._file_lock
             lock.return_value = contextlib.nullcontext(False)
             self.assertIn("gh run rerun 123", self.invoke(expected=1)[-1])
-            self.assertEqual(lock.call_args.args[0].name, "orchestration-release.lock")
+            self.assertEqual(lock.call_args.args[0], self.lock)
             self.assertFalse(self.reads or self.writes)
 
     def test_custom_refs(self):

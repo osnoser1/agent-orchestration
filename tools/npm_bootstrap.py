@@ -25,6 +25,12 @@ AUTH_PROMPT = b"Authenticate your account at:"
 AUTH_URL = re.compile(rb"(?:Authenticate your account at:\s*(https?://[^\s]+)|"
                       rb"^[ \t]*(https?://[^\s/]+/auth/cli/[A-Za-z0-9_-]+))[\r\n]", re.MULTILINE)
 TERMINAL_PREFIX = re.compile(r"(?m)^(?:[\u2800-\u28ff]|\x1b\[(?:1G|0K)|\r)+")
+ANSI_ESCAPE = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|(?:\x1b[\]PX^_]|\x90|\x98|\x9d|\x9e|\x9f)[^\r\n]*?(?:\x07|\x1b\\|\x9c|(?=\r?$))"
+    r"|\x1b[ -/]*[@-Z\\-_]",
+    re.MULTILINE,
+)
 OTP = b"Enter OTP:"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 PLACEHOLDER = "0.0.0"
@@ -158,18 +164,28 @@ def read(command, env=None, options=(), *, cwd=None, timeout=None):
         raise Hold(f"{command[0]} could not start", command) from None
 
 
+NPM_CODE = r"E[A-Z0-9_]{1,48}"
+
+
+def valid_npm_code(code):
+    return (isinstance(code, str) and re.fullmatch(NPM_CODE, code)
+            and not re.search(r"NPM_|BEARER|OTP_?[0-9]{6}", code))
+
+
 def npm_codes(result):
     """Reconstruct only code fields. npm can append credentials or challenge URLs."""
     output = (result.stdout or "") + "\n" + (result.stderr or "")
-    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
-    codes = re.findall(r"(?m)^npm error code (E[A-Z0-9_]{1,48})(?=\s|$)", output)
-    return [code for code in codes if not re.search(r"NPM_|BEARER|OTP_?[0-9]{6}", code)]
+    output = ANSI_ESCAPE.sub("", output)
+    codes = re.findall(rf"(?m)^npm error code ({NPM_CODE})(?=\s|$)", output)
+    return [code for code in codes if valid_npm_code(code)]
 
 
 def error_code(result):
     try:
         code = json.loads(result.stdout)["error"]["code"]
     except (ValueError, KeyError, TypeError):
+        code = None
+    if not valid_npm_code(code):
         codes = npm_codes(result)
         code = codes[-1] if codes else None
     if code == "E404" and any("Authenticate your account at:" in stream or "-/v1/done" in stream
@@ -178,11 +194,15 @@ def error_code(result):
     return code
 
 
-def npm_failure(result, reason, retry):
+def npm_failure(result, reason, retry, *, message=""):
     code = error_code(result)
-    if code == "EOTP":
-        reason = "2FA approval expired; rerun the same command to resume"
-    details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
+    if message:
+        details = [f"npm error code {code}"] if code else []
+        details.append(message)
+    else:
+        if code == "EOTP":
+            reason = "2FA approval expired; rerun the same command to resume"
+        details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
     transient = code in ("E408", "E429", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND")
     return Hold(" | ".join([reason, *details]), retry,
                 transient=transient or bool(re.fullmatch(r"E5[0-9]{2}", str(code))))
@@ -491,7 +511,7 @@ def wait_for_placeholders(npm, names, timeout, retry):
     wait_for_registry(names, timeout, retry, visible)
 
 
-def wait_for_registry(names, timeout, retry, visible, *, absent=None,
+def wait_for_registry(names, timeout, retry, visible, *, absent=None, publish_error="",
                       timeout_reason="registry propagation timed out for"):
     pending = list(names)
     missing = set()
@@ -515,7 +535,10 @@ def wait_for_registry(names, timeout, retry, visible, *, absent=None,
             if pending:
                 sleep(max(0, next_poll - monotonic()))
     except (TimeoutError, subprocess.TimeoutExpired):
-        raise Hold(f"{timeout_reason} {name}; rerun the same command to resume", retry) from None
+        reason = f"{timeout_reason} {name}; rerun the same command to resume"
+        if publish_error:
+            reason += f" | last publish error: {publish_error}"
+        raise Hold(reason, retry) from None
     except Hold as error:
         if not error.transient:
             raise

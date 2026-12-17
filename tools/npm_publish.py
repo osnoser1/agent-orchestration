@@ -1,6 +1,7 @@
 """Pack releases and inert reservations, resume trusted publication and verify registry metadata."""
 
 import argparse
+from http import HTTPStatus
 import json
 import os
 from pathlib import Path
@@ -12,10 +13,20 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-from .npm_bootstrap import (DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
+from .npm_bootstrap import (ANSI_ESCAPE, DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
                             error_code, has_provenance, load_npm_manifest, manifest_arguments, npm_failure,
                             view, view_records, wait_for_registry)
 from .repo_markdown import load_orch
+
+SEMVER_CORE = r"(0|[1-9][0-9]*)"
+SEMVER_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER_SUFFIX = rf"(?:-{SEMVER_IDENTIFIER}(?:[.]{SEMVER_IDENTIFIER})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
+SEMVER = rf"{SEMVER_CORE}[.]{SEMVER_CORE}[.]{SEMVER_CORE}{SEMVER_SUFFIX}"
+VERSION_CONFLICT = re.compile(
+    rf"(?:you )?cannot publish over the previously published version(?:\(s\)|s)?(?::\s+{SEMVER})?\.?",
+    re.IGNORECASE | re.ASCII,
+)
+HTTP_STATUS_LINE = re.compile(r"([0-9]{3}) [A-Za-z][A-Za-z ]{0,40}")
 
 
 def release_plan_line(run, root, repo, switch=DEFAULT_SWITCH):
@@ -151,16 +162,72 @@ def check_latest(npm, name, version):
               if line.startswith("latest:")]
     if not values:
         return
-    core = r"(0|[1-9][0-9]*)"
-    identifier = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-    suffix = rf"(?:-{identifier}(?:[.]{identifier})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
     if len(values) != 1:
         raise Hold(f"unexpected latest tag for {name}", inspect)
-    match = re.fullmatch(rf"{core}[.]{core}[.]{core}{suffix}", values[0])
+    match = re.fullmatch(SEMVER, values[0])
     if not match:
         raise Hold(f"invalid latest version for {name}", inspect)
     if tuple(map(int, match.groups())) > tuple(map(int, version.split("."))):
         raise Hold(f"{name}@{version} would move latest back from {values[0]}", inspect)
+
+
+def publish_error_line(result, code):
+    try:
+        summary = json.loads(result.stdout)["error"]["summary"]
+    except (ValueError, KeyError, TypeError):
+        summary = None
+    if not isinstance(summary, str) or not summary.strip():
+        lines = ANSI_ESCAPE.sub("", result.stderr or "").splitlines()
+        marker = f"npm error code {code}"
+        summary = ""
+        for header, line in zip(lines, lines[1:]):
+            if header == marker and line.startswith("npm error ") and not line.startswith("npm error Log files"):
+                summary = line.removeprefix("npm error ")
+                # npm's text logger adds a label that is separate from its summary.
+                label = code[1:] if re.fullmatch(r"E[0-9]{3}", code or "") else "need auth"
+                summary = summary.removeprefix(label + " ")
+                break
+    return next(iter(ANSI_ESCAPE.sub("", summary).splitlines()), "").strip()
+
+
+def publish_http_status(prefix, code):
+    line = HTTP_STATUS_LINE.fullmatch(prefix)
+    number = line[1] if line else (code or "").removeprefix("E")
+    if not re.fullmatch(r"[0-9]{3}", number):
+        return ""
+    try:
+        phrase = HTTPStatus(int(number)).phrase
+    except ValueError:
+        return ""
+    canonical = f"{number} {phrase}"
+    # npm sometimes drops the number from the summary. In both forms, use
+    # the standard phrase rather than trusting a registry's reason phrase.
+    return canonical if prefix in (phrase, canonical) and HTTP_STATUS_LINE.fullmatch(canonical) else ""
+
+
+def publish_error_reason(code, reason, version_conflict):
+    if version_conflict:
+        return "version already published"
+    words = reason.lower()
+    if code == "EOTP" or re.search(
+            r"\b(?:two[- ]factor|one[- ]time password|(?:otp|2fa) (?:is )?required|without (?:otp|2fa))\b", words):
+        return "two-factor authentication (OTP) required"
+    if code == "E403" and re.search(r"\bscope\b", words):
+        return "no access to the package scope"
+    if code in ("E401", "ENEEDAUTH") or (code == "E403" and re.search(
+            r"\b(?:trusted publisher|permission|forbidden|access denied|unauthorized|not authorized)\b", words)):
+        return "authorization or trusted publisher rejected"
+    return "other npm error"
+
+
+def publish_diagnostic(name, code, summary):
+    prefix, put, rest = summary.partition(" - PUT ")
+    reason = rest.partition(" - ")[2] if put else summary
+    version_conflict = code == "E403" and bool(VERSION_CONFLICT.fullmatch(reason))
+    status = publish_http_status(prefix, code) if put else ""
+    category = publish_error_reason(code, reason, version_conflict)
+    message = f"PUT {name} - {category}"
+    return version_conflict, f"{status} - {message}" if status else message
 
 
 def publish_batch(npm, batch, version, retry, options, timeout):
@@ -174,26 +241,28 @@ def publish_batch(npm, batch, version, retry, options, timeout):
     def visible(name, remaining):
         return verified(npm, name, batch[name][1], version, remaining)
 
-    def wait(names):
-        wait_for_registry(names, timeout, retry, visible)
-
     if not reserved and missing and missing[0] == next(iter(batch)):
         missing.append(missing.pop(0))
     for name in missing:
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
                               "--ignore-scripts", "--tag", tag, "--no-dry-run")
         result = npm.read(command)
-        code = error_code(result) if result.returncode else None
-        if result.returncode and code != "E409" and (reserved or code != "E403"):
-            if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
-                renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
-                wait_for_registry([name], timeout, retry, visible, absent=renew)
-                continue
-            raise npm_failure(result, f"publish failed for {name}", retry)
-        if not reserved or result.returncode:
-            wait([name])
+        if not result.returncode:
+            if not reserved:
+                wait_for_registry([name], timeout, retry, visible)
+            continue
+        code = error_code(result)
+        version_conflict, message = publish_diagnostic(name, code, publish_error_line(result, code))
+        publish_error = " | ".join(part for part in (f"npm error code {code}" if code else "", message) if part)
+        if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
+            renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+            wait_for_registry([name], timeout, retry, visible, absent=renew, publish_error=publish_error)
+            continue
+        if code != "E409" and not version_conflict:
+            raise npm_failure(result, f"publish failed for {name}", retry, message=message)
+        wait_for_registry([name], timeout, retry, visible, publish_error=publish_error)
     if reserved:
-        wait(batch)
+        wait_for_registry(batch, timeout, retry, visible)
     for name, (_, digest) in batch.items():
         print(f"verified: {name}@{version} {tag} provenance {digest}")
 

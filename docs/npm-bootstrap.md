@@ -3,6 +3,10 @@
 Run the bootstrap from the repository root. The operator needs access to the
 npm package scope and a GitHub CLI session for the release repository. When npm
 reports a logged-out session, run the login command it prints.
+Run the printed `need: npm login …` and `next: npm …` commands from
+outside the parent workspace of a nested checkout. Running them inside
+that workspace can trigger its `devEngines` check and fail with
+`EBADDEVENGINES`.
 
 ```sh
 python3 tools/npm_bootstrap.py
@@ -220,6 +224,8 @@ directory. Outside Git, it is
 to a shared file path to override either default. Relative paths resolve
 from the directory where you invoke the tool. When a writer holds the lock,
 another writer reports `release lock busy` and can retry after it is released.
+The kernel releases the lock when a writer crashes, even if the lock file
+remains on disk.
 
 Set `AO_NPM_PUBLISH` only at repository level. It defaults to unset.
 The dry run reads only repository variables. Defining it at organization

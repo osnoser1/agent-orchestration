@@ -182,7 +182,9 @@ class ConsumerTests(unittest.TestCase):
             (Path(command[command.index("--pack-destination") + 1]) / record["filename"]).touch()
             return CompletedProcess(command, 0, json.dumps([record]))
 
+        lock_dir = self.enterContext(TemporaryDirectory())
         env = dict(GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
+                   AO_NPM_RELEASE_LOCK=str(Path(lock_dir) / "release.lock"),
                    GITHUB_REPOSITORY="example/tools", GITHUB_RUN_ID="1")
         with patch.dict(os.environ, env), patch.object(publish.NpmCommand, "read", side_effect=npm), \
                 patch.object(publish, "publish_batch") as reserve, contextlib.redirect_stdout(io.StringIO()):

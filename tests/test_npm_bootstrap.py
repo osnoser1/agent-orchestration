@@ -42,9 +42,10 @@ class BootstrapTests(unittest.TestCase):
             "packages": packages or {}, "environment": False, "reservations": {}, **kwargs,
         }))
 
-    def bootstrap(self, *args, npm_command="npm", fake_clock=False):
+    def bootstrap(self, *args, npm_command="npm", fake_clock=False, cwd=ROOT, relative_path=False):
         env = {**os.environ, "HOME": str(self.home),
-               "PATH": str(self.home),
+               "PATH": os.path.relpath(self.home, cwd) if relative_path else str(self.home),
+               "TMPDIR": str(self.home), "PYTHONPATH": str(ROOT),
                "npm_config_offline": "true", "npm_config_registry": "http://127.0.0.1:9"}
         for key in ("T3CODE_THREAD_ID", "T3CODE_SESSION_ID", "CODEX_THREAD_ID",
                     "AO_NPM_PACKAGES_MANIFEST", "AO_NPM_COMMAND"):
@@ -62,7 +63,7 @@ npm_bootstrap.sleep = advance
 npm_bootstrap.monotonic = lambda: now
 """
         program += "sys.exit(npm_bootstrap.main(sys.argv[1:]))"
-        result = subprocess.run([sys.executable, "-c", program, *args], env=env, cwd=ROOT,
+        result = subprocess.run([sys.executable, "-c", program, *args], env=env, cwd=cwd,
                                 text=True, capture_output=True, timeout=15)
         calls_path = self.home / "calls.jsonl"
         self.invocations = [json.loads(line) for line in calls_path.read_text().splitlines()] \
@@ -345,6 +346,19 @@ npm_bootstrap.monotonic = lambda: now
         self.assertEqual(result.stdout.strip(), "need: npm login --auth-type=web "
                          "--registry=https://registry.npmjs.org/ "
                          "--@swarm-ax:registry=https://registry.npmjs.org/")
+        self.assertEqual(list(self.home.glob("orch-npm-*")), [])
+
+    def test_relative_npm_command(self):
+        cwd = self.home.parent
+        command = os.path.relpath(self.home / "npm", cwd)
+        result = self.bootstrap(npm_command=command, cwd=cwd)
+        self.assert_ok(result)
+        self.assertEqual(self.calls[0], ["npm", "whoami", "--json"])
+
+    def test_relative_path_entry(self):
+        result = self.bootstrap(cwd=self.home.parent, relative_path=True)
+        self.assert_ok(result)
+        self.assertEqual(self.calls[0], ["npm", "whoami", "--json"])
 
     def test_invalid_npm_command_stops_before_authentication(self):
         result = self.bootstrap("--apply", npm_command="'unclosed")
