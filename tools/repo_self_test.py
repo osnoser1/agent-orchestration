@@ -1,12 +1,17 @@
 """Broken repository fixtures and the maintainer self-test."""
 
+import enum
 import json
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
-from .repo_checks import cmd_check, run_checks
-from .repo_common import CAP, CHANGELOG_PATH, SKILL_PATH, Report, capped, sh
+from unittest.mock import patch
+
+from .repo_checks import PYTHON_FLOOR, cmd_check, run_checks
+from .repo_common import CAP, CHANGELOG_PATH, ORCH_SCRIPTS, SKILL_PATH, Report, capped, sh
+from .repo_gate_imports import check_gate_imports
 from .repo_lint import load_config
 from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
 from .repo_pr import cmd_check_pr
@@ -453,6 +458,192 @@ def headroom_cap_self_test():
     return "headroom warnings capped", good, compact
 
 
+def gate_import_self_tests():
+    contract = "orch_gate_contract"
+    rule = "orch_gate_rule_budget"
+    core = "orch_gate_core"
+    frame_attributes = (
+        "gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code",
+        "f_back", "f_builtins", "f_globals", "f_locals", "f_code", "tb_frame", "tb_next",
+        "co_code", "co_consts", "func_globals",
+    )
+    cases = [
+        ("no gate modules", {}, ()),
+        ("pure import matrix", {
+            contract: "from dataclasses import dataclass\nfrom collections.abc import Callable\n",
+            rule: f"import re\nfrom {contract} import dataclass\n",
+            core: f"import {rule}\nfrom {contract} import dataclass\n",
+        }, ()),
+        ("direct dependency", {rule: "import os\n"}, ((rule, 1, "import os"),)),
+        ("aliased dependency", {rule: "import subprocess as proc\n"}, ((rule, 1, "import subprocess as proc"),)),
+        ("from dependency", {rule: "from os import environ as env\n"}, ((rule, 1, "from os import environ as env"),)),
+        ("relative dependency", {rule: f"from .{contract} import Verdict\n"},
+         ((rule, 1, f"from .{contract} import Verdict"),)),
+        ("relative import without module", {rule: f"from . import {contract}\n"},
+         ((rule, 1, f"from . import {contract}"),)),
+        ("indirect dependency", {
+            rule: "import helper\n", "helper": "import utility\n", "utility": "import helper\nimport os\n",
+        }, ((rule, 1, "import helper"),)),
+        ("production dependency", {
+            rule: "import production\n", "production": "import os\nimport subprocess\n",
+        }, ((rule, 1, "import production"),)),
+        ("multiple forbidden imports in one statement", {
+            rule: "import production, helper\n", "production": "import os\n", "helper": "import sys\n",
+        }, ((rule, 1, "import production, helper"),)),
+        ("helper inherits rule policy", {
+            core: f"import {rule}\n", rule: "import helper\n",
+            "helper": "import orch_gate_rule_coverage\n", "orch_gate_rule_coverage": "",
+        }, ((rule, 1, "import helper"),)),
+        ("module loader", {rule: "load = __import__\nload('os')\n"}, ((rule, 1, "__import__"),)),
+        ("importlib loader", {rule: "from importlib import import_module as load\nload('os')\n"},
+         ((rule, 1, "from importlib import import_module as load"),)),
+        ("reflected module", {rule: "import re\nmodule = re\ngetattr(module, name)\n"}, ((rule, 3, "getattr"),)),
+        ("star import", {rule: "from typing import *\n"}, ((rule, 1, "from typing import *"),)),
+        ("conditional import", {rule: "if condition:\n    import re\n"}, ((rule, 2, "import re"),)),
+        ("optional rule import", {core: f"try:\n    import {rule} as budget\nexcept ImportError:\n    budget = None\n"}, ()),
+        ("optional stdlib import with multiple names", {
+            rule: "try:\n    from re import compile as pattern, escape\nexcept ImportError:\n    pattern = escape = None\n",
+        }, ()),
+        ("optional import of disallowed dependency", {
+            core: "try:\n    import os\nexcept ImportError:\n    os = None\n",
+        }, ((core, 2, "import os"),)),
+        ("optional import handler imports", {
+            core: "try:\n    import re\nexcept ImportError:\n    re = None\n    import os\n",
+        }, ((core, 2, "import re"), (core, 5, "import os"))),
+        ("optional import body contains a statement", {
+            core: "try:\n    import re\n    pass\nexcept ImportError:\n    re = None\n",
+        }, ((core, 2, "import re"),)),
+        ("optional import handler contains a statement", {
+            core: "try:\n    import re\nexcept ImportError:\n    re = None\n    pass\n",
+        }, ((core, 2, "import re"),)),
+        ("try import", {core: "try:\n    import re\nexcept ImportError:\n    pass\n"}, ((core, 2, "import re"),)),
+        ("try with wrong exception", {core: "try:\n    import re\nexcept Exception:\n    re = None\n"},
+         ((core, 2, "import re"),)),
+        ("try with extra assignment", {core: "try:\n    import re\nexcept ImportError:\n    re = other = None\n"},
+         ((core, 2, "import re"),)),
+        ("try with else", {core: "try:\n    import re\nexcept ImportError:\n    re = None\nelse:\n    pass\n"},
+         ((core, 2, "import re"),)),
+        ("nested optional import", {core: "def load():\n    try:\n        import re\n    except ImportError:\n        re = None\n"},
+         ((core, 3, "import re"),)),
+        ("function import", {contract: "def helper():\n    import re\n"}, ((contract, 2, "import re"),)),
+        ("rule imports core", {rule: f"import {core}\n", core: f"import {rule}\n"}, ((rule, 1, f"import {core}"),)),
+        ("rule imports rule", {rule: "import orch_gate_rule_coverage\n", "orch_gate_rule_coverage": ""},
+         ((rule, 1, "import orch_gate_rule_coverage"),)),
+        ("contract imports rule", {contract: f"import {rule}\n", rule: ""}, ((contract, 1, f"import {rule}"),)),
+        ("stdlib shadow", {rule: "import re\n", "re": "import os\n"}, ((rule, 1, "import re"),)),
+        ("stdlib re-export of sys", {rule: "from typing import sys\n"}, ((rule, 1, "from typing import sys"),)),
+        ("stdlib re-export of inspect", {rule: "from dataclasses import inspect\n"},
+         ((rule, 1, "from dataclasses import inspect"),)),
+        ("stdlib re-export of a module alias", {rule: "from enum import external_module\n"},
+         ((rule, 1, "from enum import external_module"),)),
+        ("stdlib attribute chain", {rule: "import typing as t\nmod = t\nmod.sys.modules\n"}, ((rule, 3, "mod.sys"),)),
+        ("stdlib package private attribute", {rule: "import collections.abc\ncollections._sys\n"},
+         ((rule, 2, "collections._sys"),)),
+        ("function globals attribute", {rule: "f.__globals__\n"}, ((rule, 1, "f.__globals__"),)),
+        ("object reflection chain", {rule: "().__class__.__base__.__subclasses__()\n"},
+         tuple((rule, 1, access) for access in (
+             "().__class__", "().__class__.__base__", "().__class__.__base__.__subclasses__",
+         ))),
+        ("literal dunder reflection", {rule: "getattr(f, '__globals__')\nsetattr(f, '__name__', v)\ndelattr(f, '__name__')\n"},
+         ((rule, 1, "getattr"), (rule, 2, "setattr"), (rule, 3, "delattr"))),
+        ("inherited constructor and post-init", {contract:
+         "class Value(Base):\n"
+         "    def __new__(cls, value):\n        return super().__new__(cls, value)\n"
+         "    def __post_init__(self):\n        super().__post_init__()\n        super(Value, self).__post_init__()\n"}, ()),
+        ("other constructor access", {contract: "Value.__new__(Value)\nctor = super().__new__\nsuper(Value, self).__new__(Value)\n"},
+         ((contract, 1, "Value.__new__"), (contract, 2, "super().__new__"),
+          (contract, 3, "super(Value, self).__new__"))),
+        ("other inherited dunder", {contract: "class Value(Base):\n    def __post_init__(self):\n        super().__getattribute__('x')\n"},
+         ((contract, 3, "super().__getattribute__"),)),
+        ("contract normalizes its own instance", {contract:
+         "class Value:\n"
+         "    def __new__(instance, value):\n        object.__setattr__(instance, 'value', value)\n"
+         "    def __post_init__(this, /):\n        if this.value:\n            object.__setattr__(this, 'value', 1)\n"},
+         ((contract, 3, "object.__setattr__"),)),
+        ("contract rejects object aliases", {contract:
+         "o = object\nclass Value:\n    def __post_init__(self):\n        o.__setattr__(self, 'value', 1)\n"},
+         ((contract, 4, "o.__setattr__"),)),
+        ("core and rules cannot normalize instances", {
+            module: "class Value:\n    def __post_init__(self):\n        object.__setattr__(self, 'value', 1)\n"
+            for module in (rule, core)
+        }, ((rule, 3, "object.__setattr__"), (core, 3, "object.__setattr__"))),
+        ("contract write must be inside a normalizer method", {contract:
+         "def __post_init__(self):\n    object.__setattr__(self, 'value', 1)\n"
+         "class Value:\n    def update(self):\n        object.__setattr__(self, 'value', 1)\n"
+         "    def __post_init__(self):\n        def helper(self):\n            object.__setattr__(self, 'value', 1)\n"
+         "    def __new__(cls, init=object.__setattr__(cls, 'value', 1)):\n        pass\n"},
+         tuple((contract, line, "object.__setattr__") for line in (2, 5, 8, 9))),
+        ("contract write requires a direct call on its first parameter", {contract:
+         "class Value:\n    def __post_init__(this, other):\n"
+         "        object.__setattr__(other, 'value', 1)\n"
+         "        object.__setattr__(this.child, 'value', 1)\n"
+         "        write = object.__setattr__\n"
+         "        object.__setattr__(this, *args)\n"
+         "        object.__setattr__(this, 'value', value=1)\n"
+         "        [object.__setattr__(this, 'value', 1) for this in others]\n"},
+         tuple((contract, line, "object.__setattr__") for line in range(3, 9))),
+        ("other setters and deleters remain blocked", {contract:
+         "class Value:\n    def __post_init__(self):\n"
+         "        self.__setattr__('value', 1)\n        object.__delattr__(self, 'value')\n"
+         "        getattr(object, '__setattr__')(self, 'value', 1)\n"},
+         ((contract, 3, "self.__setattr__"), (contract, 4, "object.__delattr__"), (contract, 5, "getattr"))),
+        ("pure stdlib and record attributes", {
+            rule: "import collections.abc\nimport re\nre.compile('x')\ncollections.abc.Mapping\nrow.open, row.input, row.print\n"
+                  "value.__slots__, value.__name__\ngetattr(value, field.name)\n",
+        }, ()),
+        ("builtins", {rule: "compile\neval\nexec\nglobals\nopen\nprint\ninput\n"},
+         tuple((rule, line, name) for line, name in enumerate(("compile", "eval", "exec", "globals", "open", "print", "input"), 1))),
+        ("interactive builtins", {rule: "debug = breakpoint\nhelp(v)\nexit()\nquit()\n"},
+         tuple((rule, line, name) for line, name in enumerate(("breakpoint", "help", "exit", "quit"), 1))),
+        ("reflection builtins", {rule: "locals()\nvars(value)\n"}, ((rule, 1, "locals"), (rule, 2, "vars"))),
+        ("bare dunders", {rule: "__loader__\n__spec__\n__builtins__\n__file__\n__name__\n"},
+         tuple((rule, line, name) for line, name in enumerate(("__loader__", "__spec__", "__builtins__", "__file__"), 1))),
+        ("frame and code attributes", {rule: "".join(f"value.{name}\n" for name in frame_attributes)},
+         tuple((rule, line, f"value.{name}") for line, name in enumerate(frame_attributes, 1))),
+        ("literal frame reflection", {rule: "getattr(value, 'f_code')\n"}, ((rule, 1, "getattr"),)),
+        ("scoped builtin names", {rule:
+         "def normalize(input, /, *, print):\n"
+         "    def nested():\n        return input, print\n"
+         "    return nested()\n"
+         "def other():\n    print = 1\n    return print\n"
+         "def default(print=print):\n    return print\n"
+         "input()\n"}, ((rule, 8, "print"), (rule, 10, "input"))),
+        ("builtin names across scope boundaries", {rule:
+         "def outer(print):\n"
+         "    def uses_builtin():\n        global print\n        return print\n"
+         "class Example:\n    input = 1\n    def method(self):\n        return input\n"
+         "(lambda print: print)(1)\n"
+         "[input for input in input()]\n"}, ((rule, 4, "print"), (rule, 8, "input"), (rule, 10, "input"))),
+    ]
+    diagnostic_details = {
+        "relative import without module": ("write an absolute import",),
+        "production dependency": ("production.py:1: 'import os'", "production.py:2: 'import subprocess'"),
+        "helper inherits rule policy": ("under rule policy: helper.py:1: 'import orch_gate_rule_coverage'",),
+        "try import": ("place the import directly at module scope", "except ImportError"),
+    }
+    for name, files, expected in cases:
+        with tempfile.TemporaryDirectory(prefix="repo-gate-import-selftest-") as tmp:
+            for module, source in files.items():
+                _write(tmp, ORCH_SCRIPTS + module + ".py", source)
+            if name == "rule imports core":
+                write_fixture(tmp)
+                report = run_checks(tmp, terms_file=os.path.join(tmp, FIX_TERMS_PATH))
+            else:
+                scripts = Path(tmp, ORCH_SCRIPTS)
+                sources = {path.relative_to(scripts): path.read_text(encoding="utf-8")
+                           for path in scripts.glob("*.py")}
+                report = Report()
+                # Use a stable module-valued member across Python versions.
+                with patch.object(enum, "external_module", sys, create=True):
+                    check_gate_imports(sources, report, feature_version=PYTHON_FLOOR)
+            errors = report.errors
+            wanted = {f"gate-import: {ORCH_SCRIPTS}{module}.py:{line}: {offender!r}"
+                      for module, line, offender in expected}
+            actual = {error.partition("; action: ")[0] for error in errors if "; action: " in error}
+            details = all(any(detail in error for error in errors) for detail in diagnostic_details.get(name, ()))
+            yield f"gate imports: {name}", actual == wanted and len(errors) == len(wanted) and details, errors
+
+
 def cmd_self_test(out=print, full=False):
     failures, cases, failed = 0, 0, []
     for name, rule, mutate, base in self_test_cases():
@@ -501,7 +692,7 @@ def cmd_self_test(out=print, full=False):
             else:
                 failures += 1
                 failed.append("error: self-test: %s expected exit %d, got %d: %s" % (name, want, rc, lines[-1]))
-    extra_cases = (*headroom_self_tests(), *invalid_headroom_self_tests(), headroom_cap_self_test())
+    extra_cases = (*headroom_self_tests(), *invalid_headroom_self_tests(), headroom_cap_self_test(), *gate_import_self_tests())
     for name, good, lines in extra_cases:
         cases += 1
         if not good:

@@ -26,6 +26,7 @@ from .repo_markdown import (
     check_private_terms,
 )
 from .repo_added_comments import check_added_comments
+from .repo_gate_imports import check_gate_imports, has_gate_sources
 from .repo_hot_path import check_hot_path
 from .repo_lint import LIMITS, limits_for, line_count, load_config
 from .repo_suite_cpu import check_suite_cpu
@@ -230,14 +231,19 @@ def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
     # Python's import machinery cannot turn invalid UTF-8 into a SyntaxError.
     cli_description = ""
     target_root = os.path.realpath(root)
+    gate_sources = {}
     for source_root in dict.fromkeys((target_root, os.path.realpath(REPO_ROOT))):
-        paths = list((Path(source_root) / ORCH_SCRIPTS).rglob("*.py"))
+        scripts = Path(source_root) / ORCH_SCRIPTS
+        paths = list(scripts.rglob("*.py"))
+        scan_imports = source_root == target_root and has_gate_sources(scripts, paths)
         paths.append(Path(source_root) / "tools/repo.py")
         for path in sorted(paths):
             try:
                 source = path.read_text(encoding="utf-8")
-                if source_root == target_root and path.is_relative_to(Path(source_root) / ORCH_SCRIPTS):
+                if source_root == target_root and path.is_relative_to(scripts):
                     tree = ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
+                    if scan_imports:
+                        gate_sources[path.relative_to(scripts)] = source
                     check_run_comparisons(tree, path.relative_to(source_root).as_posix(), report, source)
                     if path.relative_to(source_root).as_posix() == _ORCH_CLI:
                         cli_description = _cli_description(tree)
@@ -251,6 +257,7 @@ def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
                 report.error("read", f"{name}: {exc}; action: restore read access and valid UTF-8")
     if report.errors:
         return report
+    check_gate_imports(gate_sources, report, feature_version=PYTHON_FLOOR)
     check_python_floor_declarations(root, texts, cli_description, report)
     check_versions(root, report)
     if base:
