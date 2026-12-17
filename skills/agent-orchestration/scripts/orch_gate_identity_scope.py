@@ -149,10 +149,19 @@ class Scope:
         else:
             raw, fact = change.raw.strip(), change.identity(project)
             key, _ = change.target(project)
-        self.request = _row(change, raw, project, fact, key, verified_aliases=names, project_verified=project in self.verified)
+        self.request = self._project_row(raw, project, fact, key, verified_aliases=names,
+                                         project_verified=project in self.verified)
         self.linked = []
         self.head = None
         self.lineages = {}
+
+    def _project_row(self, label, project, fact, key, **kwargs):
+        try:
+            return _row(self.change, label, project, fact, key, **kwargs)
+        except ValueError:
+            # Invalid keys, local IDs and forge coordinates must never become evidence.
+            self.problem = c.Problem(c.GateFailure.FAILED)
+            return c.Row(None, ())
 
     def _project(self, raw):
         label = project_label(self.change.core, raw)
@@ -173,7 +182,7 @@ class Scope:
         problem = next((v for v in (project, namespace) if isinstance(v, c.Problem)), None)
         if problem:
             project = None
-        facts = _row(change, label if isinstance(label, str) else "", project, row.get("ref_identity"), key)
+        facts = self._project_row(label if isinstance(label, str) else "", project, row.get("ref_identity"), key)
         if problem and not set(self.request.keys).isdisjoint(facts.keys):
             self.problem = problem
         return facts
@@ -304,7 +313,8 @@ class Scope:
     def conflict(self):
         if self.problem:
             self.change.args._identity_stop = True
-            return "replace the invalid project label in the request or ledger with a single-line project basename and retry"
+            return ("replace the invalid project or reference in the request or ledger with a single-line project basename "
+                    "or reference without control or format characters and retry")
         if self.conflicts:
             self.change.args._identity_stop = True
             reason = min((item.reason for item in self.conflicts), key=lambda r: (r.requested, r.recorded))

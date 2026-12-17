@@ -183,7 +183,7 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
         count, scope = evaluate_scope(core, (rounds, decision, final), options)
-        if not repo and a.cmd == "select":
+        if not repo and a.cmd == "select" and not (scope and scope.problem):
             return None
         if hold := review_hold(scope, count, options):
             return hold
@@ -313,7 +313,7 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
         report_only = (count >= options["max_rounds"] and not decision and not a.head
                        and not a.close_and_redesign and options["on_cap"] == "final-review"
                        and rounds and rounds[-1].get("head") != core._review_commit(root, "HEAD"))
-        if not report_only and (hold := review_hold(scope, count, options)):
+        if (not report_only or (scope and scope.problem)) and (hold := review_hold(scope, count, options)):
             core._action(hold)
             return 3
         ref = scope.change.raw if scope and scope.request.kind_verified else recorded_ref(rounds, decision, ref)
