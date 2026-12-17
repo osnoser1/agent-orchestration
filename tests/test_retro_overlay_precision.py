@@ -2,11 +2,12 @@
 
 from pathlib import Path
 import subprocess
+from unittest.mock import patch
 import sys
 
 from tests import test_retro_cap_config as cap_config
 from tests._isolation import isolate_module
-from tests._orch_test_support import _OrchCliFixture
+from tests._orch_test_support import _OrchCliFixture, smoke_each_command
 from tests.test_orch_retro import filing, friction, start
 
 setUpModule = isolate_module
@@ -52,24 +53,25 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             f"items: [first, {{demo: {setting}}}]",
             "preferences:\n      models: {demo: {retro: x}}",
         )
-        for form in forms:
-            self.assets.write_text(
-                "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
-                "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
-                f"  other:\n    {form}\n", encoding="utf-8",
-            )
-            for at_cap in (True, False):
-                for args, flags in self.commands()[1:]:
-                    with self.subTest(form=form, at_cap=at_cap, command=args):
-                        self.seed_at_cap()
-                        if not at_cap:
-                            self.ledger.unlink()
-                            self.seed(friction(severity="P0"), start(),
-                                      {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
-                        before = self.ledger.read_bytes()
-                        out = self.cli("--harness", "demo", *args, flags=flags, want=1)
-                        self.assertIn("check --assets", out)
-                        self.assertEqual(self.ledger.read_bytes(), before)
+        with patch.object(self, "cli_runner", smoke_each_command()):
+            for form in forms:
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  other:\n    {form}\n", encoding="utf-8",
+                )
+                for at_cap in (True, False):
+                    for args, flags in self.commands()[1:]:
+                        with self.subTest(form=form, at_cap=at_cap, command=args):
+                            self.seed_at_cap()
+                            if not at_cap:
+                                self.ledger.unlink()
+                                self.seed(friction(severity="P0"), start(),
+                                          {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
+                            before = self.ledger.read_bytes()
+                            out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                            self.assertIn("check --assets", out)
+                            self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_continued_own_line_overlay_list_cannot_exempt(self):
         self.assets.write_text(

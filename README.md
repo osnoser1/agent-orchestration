@@ -81,6 +81,8 @@ Keep older ledgers separate. Inspect one with `orch.py history --ledger old.json
 
 ## Contributing
 
+Prefer in-process calls for new tests. Keep a real subprocess smoke test for each CLI command and document why additional cases need a subprocess.
+
 The required `validate` check runs repository rules on PRs. The merge queue runs the full Python suite and the Python compatibility job on the combined candidate. To run those jobs ahead of the queue or refresh suite weights, manually run the `validate` workflow on the candidate branch.
 
 The [CI recovery workflow](.github/workflows/ci-recovery.yml) defaults to on. Set the repository variable `AO_PR_RECOVERY=off` to disable it. After a first failed run for a same-repository pull request, the pinned Swarmready adapter retries failed jobs once only when each failed step has recognized transient evidence and the PR head and run remain current. Ambiguous evidence counts as a functional defect. Merge groups remain with the merge queue. The pinned adapter is copied from the engine's Swarmready package; update its classifier, GitHub adapter, and license together with the dependency. The local contract test runs without network access. With every failed job's full log saved in `engine/`, run `pnpm -C engine exec swarmready-ci-classify --complete --signatures ../.github/swarmready/ci-recovery/signatures.json job.log` and pass additional log filenames as needed.

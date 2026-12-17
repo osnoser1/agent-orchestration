@@ -92,13 +92,20 @@ def check_harnesses(root, report):
 
 
 # ---------- rule: links, budget, leak, model ----------
+def load_skill_script(script):
+    path = os.path.join(REPO_ROOT, ORCH_SCRIPTS, f"{script}.py")
+    spec = importlib.util.spec_from_file_location(f"{script}_for_repo_tools", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_orch():
-    """Import orch.py (its YAML loader reads catalog.yaml)."""
-    path = os.path.join(REPO_ROOT, ORCH_ENTRY)
-    spec = importlib.util.spec_from_file_location("orch_for_repo_tools", path)
-    orch = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(orch)
-    return orch
+    return load_skill_script("orch")
+
+
+def read_yaml(text):
+    return load_skill_script("orch_assets_yaml").parse_assets_yaml(text)
 
 
 def catalog_ids(root, report):
@@ -109,9 +116,10 @@ def catalog_ids(root, report):
         report.error("model", "no skills/*/catalog.yaml found to resolve model ids against")
         return None
     try:
-        orch = load_orch()
         for p in paths:
-            for m in (orch.load_file(p) or {}).get("models") or []:
+            with open(p, encoding="utf-8") as stream:
+                catalog = read_yaml(stream.read()) or {}
+            for m in catalog.get("models") or []:
                 for key in ("id", "aliases"):
                     val = m.get(key)
                     for v in (val if isinstance(val, list) else [val]):
@@ -278,7 +286,7 @@ def check_leaks(report, md_files, texts):
 
 
 def check_private_terms(root, report, run, terms_file=None):
-    matcher = load_orch()._sibling_module("orch_private_terms")
+    matcher = load_skill_script("orch_private_terms")
     try:
         terms = matcher.load_terms(terms_file)
     except FileNotFoundError:
@@ -369,7 +377,7 @@ def check_pinned(root, report):
 def preference_examples(text, namespaces):
     """Count opt-in examples of the form '# key: value  # help' alongside active fields."""
     text = re.sub(r"^( +)# (?=[a-z_]+: [^\s#]+  # )", r"\1", text, flags=re.MULTILINE)
-    config = load_orch().load_yaml(text)["preferences"]
+    config = read_yaml(text)["preferences"]
 
     def visit(group, prefix=""):
         for key, val in group.items():

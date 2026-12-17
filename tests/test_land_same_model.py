@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 from tests._isolation import isolate_module
+from tests._orch_test_support import smoke_each_command
 from tests.test_land_receipts import INPUTS, ReceiptFixture
 
 setUpModule = isolate_module
@@ -74,6 +75,7 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
                         "--implementer", author, "--available", "pool-a:" + reviewer, rc=rc)
 
     def test_three_gates(self):
+        self.cli_runner = smoke_each_command()
         for i, (left, right, allowed) in enumerate((
             ({}, {"review_distinct": False}, False), ({}, {}, True), ({}, {"id": "engine-y-mini"}, False),
             ({"id": "engine-a:free:latest"}, {"id": "engine-b:nitro:latest", "family": "family-b"}, True),

@@ -7,7 +7,9 @@ read; paths print as <TMP>/<REPO>.
 Regenerate only when a change intends to alter output: GOLDEN_UPDATE=1 python3 -m unittest tests.test_golden
 """
 import contextlib
+from copy import deepcopy
 import difflib
+from functools import cache
 import io
 import json
 import os
@@ -18,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -50,6 +53,19 @@ AVAIL = {  # --available sets: healthy, low/instance ids, emergency/coordinator,
     "edge": "codex:gpt-6-2-astra,codex:gpt-6-1-terra,antigravity:gemini-pro-orchestrator-neon,claudeAgent:claude-fable-5-2",
     "spent": "spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna",
 }
+
+
+
+def shared_catalog():
+    """Parse the immutable bundled catalog once, with a fresh copy for each command."""
+    assets = orch._sibling_module("orch_assets")
+    original = assets.load_file
+    catalog = original(CATALOG)
+
+    def load(path):
+        return deepcopy(catalog) if os.fspath(path) == CATALOG else original(path)
+
+    return patch.object(assets, "load_file", load)
 
 
 def common(assets="quota.yaml"):
@@ -287,7 +303,7 @@ def review_revisions(tmp, env):
 def run_case(argv):
     """Run one argv in a fresh temp copy of the inputs; return the normalised snapshot body."""
     with tempfile.TemporaryDirectory() as tmp:
-        shutil.copytree(INPUT, tmp, dirs_exist_ok=True)
+        shutil.copytree(INPUT, tmp, dirs_exist_ok=True, copy_function=shutil.copyfile)
         if argv[0] == "board":
             for name in os.listdir(tmp):
                 if name.endswith(".md"):
@@ -367,6 +383,12 @@ def parse(text):
 
 class GoldenOutput(unittest.TestCase):
     def test_snapshots(self):
+        catalog = shared_catalog()
+        catalog.start()
+        self.addCleanup(catalog.stop)
+        build_parser = patch.object(orch._cli_module, "build_parser", cache(orch._cli_module.build_parser))
+        build_parser.start()
+        self.addCleanup(build_parser.stop)
         update = os.environ.get("GOLDEN_UPDATE") == "1"
         for group, argvs in matrix().items():
             path = os.path.join(GOLDEN, group + ".txt")
@@ -395,6 +417,9 @@ class EscalateNeverStepsDown(unittest.TestCase):
 
     def test_every_catalog_rung(self):
         catalog = orch.load_file(CATALOG)
+        catalog_fixture = shared_catalog()
+        catalog_fixture.start()
+        self.addCleanup(catalog_fixture.stop)
         models = {m["id"]: m for m in catalog["models"]}
         ids = list(models)
         efforts = list(orch.EFFORT_ORDER) + list(catalog.get("emergency_efforts", []))
@@ -403,12 +428,24 @@ class EscalateNeverStepsDown(unittest.TestCase):
         best = lambda m: max([v for v in (models[m].get("scores") or {}).values()] or [0])  # noqa: E731
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
+        Path(tmp, "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-escalation\n")
+        git = orch._git
+        probe = ("rev-parse", "--show-toplevel")
+        root_result = git(tmp, *probe)
+
+        def fixture_git(cwd, *args, **kwargs):
+            return root_result if os.fspath(cwd) == tmp and args == probe else git(cwd, *args, **kwargs)
+
+        git_fixture = patch.object(orch, "_git", fixture_git)
+        git_fixture.start()
+        self.addCleanup(git_fixture.stop)
         ledger, parser, problems, runs = os.path.join(tmp, "ledger.jsonl"), orch.build_parser(), [], 0
         targets = {"implementer": 0, "reviewer": 0, "orchestrator": 0}
         pat = re.compile(r"^escalate: \w+ \S+ @ \S+ -> (\S+)/(\S+) @ (\S+) \(cause", re.M)
+        every = pairs(lambda m: True)
         for i, mid in enumerate(ids):
             fam = [m for m in ids if m != mid and models[m]["family"] == models[mid]["family"]]
-            hl, every = ["--complexity", "hard", "--risk", "low"], pairs(lambda m: True)
+            hl = ["--complexity", "hard", "--risk", "low"]
             roles = [("implementer", hl, every), ("implementer", ["--complexity", "trivial", "--risk", "low"], every),
                      ("reviewer", hl + ["--implementer", ids[(i + 1) % len(ids)]], every),
                      ("orchestrator", ["--coordination", "0"], every),
@@ -421,7 +458,7 @@ class EscalateNeverStepsDown(unittest.TestCase):
                     findings = "--findings" in more
                     argv = ["escalate", "--role", role, "--ref", "p", "--current", "codex:%s@%s" % (mid, eff), "--cause",
                             "findings" if findings else "rework", "--available", avail, *more, "--ledger", ledger,  # real run: logging is under test
-                            "--assets", os.path.join(tmp, "quota.yaml"), "--catalog", CATALOG, "--now", NOW]
+                            "--assets", os.path.join(tmp, "quota.yaml"), "--catalog", CATALOG, "--now", NOW, "--repo", tmp]
                     impl = more[-1] if role == "reviewer" else None
                     floor = (orch.FLOORS[orch.ORCH_TIERS_DEFAULT[int(more[1])]] if role == "orchestrator"
                              else orch.FLOORS[orch.TIER[more[1]][more[3]]])

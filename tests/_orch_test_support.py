@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from tests._isolation import run_cli
+from tests._isolation import run_cli, run_in_process
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
@@ -22,6 +22,24 @@ CATALOG_PATH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "catalog
 
 sys.path.insert(0, SCRIPTS_DIR)
 import orch as orch  # noqa: E402
+
+
+
+def run_orch_in_process(script, *args, cwd, env=None, **_capture_options):
+    return run_in_process(orch, script, *args, cwd=cwd, env=env)
+
+
+def smoke_each_command():
+    """Use the real entry point once per command in a matrix of fixture calls."""
+    seen = set()
+
+    def invoke(script, *args, **kwargs):
+        command = args[2] if args[0] == "--harness" else args[0]
+        runner = run_orch_in_process if command in seen else run_cli
+        seen.add(command)
+        return runner(script, *args, **kwargs)
+
+    return invoke
 
 
 def _Args(**kw):
@@ -294,6 +312,8 @@ def _hours_ago(hours):
 
 
 class _OrchCliFixture(unittest.TestCase):
+    cli_runner = staticmethod(run_cli)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -311,7 +331,7 @@ class _OrchCliFixture(unittest.TestCase):
     def cli(self, *args, want=0, flags=None):
         if flags is None:
             flags = ("--assets", str(self.assets), "--ledger", str(self.ledger), "--now", CLI_NOW)
-        p = run_cli(ORCH, *args, *flags, cwd=self.root, capture_output=True, text=True)
+        p = self.cli_runner(ORCH, *args, *flags, cwd=self.root, capture_output=True, text=True)
         self.assertEqual(p.returncode, want, p.stdout + p.stderr)
         return p.stdout
 

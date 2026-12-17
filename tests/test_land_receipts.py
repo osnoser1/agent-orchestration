@@ -27,6 +27,8 @@ class ForgePolicyScope(unittest.TestCase):
 
 
 class ReceiptFixture(TargetFixture):
+    cli_runner = staticmethod(run_cli)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -53,7 +55,7 @@ class ReceiptFixture(TargetFixture):
             f"preferences: {{review: {{max_rounds: {maximum}}}}}\n", encoding="utf-8")
 
     def cli(self, command, *args, rc=0):
-        result = run_cli(
+        result = self.cli_runner(
             SKILL / "scripts/orch.py", command, *args, "--catalog", str(self.catalog),
             cwd=self.root, env=self.env, capture_output=True, text=True,
         )
