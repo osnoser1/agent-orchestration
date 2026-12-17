@@ -19,6 +19,7 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.record(run, self.parent, *flags, result="findings", **kwargs)
 
     def test_later_finding_requires_resolution(self):
+        self.review_limit(4)
         self.record("first", self.head)
         self.finding()
         held = self.land(risk="low", rc=3)
@@ -57,11 +58,11 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.record("verified", self.parent, base=middle)
         self.assertIn("action: land now", self.land(risk="low"))
 
-    def test_delta_with_explicit_resolution(self):
+    def test_delta_at_limit_still_requires_a_disposition(self):
         self.record("first", self.head)
         self.finding()
         self.record("verified", self.head, "--delta-from", self.parent, "--resolves", "late")
-        self.assertIn("action: land now", self.land(risk="low"))
+        self.assertIn("review-round --cap", self.land(risk="low", rc=3))
 
     def test_unrelated_full_review_cannot_clear_a_finding(self):
         self.review_limit(5)

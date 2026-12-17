@@ -3,8 +3,6 @@ import os
 import shlex
 import sys
 
-# The isolated CLI loads siblings by filename. Make the pure contract available
-# under its normal import name too, so all rules share one set of enum classes.
 sys.path.insert(0, os.path.dirname(__file__))
 try:
     import orch_gate_contract as c
@@ -101,7 +99,7 @@ def _lineage(core, root, row, head):
 
 
 class Scope:
-    def __init__(self, change, project, aliases):
+    def __init__(self, change, project, aliases, linked_ref=None):
         self.change = change
         self.directory = getattr(change.args, "_repo_spelling", change.root)
         core = change.core
@@ -110,25 +108,31 @@ class Scope:
         self.conflicts = []
         self.possible = []
         self.uncertain = []
+        self.anchors = []
         self.restricted = False
         self.entries = ()
         self.complete = change.args.cmd in ("review-round", "land-check")
         self.identities = {}
         self.verified = set()
         if change.explicit:
-            if policy := core._project_options(change.root).get("Repo-name"):
+            try:
+                policy = core._project_options(change.root).get("Repo-name")
+            except core._policy_module.PolicyReadError:
+                policy = None
+            if policy:
                 self.verified.add(core._alias_repo(policy, aliases))
         names = tuple(sorted(k for k, v in aliases.items() if v == project))
         if names:
             self.verified.add(project)
-        key, _ = change.target(project)
-        self.request = _row(change, change.raw.strip(), project, change.identity(project), key,
-                            verified_aliases=names, project_verified=project in self.verified)
-        self.linked = []
-        for raw in getattr(change.args, "_review_links", ()):
+        if linked_ref:
+            raw = linked_ref
             fact = core._refs.resolve_ref(core, raw, project, change.remotes)
-            self.linked.append(_row(change, raw, project, fact, core._refs._decode(core, {"ref_identity": fact}),
-                                    verified_aliases=names, project_verified=project in self.verified))
+            key = core._refs._decode(core, {"ref_identity": fact})
+        else:
+            raw, fact = change.raw.strip(), change.identity(project)
+            key, _ = change.target(project)
+        self.request = _row(change, raw, project, fact, key, verified_aliases=names, project_verified=project in self.verified)
+        self.linked = []
         self.head = None
         self.lineages = {}
 
@@ -153,14 +157,28 @@ class Scope:
                 if pair not in self.lineages:
                     self.lineages[pair] = _lineage(core, change.root, row, self.head)
                 facts = replace(facts, on_lineage=self.lineages[pair])
+        if (change.args.cmd == "land-check" and project != self.project and not row.get("base")
+                and row.get("result") == "findings" and not set(self.request.keys).isdisjoint(facts.keys)
+                and self._prior_checkout(row)):
+            self.anchors.append(row)
         identity = same_item(c.Request(self.request), c.Candidate(facts))
-        if identity == DISTINCT:
-            for linked in self.linked:
-                identity = same_item(c.Request(linked), c.Candidate(facts))
-                if identity != DISTINCT:
-                    break
         self.identities[marker] = row, identity
         return identity
+
+    def _prior_checkout(self, row):
+        """Unranged findings may hold after an amend. An anchor cannot authorize coverage."""
+        core, root = self.change.core, self.change.root
+        anchor = row.get("checkout_head")
+        if anchor and core._review_commit(root, anchor):
+            return core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", anchor, "HEAD")[0] == 0
+        if not self.verified:
+            return False
+        if not hasattr(self, "declared"):
+            self.declared = core._repo_identity.checkout_identity(core, root, base_tip=None, aliases=self.aliases)
+            rc, roots = core._git(root, "--no-replace-objects", "rev-list", "--max-parents=0", "HEAD")
+            self.unnamed = not rc and any(not core._load_repo_policy(root, check_fs=False, base_tip=rev)["parsed"].get("Repo-name")
+                                          for rev in roots.split())
+        return row.get("repo") in self.declared or bool(anchor and self.unnamed)
 
     def collect(self, entries, legacy):
         self.entries = tuple(entries)
@@ -169,8 +187,9 @@ class Scope:
             for _, row in self.entries:
                 if (row.get("event") in ("review-round", "implementation", "review-cap")
                         and row.get("ref") and (row.get("head") or row.get("base"))):
-                    change.core._refs.shadow_match(row, change.core._ledger_ref_key(row["ref"]) == change.core._ledger_ref_key(change.raw),
-                                                    "checkout", self.project)
+                    if change.core._alias_repo(row.get("repo"), self.aliases) == self.project:
+                        change.core._refs.shadow_match(row, change.core._ledger_ref_key(row["ref"]) == change.core._ledger_ref_key(change.raw),
+                                                       "checkout", self.project)
         self.observations = []
         for pos, row in self.entries:
             event = row.get("event")
@@ -182,6 +201,8 @@ class Scope:
             match = self.compare(row)
             if isinstance(match.reason, c.LabelConflict):
                 self.conflicts.append(match)
+                if not row.get("base") and row.get("result") == "findings" and row not in self.anchors:
+                    self.anchors.append(row)
             if event not in ("review-round", "review-cap"):
                 continue
             admitted = legacy(row)
@@ -204,11 +225,27 @@ class Scope:
                                        change.claim[2] if change.claim else None)
         self.observations.clear()
 
+    def excludes_author(self, row, legacy):
+        """A turn recorded as the implementer of this exact commit cannot review it."""
+        core = self.change.core
+        anchor = row.get("checkout_head")
+        if anchor and self.change.explicit:
+            if self.head is None:
+                self.head = core._review_commit(self.change.root, "HEAD") or ""
+            if anchor == self.head:
+                fact = _row(self.change, row.get("ref") or "", None, row.get("ref_identity"),
+                            self.change.historical_key(row))
+                result = same_item(c.Request(self.request), c.Candidate(fact))
+                return counts(result, legacy)
+        return False
+
     def match(self, row, legacy, reader):
         identity = self.compare(row)
+        if identity == DISTINCT and self.linked:
+            return any(link.match(row, legacy, reader) for link in self.linked)
         if isinstance(identity.reason, c.LabelConflict):
             return False
-        if reader in ("cap-update", "exception") or (self.restricted and self.change.args.cmd == "land-check"):
+        if reader in ("cap-update", "selected-review") or (self.restricted and self.change.args.cmd == "land-check"):
             return authorizes(identity)
         return counts(identity, legacy)
 
@@ -231,9 +268,13 @@ class Scope:
 
     def conflict(self):
         if self.conflicts:
-            reason = self.conflicts[0].reason
-            return (f"ask the owner to decide whether to map {shlex.quote(reason.requested)} to {shlex.quote(reason.recorded)} "
-                    "in preferences.ledger.repo_aliases")
+            reason = min((item.reason for item in self.conflicts), key=lambda r: (r.requested, r.recorded))
+            return self.alias_question(reason.requested, reason.recorded)
+
+    @staticmethod
+    def alias_question(requested, recorded):
+        return (f"ask the owner to decide whether to map {shlex.quote(requested)} to {shlex.quote(recorded)} "
+                "in preferences.ledger.repo_aliases")
 
     def correction(self, verb):
         change = self.change

@@ -76,3 +76,50 @@ class IdentityProperties(unittest.TestCase):
                     if mutated != want:
                         killed.add((identity.relation, axis))
         self.assertEqual(killed, set(itertools.product(c.SameItem, ("count", "authorize"))))
+
+    def test_lookup_mutant_and_alias_permutations(self):
+        from argparse import Namespace
+        from tests._orch_test_support import orch
+
+        cap = orch._sibling_module("orch_review_cap")
+        options = {"max_rounds": 2}
+        before = dict(event="review-round", ref="EX-7", repo="checkout", run_id="first", result="findings")
+        foreign = dict(before, repo="other", run_id="late", result="clean")
+        renamed = dict(before, repo="wt-abc")
+        bound = dict(renamed, event="select-receipt", run_id="third")
+
+        def evaluate(cmd, directory, project, rows, aliases=None, mutant=False):
+            args = Namespace(cmd=cmd, repo_dir=directory, repo=project, ref="EX-7")
+            assets = {"preferences": {"ledger": {"repo_aliases": aliases or {}}}}
+            entries = [(i, r) for i, r in enumerate(rows) if not mutant or r["repo"] == project]
+            with orch._refs.change_input(orch, args), patch.object(orch, "_project_options", return_value={}):
+                snapshot = cap.history(orch, "unused", project, args.ref, assets, entries)
+                count, current = cap.evaluate_scope(orch, snapshot, options)
+                return count, current.conflict(), [r["run_id"] for r in snapshot[0]]
+
+        for case, cmd in (("rnF0", "select"), ("rnF1", "review-round"), ("rnF2", "land-check")):
+            for rows in ((before,), (before, bound), (bound, before)):
+                observed = evaluate(cmd, "wt-abc", "wt-abc", rows)
+                self.assertIn("map wt-abc to checkout", observed[1], (SEED, case))
+                self.assertIsNone(evaluate(cmd, "wt-abc", "wt-abc", rows, mutant=True)[1])
+            for rows in itertools.permutations((before, renamed, foreign)):
+                results = [evaluate(cmd, directory, "checkout", rows, {"wt-abc": "checkout"})
+                           for directory in ("checkout", "wt-abc")]
+                self.assertEqual(results[0], results[1], (SEED, case, rows))
+                self.assertEqual(results[0], (1, None, ["first"]), (SEED, case, rows))
+
+    def test_quoted_verified_candidates(self):
+        from argparse import Namespace
+        from contextlib import redirect_stdout
+        import io
+
+        current = object.__new__(scope.Scope)
+        current.verified = {"Example Project", "O'Brien"}
+        current.directory = "wt-abc"
+        current.change = Namespace(raw="EX-7", core=Namespace(_refs=Namespace(strip_url_credentials=str)))
+        for plan in (False, True):
+            with redirect_stdout(io.StringIO()) as data:
+                action = current.missing(Namespace(plan=plan, risk="low", available=None))
+            self.assertEqual(data.getvalue(), """verified projects: 'Example Project', 'O'"'"'Brien'\n""")
+            self.assertIn('--repo-name "$CANONICAL_PROJECT"', action)
+            self.assertNotIn("Example Project", action)

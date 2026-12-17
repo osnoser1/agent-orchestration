@@ -27,7 +27,7 @@ def cap_ref_key(core, ref):
     return key
 
 
-def history(core, path, repo, ref, assets, entries=None):
+def history(core, path, repo, ref, assets, entries=None, *, linked=False):
     aliases = core._repo_aliases(assets)
     ref_key = cap_ref_key(core, ref)
     reader = core._sibling_module("orch_selection_history")
@@ -39,7 +39,7 @@ def history(core, path, repo, ref, assets, entries=None):
                 and cap_ref_key(core, row.get("ref")) == ref_key)
 
     if change and change.raw and change.args.cmd in ("review-round", "select", "dispatch-check", "land-check"):
-        change.scope = core._sibling_module("orch_gate_identity_scope").Scope(change, repo, aliases)
+        change.scope = core._sibling_module("orch_gate_identity_scope").Scope(change, repo, aliases, ref if linked else None)
         scoped = list(change.scope.collect(rows, legacy))
     else:
         scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
@@ -73,7 +73,7 @@ def review_hold(scope, count, options):
 
 def revalidate_key(core, args, invoke, previous):
     """Never repeat the stored mutation. A manual landing preflight has no external effect."""
-    if args.cmd == "land-check" and not (args.write_receipt or args.clear_followup or args.receipt):
+    if args.cmd == "land-check" and not any(vars(args).get(k) for k in ("write_receipt", "clear_followup", "receipt")):
         return invoke(args)
     import io
     from contextlib import redirect_stdout
@@ -489,7 +489,9 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     started = bound = False
     target = core._refs.comparison_target(core, row)
     key = cap_ref_key(core, row["ref"])
-    for _, entry in core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True):
+    scope = core._refs.active_scope()
+    entries = scope.entries if scope and scope.complete else core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
+    for _, entry in entries:
         if (not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)
                 or not core._refs.shadow_match(entry, cap_ref_key(core, entry.get("ref")) == key,
                                                "selected-review", row["repo"], aliases=aliases, target=target)):
@@ -600,19 +602,30 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
     return None
 
 
-def landing_recovery(core, a, preflight, policy, entries):
-    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
+def _before_limit(core, a, preflight, policy, scope, rounds):
+    if scope and scope.anchors:
+        for row in scope.anchors:
+            print("review findings: " + core._shown(row.get("run_id") or "unrecorded", 100))
+        if not scope.conflicts:
+            if not policy.repo:
+                return identity_stop(core, a, scope.missing(preflight.replay), missing=True)
+            return identity_stop(core, a, scope.alias_question(policy.repo, scope.anchors[0]["repo"]))
+    if scope and scope.conflicts:
+        if scope.restricted and not a.repo_name and not rounds and not preflight.replay.base:
+            return identity_stop(core, a, scope.missing(preflight.replay, foreign=True))
+        return identity_stop(core, a, scope.conflict())
+    if scope and scope.blocked:
+        return identity_stop(core, a, scope.correction("landing"))
+    return None, None, None
+
+
+def landing_recovery(core, a, preflight, policy, entries, *, linked=False):
+    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries, linked=linked)
     count, scope = evaluate_scope(core, (rounds, decision, final), policy.options)
     if scope and scope.restricted and not policy.repo:
         return identity_stop(core, a, scope.missing(preflight.replay), missing=True)
     if not decision and count < policy.options["max_rounds"]:
-        if scope and scope.conflicts:
-            if not a.repo_name and not rounds and not preflight.replay.base:
-                return identity_stop(core, a, scope.missing(preflight.replay, foreign=True))
-            return identity_stop(core, a, scope.conflict())
-        if scope and scope.blocked:
-            return identity_stop(core, a, scope.correction("landing"))
-        return None, None, None
+        return _before_limit(core, a, preflight, policy, scope, rounds)
     ref = recorded_ref(rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
@@ -623,6 +636,8 @@ def landing_recovery(core, a, preflight, policy, entries):
         last = next((r for n, r in numbered_rounds(rounds, policy.options)
                      if n == policy.options["max_rounds"] and not r.get("cap_decision")), {})
         observed = (core._review_commit(root, a.base or ""), core._review_commit(root, a.head or "HEAD"))
+        if last.get("candidate_sha256") and all(observed):
+            last, = core._sibling_module("orch_review_candidate").bind_candidate(core, root, [last], *observed)
         if (decision or count != policy.options["max_rounds"] or last.get("result") != "clean"
                 or last.get("dirty") is not False or last.get("delta_from") or core._has_range_diff(last)
                 or _reviewed_range(last) != observed or not all(observed)):
@@ -651,7 +666,8 @@ def landing_recovery(core, a, preflight, policy, entries):
                 a.base = base
                 a.cap_source = _reviewed_range(final)
                 return None, None, verified
-            action = updated_range_action(core, a, root, repo, policy.ref, final, base, head, required=policy.required)
+            retry_ref = core._refs.strip_url_credentials(scope.change.raw) if scope and scope.request.kind_verified else policy.ref
+            action = updated_range_action(core, a, root, repo, retry_ref, final, base, head, required=policy.required)
         except (OSError, ValueError) as exc:
             action = (str(exc) if isinstance(exc, ValueError) else
                       "restore ledger and catalog access, then run " + core._land_check_command(a))

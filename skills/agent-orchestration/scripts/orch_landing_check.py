@@ -160,6 +160,18 @@ def _check_landing(core, a):
     if (preflight.prepared is not None and a.adapter == "github" and not a.forge_state
             and core._preference(policy.assets, "landing.github_check_evidence", False) is True):
         core._landing_preflight._report_github_landing_ci(core, preflight.replay, preflight.prepared)
+    if preflight.clearing:
+        return _checked_reviews(core, a, preflight, policy)
+    try:
+        path = os.path.realpath(policy.ledger_path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with core._file_lock(path + ".reviews.lock"):
+            return _checked_reviews(core, a, preflight, policy)
+    except OSError:
+        return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger")
+
+
+def _checked_reviews(core, a, preflight, policy):
     evidence, cap_recovery, cap_final = _review_evidence_with_cap(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence
@@ -285,23 +297,31 @@ def _review_evidence_with_cap(core, a, preflight, policy):
 
     targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
     try:
-        snapshot = list(core._ledger.backend(policy.ledger_path).iter_entries(strict=True))
-    except (OSError, UnicodeError, ValueError):
+        snapshot = list(core._ledger.backend(policy.ledger_path).iter_entries(strict=True, validate=True))
+    except (OSError, UnicodeError):
         return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
+    except ValueError as exc:
+        return preflight.gate.hold("review-evidence", f"hold landing; {exc}"), None, None
     entries = list(protocol.review_entries(snapshot))
     advisories = protocol.review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
     for advisory in core._capped("advisory: " + message for _, state, kind, message in advisories
                                  if (kind, state) != ("review-cap", "land")):
         print(advisory)
     cap = core._sibling_module("orch_review_cap")
+    linked = []
     if preflight.item and core._landing_preflight._one_call(a):
         try:
-            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy)
+            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy, snapshot)
         except (OSError, UnicodeError, ValueError):
             return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
-        if change := core._refs.current_change():
-            change.args._review_links = tuple(issues)
+        for issue in issues:
+            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), snapshot, linked=True)
+            if stopped:
+                return stopped, recovery, final
+            linked.append(core._refs.active_scope())
     stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, snapshot)
+    if linked and (scope := core._refs.active_scope()):
+        scope.linked = linked
     return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
 
 
@@ -309,13 +329,12 @@ def _github_receipt_key(core, ref):
     return core._forge.github_receipt_key(core, ref)
 
 
-def _one_call_evidence_keys(core, a, policy):
+def _one_call_evidence_keys(core, a, policy, snapshot):
     forge = core._sibling_module("orch_forge")
     pr = forge.landing_ref_key(core, policy.ref)
     issues = []
-    path = policy.ledger_path
     scoped_labels = {
-        row.get("ref") for _, row in core._ledger.backend(path).iter_entries(strict=True)
+        row.get("ref") for _, row in snapshot
         if row.get("event") == "implementation" and (row.get("base"), row.get("head")) == (a.base, a.head)
         and isinstance(row.get("ref"), str)
         and core._repo_identity.matches_row(core, row, {policy.repo}, policy.aliases)

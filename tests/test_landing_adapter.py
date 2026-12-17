@@ -285,8 +285,8 @@ if operation in ("status", "queue"):
                  ("example", "github.com/old-org/example#757", 3),
                  ("example", "github.com/old-org/other-repo#756", 3),
                  ("example", "forge.example/old-org/example#756", 3),
-                 ("example", "github.com/old-org/example#756", 0),
-                 ("example", "github.com-old-org-example#756", 0))
+                 ("example", "github.com/old-org/example#756", 3),
+                 ("example", "github.com-old-org-example#756", 3))
         self.check_github_rename("github.com/new-org/example", cases)
 
     def test_github_org_rename_requires_a_canonical_target(self):
@@ -305,11 +305,11 @@ if operation in ("status", "queue"):
         cases.append(("other-example", "github.com-old-org-other-example#756", 3))
         self.check_github_rename("github.com/new-org/example", cases)
 
-    def test_github_org_rename_ignores_case(self):
+    def test_github_case_normalization_does_not_authorize_an_owner_change(self):
         self.check_github_rename("github.com/NewOrg/Example", [
-            ("example", "github.com/old-org/example#756", 0), ("example", "GITHUB.COM-old-org-example#756", 0),
+            ("example", "github.com/old-org/example#756", 3), ("example", "GITHUB.COM-old-org-example#756", 3),
         ])
-        self.check_github_rename("github.com/new-org/example", [("example", "GITHUB.COM/old-org/Example#756", 0)])
+        self.check_github_rename("github.com/new-org/example", [("example", "GITHUB.COM/old-org/Example#756", 3)])
 
     def test_other_repo_with_the_same_range_cannot_use_evidence(self):
         other_repo = "forge.example/another-team/example"
@@ -380,6 +380,10 @@ if operation in ("status", "queue"):
         self.assertTrue(set(self.operations()) <= {"read"})
 
     def test_exception_is_bound_to_its_approval(self):
+        self.ref = "github.com/team/example#7"
+        self.git("remote", "set-url", "origin", "https://github.com/team/example.git")
+        self.target.update(repo="github.com/team/example", target=self.ref)
+        self.set_forge()
         self.set_base_policy(self.base_policy().replace(
             '"cross_family_high_risk": true', '"cross_family_high_risk": true, "allow_authorized_exception": true'))
         self.adopt_policy_tip()

@@ -456,10 +456,10 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if prior and decoded and prior[1] in change.checkout_names and decoded[1] in change.checkout_names:
         aliases = {**(aliases or {}), prior[1]: decoded[1], decoded[1]: decoded[1]}
     answer = _compare_refs(change.core, prior, decoded, aliases)
-    return _observe(change, row, reader, admitted, answer, item)
+    return _observe(change, row, reader, admitted, answer, item, prior=prior)
 
 
-def _observe(change, row, reader, admitted, answer, item):
+def _observe(change, row, reader, admitted, answer, item, *, prior=False):
     old = "same" if admitted else "distinct"
     if answer == "unresolved" and not admitted:
         if not item or item != _candidate_number(change.core, row):
@@ -468,7 +468,8 @@ def _observe(change, row, reader, admitted, answer, item):
         diff = {"reader": reader, "current": old, "shadow": answer}
         if diff not in change.differences:
             # A repeated short claim adds no actionable information to compact output.
-            prior = change.historical_key(row)
+            if prior is False:
+                prior = change.historical_key(row)
             repeated = prior and prior[0] == "claim" and prior == change.target(row.get("repo"))[0]
             if not change.reported and not repeated:
                 change.reported = True

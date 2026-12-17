@@ -286,7 +286,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
             '"cross_family_high_risk": true, "max_rounds": 5, "block_followups_before_cap": true'))
         self.scope()
         for run in ("b1", "b2"):
-            self.cli("review-round", "--repo", "checkout", "--ref", self.ref, "--run-id", run, "--result", "findings")
+            out = self.cli("review-round", "--repo", "checkout", "--ref", self.ref, "--run-id", run, "--result", "findings", rc=3)
+            self.assertIn("map checkout to example", out)
         previous = self.head
         self.record("t1", previous)
         current = self.advance("Update the index")
@@ -366,7 +367,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("direct-resolution", current, "--delta-from", original, "--resolves", "late")
         self.assertIn("action: land now", self.land())
 
-    def test_full_review_with_follow_ups_at_cap_supersedes_predecessor_findings(self):
+    def test_follow_ups_at_cap_require_a_disposition(self):
         self.configure_target('- Repo-name: example\n- Review-options: {"round_counting": "review"}\n')
         self.review_limit(6)
         original = self.head
@@ -378,10 +379,10 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("full-current", current, "--finding-class", "follow-up", result="findings")
         self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
         (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 5, round_counting: patch}}\n")
-        self.assertIn("action: land now", self.land())
+        self.assertIn("review-round --cap", self.land(rc=3))
         self.review_limit(6)
         self.record("later", original, "--finding-class", "security", result="findings")
-        self.assertIn(f"review findings: later on {self.base}..{original}", self.land(rc=3))
+        self.assertIn("review-round --cap", self.land(rc=3))
 
     def test_full_follow_up_review_requires_identified_reviewer_to_supersede(self):
         original = self.head

@@ -205,7 +205,7 @@ class RepoSelectorTests(unittest.TestCase):
             self.assertIn("pass a git checkout with --repo-dir", result.stdout)
             self.assertNotIn("repo_aliases", result.stdout)
 
-    def test_landing_with_base_checks_working_tree_repo_name(self):
+    def test_missing_evidence_does_not_infer_a_conflict_from_checkout_name(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             env = behaviour.fixture_env(root)
@@ -217,7 +217,8 @@ class RepoSelectorTests(unittest.TestCase):
             result = run_cli(ORCH, "land-check", "--ref", "EX-351", "--risk", "low", "--base", base,
                              "--repo-name", "other", cwd=checkout, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-            self.assertIn("map other to declared", result.stdout)
+            self.assertIn("record a full review", result.stdout)
+            self.assertNotIn("repo_aliases", result.stdout)
 
     def test_review_range_ignores_other_repository_local_options(self):
         with tempfile.TemporaryDirectory() as directory:

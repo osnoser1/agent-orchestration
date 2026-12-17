@@ -128,8 +128,9 @@ def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("impl
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
-        and core._repo_identity.matches_row(core, row, names, aliases)
-        and core._refs.shadow_match(row, key(row.get("ref")) == ref_key, "author", row.get("repo"), aliases=aliases)
+        and (core._refs.shadow_match(row, key(row.get("ref")) == ref_key, "author", row.get("repo"), aliases=aliases)
+             if core._repo_identity.matches_row(core, row, names, aliases)
+             else scope and scope.excludes_author(row, key(row.get("ref")) == ref_key))
     }
 
 
@@ -255,6 +256,10 @@ def _record_history(core, path, record, aliases, assets, options, cap):
         count, scope = cap.evaluate_scope(core, snapshot, options)
         if hold := cap.review_hold(scope, count, options):
             raise _IdentityHold(hold)
+        if scope and (bound := vars(scope.change.args).get("_review_binding")):
+            if not any(row == bound for _, row in entries) or not scope.match(
+                    bound, bound["ref"] == core._ledger_ref_key(scope.change.raw), "binding"):
+                raise ValueError("pass the same --ref used for select and rerun review-round with the bound selection")
 
     snapshot, count = None, 0
     peers = {}
@@ -553,7 +558,6 @@ def _load_selection(core, a):
             if receipt["role"] != "reviewer" or (bound and bound["role"] != "reviewer"):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
             if (not bound or a.run_id or a.reviewer
-                    or not core._refs.shadow_match(bound, bound["ref"] == core._ledger_ref_key(a.ref), "binding", bound["repo"])
                     or not _selection_review_range(core, a, bound)):
                 dispatch = receipts.retry_dispatch(core, a, receipt)
                 retry = core._orch_command(a, "review-round", "--repo-name", receipt["repo"],
@@ -561,6 +565,7 @@ def _load_selection(core, a):
                                            "--selection=" + selection, "--from-report", a.from_report or selection + ".md",
                                            "--evidence", selection, preserve=("repo_dir", "implementer", "assets", "catalog", "ledger"))
                 raise ValueError(f"run {dispatch}, then run {retry}")
+            a._review_binding = bound
             a.run_id = bound["worker_run"]
             a.reviewer = bound.get("effective") or bound["rung"]
         except (OSError, ValueError) as exc:

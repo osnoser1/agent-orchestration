@@ -13,6 +13,7 @@ class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
         receipts.RebaseReview.rebase(self, separate_fix=True)
 
     def resolved_chain(self):
+        self.review_limit(4)
         self.scope()
         first = self.head
         self.record("r1", first, "--finding-class", "security", result="findings")

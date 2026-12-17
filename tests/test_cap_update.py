@@ -215,19 +215,19 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.merge_update(False, scope=False)
         self.route()
 
-    def test_short_final_canonical_update(self):
-        self.mixed_refs("PR-756", "github.com/org/example#756")
+    def test_url_final_canonical_update(self):
+        self.mixed_refs("https://github.com/org/example/pull/756", "github.com/org/example#756")
 
-    def test_canonical_final_short_update(self):
-        self.mixed_refs("github.com/org/example#756", "PR-756")
+    def test_canonical_final_url_update(self):
+        self.mixed_refs("github.com/org/example#756", "https://github.com/org/example/pull/756")
 
     def test_implementer_run_cannot_review_under_a_different_alias(self):
         self.git("remote", "set-url", "origin", "https://github.com/org/example.git")
-        self.ref = "PR-756"
+        self.ref = "https://github.com/org/example/pull/756"
         self.pin_review()
         self.ref = "github.com/org/example#756"
         self.merge_update(False, scope=False)
-        author = dict(event="complete", repo="example", ref="PR-756", role="implementer",
+        author = dict(event="complete", repo="example", ref="https://github.com/org/example/pull/756", role="implementer",
                       run_id="impl-dup", model="engine-a")
         with self.ledger.open("a") as stream:
             print(json.dumps(author), file=stream)
@@ -236,9 +236,9 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn("select --role reviewer", self.cli(*land, rc=3))
 
     def test_late_implementer_receipt_invalidates_review_across_aliases(self):
-        self.mixed_refs("PR-756", "github.com/org/example#756")
+        self.mixed_refs("https://github.com/org/example/pull/756", "github.com/org/example#756")
         with self.ledger.open("a") as stream:
-            print(json.dumps(dict(event="complete", repo="example", ref="PR-756", role="implementer",
+            print(json.dumps(dict(event="complete", repo="example", ref="https://github.com/org/example/pull/756", role="implementer",
                                   run_id="run-api", model="engine-a")), file=stream)
         self.assertIn("select --role reviewer", self.land(rc=3))
 

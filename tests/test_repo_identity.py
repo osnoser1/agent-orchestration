@@ -241,7 +241,8 @@ class IdentityLandingTests(ReviewCheckout, RetroWorkspace):
                 self.assertEqual(rc, 0, out)
                 rc, out = self.orch("review-round", "--repo-dir", second, "--ref", ref, "--run-id", f"theirs-{variant}",
                                     "--result", "clean")
-                self.assertEqual(rc, 0, out)
+                self.assertEqual(rc, 3, out)
+                self.assertIn("map web to ", out)
                 for risk in ("low", "medium", "high"):
                     rc, out = self.orch("land-check", "--repo", first, "--ref", ref, "--risk", risk)
                     self.assertEqual(rc, 3, out)
@@ -332,6 +333,11 @@ class IdentityLandingTests(ReviewCheckout, RetroWorkspace):
         policy.write_text("## Orchestration\n- Repo-name: new-app\n")
         self.git("add", "AGENTS.md", cwd=checkout)
         fixed = self.review_commit(checkout, "fix")
+        rc, out = self.orch(*common, "--head", fixed, "--run-id", "fix-review", "--result", "clean",
+                            "--delta-from", first, "--resolves", "finding")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("map new-app to old-app", out)
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-app: new-app}}}\n")
         rc, out = self.orch(*common, "--head", fixed, "--run-id", "fix-review", "--result", "clean",
                             "--delta-from", first, "--resolves", "finding")
         self.assertEqual(rc, 0, out)

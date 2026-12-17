@@ -449,7 +449,11 @@ def dispatch_check_cmd(core, a):
                 core._action(hold)
                 return 3
         elif receipt:
-            receipts.bind(core, path, receipt, a.ref, now, check)
+            with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
+                if hold := cap.dispatch_hold(core, a, path, assets, a.ref, role, repo):
+                    core._action(hold)
+                    return 3
+                receipts.bind(core, path, receipt, a.ref, now, check)
     except core._harness_config().ProviderConfigurationError:
         raise
     except (OSError, ValueError) as exc:
