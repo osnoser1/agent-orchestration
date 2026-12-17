@@ -105,6 +105,12 @@ class ContractTests(unittest.TestCase):
             replace(WORK, authority="")
         self.assertIsInstance(decide(replace(WORK, key=replace(KEY, scope=()))), c.GateHold)
 
+    def test_missing_before_conflict_then_stable_key(self):
+        first, second = (replace(WORK, key=replace(KEY, scope=(s,), origin=())) for s in ("a", "b"))
+        duplicate = replace(WORK, authority="other")
+        for order in permutations((WORK, duplicate, first, second)):
+            self.assertEqual(decide(*order), c.GateHold(c.GateFailure.MISSING, c.Rule.COVERAGE, first.key))
+
     def test_invalid_graph_holds_even_with_proof(self):
         other = replace(KEY, kind="coverage")
         dependent = replace(WORK, requires=(other,))
@@ -180,7 +186,8 @@ class ContractTests(unittest.TestCase):
     def test_identity_hold_is_permutation_invariant(self):
         later = replace(CONFLICT, reason=c.LabelConflict("X", "Z"))
         missing = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
-        for group, expected in (((later, UNKNOWN, CONFLICT), CONFLICT),
+        conflict = replace(UNKNOWN, reason=c.Reason.CONTRADICTORY)
+        for group, expected in (((UNKNOWN, conflict), conflict), ((later, UNKNOWN, CONFLICT), CONFLICT),
                                 ((missing, UNKNOWN, CONFLICT), missing)):
             for order in permutations(group):
                 hold = c.GateHold(c.GateFailure.IDENTITY, identity=expected)
@@ -201,6 +208,23 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(UNKNOWN, verified_candidates=("X",))
 
+    def test_static_requirements_and_selection(self):
+        select, land, rule = c.Operation.SELECT, c.Operation.LAND, c.Rule
+        self.assertEqual(core._REQUIRED, {
+            select: (rule.BUDGET, rule.ELIGIBILITY, rule.FINDINGS),
+            land: (rule.BUDGET, rule.ELIGIBILITY, rule.COVERAGE, rule.FINDINGS, rule.EXTERNAL),
+        })
+        facts = c.GateObservation(c.Spend(1, 3), "author", ("peer",), (WORK,), "H", "origin", CLEAR, CLEAR)
+        answers = core.evaluate_gate(select, facts)
+        self.assertEqual((answers.operation, answers.coverage, answers.external),
+                         (select, c.Inapplicable(), c.Inapplicable()))
+        self.assertEqual(core.combine(answers), c.Denied(c.Blocker.INELIGIBLE))
+        self.assertEqual(core.combine(core.evaluate_gate(select, replace(facts, family="peer"))), c.Need(WORK))
+        stop = c.Stop(c.Blocker.REDESIGN)
+        self.assertEqual(core.combine(replace(answers, coverage=stop)), stop)
+        with self.assertRaises(TypeError):
+            replace(answers, operation="select")
+
     def test_required_budget_cannot_be_disclaimed(self):
         self.assertIsInstance(decide(budget=c.Inapplicable()), c.GateHold)
         facts = c.GateObservation(c.Spend(1, 2), "peer", ("peer",), (), "H", "origin", None, None)
@@ -217,7 +241,7 @@ class ContractTests(unittest.TestCase):
 
     def test_answer_reasons_reject_commands(self):
         command = "python3 orch.py land --merge 1056"
-        for build in (c.Stop, c.Denied, c.Problem, c.GateHold,
+        for build in (c.Stop, c.Denied, c.Problem, c.GateHold, lambda value: replace(KEY, kind=value),
                       lambda value: replace(UNKNOWN, reason=value),
                       lambda value: replace(BASE.budget, denial=value)):
             with self.subTest(build=build), self.assertRaises(TypeError):
@@ -237,7 +261,8 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(replace(KEY, scope=(label,)).scope, (label,))
 
     def test_empty_or_control_data_is_invalid(self):
-        for value in ("", "  ", "a\nb", "a\x00b", "x\x7f", "a\x85b"):
+        for value in ("", "  ", "a\nb", "a\x00b", "x\x7f", "a\x80b", "a\x85b",
+                      "a\u2028b", "a\u2029b", "a\u202eb", "a\ud800b"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 c.LabelConflict("other", value)
             with self.assertRaises(ValueError):
