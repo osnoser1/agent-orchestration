@@ -55,7 +55,7 @@ class RuntimeEvidenceTests(unittest.TestCase):
                 self.assertIn('advisory: npm-need | 1 | linux | ticket', out.getvalue())
             self.assertEqual(len(Path(ledger).read_text().splitlines()), 1)
 
-    def test_board_points_to_recorded_signal(self):
+    def test_usage_history_points_to_recorded_signal(self):
         import orch_core
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'HOME': directory}):
             assets = str(Path(directory) / 'assets.yaml')
@@ -64,5 +64,5 @@ class RuntimeEvidenceTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(orch_core.main(args), 0)
             with redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(orch_core.main(['board', '--plans-dir', directory, '--assets', assets]), 0)
-            self.assertIn('runtime evidence needs review; run orch.py runtime-evidence --assets', out.getvalue())
+                self.assertEqual(orch_core.main(['history', '--usage', '--assets', assets]), 0)
+            self.assertIn('runtime evidence needs review; run orch.py runtime-evidence --ledger', out.getvalue())
