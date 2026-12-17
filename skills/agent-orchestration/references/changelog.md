@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.106.0
+
+- Print the moved follow-up's new selector and exact completion command after rekeying it.
+- Support multicall npm wrappers with an optional ESM fallback and per-repository release settings. Dry-run a tagged release against staged platform binaries.
+- Add an optional evidence store for imported review reports, plan closures, and retrospective reports.
+- Preserve validated npm publishers on renewal, verify placeholder deprecations, and check reserved packages with read-only `verify`.
+
 ## 0.105.0
 
 - Use cached issue factors and backlog scores to advise priority updates and apply retro cap exemptions.
