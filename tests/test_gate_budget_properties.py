@@ -103,16 +103,11 @@ def classify(values):
                            "short": "#41", "host": "Forge.Example/test/checkout#41",
                            "path": "forge.example/test/Checkout#41"}.get(spelling, REPO+"#41"))
         proven = layout.startswith("M") and spelling in ("raw", "host", "typed")
-        requested = "test/Checkout" if spelling == "path" else "test/checkout"
         for host, path, proof, fact in claims():
             name = host + "/" + path if path else host
             equal = name == REPO and spelling in ("raw", "host", "typed")
-            # An unqualified repository (the cleaned spelling, or a claim missing its host or path), a
-            # one-sided partial claim, another authority or a case variant can deny, never prove distinct.
-            partial = spelling in ("short", "clean"), not (host and path)
-            plausible = (spelling == "clean" or bool(host) != bool(path) or partial[0] != partial[1]
-                         or not any(partial) and path.casefold() == requested.casefold()) and not (proven and proof)
-            if different and (equal or lineage == "both" or plausible):
+            short_pair = spelling == "short" and not name
+            if different and (equal or lineage == "both" or not (short_pair or proven and proof)):
                 expected = "conflict"
             elif different or (proven and proof and not equal):
                 expected = "distinct"
@@ -133,13 +128,9 @@ def claims():
 
 
 def unqualified(request, row, different, fetched, remotes):
-    """A spelling of REPO is never distinct from REPO's path or a partial claim, in both directions.
-
-    Distinct needs both rows verified (only the fetch remote in M verifies a request and only a
-    recorded proof verifies a candidate) or, under another label, a claim naming another path.
-    """
-    def allowed(verified, elsewhere=False):
-        return {"conflict" if different else "unresolved", *(("distinct",) if verified or different and elsewhere else ())}
+    """Only verified paths can distinguish two repositories sharing the item key."""
+    def allowed(verified):
+        return {"conflict" if different else "unresolved", *(("distinct",) if verified else ())}
 
     canonical = request(REPO + "#41")
     for spelt in mutations():
@@ -147,14 +138,67 @@ def unqualified(request, row, different, fetched, remotes):
         current = request(raw)
         for host, path, proof, fact in claims():
             name = host + "/" + path if path else host
-            elsewhere = bool(host and path) and path.casefold() != REPO.split("/", 1)[1]
-            yield current, dict(row, ref=orch._clean_ref(name+"#41"), ref_identity=fact), allowed(fetched and proof, elsewhere)
+            verified_difference = fetched and spelt in ("FORGE.EXAMPLE/test/checkout", "test/checkout") and proof and name != REPO
+            yield current, dict(row, ref=orch._clean_ref(name+"#41"), ref_identity=fact), allowed(verified_difference)
         recorded = dict(row, ref=orch._clean_ref(raw))
         yield canonical, dict(recorded, ref_identity=orch._refs.resolve_ref(orch, raw, "checkout", remotes)), allowed(False)
         if "://" not in spelt:
             # A cleaned URL keeps no item key, so only other spellings are candidates without a fact.
             yield canonical, recorded, allowed(False)
             yield canonical, dict(recorded, ref_identity=dict(version=1, kind="unverified", claim=spelt, item_id="41")), allowed(False)
+
+
+def item_mutations():
+    for part in ("./checkout", "/checkout", "%63heckout"):
+        yield f"https://forge.example/test/{part}/pull/41"
+        yield f"forge.example/test/{part}#41"
+    for host in ("forge.ex\u0430mple", "forge.example:99999", "git@forge.example:test"):
+        yield f"{host}/test/checkout#41"
+    for value in ("041", "41".zfill(32), "41".zfill(36), "9"*80, "EX-7", "%34%31", "./41", "/41", ""):
+        yield f"{REPO}#{value}"
+        yield f"https://{REPO}/pull/{value}"
+
+
+def project(raw, label, stored, verified):
+    change = orch._refs.Change(orch, Namespace(cmd="select", repo=label, ref=raw))
+    change.remotes = {REPO, "else.org/fork/repo"} if verified else set()
+    fact = change.identity(label)
+    return scope._row(change, orch._clean_ref(raw) if stored else raw, label, fact, change.target(label)[0])
+
+
+class DerivationTests(unittest.TestCase):
+    def test_partial_keys_never_distinguish_items(self):
+        controls = (REPO+"#41", REPO+"#42", "https://else.org/fork/repo/pull/41")
+        variants = tuple(item_mutations())
+        for label, fetched, proven in itertools.product(("checkout", "other"), (False, True), (False, True)):
+            requests = [project(raw, label, False, fetched) for raw in variants + controls]
+            history = [project(raw, "checkout", True, proven) for raw in variants + controls]
+            for i, left in enumerate(requests):
+                for j, right in enumerate(history):
+                    if min(i, j) < len(variants):
+                        result = scope.same_item(c.Request(left), c.Candidate(right))
+                        self.assertEqual(result.relation, c.SameItem.UNRESOLVED, (left, right))
+
+    def test_lost_route_id_preserves_only_legacy_count(self):
+        change = orch._refs.Change(orch, Namespace(cmd="select", repo="checkout", ref=REPO+"#41"))
+        change.remotes, change.corrections = set(), {}
+        current = scope.Scope(change, "checkout", {})
+        row = dict(repo="checkout", ref="https:-forge.example-test-.-checkout-pull-41",
+                   ref_identity=dict(version=1, kind="unverified", claim="", item_id="", item_kind="unknown"))
+        identity = current.compare(row)
+        self.assertEqual(identity, scope.UNKNOWN)
+        for legacy in (False, True):
+            self.assertEqual(scope.counts(identity, legacy), legacy)
+            self.assertFalse(scope.authorizes(identity))
+            entry = dict(row, event="review-round", run_id="old", result="clean")
+            current = scope.Scope(change, "checkout", {})
+            with patch.object(orch._refs, "_observe"):
+                rounds = list(current.collect([(0, entry)], lambda _: legacy))
+            self.assertEqual(rounds, [(0, entry)] if legacy else [])
+            current.evaluate([r for _, r in rounds], None, {"max_rounds": 1}, orch._sibling_module("orch_review_cap"))
+            self.assertTrue(current.restricted)
+            self.assertEqual(current.uncertain, [scope.UNKNOWN])
+            self.assertFalse(current.match(entry, legacy, "selected-review"))
 
 
 class IdentityProperties(unittest.TestCase):

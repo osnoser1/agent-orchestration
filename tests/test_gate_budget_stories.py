@@ -90,7 +90,7 @@ class BudgetStories(unittest.TestCase):
             expected = ACTIONS[action]
             if expected.startswith("like "):
                 expected = ACTIONS[expected.split()[1]].replace(" R ", " K ")
-            expected = expected.replace(" K ", " forge.example-test-checkout#41 ").replace(" R ", f" {ref} ")
+            expected = expected.replace(" K ", f" {orch._clean_ref(ref)} ").replace(" R ", f" {ref} ")
             expected = expected.replace("<ws>", str(self.ws)).replace("--repo-dir checkout", "--repo-dir "+self.root.name)
             expected = expected.replace("--repo checkout --repo-name", "--repo "+self.root.name+" --repo-name")
             expected = expected.replace(str(self.ws / "checkout"), str(self.root)).format(**self.names)
@@ -102,10 +102,23 @@ class BudgetStories(unittest.TestCase):
         if action in ("29", "N", "NP", "IR", "I") or "--plan" in argv:
             self.assertEqual(self.ledger.read_bytes(), before)
 
-    def replay(self, layout):
+    def test_rebased_route_collisions(self):
+        cases = [(case, ref, TYPED.replace("/checkout", segment))
+                 for case, segment in (("urlDot", "/./checkout"), ("urlDslash", "//checkout"), ("urlPct", "/%63heckout"))
+                 for ref in (TYPED, PATH + "#41")]
+        for width in (32, 36):
+            cases.append((f"numPad{width}", PATH + "#41", "forge.example./test/checkout#" + "41".zfill(width)))
+        cases.append(("numAlpha", PATH + "#EX-7", "forge.example:443/test/checkout#EX-7"))
+        for case, left, right in cases:
+            for layout in ("D", "Dp"):
+                for history_ref, request in ((left, right), (right, left)):
+                    with self.subTest(case=case, layout=layout, history=history_ref, request=request):
+                        self.replay(layout, history_ref, request)
+
+    def replay(self, layout, history_ref=None, request=None):
         family = layout.rstrip("p")
         local = family == "P"
-        ref = "EX-7" if local else PATH + "#41"
+        ref = history_ref or ("EX-7" if local else PATH + "#41")
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         self.ws = Path(workspace.name).resolve()
@@ -139,6 +152,23 @@ class BudgetStories(unittest.TestCase):
             if name == "H2":
                 self.invoke(f"review-round --repo-dir checkout --base {base} --head {self.names[name]} "
                             f"--run-id r2 --result findings {E}", ref, "0/79" if family in ("Fk", "D") else "0/2")
+        if request:
+            tip = b.fixture_target_advance(self.root, self.env, base, self.names["F"])
+            git("update-ref", "refs/remotes/origin/main", tip)
+            git("rebase", "-q", "--onto", tip, base)
+            bounds = f"--base {tip} --head {git('rev-parse', 'HEAD')}"
+            project = "other"
+            if layout.endswith("p"):
+                project = "wt-abc"
+                self.root = self.root.rename(self.ws / project)
+            root = self.root.name
+            for cmd in (f"select --role reviewer --repo {project} --repo-dir {root} --run-id r3 --implementer engine-a "
+                        "--available pool-b:engine-b --complexity hard --risk low",
+                        f"review-round --repo-name {project} --repo-dir {root} {bounds} --run-id r3 --result clean {E}",
+                        f"land-check --repo {root} --repo-name {project} {AV} {bounds}"):
+                with self.subTest(command=cmd.split()[0]):
+                    self.invoke(cmd, request, "3/29")
+            return
         final = self.names["F"]
         fixture = FIX / (("D" if family == "Fk" else family) + ".jsonl")
         source = tuple(map(json.loads, fixture.read_text().splitlines()))
