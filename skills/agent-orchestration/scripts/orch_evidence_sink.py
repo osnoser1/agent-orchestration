@@ -11,7 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import gettempdir
 
 
 _DEFAULTS = {
@@ -86,25 +86,27 @@ def _diagnostic(reason):
     print(f"evidence: {reason}", file=sys.stderr)
 
 
-def _idempotency_key(artifact, scope, identity):
+def _file_digest(artifact):
     digest = hashlib.sha256()
     with artifact.open("rb") as stream:
         for block in iter(lambda: stream.read(65536), b""):
             digest.update(block)
-    payload = json.dumps([scope, identity, digest.hexdigest()], separators=(",", ":"))
+    return digest.hexdigest()
+
+
+def _idempotency_key(settings, checkout, repo, identity, digest):
+    worktree = os.path.realpath(checkout) if checkout is not None else None
+    payload = json.dumps([settings["repo"] or repo, worktree, settings["producer"], identity, digest],
+                         separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _put(settings, artifact, checkout, repo, identity):
+def _put(settings, artifact, checkout, repo, key):
     label = settings["repo"] or (repo if _valid_repo(repo) else None)
     if not label and checkout is None:
         if settings["enabled"] is True:
             return "repository unresolved; set preferences.evidence_store.repo"
         return None
-    try:
-        key = _idempotency_key(artifact, label or repo or checkout, identity)
-    except OSError:
-        return "could not read the artifact"
     args = [*settings["command"], "put", str(artifact), "--base", str(artifact.parent),
             "--producer", settings["producer"], "--idempotency-key", key]
     if label:
@@ -122,19 +124,31 @@ def _put(settings, artifact, checkout, repo, identity):
 
 def _put_text(settings, filename, content, checkout, repo, identity):
     try:
-        with TemporaryDirectory(prefix="orch-evidence-") as directory:
-            artifact = Path(directory) / filename
-            artifact.write_bytes(content.encode("utf-8"))
-            result = _put(settings, artifact, checkout, repo, identity)
+        data = content.encode("utf-8")
+        key = _idempotency_key(settings, checkout, repo, identity, hashlib.sha256(data).hexdigest())
+        user = os.getuid() if hasattr(os, "getuid") else 0
+        directory = Path(gettempdir()) / f"orch-evidence-{user}-{key}"
+        directory.mkdir(mode=0o700)
+        try:
+            artifact = directory / filename
+            artifact.write_bytes(data)
+            return _put(settings, artifact, checkout, repo, key)
+        finally:
+            shutil.rmtree(directory)
     except (OSError, UnicodeError):
         return "could not stage the artifact"
-    return result
 
 
 def put_file(core, assets, path, *, checkout, repo, identity):
     settings, notice = _ready(core, assets)
     if settings is not None:
-        notice = _put(settings, Path(os.path.abspath(os.path.expanduser(path))), checkout, repo, identity)
+        artifact = Path(os.path.abspath(os.path.expanduser(path)))
+        try:
+            key = _idempotency_key(settings, checkout, repo, identity, _file_digest(artifact))
+        except OSError:
+            notice = "could not read the artifact"
+        else:
+            notice = _put(settings, artifact, checkout, repo, key)
     if notice:
         _diagnostic(notice)
 

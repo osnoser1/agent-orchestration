@@ -20,8 +20,6 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 | "Fast mode on X until tonight" | Set X's `providers[].service_tier: fast-when-approved` and append `{target: X, until: "<ISO 8601 timestamp with offset>"}` to `preferences.approved_fast` (default `[]`). |
 | "skip `<evidence>` unless the task is about it" / "always include `<evidence>`" | `preferences.evidence: "<prioritized and deprioritized evidence>"` |
 
-`preferences.evidence_store` configures the best-effort artifact store. Auto mode with no store and disabled mode stay quiet. A timeout kills the store process and the local command continues.
-
 Providers and groups can each carry `policy`. The most restrictive applicable policy wins. A provider's `policy: avoid` excludes the entire provider. A model in `preferences.models.avoid` is excluded across providers, including from quota fallbacks. `dispatch-check` holds when either the target or observed model matches.
 
 When replacing policy-only groups that enforce a global ban, add their models to the avoid list and remove those groups before the next probe. Run `orch.py check` to find overlapping groups and unresolved list entries. Keep a deliberate entry for a future catalog addition.

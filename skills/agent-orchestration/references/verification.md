@@ -12,6 +12,8 @@ Scale verification effort and evidence collection to task risk and what the user
 
 *Done when*: each child's `VERIFICATION` block names the required evidence commands and omits the deprioritized classes.
 
+`preferences.evidence_store` configures the best-effort artifact store. Auto mode with no store and disabled mode stay quiet. A timeout kills the store process and the local command continues.
+
 ## Scope check before review
 
 When the implementer reports, run `python3 scripts/orch.py scope --base <base-ref> --max-files <N> --max-lines <N> --expect <GLOB>...` with the brief’s budget and globs, and follow its `action:` line. On `action: trim`, ask the implementer to trim the diff to the acceptance criteria or justify each production file. Review the trimmed diff. For non-notifying children use the [supervision loop](supervision.md#supervision-loop).

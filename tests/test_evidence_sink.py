@@ -162,15 +162,15 @@ sys.exit(os.environ["EVIDENCE_MODE"] == "failure")
         self.assertEqual(advisory.stderr, "")
         self.assertFalse(self.captured.exists())
         self.mark_retro_due()
-        keys = []
+        captures = []
         for new_content in (False, False, True):
             if new_content:
                 self.mark_retro_due()
             self.assertEqual(self.invoke(*retro, mode="success").returncode, 0)
             args, _ = self.capture()
-            keys.append(args[args.index("--idempotency-key") + 1])
-        self.assertEqual(keys[0], keys[1])
-        self.assertNotEqual(keys[1], keys[2])
+            captures.append((args[2], args[args.index("--idempotency-key") + 1]))
+        self.assertEqual(captures[0], captures[1])
+        self.assertNotEqual(captures[1][1], captures[2][1])
         self.assertEqual(self.invoke(*self.review_report(), mode="success").returncode, 0)
         self.capture()
         prior = self.ledger.read_bytes()
