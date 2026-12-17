@@ -15,6 +15,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from tests._isolation import isolate_module, run_cli  # noqa: E402
+from tests._ruff import requires_ruff  # noqa: E402
 from tests.test_output_contract import (  # noqa: E402
     CHECK_FINAL, ORCH_FINAL, REPO, REPO_ROOT, Case, assert_contract, assert_help, load_module, run,
 )
@@ -176,9 +177,11 @@ class RepoContract(unittest.TestCase):
     def test_check_cases_count(self):
         self.assertEqual(len(self.check_cases()), 5)
 
+    @requires_ruff
     def test_check_pr_contract(self):
         self.assert_command_contract(*self.check_pr_cases())
 
+    @requires_ruff
     def test_lint_contract(self):
         clean = self.fixture()
         oversized = self.fixture(lambda root: self.repo._write(root, "oversized.py", "\n" * 801))
@@ -270,6 +273,7 @@ class RepoContract(unittest.TestCase):
         self.assertGreater(len(full), 20)
         self.assertTrue(all("fired" in l or "pass" in l for l in full[:-1]))
 
+    @requires_ruff
     def test_check_errors_say_what_to_do(self):
         root = self.fixture(lambda r: self.repo._append(r, "README.md", "\n[x](docs/missing.md)\n"))
         (_, lines), _ = run(REPO, Case(["check", "--root", root], 5, CHECK_FINAL, rc=1))
@@ -290,7 +294,8 @@ def _check_case_test(index):
 
 
 for _index, _name in enumerate(("broken", "clean", "missing_base", "private_terms", "self_test")):
-    setattr(RepoContract, "test_check_case_" + _name, _check_case_test(_index))
+    _test = _check_case_test(_index)
+    setattr(RepoContract, "test_check_case_" + _name, _test if _name == "self_test" else requires_ruff(_test))
 
 
 def _behaviour_scenario_test(kind, name):

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module
+from tests._ruff import requires_ruff
 from tools import performance, unit_shards
 
 setUpModule = isolate_module
@@ -94,6 +95,29 @@ class ValidateMatrix(unittest.TestCase):
         self.assertIn("python3 -I tools/repo.py unit-shards --all", result.stdout)
         self.assertEqual(values["count"], "24")
         self.assertEqual(json.loads(values["shards"]), [f"{i}/24" for i in range(1, 25)])
+        self.assertEqual(json.loads(values["ruff_free"]), [])
+
+    def test_shards_install_ruff_unless_selection_exempts_them(self):
+        unit = WORKFLOW.read_text(encoding="utf-8").split("\n  unit:\n", 1)[1].split("\n  python_floor:", 1)[0]
+        self.assertIn("if: ${{ !contains(fromJSON(needs.unit_selection.outputs.ruff_free || '[]'), matrix.shard) }}\n"
+                      "        run: pip install ruff==0.15.6", unit)
+
+
+class RuffDependency(unittest.TestCase):
+    def test_missing_ruff_fails_the_marked_test_without_running_it(self):
+        class RequiresRuff(unittest.TestCase):
+            @requires_ruff
+            def test_lint(self):
+                self.fail("test body ran")
+
+        with patch("tests._ruff.find_ruff", return_value=None):
+            result = RequiresRuff("test_lint").run()
+        self.assertEqual(result.testsRun, 1)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(result.errors, [])
+        (_, message), = result.failures
+        self.assertIn("Ruff is required", message)
+        self.assertNotIn("test body ran", message)
 
 
 class UnitShards(unittest.TestCase):
@@ -146,6 +170,31 @@ class UnitShards(unittest.TestCase):
               contextlib.redirect_stdout(out)):
             self.assertEqual(unit_shards.run_selection(self.root, None, with_count=True), 0)
         self.assertEqual(json.loads(out.getvalue()), {"count": 3, "shards": ["1/3"]})
+
+    def test_ruff_markers_follow_the_partition_and_selected_shards(self):
+        with patch.object(unit_shards, "discover_ids", return_value=self.ids):
+            estimates, count = unit_shards.read_plan(self.root)
+        for marked, expected in ((self.ids[0], ["2/3", "3/3"]), (self.ids[1], ["1/3", "3/3"])):
+            with (self.subTest(marked=marked),
+                  patch.object(unit_shards.subprocess, "check_output",
+                               return_value=json.dumps([[name, name == marked] for name in self.ids]))):
+                self.assertEqual(unit_shards.ruff_free_shards(self.root, estimates, count, self.all_shards), expected)
+                self.assertEqual(unit_shards.ruff_free_shards(self.root, estimates, count, ["1/3"]),
+                                 [shard for shard in expected if shard == "1/3"])
+
+    def test_uncertain_ruff_detection_installs_it_on_every_selected_shard(self):
+        for discovery in ([], [[self.ids[0], "no"], [self.ids[1], True]], "invalid JSON",
+                          subprocess.CalledProcessError(1, "discovery")):
+            with self.subTest(discovery=discovery):
+                out, err = io.StringIO(), io.StringIO()
+                with (patch.object(unit_shards, "discover_ids", return_value=self.ids),
+                      patch.object(unit_shards.subprocess, "check_output",
+                                   return_value=json.dumps(discovery) if isinstance(discovery, list) else discovery,
+                                   side_effect=discovery if isinstance(discovery, Exception) else None),
+                      contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+                    self.assertEqual(unit_shards.run_selection(self.root, None, with_ruff=True), 0)
+                self.assertEqual(json.loads(out.getvalue()), {"count": 3, "shards": self.all_shards, "ruff_free": []})
+                self.assertIn("installing Ruff in all selected shards", err.getvalue())
 
     def test_missing_weights_increase_count_and_stale_weights_do_not(self):
         self.write("tools/suite-weights.json", json.dumps({**self.weights, "stale_test": 500}))

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from tests import test_repo
 from tests._isolation import isolate_module
+from tests._ruff import requires_ruff
 
 setUpModule = isolate_module
 repo = test_repo.repo
@@ -62,6 +63,7 @@ class TestReleaseUnreadableFiles(unittest.TestCase):
         self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
                                           ("gh", "release")) for call in calls))
 
+    @requires_ruff
     def test_non_utf8_skill_scripts_block_check_and_release(self):
         for rel in (repo.ORCH_ENTRY, repo.ORCH_SCRIPTS + "orch_core.py", "tools/repo.py"):
             with self.subTest(path=rel):

@@ -154,6 +154,39 @@ def discover_ids(root):
     return ids
 
 
+def ruff_free_shards(root, estimates, count, shards):
+    """Use the discovered cases' Ruff markers in the same partition as the workers."""
+    discovery = """
+import json
+import sys
+import unittest
+
+sys.path.insert(0, ".")
+from tools.performance import test_cases
+
+cases = unittest.defaultTestLoader.discover("tests")
+print(json.dumps([
+    (case.id(), getattr(getattr(case, case._testMethodName), "requires_ruff", False))
+    for case in test_cases(cases)
+]))
+"""
+    output = subprocess.check_output(
+        [sys.executable, "-I", "-c", discovery], cwd=root, stderr=subprocess.PIPE, timeout=30,
+    )
+    rows = json.loads(output)
+    if not isinstance(rows, list) or any(
+        not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str) or type(row[1]) is not bool
+        for row in rows
+    ):
+        raise ValueError("invalid Ruff markers from test discovery")
+    markers = dict(rows)
+    if len(rows) != len(markers) or markers.keys() != estimates.keys():
+        raise ValueError("Ruff discovery disagrees with unit shard discovery")
+    assignments, _ = suite_weights.partition(estimates, count)
+    required = {f"{assignments[name] + 1}/{count}" for name, marked in markers.items() if marked}
+    return [shard for shard in shards if shard not in required]
+
+
 def documentation_path(path):
     """Recognize prose locations while keeping unknown Markdown and release data in scope."""
     relative = Path(path)
@@ -195,14 +228,17 @@ def select_shards(root, changed, estimates, count):
     return [f"{index + 1}/{count}" for index in sorted(selected)] or matrix(count)
 
 
-def run_selection(root, base, *, run=False, with_count=False):
+def run_selection(root, base, *, run=False, with_count=False, with_ruff=False):
     root = Path(root).resolve()
     mode = "--all" if base is None else f"--base {shlex.quote(base)}"
     rerun = f"rerun python3 -I tools/repo.py unit-shards {mode}"
+    if with_ruff:
+        rerun += " --with-ruff"
 
     def warn(detail):
         print(f"::warning::{detail}, then {rerun}", file=sys.stderr)
 
+    ruff_free = []
     try:
         estimates, count = read_plan(root, warn=warn)
     except (ArithmeticError, OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
@@ -217,7 +253,14 @@ def run_selection(root, base, *, run=False, with_count=False):
                 shards = select_shards(root, changed_unit_paths(root, base), estimates, count)
             except (ArithmeticError, ImportError, OSError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
                 warn(f"Unit shard selection failed ({exc!r}); running all shards. Verify the Git base and test discovery")
-    output = {"count": count, "shards": shards} if with_count else shards
+        if with_ruff and shards:
+            try:
+                ruff_free = ruff_free_shards(root, estimates, count, shards)
+            except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
+                warn(f"Ruff detection failed ({exc!r}); installing Ruff in all selected shards. Check test discovery")
+    output = {"count": count, "shards": shards} if with_count or with_ruff else shards
+    if with_ruff:
+        output["ruff_free"] = ruff_free
     print(json.dumps(output, separators=(",", ":")), flush=True)
     if not run:
         return 0
