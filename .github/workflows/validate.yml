@@ -86,8 +86,8 @@ jobs:
         with: { python-version: "3.10" }
       - run: python3 -m compileall -q skills/agent-orchestration/scripts
 
-  repo_rules:
-    name: Repository rules
+  repo-rules-check:
+    name: Repository rules check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -132,8 +132,30 @@ jobs:
           else
             python3 -I tools/repo.py check
           fi
+      - name: Only agent-orchestration is installable
+        run: |
+          rc=0
+          out=$(npx --yes skills@1.9.0 add . --list 2>&1) || rc=$?
+          printf '%s\n' "$out"
+          clean=$(printf '%s' "$out" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g')
+          if [ "$rc" -ne 0 ] || ! grep -q 'Found 1 skill' <<<"$clean" || ! grep -Eq '^[^[:alnum:]]*agent-orchestration[[:space:]]*$' <<<"$clean"; then
+            echo "::error::npx skills did not list exactly agent-orchestration (exit $rc)"
+            exit 1
+          fi
+
+  gate-fuzz:
+    if: github.event_name == 'pull_request'
+    name: Gate fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gate-fuzz compares the PR with the base tree
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
       - name: Fuzz changed gate rules
-        if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -157,19 +179,9 @@ jobs:
               printf '```\n'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Only agent-orchestration is installable
-        run: |
-          rc=0
-          out=$(npx --yes skills@1.9.0 add . --list 2>&1) || rc=$?
-          printf '%s\n' "$out"
-          clean=$(printf '%s' "$out" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g')
-          if [ "$rc" -ne 0 ] || ! grep -q 'Found 1 skill' <<<"$clean" || ! grep -Eq '^[^[:alnum:]]*agent-orchestration[[:space:]]*$' <<<"$clean"; then
-            echo "::error::npx skills did not list exactly agent-orchestration (exit $rc)"
-            exit 1
-          fi
 
   validate:
-    needs: [repo_rules, unit_selection, unit, python_floor]
+    needs: [repo-rules-check, gate-fuzz, unit_selection, unit, python_floor]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -178,7 +190,8 @@ jobs:
         env:
           AO_EVENT: ${{ github.event_name }}
           AO_BASE: ${{ github.event.pull_request.base.sha }}
-          AO_RULES_RESULT: ${{ needs.repo_rules.result }}
+          AO_RULES_RESULT: ${{ needs.repo-rules-check.result }}
+          AO_FUZZ_RESULT: ${{ needs.gate-fuzz.result }}
           AO_SELECTION_RESULT: ${{ needs.unit_selection.result }}
           AO_SHARD_COUNT: ${{ needs.unit_selection.outputs.count }}
           AO_SELECTED_SHARDS: ${{ needs.unit_selection.outputs.shards }}
@@ -213,15 +226,17 @@ jobs:
           PY
           expected_suite=success
           expected_floor=success
+          expected_fuzz=skipped
           if [ "$AO_EVENT" = pull_request ]; then
             expected_floor=skipped
+            expected_fuzz=success
             if [ "$AO_SELECTED_SHARDS" = '[]' ]; then
               expected_suite=skipped
             fi
           fi
           if [ "$AO_RULES_RESULT" != success ] || [ "$AO_SELECTION_RESULT" != success ] ||
-            [ "$AO_SUITE_RESULT" != "$expected_suite" ] ||
+            [ "$AO_FUZZ_RESULT" != "$expected_fuzz" ] || [ "$AO_SUITE_RESULT" != "$expected_suite" ] ||
             [ "$AO_PYTHON_FLOOR_RESULT" != "$expected_floor" ]; then
-            echo "::error::Repository rules: $AO_RULES_RESULT (expected success); unit selection: $AO_SELECTION_RESULT (expected success); unit suite: $AO_SUITE_RESULT (expected $expected_suite); Python floor: $AO_PYTHON_FLOOR_RESULT (expected $expected_floor)."
+            echo "::error::Repository rules check: $AO_RULES_RESULT (expected success); gate fuzz: $AO_FUZZ_RESULT (expected $expected_fuzz); unit selection: $AO_SELECTION_RESULT (expected success); unit suite: $AO_SUITE_RESULT (expected $expected_suite); Python floor: $AO_PYTHON_FLOOR_RESULT (expected $expected_floor)."
             exit 1
           fi
