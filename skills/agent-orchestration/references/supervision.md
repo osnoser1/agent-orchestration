@@ -25,7 +25,7 @@ Use `orch.py pause --plan <plan> --reason <reason>` when the owner asks to stop 
 To record a hold or resume follow-up from `select`, pass `--ref <item>` or `--run-id <id>`. Use `--ref` to scope the entry to the item.
 
 1. Run `orch.py defer` and follow its `action:` line. For an owner wait with a defined retry condition, pass `--user-hold`, `--ref`, and any known `--needs` and `--after` values.
-2. When the harness supports delayed scheduling (`Scheduled resume` in `references/harnesses.md`), schedule one wakeup at `reset_or_renews + 2m` to launch the batch; otherwise report the renewal timestamp to the user.
+2. When the harness supports delayed scheduling (`Scheduled resume` in `references/harnesses.md`), schedule a one-shot wakeup at `reset_or_renews + 2m` to launch the batch; otherwise report the renewal timestamp to the user. Remove it with `delete_scheduled_task` on T3 Code; elsewhere removal is unverified (see [Harness matrix](harnesses.md#harness-matrix)).
 3. [Clear the follow-up](fallbacks.md#follow-up-kinds-and-due-rule) once the batch launches.
 
 **Managed batch**. Give `select` or `defer` the managed `--plan <file>` and `--ref <item-id>`. Follow the selector's wakeup and apply the same selection and capacity gates to each listed independent item in this turn. Mark held Items blocked until the saved follow-up permits a retry. Use `item ready <plan>` to resume after an interruption.
@@ -139,7 +139,7 @@ Use supervision for orchestrator quota recovery and children without automatic w
 
 **All plans**. Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` and follow the `action:` lines. A routine can collect the [conversation snapshot](conversation-snapshot.md) and route each block.
 
-**Single plan**. Schedule `scripts/orch.py tick <slug>.threads.json` for quota replay, signals, review crossings, or rebalancing. Follow its `action:` line and use `preferences.tick.interval_minutes` or the repo’s `Tick.interval_minutes` for cadence.
+**Single plan**. Schedule `scripts/orch.py tick <slug>.threads.json` for quota replay, signals, review crossings, or rebalancing. Follow its `action:` line and use `preferences.tick.interval_minutes` or the repo’s `Tick.interval_minutes` for cadence. Remove it with `delete_scheduled_task` on T3 Code; elsewhere removal is unverified (see [Harness matrix](harnesses.md#harness-matrix)).
 
 **Managed fallback**. Run `orch.py tick --managed` with the single plan snapshot. Use the Items ID as `ref` and include the observed `harness` and `run_id`. After verifying the result through the available harness route, add the observed fields under `verified` (`state` for a closed worker, the milestone fields otherwise) and follow the printed `orch.py item lifecycle <plan> --snapshot <file>` action. Use the [terminal shortcut](#completion-notices) when the harness cannot bind the legacy worker's run at dispatch. During quota stops use the bound or unbound route allowed by the [harness matrix](harnesses.md) and reuse the existing quota recovery receipt. Keep the assignment when live resources prevent a switch and resume from that receipt via the allowed route.
 
@@ -150,7 +150,7 @@ Rebalance ranks pools without task context or history and skips threads covered 
 
 - `action: none`: leave the run quiet. On `wake orchestrator`, send one idempotent message with the crossings. Use the harness's completion or verification flow for stage transitions and completions, including `scripts/orch.py scope` with the saved inputs when required.
 - `action: recover orchestrator quota`: use [quota recovery](orchestrator.md#quota-recovery-from-a-tick) in the tick itself. Retry pending recoveries from the plan on later ticks.
-- `action: stop supervision`: remove the schedule.
+- `action: stop supervision`: remove the schedule with `delete_scheduled_task` on T3 Code; elsewhere removal is unverified (see [Harness matrix](harnesses.md#harness-matrix)).
 - **Board**: run `scripts/orch.py board --publish <file>` for a local JSON dashboard. Delivery routines run `scripts/orch.py board --nudge` and follow its closing `action:` line. Use [on-demand supervision](conversation-snapshot.md#refresh-on-demand) for stalled conversations. Readiness uses recorded states and dependencies. See [Board policy](repo-policy.md#board-settings) for opt-in reconciliation and defaults.
 
 *Done when*: each claimed all-plans block reaches its recipient. For a single plan, each crossing wakes or recovers its orchestrator once, and closure or the quiet limit removes its schedule.
