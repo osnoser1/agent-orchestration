@@ -1,6 +1,7 @@
 """Plan or perform the one-time npm package and trusted-publisher setup."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import errno
 import json
@@ -120,13 +121,16 @@ def load_npm_manifest(path, args=None):
 
 class NpmCommand:
     def __init__(self, prefix, registry, packages):
-        self.prefix = prefix
+        executable = prefix[0]
+        self.prefix = [os.path.abspath(executable) if "/" in executable else executable, *prefix[1:]]
         self.registry = registry
         scopes = sorted({package["name"].split("/", 1)[0] for package in packages})
         self.scope_flags = [f"--{scope}:registry={registry}" for scope in scopes]
         self.env = {**os.environ, "npm_config_update_notifier": "false",
                     "npm_config_registry": registry, "NPM_CONFIG_REGISTRY": registry,
                     **{f"npm_config_{scope}:registry": registry for scope in scopes}}
+        if "PATH" in self.env:
+            self.env["PATH"] = os.pathsep.join(os.path.abspath(path) for path in self.env["PATH"].split(os.pathsep))
 
     def command(self, *args):
         """Trust subcommands reject scope flags and use the unscoped registry."""
@@ -134,12 +138,21 @@ class NpmCommand:
         return [*self.prefix, *args, f"--registry={self.registry}", *scope_flags]
 
     def read(self, command, *, timeout=None):
-        return read(command, self.env, NPM_OPTIONS, timeout=timeout)
+        with npm_cwd() as cwd:
+            return read(command, self.env, NPM_OPTIONS, cwd=cwd, timeout=timeout)
 
 
-def read(command, env=None, options=(), *, timeout=None):
+@contextmanager
+def npm_cwd():
+    with TemporaryDirectory(prefix="orch-npm-") as directory:
+        # npm stops looking for a local prefix here even if TMPDIR is inside a project.
+        (Path(directory) / "node_modules").mkdir()
+        yield directory
+
+
+def read(command, env=None, options=(), *, cwd=None, timeout=None):
     try:
-        return subprocess.run([*command, *options], stdin=subprocess.DEVNULL, env=env,
+        return subprocess.run([*command, *options], stdin=subprocess.DEVNULL, env=env, cwd=cwd,
                               capture_output=True, text=True, errors="replace", timeout=timeout)
     except OSError:
         raise Hold(f"{command[0]} could not start", command) from None
@@ -286,7 +299,7 @@ def publishers(npm, name, target, retry):
     if result.returncode:
         if error_code(result) not in ("EOTP", "E401"):
             raise npm_failure(result, f"could not list trusted publishers for {name}", command)
-        output = run_pty(npm, npm.command("trust", "list", name), ROOT, retry, capture=True)
+        output = run_pty(npm, npm.command("trust", "list", name), retry, capture=True)
     try:
         entries = trust_entries(output, name)
     except ValueError:
@@ -330,15 +343,16 @@ def forward_auth(pending, interactive, retry):
     return pending.rsplit(b"\n", 1)[-1]
 
 
-def run_pty(npm, command, cwd, retry, capture=False):
+def run_pty(npm, command, retry, capture=False):
     """Give npm the terminals it needs for EOTP and suppress all non-prompt output."""
     master, slave = pty.openpty()
     interactive = sys.stdin.isatty()
     try:
-        with subprocess.Popen([*command, *NPM_OPTIONS,
-                               "--no-browser", "--no-json", "--color=always" if capture else "--no-color"],
-                              cwd=cwd, env=npm.env, stdin=None if interactive else slave,
-                              stdout=slave, stderr=slave, start_new_session=True) as process:
+        with npm_cwd() as cwd, subprocess.Popen(
+            [*command, *NPM_OPTIONS, "--no-browser", "--no-json", "--color=always" if capture else "--no-color"],
+            cwd=cwd, env=npm.env, stdin=None if interactive else slave,
+            stdout=slave, stderr=slave, start_new_session=True,
+        ) as process:
             os.close(slave)
             slave = None
             pending = b""
@@ -376,23 +390,23 @@ def run_pty(npm, command, cwd, retry, capture=False):
 
 def deprecate_placeholder(npm, name, retry):
     spec = f"{name}@{PLACEHOLDER}"
-    run_pty(npm, npm.command("deprecate", spec, DEPRECATION, "--no-dry-run"), ROOT, retry)
+    run_pty(npm, npm.command("deprecate", spec, DEPRECATION, "--no-dry-run"), retry)
 
 
 def publish_placeholder(npm, package, target, retry):
     with TemporaryDirectory(prefix="orch-npm-reservation-") as directory:
         metadata = {key: package[key] for key in ("name", "os", "cpu", "libc") if key in package}
         metadata["version"] = PLACEHOLDER
-        path = Path(directory)
+        path = Path(directory).resolve()
         (path / "package.json").write_text(json.dumps(metadata), encoding="utf-8")
         repo = target["repository"]
         (path / "README.md").write_text(
             f"This package name is reserved. Releases: https://github.com/{repo}/releases\n",
             encoding="utf-8")
-        command = npm.command("publish", "--access", "public", "--ignore-scripts", "--tag=latest",
+        command = npm.command("publish", str(path), "--access", "public", "--ignore-scripts", "--tag=latest",
                               "--no-dry-run", "--no-provenance")
         try:
-            run_pty(npm, command, directory, retry)
+            run_pty(npm, command, retry)
         except Hold as error:
             raise Hold(f"wait about 4 minutes for registry propagation before rerunning | {error.reason}",
                        retry) from None
@@ -535,11 +549,11 @@ def apply_plan(npm, plan, target, retry, manual):
     for name, ids in configure:
         for identifier in ids:
             command = npm.command("trust", "revoke", name, "--id", identifier, "--no-dry-run")
-            run_pty(npm, command, ROOT, retry)
+            run_pty(npm, command, retry)
         command = npm.command("trust", "github", name, "--file", target["file"], "--repo",
                               target["repository"], "--env", target["environment"],
                               "--allow-publish", "--no-allow-stage-publish", "--yes", "--no-dry-run")
-        run_pty(npm, command, ROOT, retry)
+        run_pty(npm, command, retry)
 
     for package in missing:
         report_latest(npm, package["name"])

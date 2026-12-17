@@ -1,9 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
 import json
 import os
 from pathlib import Path
-from subprocess import CompletedProcess, TimeoutExpired
+from subprocess import CompletedProcess, TimeoutExpired, run
+from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -160,6 +163,41 @@ class KeyedPackTests(PackCases, unittest.TestCase):
 
 
 class PublishTests(PackCases, unittest.TestCase):
+    def test_release_lock_locations_and_contention(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(root / "state"),
+                                     GIT_CEILING_DIRECTORIES=str(root.parent)))
+        os.environ.pop("AO_NPM_RELEASE_LOCK", None)
+        checkout = root / "checkout"
+        checkout.mkdir()
+        run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True)
+        entered, finish = Event(), Event()
+
+        def write(*args):
+            entered.set()
+            self.assertTrue(finish.wait(10), "test did not release writer")
+
+        for cwd, expected in (
+            (root, root / "state/agent-orchestration/orchestration-release.lock"),
+            (checkout, checkout / ".git/orchestration-release.lock"),
+            (checkout, checkout / "custom/shared.lock"),
+        ):
+            with self.subTest(lock=expected), contextlib.chdir(cwd):
+                if expected.name == "shared.lock":
+                    os.environ["AO_NPM_RELEASE_LOCK"] = "custom/shared.lock"
+                entered.clear()
+                finish.clear()
+                with ThreadPoolExecutor(max_workers=1) as worker, patch.object(publish, "publish_batch", write):
+                    first = worker.submit(publish.main, ["reserved"])
+                    try:
+                        self.assertTrue(entered.wait(10), "first writer did not acquire the lock")
+                        self.assertTrue(expected.is_file())
+                        self.assertIn("release lock busy", self.invoke(expected=1)[0])
+                    finally:
+                        finish.set()
+                    self.assertEqual(first.result(timeout=10), 0)
+                    self.assertEqual(publish.main(["reserved"]), 0)
+
     keyed = False
 
     def test_disabled(self):

@@ -158,7 +158,8 @@ elif args[:2] == ["trust", "list"]:
 elif args[:1] == ["publish"]:
     assert sys.stdin.isatty() and sys.stdout.isatty()
     assert {"--access", "public", "--ignore-scripts", "--tag=latest"} <= set(args)
-    directory = Path.cwd()
+    directory = Path(args[1])
+    assert directory.is_absolute() and directory != Path.cwd()
     package = json.loads((directory / "package.json").read_text())
     name = package["name"]
     if name in state["packages"]:
