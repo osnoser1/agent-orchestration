@@ -235,6 +235,24 @@ def report_hold(error, mode, retry):
     print(f"action: {shlex.join(error.command)} | {reason}")
 
 
+def release_lock_path():
+    if path := os.environ.get("AO_NPM_RELEASE_LOCK"):
+        return Path(path).expanduser()
+    name = "orchestration-release.lock"
+    try:
+        common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                         env={**os.environ, "LC_ALL": "C"}, stderr=subprocess.PIPE, text=True).strip()
+    except FileNotFoundError:
+        pass
+    except subprocess.CalledProcessError as error:
+        if not error.stderr.startswith("fatal: not a git repository"):
+            raise
+    else:
+        return Path(common, name)
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return state / "agent-orchestration" / name
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["reserved", "release", "check", "verify"])
@@ -274,7 +292,8 @@ def main(argv=None):
         npm = NpmCommand(["npm"], registry, packages)
         with TemporaryDirectory() as folder:
             root = args.manifest.parent if payload and mode not in ("reserved", "verify") else None
-            batch = pack(npm, packages, target, Path(folder), mode in ("check", "verify"), root, version, retry=retry)
+            batch = pack(npm, packages, target, Path(folder).resolve(),
+                         mode in ("check", "verify"), root, version, retry=retry)
             if mode == "verify":
                 verify_batch(npm, batch)
                 return 0
@@ -295,9 +314,9 @@ def main(argv=None):
                 inspect = ["gh", "release", "view", os.environ["GITHUB_REF"].removeprefix("refs/tags/"),
                            "--repo", target["repository"]]
                 check_assets(batch, packages, args.release_assets or root / "assets", inspect)
-            common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                                             text=True).strip()
-            with load_orch()._file_lock(Path(common, "orchestration-release.lock"), blocking=False) as acquired:
+            lock = release_lock_path()
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            with load_orch()._file_lock(lock, blocking=False) as acquired:
                 if not acquired:
                     raise Hold("release lock busy", retry)
                 publish_batch(npm, batch, version, retry, options, target["propagation_timeout_seconds"])

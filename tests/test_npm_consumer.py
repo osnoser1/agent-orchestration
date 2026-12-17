@@ -85,9 +85,9 @@ class ConsumerTests(unittest.TestCase):
             if fields == ("deprecated",):
                 return bootstrap.DEPRECATION
 
-        def record(npm, command, cwd, retry):
+        def record(npm, command, retry):
             if command[3] == "publish":
-                metadata = json.loads((Path(cwd) / "package.json").read_text())
+                metadata = json.loads((Path(command[4]) / "package.json").read_text())
                 self.assertFalse({"bin", "bins", "includeDist"} & metadata.keys())
             if command[3] == "trust":
                 self.assertIn("tools-release.yml", command)
@@ -133,9 +133,9 @@ class ConsumerTests(unittest.TestCase):
             actions.append(("list", name))
             return ("present", ["id"]) if name in names[:2] or ("trust", name) in actions else ("absent", [])
 
-        def write(npm, argv, cwd, retry):
+        def write(npm, argv, retry):
             if argv[3] == "publish":
-                name = json.loads((Path(cwd) / "package.json").read_text())["name"]
+                name = json.loads((Path(argv[4]) / "package.json").read_text())["name"]
             else:
                 name = argv[5] if argv[3] == "trust" else argv[4].rsplit("@", 1)[0]
             actions.append((argv[3], name))
@@ -271,6 +271,45 @@ class ConsumerTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("AO_TEST_REAL_NPM") == "1", "set AO_TEST_REAL_NPM=1 for the loopback registry")
 class RealNpmTests(unittest.TestCase):
+    def test_nested_workspace(self):
+        from tests.fixtures.npm_bootstrap.registry import Registry
+
+        home = Path(self.enterContext(TemporaryDirectory()))
+        registry = self.enterContext(Registry())
+        workspace = home / "workspace"
+        checkout = workspace / "vendor/checkout"
+        checkout.mkdir(parents=True)
+        (workspace / "package.json").write_text(json.dumps({
+            "name": "workspace", "private": True, "workspaces": ["vendor/*"],
+            "devEngines": {"packageManager": {"name": "npm", "version": "0.0.0", "onFail": "error"}},
+        }))
+        (checkout / "package.json").write_text('{"name":"checkout","version":"1.0.0"}')
+        for project in (workspace, checkout):
+            (project / ".npmrc").write_text("offline=true\n")
+        (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
+        data = json.loads(bootstrap.DEFAULT_MANIFEST.read_text())
+        (checkout / "packages.json").write_text(json.dumps({**data, "registry": registry.url, "platforms": []}))
+        self.enterContext(patch.dict(os.environ, {
+            "HOME": str(home), "PATH": os.environ["PATH"], "AO_NPM_COMMAND": "npm", "npm_config_fetch_retries": "0",
+        }, clear=True))
+        self.enterContext(contextlib.chdir(checkout))
+        self.enterContext(patch("tempfile.tempdir", str(checkout)))
+        self.enterContext(patch.object(bootstrap, "environment", return_value=None))
+        original = bootstrap.NpmCommand.command
+
+        def command(npm, *args):
+            self.assertEqual(npm.registry, registry.url)
+            return original(npm, *args)
+
+        self.enterContext(patch.object(bootstrap.NpmCommand, "command", command))
+        self.enterContext(patch.object(bootstrap, "monotonic", return_value=0))
+        self.enterContext(patch.object(bootstrap, "sleep", side_effect=AssertionError("unexpected registry delay")))
+        args = ["--manifest", "packages.json"]
+        for main, mode in ((publish.main, ["verify"]), (bootstrap.main, ["--apply", "--skip-trust"])):
+            with self.subTest(mode=mode), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main([*mode, *args]), 0, output.getvalue())
+        self.assertEqual(registry.writes, ["publish", "deprecate"])
+
     def test_loopback(self):
         from tests.fixtures.npm_bootstrap.registry import Registry
         cli = shutil.which("npm")

@@ -42,7 +42,7 @@ class BootstrapTests(unittest.TestCase):
             "packages": packages or {}, "environment": False, "reservations": {}, **kwargs,
         }))
 
-    def bootstrap(self, *args, npm_command="npm"):
+    def bootstrap(self, *args, npm_command="npm", fake_clock=False):
         env = {**os.environ, "HOME": str(self.home),
                "PATH": str(self.home),
                "npm_config_offline": "true", "npm_config_registry": "http://127.0.0.1:9"}
@@ -51,7 +51,17 @@ class BootstrapTests(unittest.TestCase):
             env.pop(key, None)
         if npm_command is not None:
             env["AO_NPM_COMMAND"] = npm_command
-        program = "from tools.npm_bootstrap import main; import sys; sys.exit(main(sys.argv[1:]))"
+        program = "from tools import npm_bootstrap\nimport sys\n"
+        if fake_clock:
+            program += """\
+now = 0
+def advance(seconds):
+    global now
+    now += seconds
+npm_bootstrap.sleep = advance
+npm_bootstrap.monotonic = lambda: now
+"""
+        program += "sys.exit(npm_bootstrap.main(sys.argv[1:]))"
         result = subprocess.run([sys.executable, "-c", program, *args], env=env, cwd=ROOT,
                                 text=True, capture_output=True, timeout=15)
         calls_path = self.home / "calls.jsonl"
@@ -137,7 +147,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_deprecation_readback(self):
         self.set_registry(environment=True, silent_failure=True)
-        result = self.bootstrap("--apply", *self.manifest_for(1, timeout=1))
+        result = self.bootstrap("--apply", *self.manifest_for(1, timeout=1), fake_clock=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn("could not verify deprecation", result.stdout)
         self.assertEqual(len(self.writes), 3)

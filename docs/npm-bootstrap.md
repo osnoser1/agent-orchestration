@@ -67,6 +67,12 @@ The bootstrap runs `npx -y npm@latest` by default. Set `AO_NPM_COMMAND` to
 an executable and any prefix arguments, with shell-style quoting for paths
 that contain spaces.
 
+Both tools run npm in a private temporary directory. npm still reads the
+user's `~/.npmrc` or the user config selected with `NPM_CONFIG_USERCONFIG`.
+The checkout and its parent workspace's project-level `.npmrc` files are
+outside that context. Put registry credentials in the user config and set
+the target registry in the manifest.
+
 The shared manifest is `engine/npm/packages.json`. It defines the
 `@swarm-ax/agent-orchestration` wrapper with bin `orch`, six platform package
 names and their selectors, and the GitHub trusted publisher target
@@ -118,8 +124,8 @@ The first real release will replace `latest`.
 trust setup. It reserved the name while the staged configuration was
 being established. The `darwin-x64` package also lists this harmless
 version alongside the regular `0.0.0` reservation. A fresh second-consumer
-apply held while its stage placeholder propagated. If you hit that hold,
-wait the interval printed in the hold and rerun the same command.
+apply held while its stage placeholder propagated. Rerun the same command.
+If the hold says to wait about four minutes first, do so.
 
 Before writing, the bootstrap checks the registry for `0.0.1-reserved.0`
 under the `reserved` tag or a real release with SLSA provenance. Either
@@ -206,7 +212,14 @@ ref comparisons and ancestry check to match. Run
 The release tool pushes a tag and creates the GitHub release. Only a
 published release on a `v*` tag reachable from `main` can publish a real
 version. The `npm-publish` concurrency group serializes runs across runners.
-The repository release lock serializes writers sharing a Git common directory.
+Reservation and release runs also take a local file lock. By default the
+lock is `orchestration-release.lock` in the current checkout's Git common
+directory. Outside Git, it is
+`$XDG_STATE_HOME/agent-orchestration/orchestration-release.lock`, with
+`~/.local/state` as the default state directory. Set `AO_NPM_RELEASE_LOCK`
+to a shared file path to override either default. Relative paths resolve
+from the directory where you invoke the tool. When a writer holds the lock,
+another writer reports `release lock busy` and can retry after it is released.
 
 Set `AO_NPM_PUBLISH` only at repository level. It defaults to unset.
 The dry run reads only repository variables. Defining it at organization

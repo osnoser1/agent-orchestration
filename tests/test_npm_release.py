@@ -21,6 +21,7 @@ class ReleaseTests(unittest.TestCase):
         self.registry = registry = self.enterContext(Registry())
         self.enterContext(patch.dict(os.environ, dict(
             HOME=str(home), PATH=os.environ["PATH"], npm_config_fetch_retries="0",
+            XDG_STATE_HOME=str(home / "state"), GIT_CEILING_DIRECTORIES=str(home.resolve().parent),
             GITHUB_REF="refs/tags/tools-v1.2.3", GITHUB_REPOSITORY="example/tools",
             GITHUB_EVENT_NAME="release", TOOLS_PUBLISH="1"), clear=True))
         (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
@@ -48,8 +49,7 @@ class ReleaseTests(unittest.TestCase):
 
         self.enterContext(patch.object(bootstrap.NpmCommand, "command", command))
         self.sleep = self.enterContext(patch.object(bootstrap, "sleep"))
-        lock = self.enterContext(patch.object(publish, "load_orch"))
-        lock.return_value._file_lock.side_effect = lambda *a, **kw: contextlib.nullcontext(True)
+        self.enterContext(contextlib.chdir(home))
 
     def invoke(self, mode="release", failure=None):
         if mode == "reserved":
