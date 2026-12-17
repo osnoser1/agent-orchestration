@@ -202,8 +202,8 @@ The dry run reads only repository variables. Defining it at organization
 level could enable the workflow without appearing in that plan. Every value
 except `1` prints `npm: disabled` without entering the environment.
 `python3 tools/repo.py release` reports the switch in its dry run.
-Until C2 supplies a complete verified batch, enabling publication holds
-before any npm writes. Once the engine and packer are ready, enable it with
+Keep publication disabled until the workflow stages the payload and release
+assets described below. Once ready, enable it with
 `gh variable set AO_NPM_PUBLISH --body 1`. To disable it again, run
 `gh variable delete AO_NPM_PUBLISH`.
 
@@ -258,7 +258,25 @@ GITHUB_REF=refs/tags/tools-v0.1.0 python3 -m tools.npm_publish release --dry-run
 
 The dry run accepts a three-part numeric version after the prefix and runs
 `npm publish --dry-run` on each tarball without requiring the release switch.
-Real release writes remain blocked pending C2.
+
+For a real release, stage the exact GitHub Release executables separately
+in `assets/` beside the manifest or pass `--release-assets DIRECTORY`.
+Name each file after its unscoped platform package. Preserve the intended
+Unix permissions when staging (for example, `0755`). The publisher compares
+each tarball executable with that file byte for byte and checks its mode.
+The workflow is responsible for sourcing the assets for the tagged release.
+
+Run `python3 -m tools.npm_publish release --manifest "$manifest"` with the
+configured switch set to `1` in the trusted repository's release or tag push
+job. The publisher checks every exact version before writing, skips verified
+versions and verifies each new platform before publishing the wrapper.
+Readback checks integrity, the `latest` tag and provenance. A conflict also
+requires verified readback. Both release and reservation jobs poll for
+missing versions for up to `propagation_timeout_seconds` (default 600) per
+wait. Rerun a cancelled job for the same tag with identical inputs to resume.
+
+Use `AO_TEST_REAL_NPM=1 python3 -m unittest tests.test_npm_release` to exercise
+release and reservation writes against loopback with the npm CLI on PATH.
 
 This example for `tools-release.yml` assumes staged files in the consumer
 checkout. Replace `SHARED_COMMIT_SHA` with the full reviewed commit containing

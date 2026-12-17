@@ -163,11 +163,11 @@ class ConsumerTests(unittest.TestCase):
     def test_overrides(self):
         args = ["--manifest-path", str(FIXTURE), "--tag-prefix", "alt-v*",
                 "--enable-switch", "ALT_ENABLED", "--entrypoint", "dist/missing.js"]
-        with patch.dict(os.environ, GITHUB_REF="refs/tags/alt-v1.0.0", TOOLS_PUBLISH="1", ALT_ENABLED="0"), \
+        with patch.dict(os.environ, GITHUB_REF="refs/tags/alt-v1.0.0", GITHUB_REPOSITORY="other/repo", TOOLS_PUBLISH="1", ALT_ENABLED="0"), \
                 patch.object(publish.NpmCommand, "read") as read, contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(publish.main(["release", *args]), 0)
             self.assertEqual(publish.main(["release", *args[:-4]]), 1)
-            self.assertIn("C2", out.getvalue())
+            self.assertIn("unexpected release context", out.getvalue())
             self.assertEqual(publish.main(["check", *args]), 1)
             read.assert_not_called()
 
@@ -185,7 +185,7 @@ class ConsumerTests(unittest.TestCase):
         env = dict(GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
                    GITHUB_REPOSITORY="example/tools", GITHUB_RUN_ID="1")
         with patch.dict(os.environ, env), patch.object(publish.NpmCommand, "read", side_effect=npm), \
-                patch.object(publish, "reserve") as reserve, contextlib.redirect_stdout(io.StringIO()):
+                patch.object(publish, "publish_batch") as reserve, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(publish.main(["reserved", "--manifest", str(FIXTURE)]), 0)
         reserve.assert_called_once()
         self.assertEqual(len(staged), 7)

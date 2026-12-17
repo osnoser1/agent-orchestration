@@ -468,6 +468,14 @@ def npm_authenticated(npm):
 
 
 def wait_for_placeholders(npm, names, timeout, retry):
+    def visible(name, remaining):
+        data = view(npm, f"{name}@{PLACEHOLDER}", "version", timeout=remaining)
+        return view_records(data) == [PLACEHOLDER]
+
+    wait_for_registry(names, timeout, retry, visible)
+
+
+def wait_for_registry(names, timeout, retry, visible):
     pending = list(names)
     deadline = monotonic() + timeout
     try:
@@ -477,8 +485,7 @@ def wait_for_placeholders(npm, names, timeout, retry):
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError
-                data = view(npm, f"{name}@{PLACEHOLDER}", "version", timeout=remaining)
-                if view_records(data) == [PLACEHOLDER]:
+                if visible(name, remaining):
                     pending.remove(name)
             if pending:
                 sleep(max(0, next_poll - monotonic()))

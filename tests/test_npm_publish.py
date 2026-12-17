@@ -28,7 +28,7 @@ class PackCases:
                                      GITHUB_REPOSITORY="swarm-ax/agent-orchestration"))
         self.enterContext(patch.object(publish.NpmCommand, "read", side_effect=self.npm))
 
-    def npm(self, argv):
+    def npm(self, argv, *, timeout=None):
         def result(obj, code=0):
             return CompletedProcess(argv, code, json.dumps(obj), "")
 
@@ -161,12 +161,18 @@ class PublishTests(PackCases, unittest.TestCase):
         self.assertEqual(self.invoke("release"), ["npm: disabled"])
         self.assertFalse(self.reads or self.writes)
 
-    def test_missing_packer(self):
-        os.environ["AO_NPM_PUBLISH"] = "1"
-        self.assertIn("unexpected release tag", self.invoke("release", 1)[-1])
-        os.environ["GITHUB_REF"] = "refs/tags/v1.2.3"
-        self.assertIn("C2", self.invoke("release", 1)[-1])
-        self.assertFalse(self.reads or self.writes)
+    def test_timeout(self):
+        with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
+            self.assertIn("gh run rerun 123 | registry propagation timed out", self.invoke(expected=1)[-1])
+
+    def test_release_shapes(self):
+        name = self.names[0]
+        record = self.record(name)
+        record.update(version="1.2.3", **{"dist-tags": {"latest": "1.2.3"}})
+        npm = publish.NpmCommand(["npm"], "http://localhost/", [])
+        for data in (record, [record]):
+            with patch.object(publish, "view", return_value=data):
+                self.assertTrue(publish.verified(npm, name, "hash-" + name, "1.2.3"))
 
     def test_malformed_view(self):
         for data in ([], [{}, {}], {"version": "0.0.0"}, [None]):
@@ -191,11 +197,13 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_custom_refs(self):
         packages, target, registry, age = load_npm_manifest(DEFAULT_MANIFEST)
-        target.update(branch="trunk", tag_pattern="rel-*")
+        target.update(branch="trunk", tag_pattern="rel-*", enable_switch="TEST_RELEASE")
         with patch.object(publish, "load_npm_manifest", return_value=(packages, target, registry, age)):
             self.assertIn("--ref trunk", self.invoke(expected=1)[0])
-            os.environ.update(GITHUB_REF="refs/tags/rel-1", AO_NPM_PUBLISH="1")
-            self.assertIn("C2", self.invoke("release", 1)[0])
+            os.environ.update(TEST_RELEASE="1")
+            self.assertIn("unexpected release tag", self.invoke("release", 1)[0])
+            os.environ.update(GITHUB_REF="refs/tags/rel-1")
+            self.assertIn("unexpected release version", self.invoke("release", 1)[0])
 
     def test_ref(self):
         for key in ("GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_EVENT_NAME"):
