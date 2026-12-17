@@ -20,10 +20,7 @@ DEFAULT_MANIFEST = ROOT / "engine/npm/packages.json"
 NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier", "--no-progress"]
 DEFAULT_NPM_COMMAND = ("npx", "-y", "npm@latest")
 AUTH_URL = re.compile(rb"Authenticate your account at:\s*(https?://[^\s]+)[\r\n]")
-TERMINAL_PREFIX = re.compile(
-    r"(?m)^(?:[\u2800-\u28ff]?\x1b\[[0-?]*[ -/]*[@-~]|"
-    r"[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f])+"
-)
+TERMINAL_PREFIX = re.compile(r"^(?:[\u2800-\u28ff]|\x1b\[(?:1G|0K)|\r)+")
 OTP = b"Enter OTP:"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 PLACEHOLDER = "0.0.0"
@@ -81,7 +78,10 @@ def load_npm_manifest(path, args=None):
                 (package.get("libc") not in (["glibc"], ["musl"]) if package["os"] == ["linux"]
                  else "libc" in package)):
             raise ValueError("platform selectors")
-    trust = {"branch": "main", "tag_pattern": "v*", **data["trusted_publisher"]}
+    publisher = data["trusted_publisher"]
+    if "tag_prefix" in data and "tag_pattern" in publisher and data["tag_prefix"] != publisher["tag_pattern"]:
+        raise ValueError("trusted publisher tag_pattern")
+    trust = {"branch": "main", "tag_pattern": "v*", **publisher}
     for key, default in (("tag_prefix", trust["tag_pattern"]), ("entrypoint", "dist/cli.js"),
                          ("enable_switch", DEFAULT_SWITCH)):
         override = getattr(args, key, None)
@@ -161,22 +161,32 @@ def view_records(data):
     return data if isinstance(data, list) else [data]
 
 
-def has_provenance(data):
+def has_provenance(data, *, release=False):
     for entry in view_records(data):
-        if isinstance(entry, dict) and entry.get("version") == OIDC_MARKER:
-            attestations = entry.get("dist.attestations", {})
-            provenance = attestations.get("provenance", {}) if isinstance(attestations, dict) else {}
-            predicate = provenance.get("predicateType", "") if isinstance(provenance, dict) else ""
-            if isinstance(predicate, str) and predicate.startswith("https://slsa.dev/provenance/"):
-                return True
+        version = entry.get("version") if isinstance(entry, dict) else None
+        if not isinstance(version, str) or version in ("", PLACEHOLDER):
+            continue
+        if not release and version != OIDC_MARKER:
+            continue
+        dist = entry.get("dist")
+        attestations = dist.get("attestations") if isinstance(dist, dict) else entry.get("dist.attestations")
+        provenance = attestations.get("provenance") if isinstance(attestations, dict) else None
+        predicate = provenance.get("predicateType") if isinstance(provenance, dict) else None
+        if isinstance(predicate, str) and predicate.startswith("https://slsa.dev/provenance/"):
+            return True
     return False
 
 
 def reservation_state(npm, name, max_age):
+    """Use an explicit release range and full dist. npm resolves @* to latest
+    and can drop sparse fields such as dist.attestations across versions.
+    """
     metadata = view(npm, f"{name}@{PLACEHOLDER}", "time", "deprecated")
     marker = view(npm, f"{name}@reserved", "version", "dist.attestations")
+    validated = has_provenance(marker) or has_provenance(
+        view(npm, f"{name}@>=0.0.0", "version", "dist"), release=True)
     if metadata is None:
-        return False, False
+        return False, False, validated
     for entry in view_records(metadata):
         if not isinstance(entry, dict):
             continue
@@ -186,31 +196,66 @@ def reservation_state(npm, name, max_age):
             expired = datetime.now(timezone.utc) - published > max_age
         except (KeyError, AttributeError, ValueError, TypeError):
             continue
-        return entry.get("deprecated") != DEPRECATION, expired and not has_provenance(marker)
+        return entry.get("deprecated") != DEPRECATION, expired and not validated, validated
     raise Hold(f"could not determine placeholder publication time for {name}",
                npm.command("view", f"{name}@{PLACEHOLDER}", "time", "--json"))
 
 
+def trust_entries(output, name):
+    """Decode consecutive npm JSON objects or fixed-order text records."""
+    output = TERMINAL_PREFIX.sub("", output).strip("\n")
+    if not output or output == f"No trust configurations found for package ({name})":
+        return []
+    if output.startswith(("{", "[")):
+        decoder = json.JSONDecoder()
+        entries = []
+        while output:
+            value, end = decoder.raw_decode(output)
+            entries.extend(view_records(value))
+            output = output[end:].lstrip()
+        return entries
+
+    entries = []
+    for block in output.split("\n\n"):
+        lines = block.split("\n")
+        keys = ("type", "id", "file", "repository", "environment", "permissions")
+        if len(lines) != len(keys) or any(not line.startswith(key + ": ") for key, line in zip(keys, lines)):
+            raise ValueError("unexpected trust output")
+        entry = dict(line.split(": ", 1) for line in lines)
+        if entry["permissions"] != "publish":
+            raise ValueError("unexpected trust permissions")
+        entry["permissions"] = ["createPackage"]
+        entries.append(entry)
+    return entries
+
+
 def publishers(npm, name, target, retry):
-    command = npm.command("trust", "list", name)
-    output = TERMINAL_PREFIX.sub("", run_pty(npm, command, ROOT, retry, capture=True))
-    blocks = re.split(r"(?m)^type: ", output)[1:]
-    if not blocks and f"No trust configurations found for package ({name})" in output.splitlines():
-        return "absent", []
+    """Probe without a TTY because JSON mode buffers web-auth URLs until npm exits."""
+    command = npm.command("trust", "list", name, "--json")
+    result = npm.read(command)
+    output = result.stdout
+    if result.returncode:
+        if error_code(result) not in ("EOTP", "E401"):
+            raise Hold(f"could not list trusted publishers for {name}", command)
+        output = run_pty(npm, npm.command("trust", "list", name), ROOT, retry, capture=True)
+        output = re.sub(r"^Authenticate your account at:\s*https?://\S+\n"
+                        r"(?:(?:\x1b\[1G\x1b\[0J)?Press ENTER to open in the browser[.]{3}"
+                        r"(?:\x1b\[38G)?\r?\n)?", "", output)
+    try:
+        entries = trust_entries(output, name)
+    except ValueError:
+        return "mismatch", []
     matches = []
-    for block in blocks:
-        lines = ("type: " + block).strip().splitlines()
-        pairs = [line.split(": ", 1) for line in lines]
-        if any(len(pair) != 2 for pair in pairs) or len({pair[0] for pair in pairs}) != len(pairs):
-            return "mismatch", []
-        entry = dict(pairs)
-        identifier = entry.get("id", "")
-        if (entry != {"type": "github", "id": identifier, "permissions": "publish",
+    for entry in entries:
+        identifier = entry.get("id") if isinstance(entry, dict) else None
+        if (entry != {"type": "github", "id": identifier, "permissions": ["createPackage"],
                       **{key: target[key] for key in ("repository", "file", "environment")}}
-                or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier)):
+                or not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier)):
             return "mismatch", []
         matches.append(identifier)
-    return ("present", matches) if matches and len(set(matches)) == len(matches) else ("mismatch", [])
+    if not matches:
+        return "absent", []
+    return ("present", matches) if len(set(matches)) == len(matches) else ("mismatch", [])
 
 
 def forward_auth(pending, interactive, retry):
@@ -277,7 +322,10 @@ def run_pty(npm, command, cwd, retry, capture=False):
 
 
 def deprecate_placeholder(npm, name, retry):
-    run_pty(npm, npm.command("deprecate", f"{name}@{PLACEHOLDER}", DEPRECATION), ROOT, retry)
+    spec = f"{name}@{PLACEHOLDER}"
+    run_pty(npm, npm.command("deprecate", spec, DEPRECATION, "--no-dry-run"), ROOT, retry)
+    if view_records(view(npm, spec, "deprecated")) != [DEPRECATION]:
+        raise Hold(f"could not verify deprecation for {spec}", retry)
 
 
 def publish_placeholder(npm, package, target, retry):
@@ -365,6 +413,18 @@ def npm_authenticated(npm):
     return True
 
 
+def report_approvals(plan):
+    writes = reads = 0
+    for _, exists, deprecate, status, ids in plan:
+        configure = status == "absent" or bool(ids)
+        writes += (2 if not exists else int(deprecate)) + len(ids) + configure
+        reads += int(exists and status != "unchecked") + configure
+    if writes or reads:
+        print(f"2FA: {writes} writes + {reads} trust reads. Expect 1 approval if one 5-minute skip covers all, "
+              f"up to {writes + reads} otherwise. Order: inspect trust, then per package as needed: "
+              "publish, deprecate, configure trust (revoke first on renewal), verify trust.", flush=True)
+
+
 def bootstrap(args, retry):
     try:
         prefix = shlex.split(os.environ.get("AO_NPM_COMMAND", "")) or DEFAULT_NPM_COMMAND
@@ -380,6 +440,7 @@ def bootstrap(args, retry):
     if not npm_authenticated(npm):
         return 1
 
+    print(f"tag pattern: {target['tag_pattern']}")
     plan = []
     due = []
     mismatch = []
@@ -387,20 +448,20 @@ def bootstrap(args, retry):
         name = package["name"]
         version = view(npm, name, "version", "--tag=latest")
         exists = version is not None
-        deprecate, expired = reservation_state(npm, name, max_age) if exists else (False, False)
+        deprecate, expired, validated = reservation_state(npm, name, max_age) if exists else (False, False, False)
         status, ids = ("unchecked", []) if args.skip_trust else (
             publishers(npm, name, target, retry) if exists else ("absent", []))
         if expired:
             due.append(name)
         if status == "mismatch":
             mismatch.append(name)
-        renew = args.renew_trust and status == "present"
+        renew = args.renew_trust and status == "present" and not validated
         action = "hold" if status == "mismatch" else (
             "renew-trust" if expired or renew else ("configure-trust" if status == "absent" else "skip"))
         if not exists:
             action = "publish-placeholder" if args.skip_trust else "publish-placeholder-and-configure-trust"
-        elif deprecate and action == "skip":
-            action = "deprecate-placeholder"
+        elif deprecate and action != "hold":
+            action = "deprecate-placeholder" + ("" if action == "skip" else "-and-" + action)
         plan.append((package, exists, deprecate, status, ids if renew else []))
         print(json.dumps({"name": name, "registry": registry, "exists_on_npm": exists,
                           "latest_is_placeholder": PLACEHOLDER in view_records(version),
@@ -410,6 +471,7 @@ def bootstrap(args, retry):
     if mismatch:
         raise Hold(f"review the trusted publisher for {mismatch[0]} before retrying",
                    npm.command("trust", "list", mismatch[0], "--json"))
+    report_approvals(plan)
     if due and not (args.apply and args.renew_trust):
         print(f"action: renew trust (--renew-trust) | packages: {', '.join(due)}", flush=True)
         return 1
@@ -438,7 +500,7 @@ def bootstrap(args, retry):
                            npm.command("trust", "list", name, "--json"))
 
     print(f"checklist: Run the first OIDC publish within {max_age // timedelta(hours=1)} hours of reservation.")
-    print("checklist: Run --renew-trust with --apply to replace matching expired entries before publishing.")
+    print("checklist: Use --apply --renew-trust only when prompted to renew trust.")
     print("checklist: After the first trusted publish, enable "
           "'Require two-factor authentication and disallow tokens' on each package.")
     if manual:

@@ -13,12 +13,15 @@ from tools.npm_bootstrap import DEFAULT_MANIFEST, OIDC_MARKER, load_npm_manifest
 
 class PackCases:
     fail_at = None
+    failure = "E403"
+    store_then_fail = False
 
     def setUp(self):
         self.names = [p["name"] for p in load_npm_manifest(DEFAULT_MANIFEST)[0]]
         self.registry = {}
         self.writes = []
         self.reads = []
+        self.dry_packs = []
         self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="123", AO_NPM_PUBLISH="",
                                      GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
                                      GITHUB_REPOSITORY="swarm-ax/agent-orchestration"))
@@ -29,9 +32,12 @@ class PackCases:
             return CompletedProcess(argv, code, json.dumps(obj), "")
 
         if argv[1] == "pack":
+            self.assertIn("--ignore-scripts", argv)
             name = json.loads((Path(argv[2]) / "package.json").read_text())["name"]
             record = {"filename": name.split("/")[1] + ".tgz", "integrity": "hash-" + name}
-            if "--dry-run" not in argv:
+            if "--dry-run" in argv:
+                self.dry_packs.append(name)
+            else:
                 (Path(argv[argv.index("--pack-destination") + 1]) / record["filename"]).touch()
             return result({name: record} if self.keyed else [record])
         if argv[1] == "view":
@@ -48,9 +54,11 @@ class PackCases:
         name = next(n for n in self.names if Path(argv[2]).stem == n.split("/")[1])
         self.assertTrue(Path(argv[2]).is_file())
         if len(self.writes) == self.fail_at:
-            return result({}, 1)
+            return result({"error": {"code": self.failure}}, 1)
         self.writes.append(name)
         self.registry[name] = self.record(name)
+        if self.store_then_fail:
+            return result({"error": {"code": "E403"}}, 1)
         return result({})
 
     def record(self, name):
@@ -74,12 +82,34 @@ class PackCases:
     def test_partial_failure(self):
         self.fail_at = 0
         self.assertIn("action: python3 tools/npm_bootstrap.py --apply --renew-trust", self.invoke(expected=1)[0])
+        self.failure = "E503"
+        self.assertIn("gh run rerun 123", self.invoke(expected=1)[0])
         self.fail_at = 3
         self.assertIn("gh run rerun 123", self.invoke(expected=1)[0])
         self.assertEqual(len(self.writes), 3)
+        for self.failure in ("E401", "E403", "E404", "ENEEDAUTH"):
+            self.assertIn("--renew-trust", self.invoke(expected=1)[0])
         self.fail_at = None
         self.assertEqual(len(self.invoke()), 7)
         self.assertCountEqual(self.writes, self.names)
+
+    def test_stored_before_error(self):
+        self.store_then_fail = True
+        self.assertIn("gh run rerun 123", self.invoke(expected=1)[0])
+        self.assertEqual(self.writes, self.names[:1])
+        self.assertEqual(self.reads, self.names + self.names[:1])
+
+    def test_verify(self):
+        with patch.object(publish, "load_orch") as lock, patch.dict(os.environ, {}, clear=True):
+            self.assertIn("not reserved yet", self.invoke("verify")[0])
+            self.assertEqual(self.reads, self.names)
+            self.assertEqual(self.dry_packs, self.names)
+            self.registry[self.names[-1]] = self.record("wrong")
+            self.assertIn("integrity mismatch", self.invoke("verify", 1)[-1])
+            self.registry = {name: self.record(name) for name in self.names}
+            self.assertEqual(len(self.invoke("verify")), 7)
+            lock.assert_not_called()
+            self.assertFalse(self.writes)
 
     def test_resume(self):
         self.registry[self.names[0]] = self.record(self.names[0])
@@ -203,8 +233,14 @@ class PublishTests(PackCases, unittest.TestCase):
         self.assertEqual(job["concurrency"], {"group": "npm-publish"})
         self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(job["steps"][1]["run"], f"git merge-base --is-ancestor HEAD refs/remotes/origin/{branch}")
-        self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 0)
-        self.assertEqual(pack["on"]["schedule"], [{"cron": "17 5 * * 2"}])
+        self.assertEqual(workflow["on"], {
+            "workflow_dispatch": {"inputs": {"mode": {"type": "choice", "required": True, "options": ["reserved"]}}},
+            "release": {"types": ["published"]}})
+        self.assertEqual(pack["on"], {"schedule": [{"cron": "17 5 * * 2"}], "pull_request": {"paths": [
+            "engine/npm/**", "tools/npm_*.py", "tests/test_npm_*.py", ".github/workflows/npm-*.yml"]}})
+        self.assertEqual([list(step) for step in job["steps"]], [
+            ["uses", "with"], ["name", "run"], ["uses", "with"], ["run"], ["name", "env", "run"]])
+        self.assertEqual(job["steps"][0]["with"], {"persist-credentials": False, "fetch-depth": 0})
         for document in (workflow, pack):
             self.assertEqual(document["permissions"], {"contents": "read"})
             for name, settings in document["jobs"].items():

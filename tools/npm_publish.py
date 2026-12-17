@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from .npm_bootstrap import (DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
-                            has_provenance, load_npm_manifest, manifest_arguments, view, view_records)
+                            error_code, has_provenance, load_npm_manifest, manifest_arguments, view, view_records)
 from .repo_markdown import load_orch
 
 
@@ -110,23 +110,32 @@ def verified(npm, name, integrity):
 
 def reserve(npm, batch, retry, options):
     missing = [name for name, (_, digest) in batch.items() if not verified(npm, name, digest)]
-    for index, name in enumerate(missing):
+    for name in missing:
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
                               "--ignore-scripts", "--tag", "reserved", "--no-dry-run")
-        if npm.read(command).returncode:
-            if index == 0 and len(missing) == len(batch) and not verified(npm, name, batch[name][1]):
+        result = npm.read(command)
+        if result.returncode:
+            if (error_code(result) in ("E401", "E403", "E404", "ENEEDAUTH")
+                    and not verified(npm, name, batch[name][1])):
                 raise Hold(f"publish failed for {name}", ["python3", "tools/npm_bootstrap.py", *options,
                                                           "--apply", "--renew-trust"])
             raise Hold(f"publish failed for {name}", retry)
+    verify_batch(npm, batch, retry)
+
+
+def verify_batch(npm, batch, retry=None):
     for name, (_, digest) in batch.items():
-        if not verified(npm, name, digest):
+        if verified(npm, name, digest):
+            print(f"verified: {name}@{OIDC_MARKER} reserved provenance {digest}")
+        elif retry is None:
+            print(f"not reserved yet: {name}")
+        else:
             raise Hold(f"missing reservation for {name}", retry)
-        print(f"verified: {name}@{OIDC_MARKER} reserved provenance {digest}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["reserved", "release", "check"])
+    parser.add_argument("mode", choices=["reserved", "release", "check", "verify"])
     manifest_arguments(parser)
     parser.add_argument("--dry-run", action="store_true", help="simulate a tagged release")
     args = parser.parse_args(argv)
@@ -165,8 +174,11 @@ def main(argv=None):
                                                        "--ref", branch, "-f", "mode=reserved"])
         npm = NpmCommand(["npm"], registry, packages)
         with TemporaryDirectory() as folder:
-            root = args.manifest.parent if payload and mode != "reserved" else None
-            batch = pack(npm, packages, target, Path(folder), mode == "check", root, version)
+            root = args.manifest.parent if payload and mode not in ("reserved", "verify") else None
+            batch = pack(npm, packages, target, Path(folder), mode in ("check", "verify"), root, version)
+            if mode == "verify":
+                verify_batch(npm, batch)
+                return 0
             if args.dry_run:
                 for name, (tarball, digest) in batch.items():
                     command = npm.command("publish", str(tarball), "--dry-run", "--ignore-scripts",

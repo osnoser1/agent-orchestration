@@ -92,16 +92,22 @@ elif args[:1] == ["view"]:
         if not marker:
             fail("E404")
         print(json.dumps(marker))
+    elif selector == ">=0.0.0":
+        assert args[2:4] == ["version", "dist"]
+        print(json.dumps(state.get("versions", {}).get(name, ["0.0.0"])))
     elif "time" in args:
         when = state.get("published", {}).get(name)
         if selector == "0.0.0" and not when:
             fail("E404")
         time = {"0.0.0": when} if when else {}
         deprecated = state.get("deprecated", {}).get(name)
-        if state.get("collapse_metadata") and deprecated is None:
-            print(json.dumps([time]))
+        if deprecated is None:
+            print(json.dumps([time] if state.get("collapse_metadata") else time))
         else:
-            print(json.dumps({"time": time, "deprecated": deprecated}))
+            print(json.dumps({"time": time, **({"deprecated": deprecated} if deprecated else {})}))
+    elif "deprecated" in args:
+        message = state.get("deprecated", {}).get(name)
+        print(json.dumps([message] if state.get("collapse_metadata") else message))
     else:
         version = state.get("latest", {}).get(name, "1.0.0")
         print(json.dumps(version))
@@ -119,11 +125,14 @@ elif args[:2] == ["trust", "list"]:
             print("⠙\x1b[1G\x1b[0K", file=sys.stderr, end="", flush=True)
     if state.get("trust_controls"):
         print("\x1b[1G\r⠙\x1b[1G\x1b[0K", file=sys.stderr, end="", flush=True)
-    if "--no-json" in args:
+    if "--no-json" in args or state.get("text_only"):
         if not entries:
             print(f"No trust configurations found for package ({args[2]})")
         for entry in entries:
-            for key, value in entry.items():
+            for key in ("type", "id", "file", "repository", "environment", "permissions"):
+                if key not in entry:
+                    continue
+                value = entry[key]
                 if key == "permissions":
                     value = ", ".join({"createPackage": "publish",
                                        "createStagedPackage": "stage publish"}.get(p, p) for p in value)
@@ -161,6 +170,8 @@ elif args[:1] == ["deprecate"]:
     name, version = args[1].rsplit("@", 1)
     assert version == "0.0.0" and args[2] == "reserved; not yet released"
     assert name in state["published"] and name not in state.get("deprecated", {})
+    if state.get("silent_failure") or "--no-dry-run" not in args:
+        raise SystemExit(0)
     if state.pop("deprecate_fail_once", False):
         save()
         fail("E503")

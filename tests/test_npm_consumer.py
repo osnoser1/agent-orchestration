@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
@@ -41,6 +42,10 @@ class ConsumerTests(unittest.TestCase):
         for fields in [dict(wrapper={"bin": "wrong", "bins": {"tools": "bin/tools"}}),
                        dict(wrapper={"bins": {}}), dict(wrapper={"bins": {"tools": "../x"}}),
                        dict(wrapper={"bin": "tools", "includeDist": 1}),
+                       dict(tag_prefix="*"), dict(tag_prefix="v*x*"), dict(entrypoint="dist/../x"),
+                       dict(wrapper={"bins": {"a": "bin/a", "b": "bin/b"}}),
+                       dict(trusted_publisher={**json.loads(FIXTURE.read_text())["trusted_publisher"],
+                                               "tag_pattern": "v*"}),
                        dict(tag_prefix="tools"), dict(entrypoint="../cli"), dict(enable_switch="bad="),
                        *(dict(wrapper={"bins": {alias: "bin/tools"}})
                          for alias in ("", ".x", "-x", "a/b", "a\\b"))]:
@@ -50,6 +55,8 @@ class ConsumerTests(unittest.TestCase):
             path.write_text(json.dumps(data))
             with self.subTest(fields=fields), patch.object(bootstrap, "read") as read, \
                     contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(ValueError):
+                    bootstrap.load_npm_manifest(path)
                 self.assertEqual(bootstrap.main(["--manifest", str(path), "--apply"]), 1)
                 self.assertEqual(publish.main(["check", "--manifest", str(path)]), 1)
                 read.assert_not_called()
@@ -60,7 +67,8 @@ class ConsumerTests(unittest.TestCase):
                 patch.object(bootstrap, "environment") as environment, \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(bootstrap.main(["--manifest", str(FIXTURE)]), 0)
-        plan = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertIn("tag pattern: tools-v*", output.getvalue())
+        plan = [json.loads(line) for line in output.getvalue().splitlines() if line.startswith("{")]
         self.assertEqual(len(plan), 7)
         self.assertEqual(plan[0].get("bins"), {"tools": "bin/tools", "other": "bin/tools"})
         self.assertIs(plan[0]["includeDist"], True)
@@ -79,7 +87,8 @@ class ConsumerTests(unittest.TestCase):
             actions.append(command[3])
 
         with patch.dict(os.environ, AO_NPM_COMMAND=""), patch.object(bootstrap, "npm_authenticated", return_value=True), \
-                patch.object(bootstrap, "view", return_value=None), patch.object(bootstrap, "environment", return_value=None), \
+                patch.object(bootstrap, "view", side_effect=lambda *a: bootstrap.DEPRECATION if a[-1] == "deprecated" else None), \
+                patch.object(bootstrap, "environment", return_value=None), \
                 patch.object(bootstrap, "publishers", return_value=("present", [])), \
                 patch.object(bootstrap, "run_pty", side_effect=record), \
                 patch.object(bootstrap.NpmCommand, "read", return_value=CompletedProcess([], 0, "latest: 0.0.0")), \
@@ -97,6 +106,62 @@ class ConsumerTests(unittest.TestCase):
             self.assertIn("C2", out.getvalue())
             self.assertEqual(publish.main(["check", *args]), 1)
             read.assert_not_called()
+
+    def test_reserved_ignores_payload(self):
+        staged = []
+
+        def npm(command):
+            source = Path(command[2])
+            staged.append((sorted(str(p.relative_to(source)) for p in source.rglob("*") if p.is_file()),
+                           json.loads((source / "package.json").read_text())))
+            record = dict(filename=f"{len(staged)}.tgz", integrity="hash", files=[])
+            (Path(command[command.index("--pack-destination") + 1]) / record["filename"]).touch()
+            return CompletedProcess(command, 0, json.dumps([record]))
+
+        env = dict(GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
+                   GITHUB_REPOSITORY="example/tools", GITHUB_RUN_ID="1")
+        with patch.dict(os.environ, env), patch.object(publish.NpmCommand, "read", side_effect=npm), \
+                patch.object(publish, "reserve") as reserve, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(publish.main(["reserved", "--manifest", str(FIXTURE)]), 0)
+        reserve.assert_called_once()
+        self.assertEqual(len(staged), 7)
+        for files, metadata in staged:
+            self.assertEqual(files, ["README.md", "package.json"])
+            self.assertFalse({"bin", "main", "optionalDependencies"} & metadata.keys())
+
+    def test_unset_switch(self):
+        with patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(publish.main(["release", "--manifest", str(FIXTURE)]), 0)
+            self.assertIn("npm: disabled", output.getvalue())
+
+    def test_prerelease(self):
+        with patch.dict(os.environ, GITHUB_REF="refs/tags/tools-v1.2.3-rc.1"), \
+                patch.object(publish, "pack") as pack, contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(publish.main(["release", "--dry-run", "--manifest", str(FIXTURE)]), 1)
+            self.assertIn("unexpected release version", output.getvalue())
+            pack.assert_not_called()
+
+    def test_extra_file(self):
+        record = dict(filename="x.tgz", integrity="hash", files=[dict(path=f) for f in
+                      ["bin/tools", "dist/cli.js", "package.json", "extra"]])
+        with patch.object(publish.NpmCommand, "read", return_value=CompletedProcess([], 0, json.dumps([record]))) as npm, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(publish.main(["check", "--manifest", str(FIXTURE)]), 1)
+            self.assertEqual(npm.call_count, 1)
+
+    def invalid_tree(self, change):
+        root = Path(self.enterContext(TemporaryDirectory())) / "fixture"
+        shutil.copytree(FIXTURE.parent, root)
+        change(root)
+        with patch.object(publish.NpmCommand, "read") as npm, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(publish.main(["check", "--manifest", str(root / FIXTURE.name)]), 1)
+            npm.assert_not_called()
+
+    def test_dist_symlink(self):
+        self.invalid_tree(lambda root: (root / "dist/link").symlink_to("cli.js"))
+
+    def test_non_executable(self):
+        self.invalid_tree(lambda root: (root / "bin/tools").chmod(0o644))
 
     def test_consumer(self):
         packed, published = [], []
@@ -138,3 +203,69 @@ class ConsumerTests(unittest.TestCase):
             self.assertEqual(publish.main(["check", *args]), 0)
             self.assertEqual(len(packed), 7)
             self.assertEqual(len(published), 7)
+
+
+@unittest.skipUnless(os.getenv("AO_TEST_REAL_NPM") == "1", "set AO_TEST_REAL_NPM=1 for the loopback registry")
+class RealNpmTests(unittest.TestCase):
+    def test_loopback(self):
+        from tests.fixtures.npm_bootstrap.registry import Registry
+        import subprocess
+
+        if not shutil.which("npx") or not shutil.which("npm"):
+            self.skipTest("npm or npx unavailable")
+        home = Path(self.enterContext(TemporaryDirectory()))
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "npm_config_fetch_retries": "0",
+               "npm_config_cache": str(home / "cache"), "npm_config_update_notifier": "false"}
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+        try:
+            subprocess.run(["npx", "-y", "npm@latest", "help", "--help"], check=True, timeout=60, capture_output=True)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            self.skipTest(f"npm@latest download unavailable: {error}")
+        cli, = (home / "cache/_npx").glob("*/node_modules/.bin/npm")
+        registry = self.enterContext(Registry())
+        (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
+        original = bootstrap.NpmCommand.command
+
+        def command(npm, *args):
+            self.assertEqual(npm.registry, registry.url)
+            argv = original(npm, *args)[len(npm.prefix):]
+            if args[0] == "publish" and "reserved" in args:
+                self.assertIn("--provenance", argv)
+                argv[argv.index("--provenance")] = "--no-provenance"
+            return [str(cli), *argv]
+
+        self.enterContext(patch.object(bootstrap.NpmCommand, "command", command))
+        self.enterContext(patch.object(bootstrap, "environment", return_value=None))
+        lock = self.enterContext(patch.object(publish, "load_orch"))
+        lock.return_value._file_lock.side_effect = lambda *a, **kw: contextlib.nullcontext(True)
+        for index, source in enumerate((bootstrap.DEFAULT_MANIFEST, FIXTURE)):
+            with self.subTest(source=source):
+                manifest = home / "packages.json"
+                data = json.loads(source.read_text())
+                manifest.write_text(json.dumps({**data, "registry": registry.url}))
+                args = ["--manifest", str(manifest)]
+                os.environ.update(GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
+                                  GITHUB_REPOSITORY=data["trusted_publisher"]["repository"])
+                registry.writes.clear()
+                registry.fail_deprecate = bool(index)
+                registry.challenge = not index
+                if index:
+                    self.assertEqual(bootstrap.main(["--apply", *args]), 1)
+                    self.assertEqual(registry.writes, ["publish"])
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(bootstrap.main(["--apply", *args]), 0, output.getvalue())
+                if not index:
+                    self.assertIn("need: npm-2fa " + registry.url + "auth", output.getvalue())
+                self.assertEqual(registry.writes, ["publish", "deprecate", "trust"] * 7)
+                self.assertEqual(publish.main(["verify", *args]), 0)
+                self.assertEqual(publish.main(["reserved", *args]), 0)
+                self.assertEqual(publish.main(["verify", *args]), 0)
+                if index:
+                    doc = registry.packages[data["wrapper"]["name"]]
+                    marker = doc["versions"].pop(bootstrap.OIDC_MARKER)
+                    doc["versions"]["1.2.3"] = {**marker, "version": "1.2.3"}
+                    doc["versions"]["1.2.4"] = {**marker, "version": "1.2.4", "dist": {}}
+                    doc["dist-tags"] = {"latest": "1.2.4"}
+                    doc["time"][bootstrap.PLACEHOLDER] = "2020-01-01T00:00:00Z"
+                self.assertEqual(bootstrap.main(["--apply", "--renew-trust", *args]), 0)
+                self.assertEqual(registry.writes[21:], ["publish"] * 7)
