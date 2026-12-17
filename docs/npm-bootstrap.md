@@ -108,10 +108,27 @@ boundaries to distinguish keys from multiline values.
 
 The script creates the GitHub environment with a custom deployment policy
 allowing only branch `main` for the reservation and tags matching `v*` for releases.
-It checks existing policies before setting up trust. If GitHub
+It checks existing policies before setting up trust. Extra tag policies
+belong to other packages that share the environment: the script keeps them,
+adds only its own missing policies and prints
+`environment: <name> also allows tags <patterns> (kept)`. Any other
+branch policy widens which branches can deploy, so the script holds
+until an administrator removes it. If GitHub
 denies a configuration step, the script can still claim and deprecate names.
 It defers trust writes and prints the exact `gh api` command for an
 administrator. Rerun after the administrator completes that step.
+
+Before its first write, `--apply` checks that an active tag ruleset
+restricts creation of every tag the manifest's tag pattern allows.
+Without one, anyone with push access could create a tag that may publish.
+Repository and organization rulesets count. The ruleset needs the
+**Restrict creations** rule and enforcement **Active**, and its target
+must include `~ALL`, `refs/tags/<pattern>` or a broader `refs/tags/<prefix>*`.
+No exclusion may match a release tag. Patterns other than one trailing `*`
+do not count as coverage, and as exclusions they block it. If no ruleset
+qualifies, the script holds with the settings URL and the `gh api`
+command it used to list tag rulesets. Rerun after an administrator adds
+one. The dry run skips this check.
 
 ## Reservations and resuming
 
@@ -188,8 +205,8 @@ access** settings. [Trusted publisher expiry](https://docs.npmjs.com/trusted-pub
    through the propagation deadline. A verified marker after `E403` or
    `E409` lets the run continue. A conflict alone never prompts renewal.
    When the guard or publisher prompts renewal, run
-   `python3 tools/npm_bootstrap.py --apply --renew-trust` and dispatch again
-   promptly. A partial run resumes with the same command from step 2.
+   `python3 tools/npm_bootstrap.py --apply --renew-trust` (or the printed
+   `bootstrap_command`) and dispatch again promptly. A partial run resumes with the same command from step 2.
 
 PRs changing npm inputs run `python3 -m tools.npm_publish check` to dry-pack
 and hash the manifest packages without registry writes or OIDC. A weekly
@@ -254,6 +271,7 @@ options to the bootstrap and publisher. CLI values take precedence.
 | `--tag-prefix` | `tag_prefix` | `trusted_publisher.tag_pattern`, then `v*` |
 | `--entrypoint` | `entrypoint` | `dist/cli.js` |
 | `--enable-switch` | `enable_switch` | `AO_NPM_PUBLISH` |
+| none | `bootstrap_command` | `python3 tools/npm_bootstrap.py` |
 
 If both `tag_prefix` and `trusted_publisher.tag_pattern` are present, they
 must match even when the CLI overrides the prefix. Use a literal tag
@@ -261,6 +279,13 @@ prefix ending in one wildcard. The switch names the
 environment variable whose value must be `1` for real releases. Match it
 to the repository variable in the workflow. Keep the workflow's tag filter
 and the bootstrap environment policy aligned.
+
+Set `bootstrap_command` when the consumer wraps these tools behind its own
+entry point, for example `["bun", "run", "npm-bootstrap", "--"]`. It is a
+JSON list of non-empty strings without control characters. Bootstrap
+`hold: … | next:` lines and the reserved publisher's `--renew-trust`
+action print it in place of `python3 tools/npm_bootstrap.py`, followed by
+the original options. Holds raised before the manifest loads keep the default.
 
 A single `wrapper.bin` still works. For multicall commands, set
 `"bins": {"tools": "bin/tools", "other": "bin/tools"}` inside `wrapper`.

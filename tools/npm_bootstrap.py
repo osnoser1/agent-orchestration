@@ -47,6 +47,7 @@ class Hold(Exception):
 
 BIN_NAME = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
 DEFAULT_SWITCH = "AO_NPM_PUBLISH"
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def manifest_arguments(parser, default=DEFAULT_MANIFEST):
@@ -122,6 +123,12 @@ def load_npm_manifest(path, args=None):
     if (placeholder["version"] != PLACEHOLDER or placeholder["tag"] != "latest" or
             type(max_age) is not int or max_age <= 0):
         raise ValueError("placeholder settings")
+    if "bootstrap_command" in data:
+        command = data["bootstrap_command"]
+        if (type(command) is not list or not command
+                or any(type(part) is not str or not part or CONTROL.search(part) for part in command)):
+            raise ValueError("bootstrap_command")
+        trust["bootstrap_command"] = command
     return packages, trust, registry.geturl().rstrip("/") + "/", timedelta(hours=max_age)
 
 
@@ -454,6 +461,7 @@ def environment(target, apply):
     print(f"environment: {target['environment']} {'absent' if result.returncode else 'present'}")
     if not apply:
         return None
+    tag_ruleset(target)
     try:
         policy = None if result.returncode else json.loads(result.stdout).get("deployment_branch_policy")
     except (AttributeError, ValueError):
@@ -472,8 +480,10 @@ def environment(target, apply):
         raise Hold("could not interpret GitHub deployment policies", list_rules) from None
     branch, tags = target["branch"], target["tag_pattern"]
     expected = ({"name": tags, "type": "tag"}, {"name": branch, "type": "branch"})
-    if any(rule not in expected for rule in policies):
-        raise Hold(f"GitHub environment must allow only branch {branch} and tags {tags}", list_rules)
+    extras = [rule for rule in policies if rule not in expected]
+    if any(rule["type"] != "tag" or not isinstance(rule["name"], str) for rule in extras):
+        raise Hold(f"GitHub environment must allow only branch {branch}; remove other branch policies",
+                   list_rules)
     for rule in expected:
         if rule in policies:
             continue
@@ -482,7 +492,83 @@ def environment(target, apply):
         if result.returncode:
             return environment_failure(add, result)
     print(f"environment: {target['environment']} restricted to {branch} and tags {tags}")
+    if extras:
+        names = ", ".join(dict.fromkeys(rule["name"] for rule in extras))
+        print(f"environment: {target['environment']} also allows tags {names} (kept)")
     return None
+
+
+GLOB = re.compile(r"[*?\[\]{}\\]")
+
+
+def ref_glob(value):
+    """Split refs/tags/<literal>* into (literal, True), a literal ref into (ref, False).
+    Return None for any other pattern so callers fail closed."""
+    if value.endswith("*") and value.startswith("refs/tags/") and not GLOB.search(value[10:-1]):
+        return value[10:-1], True
+    return None if GLOB.search(value) else (value, False)
+
+
+def ref_name_covers(include, exclude, pattern):
+    """True when include matches every tag the manifest pattern <prefix>* allows and exclude none."""
+    prefix = pattern[:-1]
+    covered = False
+    for value in include:
+        glob = None if value == "~ALL" else ref_glob(value)
+        covered = covered or value == "~ALL" or (glob is not None and glob[1] and prefix.startswith(glob[0]))
+    for value in exclude:
+        glob = None if value == "~ALL" else ref_glob(value)
+        if glob is None:
+            return False
+        literal, wildcard = glob
+        if wildcard and (literal.startswith(prefix) or prefix.startswith(literal)):
+            return False
+        if not wildcard and literal.startswith("refs/tags/" + prefix):
+            return False
+    return covered
+
+
+def protects_tags(ruleset, pattern):
+    try:
+        ref_name = ruleset["conditions"]["ref_name"]
+        include, exclude = ref_name.get("include") or [], ref_name.get("exclude") or []
+        rules = [rule.get("type") for rule in ruleset.get("rules") or []]
+        if (type(include) is not list or type(exclude) is not list
+                or not all(isinstance(value, str) for value in (*include, *exclude))):
+            return False
+    except (AttributeError, KeyError, TypeError):
+        return False
+    return (ruleset.get("target") == "tag" and ruleset.get("enforcement") == "active"
+            and "creation" in rules and ref_name_covers(include, exclude, pattern))
+
+
+def tag_ruleset(target):
+    """Hold unless an active tag ruleset restricts creation of every release tag."""
+    repo, pattern = target["repository"], target["tag_pattern"]
+    listing = ["gh", "api", f"repos/{repo}/rulesets?targets=tag&includes_parents=true", "--paginate", "--slurp"]
+
+    def fetch(command):
+        result = read(command)
+        if result.returncode:
+            if any(f"(HTTP {code})" in result.stderr for code in (401, 403, 404)):
+                raise Hold(f"an administrator must check tag rulesets for {repo}", command)
+            raise Hold("could not check tag rulesets", command)
+        try:
+            return json.loads(result.stdout)
+        except ValueError:
+            raise Hold("could not interpret tag rulesets", command) from None
+
+    try:
+        candidates = [entry["id"] for page in view_records(fetch(listing)) for entry in page
+                      if entry.get("target") == "tag" and entry.get("enforcement") == "active"]
+    except (AttributeError, KeyError, TypeError):
+        raise Hold("could not interpret tag rulesets", listing) from None
+    for identifier in candidates:
+        if protects_tags(fetch(["gh", "api", f"repos/{repo}/rulesets/{quote(str(identifier), safe='')}"]),
+                         pattern):
+            return
+    raise Hold(f"no active tag ruleset restricts creation of tags {pattern}; an administrator must add "
+               f"one at https://github.com/{repo}/settings/rules", listing)
 
 
 def environment_failure(command, result):
@@ -601,6 +687,8 @@ def bootstrap(args, retry):
         packages, target, registry, max_age = load_npm_manifest(args.manifest, args)
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         raise Hold("invalid package manifest; correct its path or contents", retry) from None
+    if "bootstrap_command" in target:
+        retry[:2] = target["bootstrap_command"]
 
     npm = NpmCommand(prefix, registry, packages)
     if not npm_authenticated(npm):

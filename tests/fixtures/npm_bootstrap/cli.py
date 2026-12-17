@@ -52,8 +52,25 @@ def challenge():
     print("https://www.npmjs.com/auth/otp/test-challenge", flush=True)
 
 
+TAG_RULESET = {"id": 1, "target": "tag", "source_type": "Repository", "enforcement": "active",
+               "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+               "rules": [{"type": "creation"}]}
+
+
 if tool == "gh":
-    if args[1].endswith("/deployment-branch-policies"):
+    if "/rulesets" in args[1]:
+        assert "--method" not in args
+        if state.get("deny_rulesets"):
+            print("gh: Forbidden (HTTP 403)", file=sys.stderr)
+            raise SystemExit(1)
+        rulesets = state.get("rulesets", [TAG_RULESET])
+        if "?" in args[1]:
+            assert args[1].endswith("/rulesets?targets=tag&includes_parents=true")
+            summary = ("id", "target", "source_type", "enforcement")
+            print(json.dumps([[{key: rule[key] for key in summary if key in rule} for rule in rulesets]]))
+        else:
+            print(json.dumps(next(rule for rule in rulesets if str(rule["id"]) == args[1].rsplit("/", 1)[1])))
+    elif args[1].endswith("/deployment-branch-policies"):
         if "--method" in args:
             if state.get("deny_policy"):
                 print("gh: Forbidden (HTTP 403)", file=sys.stderr)
