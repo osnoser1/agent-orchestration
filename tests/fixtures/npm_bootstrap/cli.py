@@ -116,8 +116,15 @@ elif args[:2] == ["dist-tag", "ls"]:
     tag = state.get("published_tags", {}).get(name, "latest")
     print(f"{tag}: 0.0.0")
 elif args[:2] == ["trust", "list"]:
+    if state.get("trust_notices") and "--no-json" in args:
+        print('npm warn Unknown user config "always-auth".', file=sys.stderr, flush=True)
+        print("npm notice New major version available", flush=True)
     if state.get("trust_2fa"):
         challenge()
+        if state.get("trust_timeout"):
+            print("\x1b[1mnpm\x1b[22m \x1b[31merror\x1b[39m code E404 -/v1/done/private")
+            print("\x1b[1mnpm\x1b[22m \x1b[31merror\x1b[39m code EOTP npm_private otp 123456")
+            raise SystemExit(1)
     entries = state["packages"][args[2]]
     if state.get("trust_spinner"):
         sleep(0.1)
@@ -129,13 +136,20 @@ elif args[:2] == ["trust", "list"]:
         if not entries:
             print(f"No trust configurations found for package ({args[2]})")
         for entry in entries:
-            for key in ("type", "id", "file", "repository", "environment", "permissions"):
+            keys = ("type", "id", "file", "repository", "environment", "permissions")
+            if state.get("trust_reordered"):
+                keys = ("type", "id", "repository", "file", "environment", "permissions")
+            for key in keys:
                 if key not in entry:
                     continue
                 value = entry[key]
                 if key == "permissions":
                     value = ", ".join({"createPackage": "publish",
                                        "createStagedPackage": "stage publish"}.get(p, p) for p in value)
+                if "--color=always" in args:
+                    if key not in ("type", "id"):
+                        key = f"\x1b[0m{key}\x1b[0m"
+                    value = "\n".join(f"\x1b[32m{part}\x1b[39m" for part in value.split("\n"))
                 print(f"{key}: {value}")
             print()
     else:

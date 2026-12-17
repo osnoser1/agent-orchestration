@@ -14,33 +14,52 @@ and trusted publisher state. Open each URL reported as `need: npm-2fa <url>`
 and approve it in the browser. For `need: npm-2fa otp`, enter the authenticator
 code in the same terminal. A classic OTP challenge requires interactive stdin.
 The bootstrap waits for the npm client to finish the challenge.
-If approval times out, the bootstrap shows the npm error codes without
-sensitive details and tells you to rerun the same command to resume setup.
 
-The plan reports the effective tag pattern and the operations that can
-prompt for 2FA. It checks existing trust entries before writing. Then it
-processes each package in manifest order, publishing and deprecating the
-placeholder, configuring trust and reading the result back as needed.
+## Approvals and order of operations
+
+During the **2026-12-17 public registry session** for [#622](https://github.com/swarm-ax/agent-orchestration/issues/622),
+the operator approved five prompts and about five more links expired.
+The session stopped after two packages were fully configured and the
+third was published. Each publish, deprecation and `trust github` write
+asked for web approval unless npm reused a recent approval. The
+`trust list` read also asked for approval.
+
+The [five-minute skip option](https://docs.npmjs.com/cli/commands/npm-trust/)
+worked inconsistently. One approval covered trust creation, the trust
+readback and the next publish. Another approval for a read did not cover
+a deprecation 30 seconds later. After five minutes without approval npm
+returned `E404` on `-/v1/done`, then `EOTP`. The bootstrap reports
+`2FA approval expired; rerun the same command to resume` with the error
+codes and omits sensitive details. Rerun the original command to continue.
+
+The plan shows the effective tag pattern and expected prompts. Both
+planning and applying inspect existing trust before any writes. The
+bootstrap batches writes to target **about three approvals** for seven
+packages when npm reuses approvals. This is an estimate for the new order.
+
+1. **Phase A** publishes all missing placeholders in manifest order.
+2. **Wait** until the registry returns `0.0.0` for each new package.
+   Visibility took about four minutes in the public session.
+3. **Phase B** deprecates every pending placeholder, then creates the
+   missing trust entries. Renewal revokes each matching unvalidated
+   entry by ID before creating its replacement. No verification reads
+   interrupt these writes.
+4. **Phase C** reads back dist-tags and deprecations, then verifies the
+   changed trust entries last.
+
+Without reuse, allow one prompt per write and one per trust read.
+These single-pass counts exclude login, separate plans and retries.
 
 | Seven-package operation | npm writes | Trust reads | Maximum prompts |
 | --- | ---: | ---: | ---: |
 | Fresh `--apply` | 21 | 7 | 28 |
+| Resume the session above (4 publishes, 5 deprecations, 5 trust creations) | 14 | 8 | 22 |
 | `--apply --renew-trust`, seven matching unvalidated entries | 14 | 14 | 28 |
 | Fresh `--apply --skip-trust` | 14 | 0 | 14 |
 | Add trust after `--skip-trust` | 7 | 14 | 21 |
 
-These are single-pass counts, excluding login, separate plans and retries.
 A fresh run writes seven publishes, seven deprecations and seven trust
-creations. Renewal reads each entry, revokes it by ID, creates its
-replacement and reads it back. A validated entry needs only the first read.
-The [npm trust guide](https://docs.npmjs.com/cli/commands/npm-trust/)
-describes the five-minute skip option for batch configuration. Select it
-during [web authentication](https://docs.npmjs.com/about-two-factor-authentication/)
-when available. One approval suffices only if the registry applies the
-same window to all operations and the batch finishes within it.
-
-**Public registry observation pending** — record the operator's approval
-count and link the [#622 run report](https://github.com/swarm-ax/agent-orchestration/issues/622).
+creations. A validated entry needs only the initial trust read.
 
 ## Settings
 
@@ -61,6 +80,18 @@ the unscoped registry flag, so they use that flag and the scoped environment
 configuration. The plan shows the registry it uses.
 `reservation_max_age_hours` is a positive integer and defaults to 36.
 
+`propagation_timeout_seconds` is a positive integer and defaults to 600.
+The bootstrap polls the manifest registry with `npm view <package>@0.0.0 version`
+every 12 seconds, sharing one deadline across new packages. If the deadline
+expires, rerun the same command to resume the pending deprecations.
+
+New trust entries request `--allow-publish --no-allow-stage-publish`.
+The public registry also returned staging permission for a publish request.
+The bootstrap accepts exactly publish alone or publish and stage publish
+together, in either order. Staging alone or any other permission stops
+the batch. On interactive reads the bootstrap uses npm's formatted field
+boundaries to distinguish keys from multiline values.
+
 The script creates the GitHub environment with a custom deployment policy
 allowing only branch `main` for the reservation and tags matching `v*` for releases.
 It checks existing policies before setting up trust. If GitHub
@@ -72,7 +103,7 @@ administrator. Rerun after the administrator completes that step.
 
 The first manual publication is `0.0.0` under `latest`. Its only files
 are `package.json` and a README directing readers to the release page.
-It has no `bin` or lifecycle scripts. The bootstrap immediately
+It has no `bin` or lifecycle scripts. After propagation, the bootstrap
 deprecates the version with `reserved; not yet released`, verifies the
 message by reading the exact version back, and reports
 whether `latest` points to it. A rerun skips the publish for existing

@@ -14,6 +14,7 @@ from tools.npm_bootstrap import DEFAULT_MANIFEST, OIDC_MARKER, load_npm_manifest
 class PackCases:
     fail_at = None
     failure = "E403"
+    stderr_only = False
     store_then_fail = False
 
     def setUp(self):
@@ -54,6 +55,8 @@ class PackCases:
         name = next(n for n in self.names if Path(argv[2]).stem == n.split("/")[1])
         self.assertTrue(Path(argv[2]).is_file())
         if len(self.writes) == self.fail_at:
+            if self.stderr_only:
+                return CompletedProcess(argv, 1, "", f"npm error code {self.failure}\n")
             return result({"error": {"code": self.failure}}, 1)
         self.writes.append(name)
         self.registry[name] = self.record(name)
@@ -215,6 +218,12 @@ class PublishTests(PackCases, unittest.TestCase):
                 self.assertEqual(repo_release.cmd_release(".", False, run, perf_runs=0, out=lines.append), 0)
                 self.assertIn("npm: " + expected, lines)
 
+    def test_publish_auth_on_stderr(self):
+        self.fail_at = 0
+        self.stderr_only = True
+        for self.failure in ("E404", "E401"):
+            self.assertIn("--renew-trust", self.invoke(expected=1)[0])
+
     def test_pipe_diagnostics(self):
         for code, wait, timeout in (("E404", "Authenticate your account at:\nhttps://example.test/login\n", True),
                                     ("E404", "", False), ("EOTP", "", True)):
@@ -224,7 +233,7 @@ class PublishTests(PackCases, unittest.TestCase):
                 with patch.object(publish.NpmCommand, "read", return_value=result):
                     failure = " ".join(self.invoke("check", 1))
                 self.assertIn("npm error code " + code, failure)
-                self.assertEqual("2FA approval not received in time" in failure, timeout)
+                self.assertEqual("2FA approval expired" in failure, timeout)
                 self.assertNotRegex(failure, r"(?i)https?://|bearer|secret|123456")
         result = CompletedProcess([], 1, "npm error code E501\nnpm error code E502\n",
                                   "npm error code E503\nnpm error code E504\n")

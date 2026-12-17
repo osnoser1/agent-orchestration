@@ -48,6 +48,7 @@
   },
   "registry": "https://registry.npmjs.org/",
   "reservation_max_age_hours": 36,
+  "propagation_timeout_seconds": 600,
   "placeholder": {
     "version": "0.0.0",
     "tag": "latest"
