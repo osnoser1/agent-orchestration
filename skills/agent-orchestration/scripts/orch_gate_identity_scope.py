@@ -34,7 +34,7 @@ def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
         return DISTINCT
     local = a.local_id and b.local_id
     if local and a.local_id != b.local_id:
-        return DISTINCT
+        return UNKNOWN if a.local_id in b.keys or b.local_id in a.keys else DISTINCT
     aliases = set(a.verified_aliases) | {a.project}
     path = a.authority and a.repo_path and (a.authority, a.repo_path) == (b.authority, b.repo_path)
     if b.project not in aliases:
@@ -61,12 +61,14 @@ def _row(change, label, project, fact, key, **kwargs):
     claim = refs._claim(core, label)
     keys = {label, core._clean_ref(label)} if label else set()
     if claim and claim[2]:
-        keys.add("item:" + claim[2])
+        keys.add("item:" + (claim[2].lstrip("0") or "0"))
     info = fact if isinstance(fact, dict) else {}
     item = info.get("item_id")
     if isinstance(item, str) and item:
         keys.add("item:" + item)
     if key and key[0] in ("legacy", "local"):
+        if label not in (key[2], core._clean_ref(key[2])):
+            return c.Row(project, tuple(sorted(keys | {key[2]})), **kwargs)
         keys.add(key[2])
         return c.Row(project, tuple(sorted(keys)), key[1], key[2], **kwargs)
     verified = bool(key and key[0] in ("pr", "issue", "unknown", "github"))
@@ -88,6 +90,8 @@ def _row(change, label, project, fact, key, **kwargs):
 def _lineage(core, root, row, head):
     base, tip = row.get("base"), row.get("head")
     if not all(isinstance(x, str) and core.COMMIT_SHA.fullmatch(x) for x in (base, tip, head)):
+        return None
+    if not all(core._review_commit(root, revision) for revision in (base, tip)):
         return None
     for start, end in ((base, tip), (tip, head)):
         rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", start, end)
@@ -172,19 +176,24 @@ class Scope:
             event = row.get("event")
             if event not in ("review-round", "review-cap", "select", "select-receipt", "dispatch-check", "implementation"):
                 continue
+            if event in ("select", "select-receipt", "dispatch-check") and not (
+                    row.get("run_id") or row.get("worker_run") or row.get("selection")):
+                continue
             match = self.compare(row)
             if isinstance(match.reason, c.LabelConflict):
                 self.conflicts.append(match)
-            if event not in ("review-round", "review-cap") or match.relation is c.SameItem.DISTINCT:
+            if event not in ("review-round", "review-cap"):
                 continue
-            self.possible.append((pos, row))
-            if match.relation is c.SameItem.UNRESOLVED:
-                self.uncertain.append(match)
             admitted = legacy(row)
             if self.change.core._alias_repo(row.get("repo"), self.aliases) == self.project:
                 self.observations.append((row, admitted, match))
                 if change.args.cmd != "review-round" or getattr(change.args, "cap", False):
                     self.observe_cap()
+            if match.relation is c.SameItem.DISTINCT:
+                continue
+            self.possible.append((pos, row))
+            if match.relation is c.SameItem.UNRESOLVED:
+                self.uncertain.append(match)
             if counts(match, admitted):
                 yield pos, row
 
@@ -223,7 +232,7 @@ class Scope:
     def conflict(self):
         if self.conflicts:
             reason = self.conflicts[0].reason
-            return (f"ask the owner to decide whether to map {reason.requested} to {reason.recorded} "
+            return (f"ask the owner to decide whether to map {shlex.quote(reason.requested)} to {shlex.quote(reason.recorded)} "
                     "in preferences.ledger.repo_aliases")
 
     def correction(self, verb):
@@ -246,11 +255,11 @@ class Scope:
 
     def missing(self, a, foreign=False):
         if self.verified:
-            print("verified projects: " + ", ".join(sorted(self.verified)))
+            print("verified projects: " + ", ".join(map(shlex.quote, sorted(self.verified))))
         command = ["land-check", *(["--plan"] if a.plan else []), "--repo", self.directory]
         prefix = "" if foreign else "name the canonical project and "
         project = shlex.quote(self.project) if foreign else '"$CANONICAL_PROJECT"'
-        args = ["--ref", self.change.raw, "--risk", a.risk]
+        args = ["--ref", self.change.core._refs.strip_url_credentials(self.change.raw), "--risk", a.risk]
         if not foreign and a.available:
             args.extend(["--available", a.available])
         flags = [f"--{name} {shlex.quote(value)}" if (value := getattr(a, name, None)) else f'--{name} "$REVIEW_{name.upper()}"'

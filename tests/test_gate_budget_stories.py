@@ -59,7 +59,7 @@ def history(rows, case, local, ref):
 
 
 class BudgetStories(unittest.TestCase):
-    def invoke(self, command, ref, code, *, frozen=False):
+    def invoke(self, command, ref, code):
         argv = shlex.split(command) + ["--ref", ref, "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"]
         before = self.ledger.read_bytes() if self.ledger.exists() else b""
         proc = subprocess.run([sys.executable, "-I", str(ROOT / b.SKILL_PATH / "scripts/orch.py"), *argv],
@@ -95,14 +95,16 @@ class BudgetStories(unittest.TestCase):
             if action == "29" and ("--repo-name wt-abc" in command or "--repo wt-abc --repo-dir" in command or "--repo wt-abc" in command and command.startswith("select")):
                 expected = expected.replace("map other", "map wt-abc")
         self.assertEqual(shlex.split(last), shlex.split("action: " + expected), out)
-        if not frozen and (action in ("29", "N", "NP", "IR") or "--plan" in argv):
+        if action in ("29", "N", "NP", "IR", "I") or "--plan" in argv:
             self.assertEqual(self.ledger.read_bytes(), before)
 
     def replay(self, layout):
         family = layout.rstrip("p")
         local = family == "P"
         ref = "EX-7" if local else PATH + "#41"
-        self.ws = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.ws = Path(workspace.name).resolve()
         self.env = dict(HOME=str(self.ws), PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="",
                         AGENT_ORCHESTRATION_ASSETS=str(self.ws / "pools.yaml"), AO_HOST_ID="parity-host")
         for role in ("GIT_AUTHOR_", "GIT_COMMITTER_"):
@@ -154,7 +156,7 @@ class BudgetStories(unittest.TestCase):
         git("checkout", "-q", "--detach", final)
         rebased = False
         for case, spec in STORIES.items():
-            codes = spec.get("known_actual", spec["expect"]).split()
+            codes = spec["expect"].split()
             layouts = {7: LAYOUTS, 3: LAYOUTS[4:], 1: ("P",)}[len(codes)]
             if layout not in layouts or case.startswith("pre"):
                 continue
@@ -196,7 +198,7 @@ class BudgetStories(unittest.TestCase):
                         cmd += " --repo-name checkout"
                     elif case == "xPlan":
                         cmd += " --plan"
-                self.invoke(cmd, target, codes[layouts.index(layout)], frozen="known_failure" in spec)
+                self.invoke(cmd, target, codes[layouts.index(layout)])
             if case == "xClean":
                 git("checkout", "-q", final)
 
