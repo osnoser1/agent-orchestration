@@ -106,7 +106,7 @@ class ContractTests(unittest.TestCase):
         self.assertIsInstance(decide(replace(WORK, key=replace(KEY, scope=()))), c.GateHold)
 
     def test_missing_before_conflict_then_stable_key(self):
-        first, second = (replace(WORK, key=replace(KEY, scope=(s,), origin=())) for s in ("a", "b"))
+        first, second = (replace(WORK, key=replace(KEY, scope=(s,), origin=())) for s in ("z", "zz"))
         duplicate = replace(WORK, authority="other")
         for order in permutations((WORK, duplicate, first, second)):
             self.assertEqual(decide(*order), c.GateHold(c.GateFailure.MISSING, c.Rule.COVERAGE, first.key))
@@ -188,6 +188,7 @@ class ContractTests(unittest.TestCase):
         missing = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
         conflict = replace(UNKNOWN, reason=c.Reason.CONTRADICTORY)
         for group, expected in (((UNKNOWN, conflict), conflict), ((later, UNKNOWN, CONFLICT), CONFLICT),
+                                ((conflict, CONFLICT), CONFLICT), ((missing, conflict), missing),
                                 ((missing, UNKNOWN, CONFLICT), missing)):
             for order in permutations(group):
                 hold = c.GateHold(c.GateFailure.IDENTITY, identity=expected)

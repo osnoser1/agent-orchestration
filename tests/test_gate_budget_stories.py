@@ -234,6 +234,32 @@ class BudgetStories(unittest.TestCase):
                              "action: ask the owner to decide whether to map other to 'Example Project' "
                              "in preferences.ledger.repo_aliases")
 
+            for bad in ("X\u200cY", "X\u200dY"):
+                for field in ("request project", "request ref", "recorded project", "recorded ref", "local_id", "claim"):
+                    with self.subTest(field=field, label=ascii(bad)):
+                        command = [*args, "next"]
+                        entry = json.loads(before)
+                        if field == "request project":
+                            command += ["--repo-name", bad]
+                        elif field == "request ref":
+                            command[command.index("--ref") + 1] = bad
+                        elif field == "recorded project":
+                            entry["repo"] = bad
+                        elif field == "recorded ref":
+                            entry["ref"] = bad
+                        elif field == "local_id":
+                            entry["ref_identity"]["local_id"] = bad
+                        else:
+                            entry["ref_identity"] = dict(version=1, kind="unverified", item_id="7", claim=bad)
+                        ledger.write_text(json.dumps(entry) + "\n")
+                        snapshot = ledger.read_bytes()
+                        status, output = run_orch(orch, ORCH, command, ws, self.env)
+                        # Invalid explicit project names are rejected before admission.
+                        self.assertEqual(status, 1 if field == "request project" else 3, output)
+                        self.assertIn("action: ", output)
+                        self.assertNotIn("Traceback", output)
+                        self.assertEqual(ledger.read_bytes(), snapshot)
+
     def test_layouts(self):
         for layout in LAYOUTS:
             with self.subTest(layout=layout):
