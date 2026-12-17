@@ -200,6 +200,26 @@ class BudgetStories(unittest.TestCase):
             if case == "xClean":
                 git("checkout", "-q", final)
 
+    def test_project_with_spaces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ws = Path(folder)
+            checkout = ws / "Example Project"
+            self.env = dict(HOME=folder, PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1")
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=self.env)
+            args = [sys.executable, "-I", str(ROOT / b.SKILL_PATH / "scripts/orch.py"),
+                    "review-round", "--repo-dir", checkout.name, "--ref", "EX-7", "--result", "clean",
+                    "--ledger", "history.jsonl", "--run-id"]
+            ledger = ws / "history.jsonl"
+            subprocess.run([*args, "initial"], cwd=ws, env=self.env, check=True, capture_output=True)
+            before = ledger.read_bytes()
+            proc = subprocess.run([*args, "next", "--repo-name", "other"], cwd=ws, env=self.env,
+                                  text=True, capture_output=True)
+            self.assertEqual(ledger.read_bytes(), before)
+            self.assertEqual(proc.returncode, 3, proc.stdout)
+            self.assertEqual(proc.stdout.splitlines()[-1],
+                             "action: ask the owner to decide whether to map other to 'Example Project' "
+                             "in preferences.ledger.repo_aliases")
+
     def test_layouts(self):
         for layout in LAYOUTS:
             with self.subTest(layout=layout):
