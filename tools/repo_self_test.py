@@ -381,7 +381,8 @@ def suite_cpu_warning_scenario():
         _append(tmp, path, "    def test_added(self): return 1\n")
         lines = []
         rc = cmd_check(tmp, "HEAD", out=lines.append)
-        summary = f"suite-cpu: +6.5 s (1 new tests; heaviest: {new_name} 6.5 s)"
+        ci_label = "; 1 estimated (CI)" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
+        summary = f"suite-cpu: +6.5 s (1 new tests; heaviest: {new_name} 6.5 s{ci_label})"
         warning = next((line for line in lines if line.startswith("warning: suite-cpu:")), "")
         if (rc == 0 and summary in lines and "changed: 1 tests, recorded 12.0 s" in lines
                 and "action: share a fixture" in warning and lines[-1].startswith("ok:")):
