@@ -128,16 +128,13 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             "['a'', ]',\n      x]",
             "[{a: 'b'', }'},\n      x]",
         )
-        run_subprocess = self.cli_runner
         for index, value in enumerate(values):
             self.assets.write_text(
                 "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
                 "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
                 f"  other:\n    topics: {value}\n", encoding="utf-8",
             )
-            # Smoke all four invocations at both cap states through the script.
-            # The runner reuses imports for the remaining YAML forms.
-            runner = run_subprocess if index == 0 else run_orch_in_process
+            runner = self.cli_runner if index == 0 else run_orch_in_process
             with patch.object(self, "cli_runner", runner):
                 for at_cap in (True, False):
                     for args, flags in self.commands():
