@@ -618,7 +618,9 @@ def _before_limit(core, a, preflight, policy, scope, rounds):
 def landing_recovery(core, a, preflight, policy, entries, *, linked=False):
     rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries, linked=linked)
     count, scope = evaluate_scope(core, (rounds, decision, final), policy.options)
-    if scope and scope.restricted and not policy.repo:
+    if scope and scope.problem:
+        return identity_stop(core, a, scope.conflict())
+    if scope and scope.restricted and not scope.project:
         return identity_stop(core, a, scope.missing(preflight.replay), missing=True)
     if not decision and count < policy.options["max_rounds"]:
         return _before_limit(core, a, preflight, policy, scope, rounds)

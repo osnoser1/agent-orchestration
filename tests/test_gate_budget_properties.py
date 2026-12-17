@@ -129,7 +129,7 @@ class IdentityProperties(unittest.TestCase):
 
         for label in ("unknown", " unknown ", "", None):
             self.assertIsNone(scope.project_label(orch, label))
-        for label in (".", "..", "bad\tlabel", "bad\nlabel"):
+        for label in (".", "..", "bad\tlabel", "bad\nlabel", "bad\u2028label", "bad\ud800label"):
             self.assertIsInstance(scope.project_label(orch, label), c.Problem)
         for label in (" Example Project ", "folder/Example Project", "dir\\Example Project/"):
             self.assertEqual(scope.project_label(orch, label), "Example Project")
@@ -155,3 +155,4 @@ class IdentityProperties(unittest.TestCase):
                 self.assertIsNone(bad.request.project)
                 self.assertEqual(current.compare(dict(ref="EX-7", repo=label)).relation, c.SameItem.UNRESOLVED)
                 self.assertIsInstance(current.problem, c.Problem)
+                self.assertIn("single-line project basename", current.conflict())

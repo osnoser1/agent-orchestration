@@ -1,4 +1,5 @@
 """Project-independent discovery and a single comparison for review admission."""
+from dataclasses import replace
 import os
 import shlex
 import sys
@@ -23,6 +24,8 @@ def authorizes(identity):
 
 def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
     """The first argument supplies the requested project and its verified aliases."""
+    if type(request) is not c.Request or type(candidate) is not c.Candidate:
+        raise TypeError("expected request then candidate")
     a, b = request.row, candidate.row
     if set(a.keys).isdisjoint(b.keys):
         return DISTINCT
@@ -52,6 +55,19 @@ def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
             if a.number and b.number:
                 return SAME
     return UNKNOWN
+
+
+def project_label(core, raw):
+    """Apply the registry basename rule without hiding control characters."""
+    if raw is None or (isinstance(raw, str) and not raw.strip(" ")):
+        return None
+    try:
+        key = core._repo_key(c.ProjectLabel(raw)).strip()
+        if key in (".", ".."):
+            return c.Problem(c.GateFailure.FAILED)
+        return None if key == "unknown" else c.ProjectLabel(key)
+    except (TypeError, ValueError):
+        return c.Problem(c.GateFailure.FAILED)
 
 
 def _row(change, label, project, fact, key, **kwargs):
@@ -104,7 +120,8 @@ class Scope:
         self.directory = getattr(change.args, "_repo_spelling", change.root)
         core = change.core
         self.aliases = aliases
-        self.project = project
+        self.problem = None
+        self.project = project = self._project(project)
         self.conflicts = []
         self.possible = []
         self.uncertain = []
@@ -120,9 +137,9 @@ class Scope:
                 policy = core._project_options(change.root).get("Repo-name")
             except core._policy_module.PolicyReadError:
                 policy = None
-            if policy:
-                self.verified.add(core._alias_repo(policy, aliases))
-        names = tuple(sorted(k for k, v in aliases.items() if v == project))
+            if policy and (name := self._project(core._alias_repo(policy, aliases))):
+                self.verified.add(name)
+        names = tuple(sorted(name for k, v in aliases.items() if project and v == project and (name := self._project(k))))
         if names:
             self.verified.add(project)
         if linked_ref:
@@ -137,20 +154,39 @@ class Scope:
         self.head = None
         self.lineages = {}
 
+    def _project(self, raw):
+        label = project_label(self.change.core, raw)
+        if isinstance(label, c.Problem):
+            self.problem = label
+            return None
+        return label
+
+    def _candidate(self, row):
+        change, core = self.change, self.change.core
+        label = row.get("ref")
+        project = project_label(core, row.get("repo"))
+        key = change.historical_key(row)
+        namespace = None
+        if key and key[0] in ("local", "legacy"):
+            namespace = project_label(core, key[1])
+            key = (key[0], namespace, key[2]) if isinstance(namespace, str) else None
+        problem = next((v for v in (project, namespace) if isinstance(v, c.Problem)), None)
+        if problem:
+            project = None
+        facts = _row(change, label if isinstance(label, str) else "", project, row.get("ref_identity"), key)
+        if problem and not set(self.request.keys).isdisjoint(facts.keys):
+            self.problem = problem
+        return facts
+
     def compare(self, row):
         marker = id(row)
         if marker in self.identities and self.identities[marker][0] is row:
             return self.identities[marker][1]
         change, core = self.change, self.change.core
-        label = row.get("ref")
-        project = row.get("repo")
-        if not isinstance(project, str):
-            project = None
-        facts = _row(change, label if isinstance(label, str) else "", project, row.get("ref_identity"),
-                     change.historical_key(row))
+        facts = self._candidate(row)
+        project = facts.project
         if (project != self.project and change.explicit and not set(self.request.keys).isdisjoint(facts.keys)
                 and row.get("event") in ("review-round", "review-cap")):
-            from dataclasses import replace
             if self.head is None:
                 self.head = core._review_commit(change.root, "HEAD") or ""
             pair = (row.get("base"), row.get("head"))
@@ -235,8 +271,7 @@ class Scope:
             if self.head is None:
                 self.head = core._review_commit(self.change.root, "HEAD") or ""
             if anchor == self.head:
-                fact = _row(self.change, row.get("ref") or "", None, row.get("ref_identity"),
-                            self.change.historical_key(row))
+                fact = replace(self._candidate(row), project=None)
                 result = same_item(c.Request(self.request), c.Candidate(fact))
                 return counts(result, legacy)
         return False
@@ -267,6 +302,9 @@ class Scope:
         return answer
 
     def conflict(self):
+        if self.problem:
+            self.change.args._identity_stop = True
+            return "replace the invalid project label in the request or ledger with a single-line project basename and retry"
         if self.conflicts:
             self.change.args._identity_stop = True
             reason = min((item.reason for item in self.conflicts), key=lambda r: (r.requested, r.recorded))
@@ -300,6 +338,7 @@ class Scope:
         if self.verified:
             print("verified projects: " + ", ".join(map(shlex.quote, sorted(self.verified))))
         command = ["land-check", *(["--plan"] if a.plan else []), "--repo", self.directory]
+        foreign = foreign and bool(self.project)
         prefix = "" if foreign else "name the canonical project and "
         project = shlex.quote(self.project) if foreign else '"$CANONICAL_PROJECT"'
         args = ["--ref", self.change.core._refs.strip_url_credentials(self.change.raw), "--risk", a.risk]
