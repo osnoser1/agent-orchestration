@@ -1,6 +1,7 @@
 """Finite identity oracle. Keep the first reduced CLI counterexamples in gate-budget/stories.json."""
 from dataclasses import replace
 import itertools
+import os
 from pathlib import Path
 import random
 import sys
@@ -19,8 +20,11 @@ def samples():
     axes = (("checkout", "other", "wt-abc"), ("none", "verified", "unrelated"),
             ("both", "base", "unrelated", "unavailable", "rebased"), LAYOUTS,
             ("raw", "clean", "typed"), ("checkout", "wt-abc"))
-    values = list(itertools.product(*axes))
-    random.Random(SEED).shuffle(values)
+    if os.getenv("AO_CONCURRENCY_TIER", "pr") in ("nightly", "weekly"):
+        values = itertools.product(*axes)
+    else:
+        rng = random.Random(SEED)
+        values = (tuple(rng.choice(axis) for axis in axes) for _ in range(32))
     for label, alias, lineage, layout, spelling, directory in values:
         verified = alias == "verified"
         aliases = ("checkout", label) if verified else ("unrelated",) if alias == "unrelated" else ()

@@ -1,15 +1,20 @@
 """Replay #910 with isolated repositories and frozen f55854e0 receipts."""
+from functools import cache
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from tests._isolation import isolate_module, run_orch
+from tests._orch_test_support import ORCH, orch
 from tools import behaviour as b
+
+setUpModule = isolate_module
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests/fixtures/gate-budget"
@@ -34,7 +39,7 @@ def history(rows, case, local, ref):
             elif case.startswith("missing"):
                 row["ref_identity"] = dict(version=1, kind="unverified", claim=ref, item_id="41")
             elif local and case.startswith(("diff", "samelabel")):
-                row["ref_identity"]["namespace"] = "other"
+                row["ref_identity"] = dict(row["ref_identity"], namespace="other")
             elif not local and case.startswith(("proof", "samelabel")):
                 path = "test/checkout"
                 if case.startswith("samelabel"):
@@ -62,11 +67,10 @@ class BudgetStories(unittest.TestCase):
     def invoke(self, command, ref, code):
         argv = shlex.split(command) + ["--ref", ref, "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"]
         before = self.ledger.read_bytes() if self.ledger.exists() else b""
-        proc = subprocess.run([sys.executable, "-I", str(ROOT / b.SKILL_PATH / "scripts/orch.py"), *argv],
-                              cwd=self.ws, env=self.env, text=True, capture_output=True, timeout=30)
+        status, output = run_orch(orch, ORCH, argv, self.ws, self.env)
         rc, action = code.split("/")
-        out = proc.stdout.strip()
-        self.assertEqual(proc.returncode, int(rc), (argv, out, proc.stderr))
+        out = output.strip()
+        self.assertEqual(status, int(rc), (argv, out))
         last = out.splitlines()[-1]
         if action in ("N", "NP", "F"):
             prefix = "hold landing; "
@@ -137,8 +141,8 @@ class BudgetStories(unittest.TestCase):
                             f"--run-id r2 --result findings {E}", ref, "0/79" if family in ("Fk", "D") else "0/2")
         final = self.names["F"]
         fixture = FIX / (("D" if family == "Fk" else family) + ".jsonl")
-        source = fixture.read_text()
-        self.assertEqual(json.loads(source.splitlines()[7])["head"], final)
+        source = tuple(map(json.loads, fixture.read_text().splitlines()))
+        self.assertEqual(source[7]["head"], final)
         git("checkout", "-q", "--detach", head)
         self.ledger.write_bytes(first)
         self.invoke(f"{r1} clean {E}", ref, "0/41")
@@ -150,7 +154,16 @@ class BudgetStories(unittest.TestCase):
         for case in ("pre0", "pre1"):
             self.ledger.write_bytes(clean)
             self.invoke(land + (" --plan" if case == "pre1" else ""), ref, STORIES[case]["expect"].split()[LAYOUTS.index(layout)])
-        self.probes(layout, git, base, final, source, ref, local, land, root)
+        # Only the external ledger changes between probes of one checkout.
+        # Read Git for real on the first query of each snapshot, including after rebases.
+        snapshot = cache(orch._git)
+
+        def move(*args):
+            snapshot.cache_clear()
+            return git(*args)
+
+        with patch.object(orch, "_git", snapshot):
+            self.probes(layout, move, base, final, source, ref, local, land, root)
 
     def probes(self, layout, git, base, final, source, ref, local, land, root):
         git("checkout", "-q", "--detach", final)
@@ -167,7 +180,7 @@ class BudgetStories(unittest.TestCase):
                 base, final, rebased = tip, git("rev-parse", "HEAD"), True
             with self.subTest(layout=layout, case=case):
                 target = TYPED if not local and case.startswith(("proof", "missing", "samelabel")) else ref
-                rows = history(list(map(json.loads, source.splitlines())), case, local, ref)
+                rows = history([row.copy() for row in source], case, local, ref)
                 if case == "xClean":
                     rows[-1]["result"] = "clean"
                     git("checkout", "-q", self.names["H2"])
@@ -208,17 +221,16 @@ class BudgetStories(unittest.TestCase):
             checkout = ws / "Example Project"
             self.env = dict(HOME=folder, PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1")
             subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=self.env)
-            args = [sys.executable, "-I", str(ROOT / b.SKILL_PATH / "scripts/orch.py"),
-                    "review-round", "--repo-dir", checkout.name, "--ref", "EX-7", "--result", "clean",
+            args = ["review-round", "--repo-dir", checkout.name, "--ref", "EX-7", "--result", "clean",
                     "--ledger", "history.jsonl", "--run-id"]
             ledger = ws / "history.jsonl"
-            subprocess.run([*args, "initial"], cwd=ws, env=self.env, check=True, capture_output=True)
+            status, output = run_orch(orch, ORCH, [*args, "initial"], ws, self.env)
+            self.assertEqual(status, 0, output)
             before = ledger.read_bytes()
-            proc = subprocess.run([*args, "next", "--repo-name", "other"], cwd=ws, env=self.env,
-                                  text=True, capture_output=True)
+            status, output = run_orch(orch, ORCH, [*args, "next", "--repo-name", "other"], ws, self.env)
             self.assertEqual(ledger.read_bytes(), before)
-            self.assertEqual(proc.returncode, 3, proc.stdout)
-            self.assertEqual(proc.stdout.splitlines()[-1],
+            self.assertEqual(status, 3, output)
+            self.assertEqual(output.splitlines()[-1],
                              "action: ask the owner to decide whether to map other to 'Example Project' "
                              "in preferences.ledger.repo_aliases")
 
