@@ -293,6 +293,51 @@ Aliases start with a letter or digit and may also contain dots, underscores
 and hyphens. All point to one launcher. If you also set `"bin": "tools"`,
 the map must include `"tools": "bin/tools"`.
 
+Every field below is optional. A manifest without them packs the same
+tarballs as before. A field with a bad value fails before any npm call.
+
+| Where | Key | Meaning |
+| --- | --- | --- |
+| `wrapper` | `aliasLaunchers` | `true` packs one launcher file per alias. Default `false`. |
+| `wrapper` | `exports` | A string or object copied to the wrapper's `package.json`. |
+| `wrapper` | `extraFiles` | Files and directories copied into the wrapper. |
+| top level | `license` | SPDX expression written to every package's `package.json`. |
+| top level | `licenseFile` | File copied as `LICENSE` into every package. |
+
+**Per-alias launchers.** pnpm shims hide `argv[0]` but run the target file,
+so one shared launcher cannot tell which alias ran. With
+`"aliasLaunchers": true`, set `bin` to the primary alias and map every alias
+to its own path: `"bins": {"tools": "bin/tools", "other": "bin/other"}`.
+Supply one launcher at `bin/<primary>` in the consumer and in each
+platform directory. Packing copies the wrapper's launcher, bytes and mode,
+to `bin/<alias>` for every alias, so the launcher can read its own file name
+(`path.basename(__filename)`). Platform packages keep only `bin/<primary>`.
+Alias names must differ ignoring case. The release asset check compares
+that same `bin/<primary>` file.
+
+**`exports`.** Every string target starts with `./`, stays inside the
+package and has no `..`, `.` or `node_modules` segment or backslash. Keys are
+all subpaths (`.` or `./x`) or all conditions (no leading dot), as Node
+requires. A target without `*` must exist in the staged wrapper
+(`./package.json` always does).
+
+**`extraFiles`.** A list of relative POSIX paths under the manifest's
+directory, files or directories, copied to the same path in the wrapper
+only. Paths reject absolute roots, `..`, `.` and empty segments, backslashes,
+duplicates and nesting inside another entry, `package.json`, `bin/` and (with
+`includeDist`) `dist/`. Symlinks and special files are rejected anywhere in
+the copied tree and in the path leading to it. The tarball check still
+compares the pack record with every staged file.
+
+**`license` and `licenseFile`.** `license` allows letters, digits and
+`. + ( ) -` with spaces, up to 100 characters. `licenseFile` follows the
+`extraFiles` path rules and must be a regular file. It becomes `LICENSE`
+in every platform package and in the wrapper, unless `extraFiles` already
+lists `LICENSE`. Reservation packages ignore all of these fields.
+
+For a worked example see
+[the three-alias fixture](../tests/fixtures/npm_aliases/packages.json).
+
 Stage the build beside the manifest before calling `check` or
 `release --dry-run`. For this example supply the executable `bin/tools`
 POSIX shell launcher and one executable per target under

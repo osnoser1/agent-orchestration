@@ -1,0 +1,106 @@
+{
+  "wrapper": {
+    "name": "@example/aliases",
+    "bin": "alpha",
+    "bins": {
+      "alpha": "bin/alpha",
+      "beta": "bin/beta",
+      "gamma": "bin/gamma"
+    },
+    "aliasLaunchers": true,
+    "exports": {
+      "./launcher": "./bin/alpha",
+      "./skills/*": "./skills/*",
+      "./package.json": "./package.json"
+    },
+    "extraFiles": [
+      "README.md",
+      "LICENSE",
+      "skills"
+    ]
+  },
+  "platforms": [
+    {
+      "name": "@example/aliases-linux-x64-gnu",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "libc": [
+        "glibc"
+      ]
+    },
+    {
+      "name": "@example/aliases-linux-x64-musl",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "x64"
+      ],
+      "libc": [
+        "musl"
+      ]
+    },
+    {
+      "name": "@example/aliases-linux-arm64-gnu",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "libc": [
+        "glibc"
+      ]
+    },
+    {
+      "name": "@example/aliases-linux-arm64-musl",
+      "os": [
+        "linux"
+      ],
+      "cpu": [
+        "arm64"
+      ],
+      "libc": [
+        "musl"
+      ]
+    },
+    {
+      "name": "@example/aliases-darwin-arm64",
+      "os": [
+        "darwin"
+      ],
+      "cpu": [
+        "arm64"
+      ]
+    },
+    {
+      "name": "@example/aliases-darwin-x64",
+      "os": [
+        "darwin"
+      ],
+      "cpu": [
+        "x64"
+      ]
+    }
+  ],
+  "trusted_publisher": {
+    "repository": "example/aliases",
+    "file": "aliases-release.yml",
+    "environment": "aliases-release",
+    "branch": "main"
+  },
+  "registry": "http://127.0.0.1:4873/",
+  "reservation_max_age_hours": 36,
+  "placeholder": {
+    "version": "0.0.0",
+    "tag": "latest"
+  },
+  "tag_prefix": "aliases-v*",
+  "enable_switch": "ALIASES_PUBLISH",
+  "license": "MIT OR Apache-2.0",
+  "licenseFile": "legal/LICENSE.txt"
+}

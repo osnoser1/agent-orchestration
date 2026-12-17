@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Each alias is its own copy of this file, so the file name says which alias ran.
+console.log(require("path").basename(__filename));
