@@ -16,6 +16,8 @@ Pass the printed `rule:` as `--surface-rule` to `select` or to the manual log co
 
 ## Quota recovery: switch in place, new child, or scheduled resume
 
+Install scheduled agent tasks only when the user explicitly asks. Remove a T3 task with `delete_scheduled_task`; for other harnesses, use their scheduler removal control. For timers and cron entries, see [Codex CLI scheduling](codex-scheduling.md).
+
 When a running child (implementer or reviewer) hits a quota limit, follow this exact decision order (no overlap):
 
 1. **Record and re-select**: run `scripts/orch.py exhaust <provider> "<error>" --ref <ref>` with the original selection arguments and follow its `action:` line. Apply the [quota scope](quota-errors.md#reactive-error-parsing-scriptsorchpy-exhaust) and log `--outcome quota`. On `queue only this step`, use [Deferred launch](supervision.md#deferred-launch).
@@ -24,7 +26,7 @@ When a running child (implementer or reviewer) hits a quota limit, follow this e
    - If the child is idle, send one short message (passing an idempotency key derived from the child's last observed turn/message ID when supported, `references/supervision.md`): `"continue from where you stopped; re-run any interrupted command in the foreground"`.
    Log the continuation selection (`scripts/orch.py log --event select`).
 3. **Candidate exists and harness cannot switch model in place**: [confirm the old child stopped](supervision.md#confirm-stop-before-replacement), then start a new child on the same `surface` with the original brief plus partial results (branch/commit/worktree and last completed step) and log the continuation selection.
-4. **No usable candidate (`exhaust`/`select` exits `4`), a `STAGE` plan for a child already past preparation, or a `stage` Phase 2 double check**: emergency and pay-per-use models stay excluded until the one approval in `SKILL.md` Step 7. Keep one pending resume in `assets.yaml`: `exhaust … --ref <ref>` in step 1 already recorded it; otherwise record it with `orch.py followups --add --kind resume --ref <ref> --needs <tier> --after <earliest_reset + 2m> --on-recovery` (deduplicated per `ref`). If the harness supports delayed scheduling (see **Scheduled resume** below), schedule one resume at `earliest_reset + 2m` for the same child conversation and inform the user once; at wakeup it re-reads the child, derives the idempotency key from the turn observed then, and sends only while the child is idle. Without a scheduler, report the earliest reset time to the user. After verified recovery, [clear the follow-up](fallbacks.md#follow-up-kinds-and-due-rule).
+4. **No usable candidate (`exhaust`/`select` exits `4`), a `STAGE` plan for a child already past preparation, or a `stage` Phase 2 double check**: emergency and pay-per-use models stay excluded until the one approval in `SKILL.md` Step 7. Keep one pending resume in `assets.yaml`: `exhaust … --ref <ref>` in step 1 already recorded it; otherwise record it with `orch.py followups --add --kind resume --ref <ref> --needs <tier> --after <earliest_reset + 2m> --on-recovery` (deduplicated per `ref`). If the harness supports delayed scheduling (see **Scheduled resume** below), schedule one resume at `earliest_reset + 2m` for the same child conversation and inform the user once; at wakeup it re-reads the child, derives the idempotency key from the turn observed then, and sends only while the child is idle. Without an explicitly requested schedule, report the earliest reset time to the user. After verified recovery, [clear the follow-up](fallbacks.md#follow-up-kinds-and-due-rule).
 5. **Gate stop (`exhaust`/`select` exits `3`)**: follow the `action:` line. `ask the user once` (`ASK`, emergency, or pay-per-use under `ask`): ask once (`SKILL.md` Step 7) and apply the answer. `hold until` (`DEFER`): wait like step 4 using the time in the action. `rerun select without --fail-on-low`: do so, since a low pool never holds work (`references/selection.md`). `no usable model`: report it to the user.
 
 *Done when*: the lockout and outcome are logged, and the child is running on a usable model, waiting on one recorded `resume` follow-up with its wakeup scheduled (or its reset time reported), or waiting on the user's answer to one question.
@@ -84,6 +86,8 @@ Follow the final `action:`. The check uses the current spend approvals, records 
 *Done when*: the dispatch is verified, the mismatch action is applied, or the report records the verification gap.
 
 ## Harness matrix
+
+Schedule a task or install a timer only when the user explicitly asks. Remove a T3 task with `delete_scheduled_task`; see [Codex CLI scheduling](codex-scheduling.md) for timers and cron.
 
 | Harness | Discover | Delegate | New conversation | Service tier | Continue | Switch model in place | Scheduled resume | Cancel | Quota probe | Wait (over 1 min) | Quirks |
 |---|---|---|---|---|---|---|---|---|---|---|---|
