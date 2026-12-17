@@ -28,6 +28,7 @@ from .repo_markdown import (
 from .repo_added_comments import check_added_comments
 from .repo_hot_path import check_hot_path
 from .repo_lint import LIMITS, limits_for, line_count, load_config
+from .repo_suite_cpu import check_suite_cpu
 from .repo_versions import check_base, check_versions
 
 
@@ -257,6 +258,7 @@ def run_checks(root, base=None, run=sh, terms_file=None, *, merge_group=False):
         check_added_comments(root, report, base, run)
         check_line_headroom(root, report, base, run)
         if not any(error.startswith("version-git:") for error in report.errors):
+            check_suite_cpu(root, report, base, run)
             check_test_weights(root, report, base, run)
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)

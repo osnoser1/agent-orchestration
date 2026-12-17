@@ -368,6 +368,24 @@ def pr_self_test_cases():
     ]
 
 
+def suite_cpu_warning_scenario():
+    with tempfile.TemporaryDirectory(prefix="repo-suite-cpu-") as tmp:
+        write_fixture(tmp)
+        path = "tests/test_sample.py"
+        name = "test_sample.Sample.test_changed"
+        _write(tmp, path, "class Sample:\n    def test_changed(self): return 1\n")
+        _write(tmp, "tools/suite-weights.json", json.dumps({name: 6.5}))
+        _git_repo(tmp)
+        _edit(tmp, path, "return 1", "return 2")
+        lines = []
+        rc = cmd_check(tmp, "HEAD", out=lines.append)
+        summary = f"suite-cpu: +6.5 s (1 new/changed tests; heaviest: {name} 6.5 s)"
+        warning = next((line for line in lines if line.startswith("warning: suite-cpu:")), "")
+        if rc == 0 and summary in lines and "action: share a fixture" in warning and lines[-1].startswith("ok:"):
+            return "pass"
+        return "expected a suite CPU warning and a successful check decision"
+
+
 def headroom_self_tests():
     """Exercise the public check output with tracked and untracked fixture files."""
     for name, initial, changed, percent, expected in (
