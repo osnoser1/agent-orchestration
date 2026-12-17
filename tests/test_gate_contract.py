@@ -101,8 +101,9 @@ class ContractTests(unittest.TestCase):
                          c.Need(earlier))
 
     def test_blank_authority_cannot_close_work(self):
-        self.assertIsInstance(decide(replace(WORK, authority=""),
-                                     evidence=(replace(PROOF, authority=""),)), c.GateHold)
+        with self.assertRaises(ValueError):
+            replace(WORK, authority="")
+        self.assertIsInstance(decide(replace(WORK, key=replace(KEY, scope=()))), c.GateHold)
 
     def test_invalid_graph_holds_even_with_proof(self):
         other = replace(KEY, kind="coverage")
@@ -214,14 +215,33 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(core.combine(core.evaluate_gate(c.Operation.SELECT, restricted)).identity, CONFLICT)
         self.assertEqual(core.combine(core.evaluate_gate(c.Operation.LAND, facts)).rule, c.Rule.COVERAGE)
 
-    def test_answer_identifiers_reject_commands(self):
+    def test_answer_reasons_reject_commands(self):
         command = "python3 orch.py land --merge 1056"
-        for value, change in ((KEY, dict(kind=command)), (KEY, dict(scope=(command,))),
-                              (KEY, dict(origin=(command,))), (WORK, dict(authority=command)),
-                              (BASE.budget, dict(attempt=command)), (BASE.budget, dict(consumed=(command,))),
-                              (CONFLICT.reason, dict(recorded=command))):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                replace(value, **change)
+        for build in (c.Stop, c.Denied, c.Problem, c.GateHold,
+                      lambda value: replace(UNKNOWN, reason=value),
+                      lambda value: replace(BASE.budget, denial=value)):
+            with self.subTest(build=build), self.assertRaises(TypeError):
+                build(command)
+
+    def test_project_labels_round_trip_as_data(self):
+        for label in ("Example Project", "Team's project", 'Project "A"; beta'):
+            with self.subTest(label=label):
+                reason = c.LabelConflict("other", label)
+                hold = decide(controlling=(replace(CONFLICT, reason=reason),))
+                self.assertEqual((hold.identity.reason.requested, hold.identity.reason.recorded),
+                                 ("other", label))
+                self.assertIsInstance(reason.recorded, c.ProjectLabel)
+                self.assertEqual(c.Row(label, (label,)).project, label)
+                missing = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT, (label,))
+                self.assertEqual(decide(controlling=(missing,)).identity.verified_candidates, (label,))
+                self.assertEqual(replace(KEY, scope=(label,)).scope, (label,))
+
+    def test_empty_or_control_data_is_invalid(self):
+        for value in ("", "  ", "a\nb", "a\x00b", "x\x7f", "a\x85b"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                c.LabelConflict("other", value)
+            with self.assertRaises(ValueError):
+                c.Row("project", (value,))
 
     def test_request_and_candidate_are_directional(self):
         request = c.Request(c.Row("X", ("41",)))
