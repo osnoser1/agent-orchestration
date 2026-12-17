@@ -58,5 +58,15 @@
   "rnFRbShort": {"layout": "Dp", "ref": "#41", "expect": "3/29"},
   "xoRbAlias": {"layout": "P", "alias": "zzz", "expect": "3/29"},
   "rnFRbAlias": {"layout": "Pp", "alias": "zzz", "expect": "3/29"},
+  "xoRbOwner": {"layout": "D", "ref": "test/checkout#41", "expect": "3/29"},
+  "xoRbOwnerFk": {"layout": "Fk", "ref": "test/checkout#41", "expect": "3/29"},
+  "xoRbSlash": {"layout": "D", "ref": "forge.example/test/checkout/#41", "expect": "3/29"},
+  "xoRbScp": {"layout": "M", "ref": "git@forge.example:test/checkout#41", "expect": "3/29"},
+  "xoRbPort": {"layout": "D", "ref": "forge.example:443/test/checkout#41", "expect": "3/29"},
+  "xoRbFqdn": {"layout": "D", "ref": "https://forge.example./test/checkout/pull/41", "expect": "3/29"},
+  "xoRbWide": {"layout": "D", "ref": "ｆｏｒｇｅ.example/test/checkout#41", "expect": "3/29"},
+  "xoRbHist": {"layout": "D", "history": ["test-checkout#41", "test/checkout"], "expect": "3/29"},
+  "rnFRbOwner": {"layout": "Dp", "ref": "test/checkout#41", "expect": "3/29"},
+  "rnFRbHist": {"layout": "Dp", "history": ["test-checkout#41", "test/checkout"], "expect": "3/29"},
   "Example Project": {"layout": "spaces", "expect": "3/29"}
 }

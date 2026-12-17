@@ -28,6 +28,10 @@ CLEAR = c.Verified()
 BASE = c.Evaluation(budget.evaluate_budget(c.Spend(1, 3)), CLEAR, CLEAR, CLEAR, CLEAR)
 
 
+class DerivedEvidence(c.GateEvidence):
+    __slots__ = ()
+
+
 def decide(*work, evidence=(), **changes):
     return core._combine(replace(BASE, coverage=c.Verified(work), **changes), evidence)
 
@@ -80,7 +84,7 @@ class ContractTests(unittest.TestCase):
         for operation in c.Operation:
             self.assertEqual(core.combine(operation, facts), c.Need(WORK))
             self.assertEqual(core.combine(operation, facts, (PROOF,)), c.Continue())
-            for evidence in ((fake,), [PROOF], (PROOF, fake)):
+            for evidence in ((fake,), [PROOF], (PROOF, fake), (DerivedEvidence(KEY, "reviewer", SAME),)):
                 with self.subTest(operation=operation, evidence=evidence), self.assertRaises(TypeError):
                     core.combine(operation, facts, evidence)
 

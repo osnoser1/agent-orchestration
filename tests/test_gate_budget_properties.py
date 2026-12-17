@@ -20,8 +20,23 @@ LAYOUTS = ("P", "M", "Fk", "D", "Pp", "Dp", "Mp")
 
 AXES = (("checkout", "other", "wt-abc"), ("none", "verified", "unrelated"),
         ("rebased", "both", "base", "unrelated", "unavailable"), LAYOUTS,
-        ("raw", "clean", "typed", "short", "host", "path"), ("checkout", "wt-abc"))
+        ("raw", "clean", "typed", "short", "host", "path", "unqualified"), ("checkout", "wt-abc"))
 REPO = "forge.example/test/checkout"
+
+
+def mutations():
+    """Equivalent spellings of REPO that #908 cannot qualify, or qualifies under another authority.
+
+    One mutation per component: separators, case, Unicode confusables, port and suffixes.
+    """
+    host, path = REPO.split("/", 1)
+    hosts = (host.upper(), host + ".", host + ":443", "\uff46\uff4f\uff52\uff47\uff45.example",
+             host.replace("a", "\u0430"), host.replace("e", "\u0131", 1))
+    paths = (path + "/", path.replace("/", "//"), "./" + path, path + ".git/", path.upper(),
+             path.replace("c", "\u0441", 1), path.replace("k", "\u212a"), path.replace("t", "\u00df", 1),
+             path.upper().replace("T", "\u1e9e", 1))
+    return (*(f"{h}/{path}" for h in hosts), *(f"{host}/{p}" for p in paths),
+            f"git@{host}:{path}", path, f"https://{host}./{path}/pull/41", f"https://{host}:8443/{path}/pull/41")
 
 
 def samples():
@@ -32,7 +47,8 @@ def samples():
     for _ in range(32):
         yield tuple(rng.choice(axis) for axis in AXES)
     for layout, spelling in (("P", "clean"), ("Pp", "raw"), ("D", "short"), ("Dp", "host"),
-                             ("D", "path"), ("M", "typed"), ("Fk", "raw")):
+                             ("D", "path"), ("M", "typed"), ("Fk", "raw"), ("D", "unqualified"),
+                             ("Fk", "unqualified"), ("M", "unqualified"), ("Dp", "unqualified")):
         for label, alias in (("other", "none"), ("wt-abc", "unrelated"), ("other", "verified")):
             yield label, alias, "rebased", layout, spelling, "wt-abc" if layout.endswith("p") else "checkout"
 
@@ -52,20 +68,17 @@ def shrink(values, fails):
 def classify(values):
     label, alias, lineage, layout, spelling, directory = values
     local = layout.startswith("P")
-    raw = {"clean": orch._clean_ref(REPO+"#41"), "typed": f"https://{REPO}/pull/41",
-           "short": "#41", "host": "Forge.Example/test/checkout#41",
-           "path": "forge.example/test/Checkout#41"}.get(spelling, REPO+"#41")
-    if local:
-        raw = "./EX-7" if spelling == "clean" else "EX-7"
     mapping = {"checkout": label} if alias == "verified" and label != "checkout" else (
         {"zzz": label} if alias == "unrelated" else {})
     aliases = orch._repo_aliases({"preferences": {"ledger": {"repo_aliases": mapping}}})
-    args = Namespace(cmd="select", repo_dir=directory, repo=label, ref=raw)
-    change = orch._refs.Change(orch, args)
-    change.remotes = {"M": {REPO}, "Fk": {"forge.example/fork/checkout"}}.get(layout.rstrip("p"), set())
-    change.corrections = {}
+    remotes = {"M": {REPO}, "Fk": {"forge.example/fork/checkout"}}.get(layout.rstrip("p"), set())
     different = label != "checkout" and alias != "verified"
     a, b, tip = ("a"*40, "b"*40, "c"*40)
+
+    def request(raw):
+        change = orch._refs.Change(orch, Namespace(cmd="select", repo_dir=directory, repo=label, ref=raw))
+        change.remotes, change.corrections = remotes, {}
+        return scope.Scope(change, label, aliases)
 
     def commit(root, ref):
         return None if lineage == "unavailable" else tip if ref == "HEAD" else ref
@@ -74,25 +87,29 @@ def classify(values):
         return (0 if lineage == "both" or (lineage == "base" and args[-1] == b) else 1), ""
 
     with patch.object(orch, "_project_options", lambda root: {}), patch.object(orch, "_review_commit", commit), patch.object(orch, "_git", git):
-        current = scope.Scope(change, label, aliases)
         row = dict(event="review-round", ref="EX-7", repo="checkout", base=a, head=b)
         if local:
+            current = request("./EX-7" if spelling == "clean" else "EX-7")
             for ns, item in itertools.product(("checkout", "separate"), ("EX-7", "EX-8")):
                 fact = orch._refs.resolve_ref(orch, item, ns, ())
                 expected = ("distinct" if item != "EX-7" else "conflict" if different else
                             "same" if ns == "checkout" else "distinct")
                 yield current, dict(row, ref=item, ref_identity=fact), expected
             return
+        if spelling == "unqualified":
+            yield from unqualified(request, row, different, layout.startswith("M"), remotes)
+            return
+        current = request({"clean": orch._clean_ref(REPO+"#41"), "typed": f"https://{REPO}/pull/41",
+                           "short": "#41", "host": "Forge.Example/test/checkout#41",
+                           "path": "forge.example/test/Checkout#41"}.get(spelling, REPO+"#41"))
         proven = layout.startswith("M") and spelling in ("raw", "host", "typed")
-        for host, path, proof in itertools.product(("forge.example", "else.org", ""),
-                                                   ("test/checkout", "fork/repo", ""), (False, True)):
-            proof = proof and bool(host and path)
+        requested = "test/Checkout" if spelling == "path" else "test/checkout"
+        for host, path, proof, fact in claims():
             name = host + "/" + path if path else host
-            fact = (orch._refs.resolve_ref(orch, f"https://{name}/pull/41", "checkout", {name}) if proof else
-                    dict(version=1, kind="unverified", claim=name, item_id="41"))
             equal = name == REPO and spelling in ("raw", "host", "typed")
-            plausible = ((spelling in ("short", "clean")) != (not host or not path) or
-                         (spelling == "path" and name == REPO))
+            # Partial claims, authority spellings and case variants can deny, never prove distinct.
+            plausible = (spelling in ("short", "clean") or not host or not path
+                         or path.casefold() == requested.casefold()) and not (proven and proof)
             if different and (equal or lineage == "both" or plausible):
                 expected = "conflict"
             elif different or (proven and proof and not equal):
@@ -104,6 +121,39 @@ def classify(values):
             yield current, dict(row, ref=orch._clean_ref(name+"#41"), ref_identity=fact), expected
 
 
+def claims():
+    for host, path, proof in itertools.product(("forge.example", "else.org", ""),
+                                               ("test/checkout", "fork/repo", ""), (False, True)):
+        proof = proof and bool(host and path)
+        name = host + "/" + path if path else host
+        yield host, path, proof, (orch._refs.resolve_ref(orch, f"https://{name}/pull/41", "checkout", {name}) if proof else
+                                  dict(version=1, kind="unverified", claim=name, item_id="41"))
+
+
+def unqualified(request, row, different, fetched, remotes):
+    """A spelling of REPO is never distinct from REPO's path or a partial claim, in both directions.
+
+    Distinct needs both rows verified (only the fetch remote in M verifies a request and only a
+    recorded proof verifies a candidate) or, under another label, a claim naming another path.
+    """
+    def allowed(verified, elsewhere=False):
+        return {"conflict" if different else "unresolved", *(("distinct",) if verified or different and elsewhere else ())}
+
+    canonical = request(REPO + "#41")
+    for spelt in mutations():
+        raw = spelt if "://" in spelt else spelt + "#41"
+        current = request(raw)
+        for host, path, proof, fact in claims():
+            name = host + "/" + path if path else host
+            elsewhere = bool(host and path) and path.casefold() != REPO.split("/", 1)[1]
+            yield current, dict(row, ref=orch._clean_ref(name+"#41"), ref_identity=fact), allowed(fetched and proof, elsewhere)
+        recorded = dict(row, ref=orch._clean_ref(raw))
+        yield canonical, recorded, allowed(False)
+        yield canonical, dict(recorded, ref_identity=orch._refs.resolve_ref(orch, raw, "checkout", remotes)), allowed(False)
+        if "://" not in spelt:
+            yield canonical, dict(recorded, ref_identity=dict(version=1, kind="unverified", claim=spelt, item_id="41")), allowed(False)
+
+
 class IdentityProperties(unittest.TestCase):
     def test_cross_product(self):
         cells = set()
@@ -112,8 +162,9 @@ class IdentityProperties(unittest.TestCase):
             for current, row, expected in classify(values):
                 identity = current.compare(row)
                 actual = "conflict" if isinstance(identity.reason, c.LabelConflict) else identity.relation.value
-                if actual != expected:
-                    return row, expected, actual
+                if actual not in ({expected} if isinstance(expected, str) else expected):
+                    return current.change.raw, row, expected, actual
+                expected = actual
                 for legacy in (False, True):
                     count = expected == "same" or (expected in ("conflict", "unresolved") and legacy)
                     for axis, want, got in (("count", count, scope.counts(identity, legacy)),
@@ -145,6 +196,16 @@ class IdentityProperties(unittest.TestCase):
             label = f"https://{prior}/pull/41"
             fact = orch._refs.resolve_ref(orch, label, "checkout", {prior})
             self.assertEqual(current.compare(dict(repo="checkout", ref=label, ref_identity=fact)), expected)
+
+    def test_linked_issue_reader_counts_only_this_project(self):
+        change = orch._refs.Change(orch, Namespace(cmd="land-check", repo="checkout", ref=REPO+"#41"))
+        change.remotes, change.corrections = set(), {}
+        linked = scope.Scope(change, "checkout", {}, REPO+"#7")
+        row = dict(event="implementation", ref=orch._clean_ref(REPO+"#7"),
+                   ref_identity=dict(version=1, kind="unverified", claim=REPO, item_id="7"))
+        self.assertEqual(linked.compare(row).reason, c.Reason.MISSING_PROJECT)
+        self.assertFalse(linked.match(row, True, "linked-issue"))
+        self.assertTrue(linked.match(dict(row, repo="checkout"), True, "linked-issue"))
 
     def test_legacy_short_item_key(self):
         change = orch._refs.Change(orch, Namespace(cmd="select", repo="checkout", ref=REPO+"#41"))

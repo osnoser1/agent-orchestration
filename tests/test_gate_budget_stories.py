@@ -183,6 +183,11 @@ class BudgetStories(unittest.TestCase):
             with self.subTest(layout=layout, case=case):
                 target = TYPED if not local and case.startswith(("proof", "missing", "samelabel")) else ref
                 rows = history([row.copy() for row in source], case, local, ref)
+                if "history" in spec:
+                    # History recorded in a spelling #908 cannot qualify.
+                    label, claim = spec["history"]
+                    for row in rows:
+                        row.update(ref=label, ref_identity=dict(row["ref_identity"], claim=claim))
                 if case == "xClean":
                     rows[-1]["result"] = "clean"
                     git("checkout", "-q", self.names["H2"])
