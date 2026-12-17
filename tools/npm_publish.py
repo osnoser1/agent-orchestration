@@ -163,6 +163,22 @@ def check_latest(npm, name, version):
         raise Hold(f"{name}@{version} would move latest back from {values[0]}", inspect)
 
 
+def publish_error_message(result, code):
+    try:
+        summary = json.loads(result.stdout)["error"]["summary"]
+    except (ValueError, KeyError, TypeError):
+        summary = None
+    if isinstance(summary, str) and summary.strip():
+        return summary.strip().splitlines()[0]
+    stderr = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr or "")
+    if code == "E401":
+        match = re.search(r"(?m)^npm error code E401\nnpm error (?!Log files)(.+)", stderr)
+    else:
+        label = {"E403": "403", "E404": "404", "E409": "409", "ENEEDAUTH": "need auth"}.get(code)
+        match = re.search(rf"(?m)^npm error {label} (.+)", stderr) if label else None
+    return match[1] if match else ""
+
+
 def publish_batch(npm, batch, version, retry, options, timeout):
     reserved = version == OIDC_MARKER
     tag = "reserved" if reserved else "latest"
@@ -174,26 +190,34 @@ def publish_batch(npm, batch, version, retry, options, timeout):
     def visible(name, remaining):
         return verified(npm, name, batch[name][1], version, remaining)
 
-    def wait(names):
-        wait_for_registry(names, timeout, retry, visible)
-
     if not reserved and missing and missing[0] == next(iter(batch)):
         missing.append(missing.pop(0))
+    publish_error = ""
     for name in missing:
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
                               "--ignore-scripts", "--tag", tag, "--no-dry-run")
         result = npm.read(command)
-        code = error_code(result) if result.returncode else None
-        if result.returncode and code != "E409" and (reserved or code != "E403"):
-            if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
-                renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
-                wait_for_registry([name], timeout, retry, visible, absent=renew)
-                continue
-            raise npm_failure(result, f"publish failed for {name}", retry)
-        if not reserved or result.returncode:
-            wait([name])
+        if not result.returncode:
+            if not reserved:
+                wait_for_registry([name], timeout, retry, visible, publish_error=publish_error)
+            continue
+        code = error_code(result)
+        message = publish_error_message(result, code)
+        publish_error = " | ".join(part for part in (f"npm error code {code}" if code else "", message) if part)
+        if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
+            renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+            wait_for_registry([name], timeout, retry, visible, absent=renew, publish_error=publish_error)
+            continue
+        conflict = code == "E409" or (
+            code == "E403" and re.match(
+                r"(?:403 Forbidden - PUT \S+ - )?(?:you )?cannot publish over the previously published "
+                r"version(?:\(s\)|s)?(?=[:.\s]|$)", message, re.IGNORECASE)
+        )
+        if not conflict:
+            raise npm_failure(result, f"publish failed for {name}", retry, message=message if code == "E403" else "")
+        wait_for_registry([name], timeout, retry, visible, publish_error=publish_error)
     if reserved:
-        wait(batch)
+        wait_for_registry(batch, timeout, retry, visible, publish_error=publish_error)
     for name, (_, digest) in batch.items():
         print(f"verified: {name}@{version} {tag} provenance {digest}")
 

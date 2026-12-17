@@ -95,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
                 "name": self.key, "_id": self.key, "_rev": "1", "time": {}, "versions": {}, "dist-tags": {}})
             version, record = next(iter(body["versions"].items()))
             if version in doc["versions"]:
-                return self.respond({"error": "duplicate"}, self.server.duplicate_status)
+                return self.respond({"error": f"cannot publish over the previously published version(s): {version}"},
+                                    self.server.duplicate_status)
             if version != "0.0.0":
                 record["dist"]["attestations"] = {"provenance": {"predicateType": "https://slsa.dev/provenance/v1"}}
             doc["versions"][version] = record

@@ -29,7 +29,9 @@ class PackCases:
         self.writes = []
         self.reads = []
         self.dry_packs = []
+        self.lock = Path(self.enterContext(TemporaryDirectory())) / "orchestration-release.lock"
         self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="123", AO_NPM_PUBLISH="",
+                                     AO_NPM_RELEASE_LOCK=str(self.lock),
                                      GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
                                      GITHUB_REPOSITORY="swarm-ax/agent-orchestration"))
         self.enterContext(patch.object(publish.NpmCommand, "read", side_effect=self.npm))
@@ -270,7 +272,7 @@ class PublishTests(PackCases, unittest.TestCase):
             lock = load.return_value._file_lock
             lock.return_value = contextlib.nullcontext(False)
             self.assertIn("gh run rerun 123", self.invoke(expected=1)[-1])
-            self.assertEqual(lock.call_args.args[0].name, "orchestration-release.lock")
+            self.assertEqual(lock.call_args.args[0], self.lock)
             self.assertFalse(self.reads or self.writes)
 
     def test_custom_refs(self):

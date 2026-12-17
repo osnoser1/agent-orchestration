@@ -22,6 +22,7 @@ class ReleaseTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, dict(
             HOME=str(home), PATH=os.environ["PATH"], npm_config_fetch_retries="0",
             XDG_STATE_HOME=str(home / "state"), GIT_CEILING_DIRECTORIES=str(home.resolve().parent),
+            AO_NPM_RELEASE_LOCK=str(home / "release.lock"),
             GITHUB_REF="refs/tags/tools-v1.2.3", GITHUB_REPOSITORY="example/tools",
             GITHUB_EVENT_NAME="release", TOOLS_PUBLISH="1"), clear=True))
         (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
@@ -48,8 +49,13 @@ class ReleaseTests(unittest.TestCase):
             return argv
 
         self.enterContext(patch.object(bootstrap.NpmCommand, "command", command))
-        self.sleep = self.enterContext(patch.object(bootstrap, "sleep"))
+        self.now = 0
+        self.enterContext(patch.object(bootstrap, "monotonic", side_effect=lambda: self.now))
+        self.sleep = self.enterContext(patch.object(bootstrap, "sleep", side_effect=self.advance))
         self.enterContext(contextlib.chdir(home))
+
+    def advance(self, seconds):
+        self.now += seconds
 
     def invoke(self, mode="release", failure=None):
         if mode == "reserved":
@@ -90,6 +96,39 @@ class ReleaseTests(unittest.TestCase):
         self.registry.conflict = True
         self.invoke()
         self.assertEqual(self.registry.published, self.names)
+
+    def test_release_authorization_forbidden_fails_without_readback(self):
+        message = "You do not have permission to publish this package"
+
+        def deny(handler):
+            handler.body()
+            handler.respond({"error": message + "\nExtra registry details"}, 403)
+
+        with patch.object(Handler, "do_PUT", deny), patch.object(
+                publish, "wait_for_registry", wraps=publish.wait_for_registry) as wait:
+            out = self.invoke(failure="publish failed")
+        self.assertIn("npm error code E403", out)
+        self.assertIn(message, out)
+        self.assertNotIn("Extra registry details", out)
+        wait.assert_not_called()
+        self.sleep.assert_not_called()
+
+    def test_release_timeout_keeps_publish_error(self):
+        errors = [
+            (403, "You cannot publish over the previously published versions: 1.2.3"),
+            (409, "revision conflict"),
+        ]
+        for status, message in errors:
+            def conflict(handler, status=status, message=message):
+                handler.body()
+                handler.respond({"error": message}, status)
+
+            self.sleep.reset_mock()
+            with self.subTest(status=status), patch.object(Handler, "do_PUT", conflict):
+                out = self.invoke(failure="registry propagation timed out")
+                self.assertIn(f"npm error code E{status}", out)
+                self.assertIn(message, out)
+                self.sleep.assert_called()
 
     def test_bad_conflict(self):
         self.registry.conflict = "corrupt"
@@ -189,7 +228,7 @@ class ReleaseTests(unittest.TestCase):
         for status in (409, 403):
             with self.subTest(status=status):
                 self.registry.duplicate_status = status
-                self.registry.hidden[self.names[-1]] = 8
+                self.registry.hidden[self.names[-1]] = 4
                 self.sleep.reset_mock()
                 self.assertNotIn("--renew-trust", self.invoke("reserved"))
                 self.assertTrue(self.sleep.called)
@@ -200,10 +239,9 @@ class ReleaseTests(unittest.TestCase):
             handler.body()
             handler.respond({"error": "denied"}, 403)
 
-        with patch.object(Handler, "do_PUT", deny), patch.object(
-                bootstrap, "monotonic", side_effect=[0, 0, 0, 0, 30, 30]):
+        with patch.object(Handler, "do_PUT", deny):
             self.invoke("reserved", "--renew-trust")
-        self.sleep.assert_called_once_with(12)
+        self.assertEqual(self.now, 30)
 
     def seed_reservations(self):
         with patch.dict(os.environ):
@@ -225,16 +263,16 @@ class ReleaseTests(unittest.TestCase):
         self.invoke(failure="would move latest back from 2.0.0")
         self.assertFalse(self.registry.published)
 
-    def test_inflight_platform_forbidden(self):
+    def test_release_conflict_forbidden_waits_for_readback(self):
         self.invoke()
         self.registry.published.clear()
         first = self.names[0]
         for name in self.names[1:]:
             del self.registry.packages[name]
-        self.registry.hidden[first] = 8
+        self.registry.hidden[first] = 4
         self.assertNotIn("--renew-trust", self.invoke())
         self.assertTrue(self.sleep.called)
         self.assertEqual(self.registry.published, self.names[1:])
-        self.registry.hidden[first] = 8
+        self.registry.hidden[first] = 4
         self.registry.packages[first]["versions"]["1.2.3"]["dist"]["integrity"] = "wrong"
         self.assertNotIn("--renew-trust", self.invoke(failure="integrity mismatch"))

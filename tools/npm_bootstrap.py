@@ -178,11 +178,15 @@ def error_code(result):
     return code
 
 
-def npm_failure(result, reason, retry):
+def npm_failure(result, reason, retry, *, message=""):
     code = error_code(result)
     if code == "EOTP":
         reason = "2FA approval expired; rerun the same command to resume"
     details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
+    if message:
+        if not details and code:
+            details.append(f"npm error code {code}")
+        details.append(message)
     transient = code in ("E408", "E429", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND")
     return Hold(" | ".join([reason, *details]), retry,
                 transient=transient or bool(re.fullmatch(r"E5[0-9]{2}", str(code))))
@@ -491,7 +495,7 @@ def wait_for_placeholders(npm, names, timeout, retry):
     wait_for_registry(names, timeout, retry, visible)
 
 
-def wait_for_registry(names, timeout, retry, visible, *, absent=None,
+def wait_for_registry(names, timeout, retry, visible, *, absent=None, publish_error="",
                       timeout_reason="registry propagation timed out for"):
     pending = list(names)
     missing = set()
@@ -515,7 +519,10 @@ def wait_for_registry(names, timeout, retry, visible, *, absent=None,
             if pending:
                 sleep(max(0, next_poll - monotonic()))
     except (TimeoutError, subprocess.TimeoutExpired):
-        raise Hold(f"{timeout_reason} {name}; rerun the same command to resume", retry) from None
+        reason = f"{timeout_reason} {name}; rerun the same command to resume"
+        if publish_error:
+            reason += f" | last publish error: {publish_error}"
+        raise Hold(reason, retry) from None
     except Hold as error:
         if not error.transient:
             raise
