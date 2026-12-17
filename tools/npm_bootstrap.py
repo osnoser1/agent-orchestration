@@ -164,18 +164,28 @@ def read(command, env=None, options=(), *, cwd=None, timeout=None):
         raise Hold(f"{command[0]} could not start", command) from None
 
 
+NPM_CODE = r"E[A-Z0-9_]{1,48}"
+
+
+def valid_npm_code(code):
+    return (isinstance(code, str) and re.fullmatch(NPM_CODE, code)
+            and not re.search(r"NPM_|BEARER|OTP_?[0-9]{6}", code))
+
+
 def npm_codes(result):
     """Reconstruct only code fields. npm can append credentials or challenge URLs."""
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     output = ANSI_ESCAPE.sub("", output)
-    codes = re.findall(r"(?m)^npm error code (E[A-Z0-9_]{1,48})(?=\s|$)", output)
-    return [code for code in codes if not re.search(r"NPM_|BEARER|OTP_?[0-9]{6}", code)]
+    codes = re.findall(rf"(?m)^npm error code ({NPM_CODE})(?=\s|$)", output)
+    return [code for code in codes if valid_npm_code(code)]
 
 
 def error_code(result):
     try:
         code = json.loads(result.stdout)["error"]["code"]
     except (ValueError, KeyError, TypeError):
+        code = None
+    if not valid_npm_code(code):
         codes = npm_codes(result)
         code = codes[-1] if codes else None
     if code == "E404" and any("Authenticate your account at:" in stream or "-/v1/done" in stream
@@ -186,13 +196,13 @@ def error_code(result):
 
 def npm_failure(result, reason, retry, *, message=""):
     code = error_code(result)
-    if code == "EOTP":
-        reason = "2FA approval expired; rerun the same command to resume"
-    details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
     if message:
-        if not details and code:
-            details.append(f"npm error code {code}")
+        details = [f"npm error code {code}"] if code else []
         details.append(message)
+    else:
+        if code == "EOTP":
+            reason = "2FA approval expired; rerun the same command to resume"
+        details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
     transient = code in ("E408", "E429", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND")
     return Hold(" | ".join([reason, *details]), retry,
                 transient=transient or bool(re.fullmatch(r"E5[0-9]{2}", str(code))))

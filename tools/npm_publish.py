@@ -1,6 +1,7 @@
 """Pack releases and inert reservations, resume trusted publication and verify registry metadata."""
 
 import argparse
+from http import HTTPStatus
 import json
 import os
 from pathlib import Path
@@ -11,46 +12,21 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
-import unicodedata
-from urllib.parse import unquote, urlsplit
 
 from .npm_bootstrap import (ANSI_ESCAPE, DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
                             error_code, has_provenance, load_npm_manifest, manifest_arguments, npm_failure,
                             view, view_records, wait_for_registry)
 from .repo_markdown import load_orch
 
-AUTH_PATH = re.compile(r"/(?:-/v1|auth|login)(?=[/;)'.,]|$)", re.IGNORECASE)
-ERROR_URL = re.compile(
-    r"""(?:[a-z][a-z0-9+.-]*:)?//[^\s<>"]+|/(?:-/v1|auth|login)(?=[/?#;)'.,\s]|$)[^\s<>"]*""",
-    re.IGNORECASE,
-)
-ERROR_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s,;()<>"']+)"""
-ERROR_CREDENTIAL = re.compile(
-    rf"\b(?:Bearer|Basic)\s+{ERROR_VALUE}|\b(?:token|otp|password)\s*=\s*{ERROR_VALUE}"
-    r"|\b(?:npm_|gh[pousr]_)[a-z0-9_-]+"
-    r"|\botp[ _]+[0-9]{6,}\b|(?<![0-9])[0-9]{6}(?![0-9])",
-    re.IGNORECASE,
-)
+SEMVER_CORE = r"(0|[1-9][0-9]*)"
+SEMVER_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER_SUFFIX = rf"(?:-{SEMVER_IDENTIFIER}(?:[.]{SEMVER_IDENTIFIER})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
+SEMVER = rf"{SEMVER_CORE}[.]{SEMVER_CORE}[.]{SEMVER_CORE}{SEMVER_SUFFIX}"
 VERSION_CONFLICT = re.compile(
-    r"(?:403 [^-]*- PUT \S+ - )?(?:you )?cannot publish over the previously published version(?:\(s\)|s)?"
-    r"(?:\.?$|:\s*[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?(?=$|[.]$|\s+\())",
-    re.IGNORECASE,
+    rf"(?:you )?cannot publish over the previously published version(?:\(s\)|s)?(?::\s+{SEMVER})?\.?",
+    re.IGNORECASE | re.ASCII,
 )
-
-
-def public_error_url(match):
-    try:
-        url = urlsplit(match[0])
-    except ValueError:
-        return "[redacted]"
-    if not url.netloc or AUTH_PATH.search(unquote(url.path)):
-        return "[redacted]"
-    return url._replace(netloc=url.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
-
-
-def redact_publish_error(message):
-    message = ERROR_URL.sub(public_error_url, message)
-    return ERROR_CREDENTIAL.sub("[redacted]", message)
+HTTP_STATUS_LINE = re.compile(r"([0-9]{3}) [A-Za-z][A-Za-z ]{0,40}")
 
 
 def release_plan_line(run, root, repo, switch=DEFAULT_SWITCH):
@@ -186,33 +162,72 @@ def check_latest(npm, name, version):
               if line.startswith("latest:")]
     if not values:
         return
-    core = r"(0|[1-9][0-9]*)"
-    identifier = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-    suffix = rf"(?:-{identifier}(?:[.]{identifier})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
     if len(values) != 1:
         raise Hold(f"unexpected latest tag for {name}", inspect)
-    match = re.fullmatch(rf"{core}[.]{core}[.]{core}{suffix}", values[0])
+    match = re.fullmatch(SEMVER, values[0])
     if not match:
         raise Hold(f"invalid latest version for {name}", inspect)
     if tuple(map(int, match.groups())) > tuple(map(int, version.split("."))):
         raise Hold(f"{name}@{version} would move latest back from {values[0]}", inspect)
 
 
-def publish_error_message(result, code):
+def publish_error_line(result, code):
     try:
         summary = json.loads(result.stdout)["error"]["summary"]
     except (ValueError, KeyError, TypeError):
         summary = None
     if not isinstance(summary, str) or not summary.strip():
-        stderr = ANSI_ESCAPE.sub("", result.stderr or "")
-        if code == "E401":
-            match = re.search(r"(?m)^npm error code E401\nnpm error (?!Log files)(.+)", stderr)
-        else:
-            label = {"E403": "403", "E404": "404", "E409": "409", "ENEEDAUTH": "need auth"}.get(code)
-            match = re.search(rf"(?m)^npm error {label} (.+)", stderr) if label else None
-        summary = match[1] if match else ""
-    line = ANSI_ESCAPE.sub("", summary).lstrip("\r\n").partition("\n")[0].replace("\t", " ")
-    return "".join(char for char in line if unicodedata.category(char) not in ("Cc", "Cf", "Zl", "Zp")).strip()
+        lines = ANSI_ESCAPE.sub("", result.stderr or "").splitlines()
+        marker = f"npm error code {code}"
+        summary = ""
+        for header, line in zip(lines, lines[1:]):
+            if header == marker and line.startswith("npm error ") and not line.startswith("npm error Log files"):
+                summary = line.removeprefix("npm error ")
+                # npm's text logger adds a label that is separate from its summary.
+                label = code[1:] if re.fullmatch(r"E[0-9]{3}", code or "") else "need auth"
+                summary = summary.removeprefix(label + " ")
+                break
+    return next(iter(ANSI_ESCAPE.sub("", summary).splitlines()), "").strip()
+
+
+def publish_http_status(prefix, code):
+    line = HTTP_STATUS_LINE.fullmatch(prefix)
+    number = line[1] if line else (code or "").removeprefix("E")
+    if not re.fullmatch(r"[0-9]{3}", number):
+        return ""
+    try:
+        phrase = HTTPStatus(int(number)).phrase
+    except ValueError:
+        return ""
+    canonical = f"{number} {phrase}"
+    # npm sometimes drops the number from the summary. In both forms, use
+    # the standard phrase rather than trusting a registry's reason phrase.
+    return canonical if prefix in (phrase, canonical) and HTTP_STATUS_LINE.fullmatch(canonical) else ""
+
+
+def publish_error_reason(code, reason, version_conflict):
+    if version_conflict:
+        return "version already published"
+    words = reason.lower()
+    if code == "EOTP" or re.search(
+            r"\b(?:two[- ]factor|one[- ]time password|(?:otp|2fa) (?:is )?required|without (?:otp|2fa))\b", words):
+        return "two-factor authentication (OTP) required"
+    if code == "E403" and re.search(r"\bscope\b", words):
+        return "no access to the package scope"
+    if code in ("E401", "ENEEDAUTH") or (code == "E403" and re.search(
+            r"\b(?:trusted publisher|permission|forbidden|access denied|unauthorized|not authorized)\b", words)):
+        return "authorization or trusted publisher rejected"
+    return "other npm error"
+
+
+def publish_diagnostic(name, code, summary):
+    prefix, put, rest = summary.partition(" - PUT ")
+    reason = rest.partition(" - ")[2] if put else summary
+    version_conflict = code == "E403" and bool(VERSION_CONFLICT.fullmatch(reason))
+    status = publish_http_status(prefix, code) if put else ""
+    category = publish_error_reason(code, reason, version_conflict)
+    message = f"PUT {name} - {category}"
+    return version_conflict, f"{status} - {message}" if status else message
 
 
 def publish_batch(npm, batch, version, retry, options, timeout):
@@ -237,16 +252,14 @@ def publish_batch(npm, batch, version, retry, options, timeout):
                 wait_for_registry([name], timeout, retry, visible)
             continue
         code = error_code(result)
-        summary = publish_error_message(result, code)
-        message = redact_publish_error(summary)
+        version_conflict, message = publish_diagnostic(name, code, publish_error_line(result, code))
         publish_error = " | ".join(part for part in (f"npm error code {code}" if code else "", message) if part)
         if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
             renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
             wait_for_registry([name], timeout, retry, visible, absent=renew, publish_error=publish_error)
             continue
-        conflict = code == "E409" or (code == "E403" and VERSION_CONFLICT.match(summary))
-        if not conflict:
-            raise npm_failure(result, f"publish failed for {name}", retry, message=message if code == "E403" else "")
+        if code != "E409" and not version_conflict:
+            raise npm_failure(result, f"publish failed for {name}", retry, message=message)
         wait_for_registry([name], timeout, retry, visible, publish_error=publish_error)
     if reserved:
         wait_for_registry(batch, timeout, retry, visible)

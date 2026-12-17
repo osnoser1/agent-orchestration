@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from tests.fixtures.npm_bootstrap.publish_payloads import BYPASS_PAYLOADS, BYPASS_SECRETS, PUT_PATH
 from tests.fixtures.npm_bootstrap.registry import Handler, Registry
 from tests.test_npm_consumer import FIXTURE
 from tools import npm_bootstrap as bootstrap, npm_publish as publish
@@ -100,10 +101,16 @@ class ReleaseTests(unittest.TestCase):
     def test_release_authorization_forbidden_fails_without_readback(self):
         secret = (" Bearer npm_LiveSecretToken999 at"
                   " https://registry.example.com/auth/cli/xyz?token=abc otp=123456")
-        for reason in ("You do not have permission to publish this package",
-                       "You cannot publish over the previously published versions without 2FA",
-                       "You do not have permission to overwrite previously published versions",
-                       "Forbidden:"):
+        rejected = "authorization or trusted publisher rejected"
+        otp = "two-factor authentication (OTP) required"
+        for reason, category in (
+            ("You do not have permission to publish this package", rejected),
+            ("You cannot publish over the previously published versions without 2FA", otp),
+            ("You cannot publish over the previously published versions: 1.2.3 without 2FA", otp),
+            ("You cannot publish over the previously published versions: 1.2.3 (without 2FA)", otp),
+            ("You do not have permission to overwrite previously published versions", rejected),
+            ("Forbidden:", rejected),
+        ):
             message = reason + (secret if reason == "Forbidden:" else "")
 
             def deny(handler, message=message):
@@ -114,19 +121,21 @@ class ReleaseTests(unittest.TestCase):
                     publish, "wait_for_registry", wraps=publish.wait_for_registry) as wait:
                 out = self.invoke(failure="publish failed")
                 self.assertIn("npm error code E403", out)
-                self.assertIn(reason, out)
+                self.assertIn(f"403 Forbidden - PUT {self.names[0]} - {category}", out)
+                self.assertNotIn(reason, out)
                 self.assertNotRegex(out, r"Extra registry details|npm_LiveSecretToken999|registry\.example\.com|123456")
                 wait.assert_not_called()
         self.sleep.assert_not_called()
 
     def test_release_timeout_keeps_publish_error(self):
         errors = [
-            (403, "You cannot publish over the previously published versions: 1.2.3",
-             " (Bearer npm_Secret777 https://auth.example.com/login?token=secret)"),
-            (409, "Conflict:", " Bearer npm_LiveSecretToken999 https://registry.example.com/auth/cli/xyz?token=abc"),
+            (403, "Forbidden", "version already published",
+             "You cannot publish over the previously published versions: 1.2.123456."),
+            (409, "Conflict", "other npm error",
+             "Conflict: Bearer npm_LiveSecretToken999 https://registry.example.com/auth/cli/xyz?token=abc"),
         ]
-        for status, reason, detail in errors:
-            def conflict(handler, status=status, message=reason + detail):
+        for status, phrase, category, message in errors:
+            def conflict(handler, status=status, message=message):
                 handler.body()
                 handler.respond({"error": message}, status)
 
@@ -134,10 +143,34 @@ class ReleaseTests(unittest.TestCase):
             self.sleep.reset_mock()
             with self.subTest(status=status), patch.object(Handler, "do_PUT", conflict):
                 out = self.invoke(failure="registry propagation timed out")
-                self.assertIn(f"npm error code E{status}", out)
-                self.assertIn(reason, out)
+                self.assertIn(f"npm error code E{status} | {status} {phrase} - PUT {self.names[0]} - {category}", out)
+                self.assertNotIn(message, out)
                 self.assertNotRegex(out, r"Bearer|npm_(?:Secret|LiveSecret)|(?:auth|registry)\.example\.com")
                 self.sleep.assert_called()
+
+    def test_release_diagnostic_does_not_echo_registry_payloads(self):
+        data = json.loads(self.manifest.read_text())
+        for label, payload in {**BYPASS_PAYLOADS, "PUT path": "Forbidden: access denied"}.items():
+            if label == "PUT path":
+                self.registry.url += PUT_PATH
+                self.manifest.write_text(json.dumps({**data, "registry": self.registry.url}))
+                auth_scope = self.registry.url.removeprefix("http:")
+                with (Path(os.environ["HOME"]) / ".npmrc").open("a") as npmrc:
+                    npmrc.write(f"{auth_scope}:_authToken=fixture\n")
+            requests = []
+
+            def deny(handler, payload=payload, requests=requests):
+                handler.body()
+                requests.append(handler.path)
+                handler.respond({"error": payload}, 403)
+
+            with self.subTest(payload=label), patch.object(Handler, "do_PUT", deny):
+                out = self.invoke(failure="publish failed")
+                self.assertEqual([secret for secret in BYPASS_SECRETS if secret in out], [])
+                self.assertIn(f"npm error code E403 | 403 Forbidden - PUT {self.names[0]} - ", out)
+                self.assertTrue(requests)
+                if label == "PUT path":
+                    self.assertIn("RealPutPctTok999", requests[0])
 
     def test_release_timeout_excludes_resolved_publish_error(self):
         first, second = self.names[:2]

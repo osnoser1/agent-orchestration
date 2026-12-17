@@ -1,0 +1,114 @@
+{
+  "11.21.3": [
+    {
+      "case": "e403-conflict",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You cannot publish over the previously published versions: 1.2.3",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You cannot publish over the previously published versions: 1.2.3"
+    },
+    {
+      "case": "e409-conflict",
+      "code": "E409",
+      "summary": "409 Conflict - PUT http://127.0.0.1:4873/@example%2fprobe - revision conflict",
+      "stderr_first": "npm error 409 Conflict - PUT http://127.0.0.1:4873/@example%2fprobe - revision conflict"
+    },
+    {
+      "case": "e403-permission",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have permission to publish this package",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have permission to publish this package"
+    },
+    {
+      "case": "e403-trusted-publisher",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - No matching trusted publisher configuration found",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - No matching trusted publisher configuration found"
+    },
+    {
+      "case": "e403-otp",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - Two-factor authentication or an OTP is required to publish this package",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - Two-factor authentication or an OTP is required to publish this package"
+    },
+    {
+      "case": "e403-scope",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have access to the package scope",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have access to the package scope"
+    },
+    {
+      "case": "e404",
+      "code": "E404",
+      "summary": "Not Found - PUT http://127.0.0.1:4873/@example%2fprobe - not found",
+      "stderr_first": "npm error 404 Not Found - PUT http://127.0.0.1:4873/@example%2fprobe - not found"
+    },
+    {
+      "case": "e401",
+      "code": "E401",
+      "summary": "401 Unauthorized - PUT http://127.0.0.1:4873/@example%2fprobe - Unauthorized",
+      "stderr_first": "npm error 401 Unauthorized - PUT http://127.0.0.1:4873/@example%2fprobe - Unauthorized"
+    },
+    {
+      "case": "e401-otp-challenge",
+      "code": "EOTP",
+      "summary": "This operation requires a one-time password from your authenticator.",
+      "stderr_first": "npm error This operation requires a one-time password from your authenticator."
+    }
+  ],
+  "12.2.3": [
+    {
+      "case": "e403-conflict",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You cannot publish over the previously published versions: 1.2.3",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You cannot publish over the previously published versions: 1.2.3"
+    },
+    {
+      "case": "e409-conflict",
+      "code": "E409",
+      "summary": "409 Conflict - PUT http://127.0.0.1:4873/@example%2fprobe - revision conflict",
+      "stderr_first": "npm error 409 Conflict - PUT http://127.0.0.1:4873/@example%2fprobe - revision conflict"
+    },
+    {
+      "case": "e403-permission",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have permission to publish this package",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have permission to publish this package"
+    },
+    {
+      "case": "e403-trusted-publisher",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - No matching trusted publisher configuration found",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - No matching trusted publisher configuration found"
+    },
+    {
+      "case": "e403-otp",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - Two-factor authentication or an OTP is required to publish this package",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - Two-factor authentication or an OTP is required to publish this package"
+    },
+    {
+      "case": "e403-scope",
+      "code": "E403",
+      "summary": "403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have access to the package scope",
+      "stderr_first": "npm error 403 403 Forbidden - PUT http://127.0.0.1:4873/@example%2fprobe - You do not have access to the package scope"
+    },
+    {
+      "case": "e404",
+      "code": "E404",
+      "summary": "Not Found - PUT http://127.0.0.1:4873/@example%2fprobe - not found",
+      "stderr_first": "npm error 404 Not Found - PUT http://127.0.0.1:4873/@example%2fprobe - not found"
+    },
+    {
+      "case": "e401",
+      "code": "E401",
+      "summary": "401 Unauthorized - PUT http://127.0.0.1:4873/@example%2fprobe - Unauthorized",
+      "stderr_first": "npm error 401 Unauthorized - PUT http://127.0.0.1:4873/@example%2fprobe - Unauthorized"
+    },
+    {
+      "case": "e401-otp-challenge",
+      "code": "EOTP",
+      "summary": "This operation requires a one-time password from your authenticator.",
+      "stderr_first": "npm error This operation requires a one-time password from your authenticator."
+    }
+  ]
+}
