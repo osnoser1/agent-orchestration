@@ -215,6 +215,22 @@ class PublishTests(PackCases, unittest.TestCase):
                 self.assertEqual(repo_release.cmd_release(".", False, run, perf_runs=0, out=lines.append), 0)
                 self.assertIn("npm: " + expected, lines)
 
+    def test_pipe_diagnostics(self):
+        for code, wait, timeout in (("E404", "Authenticate your account at:\nhttps://example.test/login\n", True),
+                                    ("E404", "", False), ("EOTP", "", True)):
+            with self.subTest(code=code, wait=wait):
+                stderr = wait + f"npm error code {code} Bearer secret otp 123456\n"
+                result = CompletedProcess([], 1, "", stderr)
+                with patch.object(publish.NpmCommand, "read", return_value=result):
+                    failure = " ".join(self.invoke("check", 1))
+                self.assertIn("npm error code " + code, failure)
+                self.assertEqual("2FA approval not received in time" in failure, timeout)
+                self.assertNotRegex(failure, r"(?i)https?://|bearer|secret|123456")
+        result = CompletedProcess([], 1, "npm error code E501\nnpm error code E502\n",
+                                  "npm error code E503\nnpm error code E504\n")
+        with patch.object(publish.NpmCommand, "read", return_value=result):
+            self.assertEqual(" ".join(self.invoke("check", 1)).count("npm error code"), 3)
+
     def test_workflow(self):
         target = load_npm_manifest(DEFAULT_MANIFEST)[1]
         branch, pattern = target["branch"], target["tag_pattern"]

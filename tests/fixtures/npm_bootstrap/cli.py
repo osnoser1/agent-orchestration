@@ -149,6 +149,12 @@ elif args[:1] == ["publish"]:
     name = package["name"]
     if name in state["packages"]:
         fail("EPUBLISHCONFLICT")
+    if state.get("approval_timeout"):
+        print("npm error code EOTP123456", file=sys.stderr)
+        print("npm error code E404 https://registry.example/-/v1/done/private", file=sys.stderr)
+        print("npm error code EOTP npm_private Bearer hidden otp 12345678", file=sys.stderr)
+        print("npm error http://example.test/login", file=sys.stderr)
+        raise SystemExit(1)
     if state.get("two_factor") and not state["packages"]:
         challenge()
     if state.get("otp"):

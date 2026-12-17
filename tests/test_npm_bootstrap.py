@@ -192,6 +192,17 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("hold: invalid AO_NPM_COMMAND quoting | next: env AO_NPM_COMMAND=",
                       result.stdout)
 
+    def test_approval_timeout(self):
+        self.set_registry(environment=True, approval_timeout=True)
+        result = self.bootstrap("--apply", *self.manifest_for(1))
+        self.assertEqual(result.returncode, 1)
+        failure = result.stdout.split("hold: ")[-1] + result.stderr
+        self.assertIn("npm error code E404", failure)
+        self.assertIn("npm error code EOTP", failure)
+        self.assertIn("2FA approval not received in time; rerun the same command to resume", failure)
+        self.assertIn("--apply", failure)
+        self.assertNotRegex(failure, r"(?i)https?://|-/v1/|npm_private|bearer|hidden|123456")
+
     def test_web_2fa(self):
         self.set_registry(two_factor=True)
         result = self.bootstrap("--apply")

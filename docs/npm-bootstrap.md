@@ -14,6 +14,8 @@ and trusted publisher state. Open each URL reported as `need: npm-2fa <url>`
 and approve it in the browser. For `need: npm-2fa otp`, enter the authenticator
 code in the same terminal. A classic OTP challenge requires interactive stdin.
 The bootstrap waits for the npm client to finish the challenge.
+If approval times out, the bootstrap shows the npm error codes without
+sensitive details and tells you to rerun the same command to resume setup.
 
 The plan reports the effective tag pattern and the operations that can
 prompt for 2FA. It checks existing trust entries before writing. Then it

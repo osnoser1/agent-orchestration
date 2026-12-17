@@ -136,12 +136,30 @@ def read(command, env=None, options=()):
         raise Hold(f"{command[0]} could not start", command) from None
 
 
+def npm_codes(result):
+    """Reconstruct only code fields. npm can append credentials or challenge URLs."""
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    codes = re.findall(r"(?m)^npm error code (E[A-Z0-9_]{1,48})(?=\s|$)", output)
+    return [code for code in codes if not re.search(r"NPM_|BEARER|OTP_?[0-9]{6}", code)]
+
+
 def error_code(result):
     try:
-        return json.loads(result.stdout)["error"]["code"]
+        code = json.loads(result.stdout)["error"]["code"]
     except (ValueError, KeyError, TypeError):
-        match = re.search(r"(?m)^npm error code (E[A-Z0-9]+)$", result.stderr)
-        return match[1] if match else None
+        codes = npm_codes(result)
+        code = codes[-1] if codes else None
+    if code == "E404" and any("Authenticate your account at:" in stream or "-/v1/done" in stream
+                               for stream in (result.stdout or "", result.stderr or "")):
+        return "EOTP"
+    return code
+
+
+def npm_failure(result, reason, retry):
+    if error_code(result) == "EOTP":
+        reason = "2FA approval not received in time; rerun the same command to resume"
+    details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
+    return Hold(" | ".join([reason, *details]), retry)
 
 
 def view(npm, package, *fields):
@@ -150,7 +168,7 @@ def view(npm, package, *fields):
     if result.returncode:
         if error_code(result) == "E404":
             return None
-        raise Hold(f"could not read package metadata for {package}", command)
+        raise npm_failure(result, f"could not read package metadata for {package}", command)
     try:
         return json.loads(result.stdout) if result.stdout.strip() else {}
     except ValueError:
@@ -236,7 +254,7 @@ def publishers(npm, name, target, retry):
     output = result.stdout
     if result.returncode:
         if error_code(result) not in ("EOTP", "E401"):
-            raise Hold(f"could not list trusted publishers for {name}", command)
+            raise npm_failure(result, f"could not list trusted publishers for {name}", command)
         output = run_pty(npm, npm.command("trust", "list", name), ROOT, retry, capture=True)
         output = re.sub(r"^Authenticate your account at:\s*https?://\S+\n"
                         r"(?:(?:\x1b\[1G\x1b\[0J)?Press ENTER to open in the browser[.]{3}"
@@ -300,8 +318,7 @@ def run_pty(npm, command, cwd, retry, capture=False):
                         break
                     if not chunk:
                         break
-                    if capture:
-                        output.extend(chunk)
+                    output.extend(chunk)
                     pending = forward_auth(pending + chunk, interactive, retry)
             except BaseException:
                 try:
@@ -309,10 +326,11 @@ def run_pty(npm, command, cwd, retry, capture=False):
                 except ProcessLookupError:
                     pass
                 raise
+            text = output.decode("utf-8", errors="replace").replace("\r\n", "\n")
             if process.wait():
-                raise Hold("npm command failed; rerun to inspect current state",
-                           command if capture else retry)
-            return output.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                result = subprocess.CompletedProcess(command, process.returncode, text, "")
+                raise npm_failure(result, "npm command failed; rerun to inspect current state", retry)
+            return text if capture else ""
     except OSError:
         raise Hold("could not run npm command", command) from None
     finally:
@@ -346,7 +364,7 @@ def publish_placeholder(npm, package, target, retry):
     command = npm.command("dist-tag", "ls", name)
     result = npm.read(command)
     if result.returncode:
-        raise Hold(f"could not read reservation dist-tags for {name}", command)
+        raise npm_failure(result, f"could not read reservation dist-tags for {name}", command)
     tags = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
     print(f"latest: {name} {tags.get('latest', 'unset')}")
 
@@ -409,7 +427,7 @@ def npm_authenticated(npm):
         if error_code(identity) in ("ENEEDAUTH", "E401"):
             print(f"need: {shlex.join(npm.command('login', '--auth-type=web'))}")
             return False
-        raise Hold("npm could not check authentication", whoami)
+        raise npm_failure(identity, "npm could not check authentication", whoami)
     return True
 
 
