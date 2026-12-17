@@ -89,11 +89,11 @@ daemon and projection parity checks. The report records SHA-256 hashes of the
 source pins, build and parity times in milliseconds, and the outcomes of one
 baseline and two independent candidate trials. Setup time is excluded.
 
-| Result | Exit | Output alongside `report.json` |
-| --- | --- | --- |
-| `green` | 0 | `candidate.patch` with the matching package, policy and lock edits for review |
-| `parity-failure` | 1 | `minimal-repro.json` and `upstream-issue.md` for a repeatable divergence against a passing baseline |
-| `inconclusive` | 2 | Reason for interruption, setup or tool failure, or disagreement between trials |
+| Result           | Exit | Output alongside `report.json`                                                                      |
+| ---------------- | ---- | --------------------------------------------------------------------------------------------------- |
+| `green`          | 0    | `candidate.patch` with the matching package, policy and lock edits for review                       |
+| `parity-failure` | 1    | `minimal-repro.json` and `upstream-issue.md` for a repeatable divergence against a passing baseline |
+| `inconclusive`   | 2    | Reason for interruption, setup or tool failure, or disagreement between trials                      |
 
 Review a green patch before applying it. The command writes only to its report
 directory and files no issues. The default engine suite uses offline fixtures
