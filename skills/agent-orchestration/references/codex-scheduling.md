@@ -1,6 +1,6 @@
 # Codex CLI scheduling
 
-Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the command the service will execute and follow the final `action:` line. Rendering is a dry run. Install a timer by running the printed `timer:` command only when authorized. Install persistent user units, cron entries, and `at` jobs only when authorized.
+Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the command the service will execute and follow the final `action:` line. Rendering is a dry run. Install the printed `timer:` command, a persistent user unit, a cron entry or an `at` job only when authorized.
 
 ## Resume after quota renewal
 
