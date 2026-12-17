@@ -73,8 +73,12 @@ def review_hold(scope, count, options):
 
 def revalidate_key(core, args, invoke, previous):
     """Never repeat the stored mutation. A manual landing preflight has no external effect."""
-    if args.cmd == "land-check" and not any(vars(args).get(k) for k in ("write_receipt", "clear_followup", "receipt")):
-        return invoke(args)
+    if args.cmd == "land-check":
+        if vars(args).get("clear_followup"):
+            return previous
+        args._revalidate_only = True
+        result = invoke(args)
+        return result if result["status"] else previous
     import io
     from contextlib import redirect_stdout
 
@@ -83,18 +87,10 @@ def revalidate_key(core, args, invoke, previous):
         ap = core._opt_str(args, "assets") or core.def_assets()
         path = core._opt_str(args, "ledger") or core.def_ledger(ap)
         assets = core._assets_at(ap)
-        if args.cmd == "land-check":
-            root = core._refs.current_change().root
-            aliases = core._repo_aliases(assets)
-            repo = core._alias_repo(args.repo_name, aliases) or core._log_repo(None, aliases, root)
-            options = core._review_options(assets, core._project_options(root))
-        else:
-            root, repo, options = context(core, args, assets)
+        root, repo, options = context(core, args, assets)
         snapshot = history(core, path, repo, args.ref, assets)
         count, scope = evaluate_scope(core, snapshot, options)
         hold = review_hold(scope, count, options)
-        if not hold and args.cmd == "land-check" and scope.uncertain:
-            hold = scope.correction("landing")
         if not hold and args.cmd in ("select", "dispatch-check") and not core._opt_bool(args, "final_review"):
             if snapshot[1] or count >= options["max_rounds"]:
                 hold = cap_action(core, args, args.ref, repo, options, root)
@@ -644,6 +640,10 @@ def landing_recovery(core, a, preflight, policy, entries, *, linked=False):
             return gate.hold("review-cap", f"hold landing; {pending}"), None, None
         if scope and scope.uncertain:
             return identity_stop(core, a, scope.conflict() or scope.correction("landing"))
+        if scope:
+            scope.limit_run = core._runs.key(last.get("run_id"))
+            if not scope.limit_run:
+                return gate.hold("review-cap", f"hold landing; {pending}"), None, None
         return None, pending, None
     if final["cap_decision"] != "land":
         close = close_cap_command(core, a, ref, repo, root)

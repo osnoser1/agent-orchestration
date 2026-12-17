@@ -218,7 +218,7 @@ class RepoSelectorTests(unittest.TestCase):
                              "--repo-name", "other", cwd=checkout, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
             self.assertIn("record a full review", result.stdout)
-            self.assertNotIn("repo_aliases", result.stdout)
+            self.assertNotIn("map other to declared", result.stdout)
 
     def test_review_range_ignores_other_repository_local_options(self):
         with tempfile.TemporaryDirectory() as directory:

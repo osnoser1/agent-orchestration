@@ -26,13 +26,13 @@ def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
     a, b = request.row, candidate.row
     if set(a.keys).isdisjoint(b.keys):
         return DISTINCT
-    if not a.project or not b.project:
-        return c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
     if a.number and b.number and a.number != b.number:
         return DISTINCT
     local = a.local_id and b.local_id
     if local and a.local_id != b.local_id:
         return UNKNOWN if a.local_id in b.keys or b.local_id in a.keys else DISTINCT
+    if not a.project or not b.project:
+        return c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
     aliases = set(a.verified_aliases) | {a.project}
     path = a.authority and a.repo_path and (a.authority, a.repo_path) == (b.authority, b.repo_path)
     if b.project not in aliases:
@@ -110,6 +110,7 @@ class Scope:
         self.uncertain = []
         self.anchors = []
         self.restricted = False
+        self.limit_run = None
         self.entries = ()
         self.complete = change.args.cmd in ("review-round", "land-check")
         self.identities = {}
@@ -157,7 +158,8 @@ class Scope:
                 if pair not in self.lineages:
                     self.lineages[pair] = _lineage(core, change.root, row, self.head)
                 facts = replace(facts, on_lineage=self.lineages[pair])
-        if (change.args.cmd == "land-check" and project != self.project and not row.get("base")
+        if (change.args.cmd == "land-check" and project and project != self.project and not row.get("base")
+                and project not in self.request.verified_aliases and not facts.path_verified and not self.request.path_verified
                 and row.get("result") == "findings" and not set(self.request.keys).isdisjoint(facts.keys)
                 and self._prior_checkout(row)):
             self.anchors.append(row)
@@ -268,6 +270,7 @@ class Scope:
 
     def conflict(self):
         if self.conflicts:
+            self.change.args._identity_stop = True
             reason = min((item.reason for item in self.conflicts), key=lambda r: (r.requested, r.recorded))
             return self.alias_question(reason.requested, reason.recorded)
 
@@ -278,6 +281,7 @@ class Scope:
 
     def correction(self, verb):
         change = self.change
+        change.args._identity_stop = True
         core = change.core
         if not self.request.path_verified and self.request.authority:
             root = shlex.quote(self.directory)

@@ -198,6 +198,8 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
                              "rerun without --clear-followup")
         if (result := _check_landing_target(core, a, preflight, policy, evidence.head, cap_recovery, cap_final)) is not None:
             return result
+        if vars(a).get("_revalidate_only"):
+            return 0
         if evidence.chain:
             entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
                      "head": evidence.head, **evidence.chain}
@@ -381,6 +383,15 @@ def _landing_rows(core, a, policy, strict, names, *, key, pr_key, legacy, hold_o
     )
 
 
+def _budget_ready(core, rows, accepted, cap_recovery):
+    ready = core._review_ranges.ready_reviews(rows, accepted)
+    if (scope := core._refs.active_scope()) and scope.limit_run:
+        ready = [row for row in ready if core._runs.key(row.get("run_id")) == scope.limit_run]
+        if not ready:
+            raise ValueError(cap_recovery)
+    return ready
+
+
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
                              cap_recovery=None) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
@@ -482,7 +493,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
-            ready = core._review_ranges.ready_reviews(rows, accepted)
+            ready = _budget_ready(core, rows, accepted, cap_recovery)
             if inherited_findings or blocked:
                 verified = [row for n, row in enumerate(classified, 1) if n not in rebase_errors]
                 return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery,

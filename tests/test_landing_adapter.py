@@ -24,6 +24,20 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("action: pass the receipt", self.cli(*args, "--adapter", str(self.adapter),
                       "--target", self.ref, "--write-receipt", str(self.receipt)))
 
+    def test_keyed_receipt_rechecks_new_item_conflict_without_writing(self):
+        key = ("--idempotency-key", "review-once")
+        self.assertIn("pass the receipt", self.prepare(*key))
+        before = self.receipt.read_bytes()
+        row = next(row for row in map(json.loads, self.ledger.read_text().splitlines()) if row["event"] == "review-round")
+        with self.ledger.open("a") as stream:
+            print(json.dumps(dict(row, repo="other", run_id="late")), file=stream)
+        history = self.ledger.read_bytes()
+        out = self.prepare(*key, rc=3)
+        self.assertIn("map example to other in preferences.ledger.repo_aliases", out)
+        self.assertEqual(self.ledger.read_bytes(), history)
+        self.assertEqual(self.receipt.read_bytes(), before)
+        self.assertEqual(set(self.operations()), {"read"})
+
     def test_explicit_live_range_and_corrected_stale_range(self):
         self.assertIn("action: pass the receipt", self.prepare("--base", self.base, "--head", self.head))
         for option, stale in (("--base", self.head), ("--head", self.base)):
