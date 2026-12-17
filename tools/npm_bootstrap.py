@@ -489,6 +489,9 @@ def wait_for_registry(names, timeout, retry, visible, *, absent=None):
             for name in pending.copy():
                 remaining = deadline - monotonic()
                 if remaining <= 0:
+                    if name in missing and visible(name, min(timeout, 12)):
+                        pending.remove(name)
+                        continue
                     if absent and name in missing:
                         raise Hold(f"{name} still absent after {timeout} seconds", absent)
                     raise TimeoutError

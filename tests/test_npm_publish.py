@@ -170,6 +170,22 @@ class PublishTests(PackCases, unittest.TestCase):
         with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
             self.assertIn("gh run rerun 123 | registry propagation timed out", self.invoke(expected=1)[-1])
 
+    def test_auth_deadline_before_first_read(self):
+        self.fail_at = 0
+        with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
+            line = self.invoke(expected=1)[0]
+        self.assertIn("registry propagation timed out", line)
+        self.assertNotIn("--renew-trust", line)
+        self.assertEqual(self.reads, self.names)
+
+    def test_last_read_at_deadline(self):
+        def visible(name, remaining):
+            self.assertGreater(remaining, 0)
+            return self.now == 3
+
+        publish.wait_for_registry(self.names[:1], 3, ["retry"], visible)
+        self.assertEqual(self.now, 3)
+
     def test_auth_readback_inconclusive(self):
         self.fail_at = 0
         with patch.object(publish, "view", side_effect=[None] * len(self.names) + [TimeoutExpired("npm", 1)]):
@@ -179,12 +195,14 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_latest_semver(self):
         npm = publish.NpmCommand(["npm"], "http://localhost/", [])
-        for latest in ("1.2.10", ["1.3.0-rc.1"], "2.0.0-alpha+build", "invalid"):
-            with self.subTest(latest=latest), patch.object(publish, "view", return_value=latest):
+        for latest in ("1.2.10", "1.3.0-rc.1", "2.0.0-alpha+build", "invalid", ""):
+            result = CompletedProcess([], 0, f"latest: {latest}\n")
+            with self.subTest(latest=latest), patch.object(npm, "read", return_value=result):
                 with self.assertRaises(publish.Hold):
                     publish.check_latest(npm, self.names[0], "1.2.9")
-        for latest in (None, ["1.2.9-rc.2"], "1.2.9+build", "1.2.8"):
-            with patch.object(publish, "view", return_value=latest):
+        for latest in ("1.2.9-rc.2", "1.2.9+build", "1.2.8"):
+            result = CompletedProcess([], 0, f"latest: {latest}\n")
+            with patch.object(npm, "read", return_value=result):
                 publish.check_latest(npm, self.names[0], "1.2.9")
 
     def test_release_shapes(self):
@@ -292,7 +310,8 @@ class PublishTests(PackCases, unittest.TestCase):
             "workflow_dispatch": {"inputs": {"mode": {"type": "choice", "required": True, "options": ["reserved"]}}},
             "release": {"types": ["published"]}})
         self.assertEqual(pack["on"], {"schedule": [{"cron": "17 5 * * 2"}], "pull_request": {"paths": [
-            "engine/npm/**", "tools/npm_*.py", "tests/test_npm_*.py", ".github/workflows/npm-*.yml"]}})
+            "engine/npm/**", "tools/npm_*.py", "tests/test_npm_*.py", "tests/fixtures/npm_bootstrap/**",
+            "tests/fixtures/npm_consumer/**", "tools/repo_markdown.py", ".nvmrc", ".github/workflows/npm-*.yml"]}})
         self.assertEqual([list(step) for step in job["steps"]], [
             ["uses", "with"], ["name", "run"], ["uses", "with"], ["run"], ["name", "env", "run"]])
         self.assertEqual(job["steps"][0]["with"], {"persist-credentials": False, "fetch-depth": 0})

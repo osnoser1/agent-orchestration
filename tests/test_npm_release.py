@@ -204,3 +204,37 @@ class ReleaseTests(unittest.TestCase):
                 bootstrap, "monotonic", side_effect=[0, 0, 0, 0, 30, 30]):
             self.invoke("reserved", "--renew-trust")
         self.sleep.assert_called_once_with(12)
+
+    def seed_reservations(self):
+        with patch.dict(os.environ):
+            self.invoke("reserved")
+        self.registry.published.clear()
+
+    def test_release_without_latest(self):
+        self.seed_reservations()
+        for package in self.registry.packages.values():
+            self.assertNotIn("latest", package["dist-tags"])
+        self.invoke()
+        self.assertEqual(self.registry.published, self.names)
+
+    def test_dangling_latest(self):
+        self.seed_reservations()
+        for name in (self.names[0], self.names[-1]):
+            del self.registry.packages[name]
+        self.registry.packages[self.names[1]]["dist-tags"]["latest"] = "2.0.0"
+        self.invoke(failure="would move latest back from 2.0.0")
+        self.assertFalse(self.registry.published)
+
+    def test_inflight_platform_forbidden(self):
+        self.invoke()
+        self.registry.published.clear()
+        first = self.names[0]
+        for name in self.names[1:]:
+            del self.registry.packages[name]
+        self.registry.hidden[first] = 8
+        self.assertNotIn("--renew-trust", self.invoke())
+        self.assertTrue(self.sleep.called)
+        self.assertEqual(self.registry.published, self.names[1:])
+        self.registry.hidden[first] = 8
+        self.registry.packages[first]["versions"]["1.2.3"]["dist"]["integrity"] = "wrong"
+        self.assertNotIn("--renew-trust", self.invoke(failure="integrity mismatch"))

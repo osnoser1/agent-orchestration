@@ -7,6 +7,10 @@ on:
       - engine/npm/**
       - tools/npm_*.py
       - tests/test_npm_*.py
+      - tests/fixtures/npm_bootstrap/**
+      - tests/fixtures/npm_consumer/**
+      - tools/repo_markdown.py
+      - .nvmrc
       - .github/workflows/npm-*.yml
 
 permissions:

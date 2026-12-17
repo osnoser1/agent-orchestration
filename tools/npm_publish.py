@@ -141,15 +141,20 @@ def verified(npm, name, integrity, version=OIDC_MARKER, timeout=None):
 
 def check_latest(npm, name, version):
     """A prerelease with the same numeric core sorts below the stable target."""
-    latest = view(npm, name, "dist-tags.latest", "--tag=latest")
-    if latest is None:
+    inspect = npm.command("dist-tag", "ls", name)
+    result = npm.read(inspect)
+    if result.returncode:
+        if error_code(result) == "E404":
+            return
+        raise npm_failure(result, f"could not read dist-tags for {name}", inspect)
+    values = [line.removeprefix("latest:").strip() for line in result.stdout.splitlines()
+              if line.startswith("latest:")]
+    if not values:
         return
-    inspect = npm.command("view", name, "dist-tags.latest", "--tag=latest", "--json")
-    values = view_records(latest)
     core = r"(0|[1-9][0-9]*)"
     identifier = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
     suffix = rf"(?:-{identifier}(?:[.]{identifier})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
-    if len(values) != 1 or not isinstance(values[0], str):
+    if len(values) != 1:
         raise Hold(f"unexpected latest tag for {name}", inspect)
     match = re.fullmatch(rf"{core}[.]{core}[.]{core}{suffix}", values[0])
     if not match:
@@ -178,8 +183,9 @@ def publish_batch(npm, batch, version, retry, options, timeout):
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
                               "--ignore-scripts", "--tag", tag, "--no-dry-run")
         result = npm.read(command)
-        if result.returncode and error_code(result) != "E409":
-            if reserved and error_code(result) in ("E401", "E403", "E404", "ENEEDAUTH"):
+        code = error_code(result) if result.returncode else None
+        if result.returncode and code != "E409" and (reserved or code != "E403"):
+            if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
                 renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
                 wait_for_registry([name], timeout, retry, visible, absent=renew)
                 continue

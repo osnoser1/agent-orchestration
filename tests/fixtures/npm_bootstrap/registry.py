@@ -65,6 +65,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(self.server.trust.get(key, []))
         if key.endswith("/dist-tags"):
             name = key.removeprefix("-/package/").removesuffix("/dist-tags")
+            if name not in self.server.packages:
+                return self.respond({"error": "not found"}, 404)
             return self.respond(self.server.packages[name]["dist-tags"])
         if key in self.server.packages:
             if self.server.hidden.get(key):
