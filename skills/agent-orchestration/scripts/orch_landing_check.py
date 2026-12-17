@@ -117,6 +117,9 @@ def _land_one_call(core, a):
             print(str(settled))
             result = 0
     lines = output.getvalue().splitlines()
+    if vars(a).get("_identity_stop") or (manual and vars(local).get("_identity_stop")):
+        print(output.getvalue(), end="")
+        return result
     if lines and lines[-1] in ("queued", "merged") and result == 0:
         print(output.getvalue(), end="")
         return 0
@@ -281,7 +284,11 @@ def _review_evidence_with_cap(core, a, preflight, policy):
     protocol = core._sibling_module("orch_protocol_advisories")
 
     targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
-    entries = list(protocol.review_entries(core._ledger.backend(policy.ledger_path).iter_entries()))
+    try:
+        snapshot = list(core._ledger.backend(policy.ledger_path).iter_entries(strict=True))
+    except (OSError, UnicodeError, ValueError):
+        return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
+    entries = list(protocol.review_entries(snapshot))
     advisories = protocol.review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
     for advisory in core._capped("advisory: " + message for _, state, kind, message in advisories
                                  if (kind, state) != ("review-cap", "land")):
@@ -292,11 +299,9 @@ def _review_evidence_with_cap(core, a, preflight, policy):
             a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy)
         except (OSError, UnicodeError, ValueError):
             return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
-        for issue in issues:
-            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), entries)
-            if stopped:
-                return stopped, recovery, final
-    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, entries)
+        if change := core._refs.current_change():
+            change.args._review_links = tuple(issues)
+    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, snapshot)
     return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
 
 
@@ -345,10 +350,15 @@ def _landing_rows(core, a, policy, strict, names, *, key, pr_key, legacy, hold_o
         return (not hold_only or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
                 or core._review_outcome(row, policy.options["max_rounds"], policy.options) not in ("clean", "nonblocking"))
 
+    scope = core._refs.active_scope()
+    if scope and not scope.restricted and not policy.repo:
+        names = {row.get("repo") for _, row in scope.possible}
+        hold_only = False
     return core._review_rows(
         policy.ledger_path, policy.repo, key(ref) if key else ref, aliases=policy.aliases, strict=strict, ref_key=key,
         validate=policy.required, legacy=legacy,
         defer_range_diff_validation=True, names=names, row_filter=included,
+        entries=core._refs.active_scope().entries if core._refs.active_scope() else None,
     )
 
 

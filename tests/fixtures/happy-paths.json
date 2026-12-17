@@ -1,6 +1,18 @@
 {
   "workflows": [
     {
+      "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "checkout_default_branch": true,
+      "steps": {
+        "ordinary-review-budget": [
+          {"orch": ["scope", "--repo", "checkout", "--author", "pool-a:engine-a@high", "--author-role", "orchestrator", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ref", "EX-7", "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "r1", "--result", "clean", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "checks:green", "--ref", "EX-7", "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo", "checkout", "--risk", "low", "--available", "pool-a:engine-a,pool-b:engine-b", "--ref", "EX-7", "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
       "thread": "child-1",
       "steps": {
         "child-approval-routing": [

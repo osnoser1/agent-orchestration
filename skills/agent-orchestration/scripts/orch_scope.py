@@ -60,7 +60,9 @@ def _committed_scope_command(core, a, repo_dir, ref, base, head, *, author="AUTH
 
 def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implementation",), ref_key=None):
     expected = ref_key(core, ref) if ref_key else ref
-    for _, row in core._ledger.backend(path).iter_entries(strict=True):
+    scope = core._refs.active_scope()
+    entries = scope.entries if scope and scope.complete else core._ledger.backend(path).iter_entries(strict=True)
+    for _, row in entries:
         if row.get("event") not in events or not core._repo_identity.matches_row(core, row, {repo}, aliases):
             continue
         label = row.get("ref")

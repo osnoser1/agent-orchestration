@@ -152,33 +152,10 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
     name, _ = _landing_repo_identity(core, preflight)
-    if requested_repo and not name:
-        rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
-        if rc != 0 or inside.strip() != "true":
-            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
-        name = core._log_repo(None, aliases, preflight.repo_dir)
     expected_repo = core._alias_repo(name, aliases)
-    base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
-    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, base_tip=base_tip, aliases=aliases,
-                                                   include_inferred=True)
-    names.update([expected_repo] if expected_repo else [])
-    path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
-    try:
-        core._repo_identity.ref_rows(core, path, ref, names, preflight.repo_dir,
-                                    None, strict=signal != "none" or core._opt_str(a, "base") is not None)
-    except (OSError, UnicodeError, ValueError):
-        return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
-    names.update(core._alias_repo(value, aliases) for value in tuple(names))
+    repo = requested_repo or expected_repo or core._log_repo(None, aliases, preflight.repo_dir)
+    names = {repo} if repo else set()
     trusted_names = set(names)
-    names.update(names.inferred)
-    if requested_repo and expected_repo and requested_repo != expected_repo:
-        gate.repo, gate.now = expected_repo, now
-        return gate.hold("repo-identity", f"ask the owner to decide whether to map {explicit.strip()} to {expected_repo} "
-                         "in preferences.ledger.repo_aliases")
-    repo = (requested_repo or expected_repo or core._alias_repo(loaded["identity"].get("Repo-name"), aliases)
-            or core._log_repo(None, aliases, preflight.repo_dir))
-    names.update([repo] if repo else [])
-    trusted_names.update([repo] if repo else [])
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now

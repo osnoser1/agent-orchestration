@@ -92,7 +92,7 @@ class BudgetStories(unittest.TestCase):
             expected = expected.replace(str(self.ws / "checkout"), str(self.root)).format(**self.names)
             if action in ("44", "75") and "--repo-name wt-abc" in command:
                 expected = expected.replace("--repo checkout", "--repo "+self.root.name)
-            if action == "29" and "wt-abc" in command:
+            if action == "29" and ("--repo-name wt-abc" in command or "--repo wt-abc --repo-dir" in command or "--repo wt-abc" in command and command.startswith("select")):
                 expected = expected.replace("map other", "map wt-abc")
         self.assertEqual(shlex.split(last), shlex.split("action: " + expected), out)
         if not frozen and (action in ("29", "N", "NP", "IR") or "--plan" in argv):
@@ -148,6 +148,9 @@ class BudgetStories(unittest.TestCase):
         for case in ("pre0", "pre1"):
             self.ledger.write_bytes(clean)
             self.invoke(land + (" --plan" if case == "pre1" else ""), ref, STORIES[case]["expect"].split()[LAYOUTS.index(layout)])
+        self.probes(layout, git, base, final, source, ref, local, land, root)
+
+    def probes(self, layout, git, base, final, source, ref, local, land, root):
         git("checkout", "-q", "--detach", final)
         rebased = False
         for case, spec in STORIES.items():

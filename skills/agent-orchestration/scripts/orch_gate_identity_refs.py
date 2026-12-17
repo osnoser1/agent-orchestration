@@ -292,6 +292,7 @@ class Change:
         # checkout option defaults to it: such a command holds before writing when --repo-name differs.
         self.explicit = bool(root) or checkout or not project_name(core, args)
         self.root = os.path.expanduser(root or ".")
+        self.scope = None
         self.checkout_names = set()
         self.differences = []
         self.reported = False
@@ -430,8 +431,13 @@ def comparison_target(core, row):
     return key, _candidate_number(core, row)
 
 
+def active_scope():
+    change = _current.get()
+    return change.scope if change else None
+
+
 def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None):
-    """Return exactly the original predicate, even for malformed or ambiguous history."""
+    """Keep diagnostics observational. Scoped admission uses only the boundary answer."""
     change = _current.get()
     if not change or not change.raw or not change.admission:
         return admitted
@@ -439,11 +445,21 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
         return admitted
     if row.get("component") == change.core._ledger.SKILL_COMPONENT:
         return admitted
+    if change.scope:
+        result = change.scope.match(row, admitted, reader)
+        answer = change.scope.compare(row).relation.value
+        if reader not in ("findings", "selection"):
+            _observe(change, row, reader, admitted, answer, change.claim[2] if change.claim else None)
+        return result
     decoded, item = target or change.target(namespace)
     prior = change.historical_key(row)
     if prior and decoded and prior[1] in change.checkout_names and decoded[1] in change.checkout_names:
         aliases = {**(aliases or {}), prior[1]: decoded[1], decoded[1]: decoded[1]}
     answer = _compare_refs(change.core, prior, decoded, aliases)
+    return _observe(change, row, reader, admitted, answer, item)
+
+
+def _observe(change, row, reader, admitted, answer, item):
     old = "same" if admitted else "distinct"
     if answer == "unresolved" and not admitted:
         if not item or item != _candidate_number(change.core, row):
@@ -452,7 +468,8 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
         diff = {"reader": reader, "current": old, "shadow": answer}
         if diff not in change.differences:
             # A repeated short claim adds no actionable information to compact output.
-            repeated = prior and prior[0] == "claim" and prior == decoded
+            prior = change.historical_key(row)
+            repeated = prior and prior[0] == "claim" and prior == change.target(row.get("repo"))[0]
             if not change.reported and not repeated:
                 change.reported = True
                 label = change.raw.strip()

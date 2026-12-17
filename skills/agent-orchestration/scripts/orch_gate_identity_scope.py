@@ -1,0 +1,259 @@
+"""Project-independent discovery and a single comparison for review admission."""
+import os
+import shlex
+import sys
+
+# The isolated CLI loads siblings by filename. Make the pure contract available
+# under its normal import name too, so all rules share one set of enum classes.
+sys.path.insert(0, os.path.dirname(__file__))
+try:
+    import orch_gate_contract as c
+    import orch_gate_core as gate
+    import orch_gate_rule_budget as rule
+finally:
+    sys.path.pop(0)
+
+counts = rule.counts
+SAME = c.Identity(c.SameItem.SAME, c.Reason.VERIFIED)
+DISTINCT = c.Identity(c.SameItem.DISTINCT, c.Reason.DIFFERENT)
+UNKNOWN = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROOF)
+
+
+def authorizes(identity):
+    return identity.relation is c.SameItem.SAME
+
+
+def same_item(request: c.Row, candidate: c.Row) -> c.Identity:
+    """The first argument supplies the requested project and its verified aliases."""
+    a, b = request, candidate
+    if set(a.keys).isdisjoint(b.keys):
+        return DISTINCT
+    if not a.project or not b.project:
+        return c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
+    if a.number and b.number and a.number != b.number:
+        return DISTINCT
+    local = a.local_id and b.local_id
+    if local and a.local_id != b.local_id:
+        return DISTINCT
+    aliases = set(a.verified_aliases) | {a.project}
+    path = a.authority and a.repo_path and (a.authority, a.repo_path) == (b.authority, b.repo_path)
+    if b.project not in aliases:
+        if b.on_lineage or path or (local and not a.project_verified):
+            return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
+        return DISTINCT
+    if local:
+        if not (a.namespace and b.namespace):
+            return UNKNOWN
+        return SAME if a.namespace == b.namespace or {a.namespace, b.namespace} <= aliases else DISTINCT
+    if a.path_verified and b.path_verified:
+        if not path:
+            return DISTINCT
+        if a.kind_verified and b.kind_verified and a.kind and b.kind:
+            if a.kind != b.kind:
+                return DISTINCT
+            if a.number and b.number:
+                return SAME
+    return UNKNOWN
+
+
+def _row(change, label, project, fact, key, **kwargs):
+    core, refs = change.core, change.core._refs
+    claim = refs._claim(core, label)
+    keys = {label, core._clean_ref(label)} if label else set()
+    if claim and claim[2]:
+        keys.add("item:" + claim[2])
+    info = fact if isinstance(fact, dict) else {}
+    item = info.get("item_id")
+    if isinstance(item, str) and item:
+        keys.add("item:" + item)
+    if key and key[0] in ("legacy", "local"):
+        keys.add(key[2])
+        return c.Row(project, tuple(sorted(keys)), key[1], key[2], **kwargs)
+    verified = bool(key and key[0] in ("pr", "issue", "unknown", "github"))
+    if verified:
+        kind, name, item = key
+        keys.add("item:" + item)
+        if kind == "github" or refs.shared_numbers(name):
+            kind = "pr"
+    else:
+        kind = None
+        name = info.get("claim") or (claim and claim[0]) or ""
+        item = item or (claim and claim[2])
+    host, _, path = name.partition("/") if isinstance(name, str) else ("", "", "")
+    number = int(item) if isinstance(item, str) and item.isascii() and item.isdigit() and len(item) < 32 else None
+    return c.Row(project, tuple(sorted(keys)), authority=host or None, repo_path=path or None,
+                 number=number, kind=kind, path_verified=verified, kind_verified=kind in ("pr", "issue"), **kwargs)
+
+
+def _lineage(core, root, row, head):
+    base, tip = row.get("base"), row.get("head")
+    if not all(isinstance(x, str) and core.COMMIT_SHA.fullmatch(x) for x in (base, tip, head)):
+        return None
+    for start, end in ((base, tip), (tip, head)):
+        rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", start, end)
+        if rc:
+            return False if rc == 1 else None
+    return True
+
+
+class Scope:
+    def __init__(self, change, project, aliases):
+        self.change = change
+        self.directory = getattr(change.args, "_repo_spelling", change.root)
+        core = change.core
+        self.aliases = aliases
+        self.project = project
+        self.conflicts = []
+        self.possible = []
+        self.uncertain = []
+        self.restricted = False
+        self.entries = ()
+        self.complete = change.args.cmd in ("review-round", "land-check")
+        self.identities = {}
+        self.verified = set()
+        if change.explicit:
+            if policy := core._project_options(change.root).get("Repo-name"):
+                self.verified.add(core._alias_repo(policy, aliases))
+        names = tuple(sorted(k for k, v in aliases.items() if v == project))
+        if names:
+            self.verified.add(project)
+        key, _ = change.target(project)
+        self.request = _row(change, change.raw.strip(), project, change.identity(project), key,
+                            verified_aliases=names, project_verified=project in self.verified)
+        self.linked = []
+        for raw in getattr(change.args, "_review_links", ()):
+            fact = core._refs.resolve_ref(core, raw, project, change.remotes)
+            self.linked.append(_row(change, raw, project, fact, core._refs._decode(core, {"ref_identity": fact}),
+                                    verified_aliases=names, project_verified=project in self.verified))
+        self.head = None
+        self.lineages = {}
+
+    def compare(self, row):
+        marker = id(row)
+        if marker in self.identities and self.identities[marker][0] is row:
+            return self.identities[marker][1]
+        change, core = self.change, self.change.core
+        label = row.get("ref")
+        project = row.get("repo")
+        if not isinstance(project, str):
+            project = None
+        facts = _row(change, label if isinstance(label, str) else "", project, row.get("ref_identity"),
+                     change.historical_key(row))
+        if (project != self.project and change.explicit and not set(self.request.keys).isdisjoint(facts.keys)
+                and row.get("event") in ("review-round", "review-cap")):
+            from dataclasses import replace
+            if self.head is None:
+                self.head = core._review_commit(change.root, "HEAD") or ""
+            pair = (row.get("base"), row.get("head"))
+            if all(isinstance(v, str) for v in pair):
+                if pair not in self.lineages:
+                    self.lineages[pair] = _lineage(core, change.root, row, self.head)
+                facts = replace(facts, on_lineage=self.lineages[pair])
+        identity = same_item(self.request, facts)
+        if identity == DISTINCT:
+            for linked in self.linked:
+                identity = same_item(linked, facts)
+                if identity != DISTINCT:
+                    break
+        self.identities[marker] = row, identity
+        return identity
+
+    def collect(self, entries, legacy):
+        self.entries = tuple(entries)
+        change = self.change
+        if self.complete and not getattr(change.args, "cap", False):
+            for _, row in self.entries:
+                if (row.get("event") in ("review-round", "implementation", "review-cap")
+                        and row.get("ref") and (row.get("head") or row.get("base"))):
+                    change.core._refs.shadow_match(row, change.core._ledger_ref_key(row["ref"]) == change.core._ledger_ref_key(change.raw),
+                                                    "checkout", self.project)
+        self.observations = []
+        for pos, row in self.entries:
+            event = row.get("event")
+            if event not in ("review-round", "review-cap", "select", "select-receipt", "dispatch-check", "implementation"):
+                continue
+            match = self.compare(row)
+            if isinstance(match.reason, c.LabelConflict):
+                self.conflicts.append(match)
+            if event not in ("review-round", "review-cap") or match.relation is c.SameItem.DISTINCT:
+                continue
+            self.possible.append((pos, row))
+            if match.relation is c.SameItem.UNRESOLVED:
+                self.uncertain.append(match)
+            admitted = legacy(row)
+            if self.change.core._alias_repo(row.get("repo"), self.aliases) == self.project:
+                self.observations.append((row, admitted, match))
+                if change.args.cmd != "review-round" or getattr(change.args, "cap", False):
+                    self.observe_cap()
+            if counts(match, admitted):
+                yield pos, row
+
+    def observe_cap(self):
+        change = self.change
+        for row, admitted, match in self.observations:
+            change.core._refs._observe(change, row, "cap", admitted, match.relation.value,
+                                       change.claim[2] if change.claim else None)
+        self.observations.clear()
+
+    def match(self, row, legacy, reader):
+        identity = self.compare(row)
+        if isinstance(identity.reason, c.LabelConflict):
+            return False
+        if reader in ("cap-update", "exception") or (self.restricted and self.change.args.cmd == "land-check"):
+            return authorizes(identity)
+        return counts(identity, legacy)
+
+    def evaluate(self, rounds, decision, options, cap):
+        limit = options["max_rounds"]
+        answer = rule.evaluate_budget(c.Spend(cap.ordinary_rounds(rounds, options), limit))
+        if not isinstance(answer, c.Budget):
+            raise ValueError("repair Review-options.max_rounds and rerun")
+        possible = self.change.core._runs.historical(self.possible, evidence=self.change.core._review_rounds._round_evidence)
+        unique = {self.change.core._runs.key(r.get("run_id")) or pos: r for pos, r in possible if r["event"] == "review-round"}
+        self.restricted = bool(decision or answer.capped or any(r["event"] == "review-cap" or r.get("cap_decision")
+                                                               for _, r in possible)
+                               or cap.ordinary_rounds(unique.values(), options) >= limit)
+        controls = self.conflicts or (self.uncertain if self.restricted else ())
+        clear = c.Inapplicable()
+        result = gate.combine(c.Evaluation(answer, clear, clear, clear, clear, tuple(controls)))
+        self.blocked = isinstance(result, c.GateHold)
+        return answer
+
+    def conflict(self):
+        if self.conflicts:
+            reason = self.conflicts[0].reason
+            return (f"ask the owner to decide whether to map {reason.requested} to {reason.recorded} "
+                    "in preferences.ledger.repo_aliases")
+
+    def correction(self, verb):
+        change = self.change
+        core = change.core
+        if not self.request.path_verified and self.request.authority:
+            root = shlex.quote(self.directory)
+            print(f'git -C {root} remote add target "$TARGET_FETCH_URL" && git -C {root} fetch target')
+        corrections = core._sibling_module("orch_identity_corrections")
+        for _, row in self.possible:
+            if corrections.uncertain(core, row):
+                print("candidate digest: " + corrections.digest(row))
+                break
+        if self.request.path_verified:
+            print(corrections.retry(change, self.project))
+        print("keep the restricted attempt until independent item proof is available")
+        command = core._orch_command(change.args, "correct-identity", "--repo-dir", self.directory,
+                                     preserve=("ledger",))
+        return f"hold {verb}; run {command} --dry-run"
+
+    def missing(self, a, foreign=False):
+        if self.verified:
+            print("verified projects: " + ", ".join(sorted(self.verified)))
+        command = ["land-check", *(["--plan"] if a.plan else []), "--repo", self.directory]
+        prefix = "" if foreign else "name the canonical project and "
+        project = shlex.quote(self.project) if foreign else '"$CANONICAL_PROJECT"'
+        args = ["--ref", self.change.raw, "--risk", a.risk]
+        if not foreign and a.available:
+            args.extend(["--available", a.available])
+        flags = [f"--{name} {shlex.quote(value)}" if (value := getattr(a, name, None)) else f'--{name} "$REVIEW_{name.upper()}"'
+                 for name in ("base", "head")]
+        files = [v for name in ("ledger", "catalog") if (value := getattr(a, name, None)) for v in ("--"+name, value)]
+        return (f"hold landing; {prefix}run orch.py {shlex.join(command)} --repo-name {project} "
+                f"{shlex.join(args)} {' '.join(flags)} {shlex.join(files)}").rstrip()
