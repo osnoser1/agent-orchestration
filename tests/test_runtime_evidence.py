@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/agent-orchestration/scripts'))
-import orch_runtime_evidence as evidence
+import orch_runtime_signals as evidence
 
 
 class RuntimeEvidenceTests(unittest.TestCase):

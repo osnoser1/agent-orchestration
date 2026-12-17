@@ -39,3 +39,10 @@ def signals(rows, now):
     return found
 
 
+
+def report(core, args, ledger, rows):
+    active = signals(rows, core.get_now(core._opt_str(args, "now")))
+    if active:
+        for signal in core._capped(active):
+            print("advisory: " + " | ".join(core._shown(signal[k], 100) for k in ("kind", "version", "target")))
+        print("advisory: runtime evidence needs review; run " + core._orch_command(args, "runtime-evidence", "--ledger", ledger))

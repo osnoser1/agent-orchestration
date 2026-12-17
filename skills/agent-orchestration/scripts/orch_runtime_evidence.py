@@ -3,8 +3,6 @@ from datetime import datetime
 import math
 import shlex
 
-from orch_runtime_signals import signals
-
 KINDS = ('compiler-gap', 'upgrade-failed', 'upgrade-success', 'target-missing',
          'native-build', 'slice-missed', 'slice-success', 'primary-outage', 'npm-need')
 
@@ -41,7 +39,7 @@ def runtime_evidence_cmd(core, args):
     except (OSError, ValueError):
         core._action('restore ledger access and rerun orch.py runtime-evidence')
         return 1
-    for row in signals(rows, now):
+    for row in core._sibling_module("orch_runtime_signals").signals(rows, now):
         print('advisory: ' + ' | '.join(core._shown(str(row[k]), 200) for k in ('kind', 'version', 'target', 'evidence')))
     core._action('review runtime evidence with ' + shlex.join(['orch.py', 'runtime-evidence', '--ledger', path]))
     return 0
