@@ -17,12 +17,15 @@ The bootstrap waits for the npm client to finish the challenge.
 
 ## Approvals and order of operations
 
-During the **2026-12-17 public registry session** for [#622](https://github.com/swarm-ax/agent-orchestration/issues/622),
-the operator approved five prompts and about five more links expired.
-The session stopped after two packages were fully configured and the
-third was published. Each publish, deprecation and `trust github` write
-asked for web approval unless npm reused a recent approval. The
-`trust list` read also asked for approval.
+The plan shows the effective tag pattern, observed approval counts and
+the operation count for the current plan. npm can ask for web approval
+on each publish, deprecation and trust operation, including reads.
+
+| Observed seven-package run | Web approvals | Expired links | Source |
+| --- | ---: | ---: | --- |
+| Fresh apply in a second consumer | About 12 | 2 | [#1083, second-consumer run](https://github.com/swarm-ax/agent-orchestration/issues/1083) |
+| This repository before batching, stopped after two full configurations and a third publish | 5 | About 5 | [#1065, 2026-12-17 public session](https://github.com/swarm-ax/agent-orchestration/pull/1065) |
+| This repository, batched resume with one package left to deprecate and configure | 2 | — | [#622, 2026-12-17 resume report](https://github.com/swarm-ax/agent-orchestration/issues/622#issuecomment-7804461877) |
 
 The [five-minute skip option](https://docs.npmjs.com/cli/commands/npm-trust/)
 worked inconsistently. One approval covered trust creation, the trust
@@ -32,10 +35,7 @@ returned `E404` on `-/v1/done`, then `EOTP`. The bootstrap reports
 `2FA approval expired; rerun the same command to resume` with the error
 codes and omits sensitive details. Rerun the original command to continue.
 
-The plan shows the effective tag pattern and expected prompts. Both
-planning and applying inspect existing trust before any writes. The
-bootstrap batches writes to target **about three approvals** for seven
-packages when npm reuses approvals. This is an estimate for the new order.
+Both planning and applying inspect existing trust before any writes.
 
 1. **Phase A** publishes all missing placeholders in manifest order.
 2. **Wait** until the registry returns `0.0.0` for each new package.
@@ -44,8 +44,8 @@ packages when npm reuses approvals. This is an estimate for the new order.
    missing trust entries. Renewal revokes each matching unvalidated
    entry by ID before creating its replacement. No verification reads
    interrupt these writes.
-4. **Phase C** reads back dist-tags and deprecations, then verifies the
-   changed trust entries last.
+4. **Phase C** reads back dist-tags, waits for deprecations to become
+   visible, then verifies the changed trust entries last.
 
 Without reuse, allow one prompt per write and one per trust read.
 These single-pass counts exclude login, separate plans and retries.
@@ -53,7 +53,7 @@ These single-pass counts exclude login, separate plans and retries.
 | Seven-package operation | npm writes | Trust reads | Maximum prompts |
 | --- | ---: | ---: | ---: |
 | Fresh `--apply` | 21 | 7 | 28 |
-| Resume the session above (4 publishes, 5 deprecations, 5 trust creations) | 14 | 8 | 22 |
+| Resume the pre-batching state (4 publishes, 5 deprecations, 5 trust creations) | 14 | 8 | 22 |
 | `--apply --renew-trust`, seven matching unvalidated entries | 14 | 14 | 28 |
 | Fresh `--apply --skip-trust` | 14 | 0 | 14 |
 | Add trust after `--skip-trust` | 7 | 14 | 21 |
@@ -81,9 +81,13 @@ configuration. The plan shows the registry it uses.
 `reservation_max_age_hours` is a positive integer and defaults to 36.
 
 `propagation_timeout_seconds` is a positive integer and defaults to 600.
-The bootstrap polls the manifest registry with `npm view <package>@0.0.0 version`
-every 12 seconds, sharing one deadline across new packages. If the deadline
-expires, rerun the same command to resume the pending deprecations.
+Phase A checks the exact `0.0.0` version and phase C checks its deprecation
+message. Each wait polls the manifest registry every 12 seconds and shares
+one deadline across its pending packages. At the deadline, each still-missing
+package that was previously checked can get one final read with a subprocess
+timeout of up to 12 seconds per package. If the bootstrap holds, rerun the
+same command. After a failed phase A publish, give the registry about four
+minutes to show any writes before rerunning.
 
 New trust entries request `--allow-publish --no-allow-stage-publish`.
 The public registry also returned staging permission for a publish request.
@@ -109,6 +113,13 @@ message by reading the exact version back, and reports
 whether `latest` points to it. A rerun skips the publish for existing
 names and skips deprecation once the registry shows the exact message.
 The first real release will replace `latest`.
+
+`0.0.0-stage` is an inert placeholder from the earlier stage-publish
+trust setup. It reserved the name while the staged configuration was
+being established. The `darwin-x64` package also lists this harmless
+version alongside the regular `0.0.0` reservation. A fresh second-consumer
+apply held while its stage placeholder propagated. If you hit that hold,
+wait the interval printed in the hold and rerun the same command.
 
 Before writing, the bootstrap checks the registry for `0.0.1-reserved.0`
 under the `reserved` tag or a real release with SLSA provenance. Either
@@ -274,7 +285,8 @@ versions and verifies each new platform before publishing the wrapper.
 Readback checks integrity, the `latest` tag and provenance. A conflict also
 requires verified readback. Both release and reservation jobs poll for
 missing versions for up to `propagation_timeout_seconds` (default 600) per
-wait. Rerun a cancelled job for the same tag with identical inputs to resume.
+wait, plus the final readback of up to 12 seconds per still-missing package
+already checked. Rerun a cancelled job for the same tag with identical inputs to resume.
 
 Use `AO_TEST_REAL_NPM=1 python3 -m unittest tests.test_npm_release` to exercise
 release and reservation writes against loopback with the npm CLI on PATH.

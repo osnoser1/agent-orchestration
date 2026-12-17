@@ -1,6 +1,6 @@
 tag pattern: v*
 Phase A: publish missing placeholders. Wait for registry propagation. Phase B: deprecate, then configure or renew trust. Phase C: verify, with trust reads last.
-2FA: target about 3 approvals for seven packages if five-minute windows hold.
+2FA: observed for seven packages: about 12 approvals with 2 expiries (fresh second consumer), 5 approvals plus about 5 expired links (before batching), 2 approvals on a batched resume.
 {"name": "@swarm-ax/agent-orchestration", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
 {"name": "@swarm-ax/agent-orchestration-linux-x64-gnu", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
 {"name": "@swarm-ax/agent-orchestration-linux-x64-musl", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
