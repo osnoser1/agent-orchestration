@@ -7,6 +7,10 @@ on:
       - engine/npm/**
       - tools/npm_*.py
       - tests/test_npm_*.py
+      - tests/fixtures/npm_bootstrap/**
+      - tests/fixtures/npm_consumer/**
+      - tools/repo_markdown.py
+      - .nvmrc
       - .github/workflows/npm-*.yml
 
 permissions:
@@ -15,7 +19,7 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,3 +31,8 @@ jobs:
       # The owner requires npm@latest for trusted publishing (#622).
       - run: npm install --global npm@latest --ignore-scripts # zizmor: ignore[adhoc-packages]
       - run: python3 -m tools.npm_publish check
+      - name: Test loopback publishing with npm latest
+        run: AO_TEST_REAL_NPM=1 python3 -m unittest tests.test_npm_release tests.test_npm_consumer.RealNpmTests
+      - run: npm install --global npm@11 --ignore-scripts # zizmor: ignore[adhoc-packages]
+      - name: Test loopback publishing with npm 11
+        run: AO_TEST_REAL_NPM=1 python3 -m unittest tests.test_npm_release tests.test_npm_consumer.RealNpmTests

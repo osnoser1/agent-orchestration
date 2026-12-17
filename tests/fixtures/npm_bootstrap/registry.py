@@ -15,6 +15,12 @@ class Registry(HTTPServer):
         self.trust = {}
         self.fail_deprecate = False
         self.writes = []
+        self.published = []
+        self.hidden = {}
+        self.lag = 0
+        self.conflict = False
+        self.duplicate_status = 403
+        self.early_wrapper = False
         self.challenge = False
         self.thread = Thread(target=self.serve_forever, daemon=True)
         self.thread.start()
@@ -59,8 +65,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(self.server.trust.get(key, []))
         if key.endswith("/dist-tags"):
             name = key.removeprefix("-/package/").removesuffix("/dist-tags")
+            if name not in self.server.packages:
+                return self.respond({"error": "not found"}, 404)
             return self.respond(self.server.packages[name]["dist-tags"])
         if key in self.server.packages:
+            if self.server.hidden.get(key):
+                self.server.hidden[key] -= 1
+                return self.respond({"error": "not found"}, 404)
             return self.respond(self.server.packages[key])
         self.respond({"error": "not found"}, 404)
 
@@ -84,11 +95,19 @@ class Handler(BaseHTTPRequestHandler):
                 "name": self.key, "_id": self.key, "_rev": "1", "time": {}, "versions": {}, "dist-tags": {}})
             version, record = next(iter(body["versions"].items()))
             if version in doc["versions"]:
-                return self.respond({"error": "duplicate"}, 403)
-            if "reserved" in body["dist-tags"]:
+                return self.respond({"error": "duplicate"}, self.server.duplicate_status)
+            if version != "0.0.0":
                 record["dist"]["attestations"] = {"provenance": {"predicateType": "https://slsa.dev/provenance/v1"}}
             doc["versions"][version] = record
             doc["dist-tags"].update(body["dist-tags"])
             doc["time"][version] = datetime.now(timezone.utc).isoformat()
             self.server.writes.append("publish")
+            self.server.published.append(self.key)
+            if any(self.server.hidden.get(dep) for dep in record.get("optionalDependencies", {})):
+                self.server.early_wrapper = True
+            self.server.hidden[self.key] = self.server.lag
+            if self.server.conflict:
+                if self.server.conflict == "corrupt":
+                    record["dist"]["integrity"] = "wrong"
+                return self.respond({"error": "conflict"}, 409)
         self.respond({"ok": True}, 201)

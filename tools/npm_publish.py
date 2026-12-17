@@ -1,4 +1,4 @@
-"""Pack inert reservations, resume trusted publication and verify registry metadata."""
+"""Pack releases and inert reservations, resume trusted publication and verify registry metadata."""
 
 import argparse
 import json
@@ -9,11 +9,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 
 from .npm_bootstrap import (DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
                             error_code, has_provenance, load_npm_manifest, manifest_arguments, npm_failure,
-                            view, view_records)
+                            view, view_records, wait_for_registry)
 from .repo_markdown import load_orch
 
 
@@ -28,9 +29,13 @@ def release_plan_line(run, root, repo, switch=DEFAULT_SWITCH):
     return f"npm: enabled ({switch}=1)" if value.rstrip("\n") == "1" else f"npm: disabled ({switch} != 1)"
 
 
+def wrapper_bins(wrapper):
+    return wrapper.get("bins") or {wrapper["bin"]: "bin/" + wrapper["bin"]}
+
+
 def stage_payload(root, source, package, packages, target, metadata):
     wrapper = packages[0]
-    bins = wrapper.get("bins") or {wrapper["bin"]: "bin/" + wrapper["bin"]}
+    bins = wrapper_bins(wrapper)
     launcher = next(iter(bins.values()))
     (source / "bin").mkdir()
     if package is wrapper:
@@ -87,50 +92,147 @@ def pack(npm, packages, target, folder, dry, root=None, version=OIDC_MARKER, *, 
     return batch
 
 
-def verified(npm, name, integrity):
-    spec = f"{name}@{OIDC_MARKER}"
-    data = view(npm, spec)
+def check_assets(batch, packages, assets, retry):
+    path = "package/" + next(iter(wrapper_bins(packages[0]).values()))
+    for package in packages[1:]:
+        name = package["name"]
+        asset = assets / name.split("/")[1]
+        if asset.is_symlink() or not asset.is_file():
+            raise Hold(f"missing release asset {asset}", retry)
+        with tarfile.open(batch[name][0]) as archive:
+            entries = [entry for entry in archive if entry.name == path]
+            if len(entries) != 1 or not entries[0].isfile():
+                raise Hold(f"expected one executable {path} for {name}", retry)
+            entry = entries[0]
+            if entry.mode != (asset.stat().st_mode & 0o7777) or not entry.mode & 0o111:
+                raise Hold(f"release asset mode mismatch for {name}", retry)
+            with archive.extractfile(entry) as binary, asset.open("rb") as expected:
+                for chunk in iter(lambda: binary.read(65536), b""):
+                    if chunk != expected.read(len(chunk)):
+                        raise Hold(f"release asset bytes mismatch for {name}", retry)
+                if expected.read(1):
+                    raise Hold(f"release asset bytes mismatch for {name}", retry)
+
+
+def verified(npm, name, integrity, version=OIDC_MARKER, timeout=None):
+    spec = f"{name}@{version}"
+    data = view(npm, spec, timeout=timeout)
     if data is None:
         return False
     inspect = ["npm", "view", spec, "--json", "--registry", npm.registry]
     records = view_records(data)
-    if len(records) != 1 or not isinstance(records[0], dict) or records[0].get("version") != OIDC_MARKER:
+    if len(records) != 1 or not isinstance(records[0], dict) or records[0].get("version") != version:
         raise Hold(f"unexpected metadata for {spec}", inspect)
     data = records[0]
     dist = data.get("dist", {})
     if not isinstance(dist, dict) or dist.get("integrity") != integrity:
         raise Hold(f"integrity mismatch for {spec}", inspect)
     tags = data.get("dist-tags", {})
-    marker = {"version": data.get("version"), "dist.attestations": dist.get("attestations")}
+    if version != OIDC_MARKER:
+        if not isinstance(tags, dict) or tags.get("latest") != version or not has_provenance(data, release=True):
+            raise Hold(f"check latest tag and provenance for {spec}", inspect)
+        return True
     if (not isinstance(tags, dict) or tags.get("reserved") != OIDC_MARKER
             or tags.get("latest") == OIDC_MARKER
-            or not has_provenance(marker)):
+            or not has_provenance(data)):
         raise Hold(f"check reserved tag and provenance for {spec}", inspect)
     return True
 
 
-def reserve(npm, batch, retry, options):
-    missing = [name for name, (_, digest) in batch.items() if not verified(npm, name, digest)]
+def check_latest(npm, name, version):
+    """A prerelease with the same numeric core sorts below the stable target."""
+    inspect = npm.command("dist-tag", "ls", name)
+    result = npm.read(inspect)
+    if result.returncode:
+        if error_code(result) == "E404":
+            return
+        raise npm_failure(result, f"could not read dist-tags for {name}", inspect)
+    values = [line.removeprefix("latest:").strip() for line in result.stdout.splitlines()
+              if line.startswith("latest:")]
+    if not values:
+        return
+    core = r"(0|[1-9][0-9]*)"
+    identifier = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    suffix = rf"(?:-{identifier}(?:[.]{identifier})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
+    if len(values) != 1:
+        raise Hold(f"unexpected latest tag for {name}", inspect)
+    match = re.fullmatch(rf"{core}[.]{core}[.]{core}{suffix}", values[0])
+    if not match:
+        raise Hold(f"invalid latest version for {name}", inspect)
+    if tuple(map(int, match.groups())) > tuple(map(int, version.split("."))):
+        raise Hold(f"{name}@{version} would move latest back from {values[0]}", inspect)
+
+
+def publish_batch(npm, batch, version, retry, options, timeout):
+    reserved = version == OIDC_MARKER
+    tag = "reserved" if reserved else "latest"
+    if not reserved:
+        for name in batch:
+            check_latest(npm, name, version)
+    missing = [name for name, (_, digest) in batch.items() if not verified(npm, name, digest, version)]
+
+    def visible(name, remaining):
+        return verified(npm, name, batch[name][1], version, remaining)
+
+    def wait(names):
+        wait_for_registry(names, timeout, retry, visible)
+
+    if not reserved and missing and missing[0] == next(iter(batch)):
+        missing.append(missing.pop(0))
     for name in missing:
         command = npm.command("publish", str(batch[name][0]), "--provenance", "--access", "public",
-                              "--ignore-scripts", "--tag", "reserved", "--no-dry-run")
+                              "--ignore-scripts", "--tag", tag, "--no-dry-run")
         result = npm.read(command)
-        if result.returncode:
-            if (error_code(result) in ("E401", "E403", "E404", "ENEEDAUTH")
-                    and not verified(npm, name, batch[name][1])):
-                retry = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+        code = error_code(result) if result.returncode else None
+        if result.returncode and code != "E409" and (reserved or code != "E403"):
+            if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
+                renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+                wait_for_registry([name], timeout, retry, visible, absent=renew)
+                continue
             raise npm_failure(result, f"publish failed for {name}", retry)
-    verify_batch(npm, batch, retry)
+        if not reserved or result.returncode:
+            wait([name])
+    if reserved:
+        wait(batch)
+    for name, (_, digest) in batch.items():
+        print(f"verified: {name}@{version} {tag} provenance {digest}")
 
 
-def verify_batch(npm, batch, retry=None):
+def verify_batch(npm, batch):
     for name, (_, digest) in batch.items():
         if verified(npm, name, digest):
             print(f"verified: {name}@{OIDC_MARKER} reserved provenance {digest}")
-        elif retry is None:
-            print(f"not reserved yet: {name}")
         else:
-            raise Hold(f"missing reservation for {name}", retry)
+            print(f"not reserved yet: {name}")
+
+
+def release_version(target, dry_run):
+    inspect = ["gh", "release", "list", "--repo", target["repository"]]
+    prefix = "refs/tags/" + target["tag_pattern"][:-1]
+    ref = os.getenv("GITHUB_REF", "")
+    if not ref.startswith(prefix):
+        raise Hold("unexpected release tag", inspect)
+    version = ref[len(prefix):]
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+        raise Hold("unexpected release version", inspect)
+    if not dry_run:
+        if version == "0.0.0" or any(part != "0" and part.startswith("0") for part in version.split(".")):
+            raise Hold("unexpected release version", inspect)
+        if (os.getenv("GITHUB_REPOSITORY") != target["repository"]
+                or os.getenv("GITHUB_EVENT_NAME") not in ("push", "release")):
+            raise Hold("unexpected release context", inspect)
+    return version
+
+
+def report_hold(error, mode, retry):
+    reason = error.reason
+    rerun = mode == "release" and error.transient and error.command != retry
+    if rerun:
+        reason += f" | rerun: {shlex.join(retry)}"
+    if mode in ("release", "reserved") and retry[0] == "python3" and "--dry-run" not in retry:
+        if error.command == retry or rerun:
+            reason += " (requires release workflow context)"
+    print(f"action: {shlex.join(error.command)} | {reason}")
 
 
 def main(argv=None):
@@ -138,16 +240,21 @@ def main(argv=None):
     parser.add_argument("mode", choices=["reserved", "release", "check", "verify"])
     manifest_arguments(parser)
     parser.add_argument("--dry-run", action="store_true", help="simulate a tagged release")
+    parser.add_argument("--release-assets", type=Path, help="directory of staged GitHub Release executables")
     args = parser.parse_args(argv)
     mode = args.mode
-    if args.dry_run and mode != "release":
-        parser.error("--dry-run requires release")
+    if (args.dry_run or args.release_assets) and mode != "release":
+        parser.error("--dry-run and --release-assets require release")
     options = [] if args.manifest == DEFAULT_MANIFEST else ["--manifest", str(args.manifest)]
     for key in ("tag_prefix", "entrypoint", "enable_switch"):
         if getattr(args, key) is not None:
             options.extend(["--" + key.replace("_", "-"), getattr(args, key)])
+    if args.release_assets:
+        options.extend(["--release-assets", str(args.release_assets)])
+    if args.dry_run:
+        options.append("--dry-run")
     retry = (["gh", "run", "rerun", os.environ["GITHUB_RUN_ID"]] if os.getenv("GITHUB_RUN_ID")
-             else ["python3", "-m", "tools.npm_publish", "check", *options])
+             else ["python3", "-m", "tools.npm_publish", mode, *options])
     try:
         packages, target, registry, _ = load_npm_manifest(args.manifest, args)
         branch = target["branch"]
@@ -157,15 +264,7 @@ def main(argv=None):
             if not args.dry_run and os.environ.get(target["enable_switch"]) != "1":
                 print("npm: disabled")
                 return 0
-            prefix = "refs/tags/" + target["tag_pattern"][:-1]
-            ref = os.getenv("GITHUB_REF", "")
-            if not ref.startswith(prefix):
-                raise Hold("unexpected release tag", ["gh", "release", "list"])
-            if not args.dry_run:
-                raise Hold("C2 release packer unavailable", ["gh", "issue", "view", "622"])
-            version = ref[len(prefix):]
-            if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
-                raise Hold("unexpected release version", ["gh", "release", "list"])
+            version = release_version(target, args.dry_run)
             payload = True
         if mode == "reserved" and (os.getenv("GITHUB_REF") != "refs/heads/" + branch
                                    or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"
@@ -185,7 +284,6 @@ def main(argv=None):
                                           "--access", "public", "--tag", "latest", "--no-provenance")
                     result = npm.read(command)
                     if result.returncode:
-                        retry = ["python3", "-m", "tools.npm_publish", "release", "--dry-run", *options]
                         raise npm_failure(result, f"dry-run failed for {name}", retry)
                     print(f"dry-run: {name}@{version} {digest}")
                 return 0
@@ -193,17 +291,22 @@ def main(argv=None):
                 for name, (_, digest) in batch.items():
                     print(f"packed: {name} {digest}")
                 return 0
+            if mode == "release":
+                inspect = ["gh", "release", "view", os.environ["GITHUB_REF"].removeprefix("refs/tags/"),
+                           "--repo", target["repository"]]
+                check_assets(batch, packages, args.release_assets or root / "assets", inspect)
             common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
                                              text=True).strip()
             with load_orch()._file_lock(Path(common, "orchestration-release.lock"), blocking=False) as acquired:
                 if not acquired:
                     raise Hold("release lock busy", retry)
-                reserve(npm, batch, retry, options)
+                publish_batch(npm, batch, version, retry, options, target["propagation_timeout_seconds"])
         return 0
     except Hold as error:
-        print(f"action: {shlex.join(error.command)} | {error.reason}")
-    except (ValueError, OverflowError, OSError, KeyError, AttributeError, TypeError, subprocess.CalledProcessError) as error:
-        print(f"action: {shlex.join(retry)} | npm preparation failed ({type(error).__name__})")
+        report_hold(error, mode, retry)
+    except (tarfile.TarError, EOFError, ValueError, OverflowError, OSError, KeyError,
+            AttributeError, TypeError, subprocess.CalledProcessError) as error:
+        report_hold(Hold(f"npm preparation failed ({type(error).__name__})", retry), mode, retry)
     return 1
 
 

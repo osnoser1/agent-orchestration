@@ -3,7 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +18,9 @@ class PackCases:
     store_then_fail = False
 
     def setUp(self):
+        self.now = 0
+        self.enterContext(patch("tools.npm_bootstrap.monotonic", side_effect=lambda: self.now))
+        self.enterContext(patch("tools.npm_bootstrap.sleep", side_effect=self.advance))
         self.names = [p["name"] for p in load_npm_manifest(DEFAULT_MANIFEST)[0]]
         self.registry = {}
         self.writes = []
@@ -28,7 +31,10 @@ class PackCases:
                                      GITHUB_REPOSITORY="swarm-ax/agent-orchestration"))
         self.enterContext(patch.object(publish.NpmCommand, "read", side_effect=self.npm))
 
-    def npm(self, argv):
+    def advance(self, seconds):
+        self.now += seconds
+
+    def npm(self, argv, *, timeout=None):
         def result(obj, code=0):
             return CompletedProcess(argv, code, json.dumps(obj), "")
 
@@ -98,9 +104,8 @@ class PackCases:
 
     def test_stored_before_error(self):
         self.store_then_fail = True
-        self.assertIn("gh run rerun 123", self.invoke(expected=1)[0])
-        self.assertEqual(self.writes, self.names[:1])
-        self.assertEqual(self.reads, self.names + self.names[:1])
+        self.assertEqual(len(self.invoke()), len(self.names))
+        self.assertEqual(self.writes, self.names)
 
     def test_verify(self):
         with patch.object(publish, "load_orch") as lock, patch.dict(os.environ, {}, clear=True):
@@ -161,12 +166,53 @@ class PublishTests(PackCases, unittest.TestCase):
         self.assertEqual(self.invoke("release"), ["npm: disabled"])
         self.assertFalse(self.reads or self.writes)
 
-    def test_missing_packer(self):
-        os.environ["AO_NPM_PUBLISH"] = "1"
-        self.assertIn("unexpected release tag", self.invoke("release", 1)[-1])
-        os.environ["GITHUB_REF"] = "refs/tags/v1.2.3"
-        self.assertIn("C2", self.invoke("release", 1)[-1])
-        self.assertFalse(self.reads or self.writes)
+    def test_timeout(self):
+        with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
+            self.assertIn("gh run rerun 123 | registry propagation timed out", self.invoke(expected=1)[-1])
+
+    def test_auth_deadline_before_first_read(self):
+        self.fail_at = 0
+        with patch("tools.npm_bootstrap.monotonic", side_effect=[0, 0, 600]):
+            line = self.invoke(expected=1)[0]
+        self.assertIn("registry propagation timed out", line)
+        self.assertNotIn("--renew-trust", line)
+        self.assertEqual(self.reads, self.names)
+
+    def test_last_read_at_deadline(self):
+        def visible(name, remaining):
+            self.assertGreater(remaining, 0)
+            return self.now == 3
+
+        publish.wait_for_registry(self.names[:1], 3, ["retry"], visible)
+        self.assertEqual(self.now, 3)
+
+    def test_auth_readback_inconclusive(self):
+        self.fail_at = 0
+        with patch.object(publish, "view", side_effect=[None] * len(self.names) + [TimeoutExpired("npm", 1)]):
+            line = self.invoke(expected=1)[0]
+        self.assertIn("gh run rerun 123", line)
+        self.assertNotIn("--renew-trust", line)
+
+    def test_latest_semver(self):
+        npm = publish.NpmCommand(["npm"], "http://localhost/", [])
+        for latest in ("1.2.10", "1.3.0-rc.1", "2.0.0-alpha+build", "invalid", ""):
+            result = CompletedProcess([], 0, f"latest: {latest}\n")
+            with self.subTest(latest=latest), patch.object(npm, "read", return_value=result):
+                with self.assertRaises(publish.Hold):
+                    publish.check_latest(npm, self.names[0], "1.2.9")
+        for latest in ("1.2.9-rc.2", "1.2.9+build", "1.2.8"):
+            result = CompletedProcess([], 0, f"latest: {latest}\n")
+            with patch.object(npm, "read", return_value=result):
+                publish.check_latest(npm, self.names[0], "1.2.9")
+
+    def test_release_shapes(self):
+        name = self.names[0]
+        record = self.record(name)
+        record.update(version="1.2.3", **{"dist-tags": {"latest": "1.2.3"}})
+        npm = publish.NpmCommand(["npm"], "http://localhost/", [])
+        for data in (record, [record]):
+            with patch.object(publish, "view", return_value=data):
+                self.assertTrue(publish.verified(npm, name, "hash-" + name, "1.2.3"))
 
     def test_malformed_view(self):
         for data in ([], [{}, {}], {"version": "0.0.0"}, [None]):
@@ -191,11 +237,13 @@ class PublishTests(PackCases, unittest.TestCase):
 
     def test_custom_refs(self):
         packages, target, registry, age = load_npm_manifest(DEFAULT_MANIFEST)
-        target.update(branch="trunk", tag_pattern="rel-*")
+        target.update(branch="trunk", tag_pattern="rel-*", enable_switch="TEST_RELEASE")
         with patch.object(publish, "load_npm_manifest", return_value=(packages, target, registry, age)):
             self.assertIn("--ref trunk", self.invoke(expected=1)[0])
-            os.environ.update(GITHUB_REF="refs/tags/rel-1", AO_NPM_PUBLISH="1")
-            self.assertIn("C2", self.invoke("release", 1)[0])
+            os.environ.update(TEST_RELEASE="1")
+            self.assertIn("unexpected release tag", self.invoke("release", 1)[0])
+            os.environ.update(GITHUB_REF="refs/tags/rel-1")
+            self.assertIn("unexpected release version", self.invoke("release", 1)[0])
 
     def test_ref(self):
         for key in ("GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_EVENT_NAME"):
@@ -262,7 +310,8 @@ class PublishTests(PackCases, unittest.TestCase):
             "workflow_dispatch": {"inputs": {"mode": {"type": "choice", "required": True, "options": ["reserved"]}}},
             "release": {"types": ["published"]}})
         self.assertEqual(pack["on"], {"schedule": [{"cron": "17 5 * * 2"}], "pull_request": {"paths": [
-            "engine/npm/**", "tools/npm_*.py", "tests/test_npm_*.py", ".github/workflows/npm-*.yml"]}})
+            "engine/npm/**", "tools/npm_*.py", "tests/test_npm_*.py", "tests/fixtures/npm_bootstrap/**",
+            "tests/fixtures/npm_consumer/**", "tools/repo_markdown.py", ".nvmrc", ".github/workflows/npm-*.yml"]}})
         self.assertEqual([list(step) for step in job["steps"]], [
             ["uses", "with"], ["name", "run"], ["uses", "with"], ["run"], ["name", "env", "run"]])
         self.assertEqual(job["steps"][0]["with"], {"persist-credentials": False, "fetch-depth": 0})
@@ -279,4 +328,8 @@ class PublishTests(PackCases, unittest.TestCase):
             self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
             self.assertIs(steps[0]["with"]["persist-credentials"], False)
             self.assertIn("npm install --global npm@latest --ignore-scripts", [s.get("run") for s in steps])
-        self.assertEqual(pack["jobs"]["pack"]["steps"][-1]["run"], "python3 -m tools.npm_publish check")
+        commands = [step.get("run") for step in pack["jobs"]["pack"]["steps"]]
+        self.assertIn("python3 -m tools.npm_publish check", commands)
+        self.assertEqual(commands.count("AO_TEST_REAL_NPM=1 python3 -m unittest tests.test_npm_release "
+                                        "tests.test_npm_consumer.RealNpmTests"), 2)
+        self.assertIn("npm install --global npm@11 --ignore-scripts", commands)

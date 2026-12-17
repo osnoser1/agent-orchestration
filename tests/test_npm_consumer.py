@@ -163,11 +163,11 @@ class ConsumerTests(unittest.TestCase):
     def test_overrides(self):
         args = ["--manifest-path", str(FIXTURE), "--tag-prefix", "alt-v*",
                 "--enable-switch", "ALT_ENABLED", "--entrypoint", "dist/missing.js"]
-        with patch.dict(os.environ, GITHUB_REF="refs/tags/alt-v1.0.0", TOOLS_PUBLISH="1", ALT_ENABLED="0"), \
+        with patch.dict(os.environ, GITHUB_REF="refs/tags/alt-v1.0.0", GITHUB_REPOSITORY="other/repo", TOOLS_PUBLISH="1", ALT_ENABLED="0"), \
                 patch.object(publish.NpmCommand, "read") as read, contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(publish.main(["release", *args]), 0)
             self.assertEqual(publish.main(["release", *args[:-4]]), 1)
-            self.assertIn("C2", out.getvalue())
+            self.assertIn("unexpected release context", out.getvalue())
             self.assertEqual(publish.main(["check", *args]), 1)
             read.assert_not_called()
 
@@ -185,7 +185,7 @@ class ConsumerTests(unittest.TestCase):
         env = dict(GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="workflow_dispatch",
                    GITHUB_REPOSITORY="example/tools", GITHUB_RUN_ID="1")
         with patch.dict(os.environ, env), patch.object(publish.NpmCommand, "read", side_effect=npm), \
-                patch.object(publish, "reserve") as reserve, contextlib.redirect_stdout(io.StringIO()):
+                patch.object(publish, "publish_batch") as reserve, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(publish.main(["reserved", "--manifest", str(FIXTURE)]), 0)
         reserve.assert_called_once()
         self.assertEqual(len(staged), 7)
@@ -273,19 +273,12 @@ class ConsumerTests(unittest.TestCase):
 class RealNpmTests(unittest.TestCase):
     def test_loopback(self):
         from tests.fixtures.npm_bootstrap.registry import Registry
-        import subprocess
-
-        if not shutil.which("npx") or not shutil.which("npm"):
-            self.skipTest("npm or npx unavailable")
+        cli = shutil.which("npm")
+        self.assertIsNotNone(cli, "install npm before running loopback tests")
         home = Path(self.enterContext(TemporaryDirectory()))
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "npm_config_fetch_retries": "0",
                "npm_config_cache": str(home / "cache"), "npm_config_update_notifier": "false"}
         self.enterContext(patch.dict(os.environ, env, clear=True))
-        try:
-            subprocess.run(["npx", "-y", "npm@latest", "help", "--help"], check=True, timeout=60, capture_output=True)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            self.skipTest(f"npm@latest download unavailable: {error}")
-        cli, = (home / "cache/_npx").glob("*/node_modules/.bin/npm")
         registry = self.enterContext(Registry())
         (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
         original = bootstrap.NpmCommand.command
