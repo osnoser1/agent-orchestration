@@ -1,0 +1,21 @@
+{"base":"7e79b4e77960ebb831735f9f87330d6c7dc44a30",
+ "columns":["rc","action","countBefore","delta","calls?","receipt?"],
+ "actions":[
+  "action: hold landing; put preferences.review.legacy_item_refs in base assets.yaml",
+  "action: hold landing; select --role reviewer --risk high --implementer engine-a --ref forge.example/test/checkout#41 with the current offers; record a review from outside family-a at 659ff7226d4de4e4553261a15046af29ac238845, or rerun on quota recovery",
+  "action: pass the receipt to land-check --receipt FILE --operation queue or merge",
+  "action: pass the receipt to land-check --receipt FILE --operation queue or merge; the cross-family review stays queued as a post-merge follow-up (needs !family-a/T4); the next probe/followups --due shows it as due; run it then and fix forward",
+  "held: record scope --base e4ab497bbf2bacf877535feb2d5f9a3353e91a4c --ref forge.example/test/checkout#41 --author P:M@E --author-role ROLE at 1adc143c179899c179ab5f8f822ca211add54b83; action: orch.py scope --repo <ws>/checkout --base e4ab497bbf2bacf877535feb2d5f9a3353e91a4c --head 1adc143c179899c179ab5f8f822ca211add54b83 --ref 'forge.example/test/checkout#41' --catalog catalog.yaml --ledger ledger.jsonl --author \"$AUTHOR\" --author-role \"$AUTHOR_ROLE\" && orch.py review-round --repo-dir <ws>/checkout --repo checkout --ref 'forge.example/test/checkout#41' --base e4ab497bbf2bacf877535feb2d5f9a3353e91a4c --head 1adc143c179899c179ab5f8f822ca211add54b83 --catalog catalog.yaml --ledger ledger.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
+  "held: record scope --base e4ab497bbf2bacf877535feb2d5f9a3353e91a4c --ref forge.example/test/checkout#41 --author P:M@E --author-role ROLE at 659ff7226d4de4e4553261a15046af29ac238845; action: orch.py scope --repo <ws>/checkout --base e4ab497bbf2bacf877535feb2d5f9a3353e91a4c --head 659ff7226d4de4e4553261a15046af29ac238845 --ref 'forge.example/test/checkout#41' --catalog catalog.yaml --ledger ledger.jsonl --author \"$AUTHOR\" --author-role \"$AUTHOR_ROLE\" && orch.py review-round --repo-dir <ws>/checkout --repo checkout --ref 'forge.example/test/checkout#41' --base e4ab497bbf2bacf877535feb2d5f9a3353e91a4c --head 659ff7226d4de4e4553261a15046af29ac238845 --catalog catalog.yaml --ledger ledger.jsonl --from-report \"$REVIEW_REPORT_FILE\" --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\"",
+  "queued"
+],
+ "cases":{
+  "M_followup": [0, 3, 0, 0, ["read"], true],
+  "M_linked": [0, 6, 0, 0, ["read", "status", "read", "status", "queue"], null],
+  "M_moved": [3, 4, 0, 1, ["read", "status"], null],
+  "M_other": [3, 1, 0, 1, ["read"], false],
+  "M_override": [3, 0, 0, 2, ["read"], false],
+  "M_owner": [0, 2, 0, 0, ["read"], true],
+  "M_stale": [3, 1, 0, 1, ["read"], false],
+  "M_unlinked": [3, 5, 0, 1, ["read", "status"], null]
+ }}

@@ -1,0 +1,33 @@
+{"base":"7e79b4e77960ebb831735f9f87330d6c7dc44a30",
+ "columns":["rc","action","countBefore","delta","relation?"],
+ "actions":[
+  "action: review complete"
+],
+ "cases":{
+  "M_bitbucket0": [0, 0, 0, 1],
+  "M_bitbucket1": [0, 0, 0, 1, "unresolved"],
+  "M_forgejo.example0": [0, 0, 0, 1],
+  "M_forgejo.example1": [0, 0, 0, 1, "distinct"],
+  "M_ghe.example0": [0, 0, 0, 1],
+  "M_ghe.example1": [0, 0, 0, 1, "distinct"],
+  "M_gitea.example0": [0, 0, 0, 1],
+  "M_gitea.example1": [0, 0, 0, 1, "distinct"],
+  "M_githubIssue0": [0, 0, 0, 1],
+  "M_githubIssue1": [0, 0, 0, 1, "same"],
+  "M_githubPull0": [0, 0, 0, 1],
+  "M_githubPull1": [0, 0, 0, 1, "same"],
+  "M_gitlabIssue0": [0, 0, 0, 1],
+  "M_gitlabIssue1": [0, 0, 0, 1, "unresolved"],
+  "M_gitlabMR0": [0, 0, 0, 1],
+  "M_gitlabMR1": [0, 0, 0, 1, "unresolved"],
+  "M_hostless0": [0, 0, 0, 1],
+  "M_hostless1": [0, 0, 0, 1, "unresolved"],
+  "M_marker0": [0, 0, 0, 1],
+  "M_marker1": [0, 0, 0, 1, "unresolved"],
+  "M_name0": [0, 0, 0, 1],
+  "M_name1": [0, 0, 0, 1, "unresolved"],
+  "M_own0": [0, 0, 0, 1],
+  "M_own1": [0, 0, 0, 1, "same"],
+  "M_short0": [0, 0, 0, 1],
+  "M_short1": [0, 0, 0, 1, "unresolved"]
+ }}
