@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { delimiter, join, sep } from "node:path";
+import { delimiter, join, relative, sep } from "node:path";
 import process from "node:process";
 
 import { cross } from "./compiler-compare-inputs.ts";
@@ -16,9 +16,22 @@ type Command = {
   signal?: AbortSignal;
   stdin?: string;
 };
-type Result = { status: number | null; signal?: NodeJS.Signals; stdout: string; stderr: string };
+type Result = {
+  status: number | null;
+  signal?: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+};
 export type RunCommand = (command: Command) => Promise<Result>;
-type Failure = { file: string; args: string[]; evidence: string; stdin?: string };
+type Failure = {
+  file: string;
+  args: string[];
+  evidence: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  stdin?: string;
+  needsNative?: true;
+};
 export type Trial = {
   id: TrialId;
   status: "green" | "divergence" | "inconclusive";
@@ -64,6 +77,37 @@ function coverageFailure(result: Result): string | undefined {
   return undefined;
 }
 
+function normalizePaths(text: string, root: string): string {
+  return text.replaceAll(root + sep, "").replaceAll(root, ".");
+}
+
+function normalizeSuiteOutput(text: string): string {
+  return text
+    .replaceAll(/^(Ran \d+ tests?) in \d+(?:\.\d+)?s$/gmu, "$1")
+    .replaceAll(/ \(\d+(?:\.\d+)?ms\)$/gmu, "")
+    .replaceAll(/\b(ao-(?:daemon-bench|native-client)-)[a-z\d]+(?=\/)/giu, "$1TRIAL");
+}
+
+function throwOnInfrastructureFailure(result: Result, label: string): void {
+  const status = result.status;
+  if (status === 0) return;
+  const output = result.stderr + "\n" + result.stdout;
+  const osError =
+    /\b(?:ENOENT|EACCES|EPERM|ENOSPC|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EADDRINUSE)\b/u;
+  const toolError =
+    /\b(?:ERR_(?:MODULE_NOT_FOUND|PNPM_[A-Z_]+|CHILD_PROCESS_STDIO_MAXBUFFER)|MODULE_NOT_FOUND|ABORT_ERR|AbortError|TimeoutExpired|ModuleNotFoundError|FileNotFoundError|PermissionError)\b/u;
+  const processError =
+    /command not found|error while loading shared libraries|interrupted by SIG|died with <Signals\.SIG|KeyboardInterrupt/u;
+  if (
+    status === null ||
+    status >= 124 ||
+    osError.test(output) ||
+    toolError.test(output) ||
+    processError.test(output)
+  )
+    throw new Error(`${label} exited ${status}: ${output.trim().slice(-4000)}`);
+}
+
 export const runProcess: RunCommand = ({ file, args, cwd, env, signal, stdin }) =>
   new Promise((done, fail) => {
     const child = execFile(
@@ -72,7 +116,7 @@ export const runProcess: RunCommand = ({ file, args, cwd, env, signal, stdin }) 
       { cwd, env, signal, timeout: 600_000, encoding: "utf8", maxBuffer: 8 << 20 },
       (error, stdout, stderr) => {
         if (error === null) done({ status: 0, stdout, stderr });
-        else if (error.signal !== undefined)
+        else if (typeof error.signal === "string")
           done({ status: null, signal: error.signal, stdout, stderr });
         else if (typeof error.code === "number") done({ status: error.code, stdout, stderr });
         else fail(new Error(error.message, { cause: error }));
@@ -125,7 +169,8 @@ export async function runTrial(
       ...(stdin !== undefined && { stdin }),
     });
     signal?.throwIfAborted();
-    if (result.signal !== undefined) throw new Error(file + " interrupted by " + result.signal);
+    if (typeof result.signal === "string")
+      throw new Error(file + " interrupted by " + result.signal);
     return result;
   }
   async function checked(
@@ -173,21 +218,64 @@ export async function runTrial(
     return { file: scriptc, args, evidence };
   }
 
-  async function hookProbe() {
+  function observed(result: Result) {
+    const { status, stdout, stderr } = result;
+    return { status, stdout: normalizePaths(stdout, root), stderr: normalizePaths(stderr, root) };
+  }
+
+  async function hookProbe(): Promise<Failure | undefined> {
     const stdin = '{"event":"probe"}';
     const args = ["hook", "probe"];
-    const expected = await checked(
-      "python3",
-      ["-I", "../skills/agent-orchestration/scripts/orch.py", ...args],
-      engine,
-      {},
-      stdin,
+    const expected = observed(
+      await checked(
+        "python3",
+        ["-I", "../skills/agent-orchestration/scripts/orch.py", ...args],
+        engine,
+        {},
+        stdin,
+      ),
     );
-    const actual = await checked("./orch-compare", args, engine, {}, stdin);
-    if (actual.stdout !== expected.stdout || actual.stderr !== expected.stderr) {
-      return { file: "./orch-compare", args, stdin, evidence: json({ expected, actual }) };
+    const result = await step("./orch-compare", args, engine, {}, stdin);
+    throwOnInfrastructureFailure(result, "Native hook probe");
+    const actual = observed(result);
+    if (
+      actual.status !== expected.status ||
+      actual.stdout !== expected.stdout ||
+      actual.stderr !== expected.stderr
+    ) {
+      return {
+        file: "./orch-compare",
+        args,
+        stdin,
+        needsNative: true,
+        evidence: json({ expected, actual }),
+      };
     }
     return undefined;
+  }
+
+  async function parity(
+    file: string,
+    args: string[],
+    cwd = engine,
+    extra?: NodeJS.ProcessEnv,
+  ): Promise<Failure | undefined> {
+    const result = await step(file, args, cwd, extra);
+    if (result.status === 0) return undefined;
+    throwOnInfrastructureFailure(result, args.join(" "));
+    const { status, stdout, stderr } = observed(result);
+    return {
+      file: file === process.execPath ? "node" : file,
+      args: args.map((arg) => (arg === binary ? "./" + relative(cwd, binary) : arg)),
+      ...(extra !== undefined && { env: extra }),
+      ...(cwd === root && { cwd: "." }),
+      needsNative: true,
+      evidence: json({
+        status,
+        stdout: normalizeSuiteOutput(stdout).slice(-4000),
+        stderr: normalizeSuiteOutput(stderr).slice(-4000),
+      }),
+    };
   }
 
   let failure: Failure | undefined;
@@ -211,14 +299,16 @@ export async function runTrial(
           failure = await coverage(entry);
           if (failure !== undefined) return;
         }
-        await checked(process.execPath, [
+        failure = await parity(process.execPath, [
           "tooling/daemon-client-benchmark.ts",
           "check",
           "--orch",
           binary,
         ]);
-        await checked("python3", ["-I", "tooling/bridge_checks.py", binary]);
-        await checked(
+        if (failure !== undefined) return;
+        failure = await parity("python3", ["-I", "tooling/bridge_checks.py", binary]);
+        if (failure !== undefined) return;
+        failure = await parity(
           "python3",
           ["-m", "unittest", "tests.test_projection_vectors", "tests.test_projection_recovery"],
           root,

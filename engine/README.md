@@ -97,8 +97,9 @@ baseline and two independent candidate trials. Setup time is excluded.
 
 Review a green patch before applying it. The command writes only to its report
 directory and files no issues. The default engine suite uses offline fixtures
-to exercise these decisions. Set `AO_TEST_COMPILER_COMPARE=1` when running
-the process test to also build and compare the pinned compiler.
+to exercise these decisions. Set `AO_TEST_COMPILER_COMPARE` to a different exact version when
+running the process test to opt into a real comparison. The CLI exits 2 when
+the requested version equals the baseline.
 
 ## Local JSON-RPC daemon
 

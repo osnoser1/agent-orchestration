@@ -55,16 +55,19 @@ function writeReport(destination: string, report: Report, patch: string): void {
   const { baseline, candidate, trials } = report;
   const failure = trials[1]?.failure;
   if (report.status === "parity-failure" && failure !== undefined) {
+    const { needsNative, cwd = "engine", ...repro } = failure;
+    const setup =
+      needsNative === true
+        ? { cwd: "engine", argv: ["node", "tooling/native-build.ts", "native", "./orch-compare"] }
+        : undefined;
     writeFileSync(
       join(destination, "minimal-repro.json"),
       json({
         baseline,
         candidate,
-        cwd: "engine",
-        ...(failure.stdin === undefined
-          ? {}
-          : { setup: ["node", "tooling/native-build.ts", "native", failure.file] }),
-        ...failure,
+        cwd,
+        ...(setup !== undefined && { setup }),
+        ...repro,
       }),
     );
     writeFileSync(
@@ -73,7 +76,7 @@ function writeReport(destination: string, report: Report, patch: string): void {
         `# scriptc ${candidate} diverges on ${failure.args.join(" ")}`,
         "",
         `Baseline ${baseline} passed. Both isolated candidate runs reproduced the same divergence.`,
-        "See minimal-repro.json for the command and diagnostic. Run it from engine/ with the stated compiler and matching runtime packs.",
+        "See minimal-repro.json for the command and diagnostic. Run it in the specified directory with the stated compiler and matching runtime packs.",
         "",
       ].join("\n"),
     );
@@ -95,6 +98,9 @@ export async function compareCompiler(options: Options, run = runProcess): Promi
   if (baseline === undefined || !versionPin.test(baseline))
     throw new Error("Expected an exact baseline scriptc pin");
 
+  if (version === baseline)
+    throw new Error(`Candidate equals baseline (${baseline}); choose a different version`);
+
   const before = digest(root);
   mkdirSync(destination);
   const scratch = mkdtempSync(join(destination, ".work-"));
@@ -110,7 +116,7 @@ export async function compareCompiler(options: Options, run = runProcess): Promi
       signal?.throwIfAborted();
       const checkout = join(scratch, id);
       cpSync(original, checkout, { recursive: true });
-      const resolvePins = id !== "baseline" && baseline !== version;
+      const resolvePins = id !== "baseline";
       if (resolvePins) stageCandidate(checkout, baseline, version);
       trials.push(await runTrial(id, checkout, resolvePins, run, signal));
     }

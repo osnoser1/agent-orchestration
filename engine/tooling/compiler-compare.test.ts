@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import type { RunCommand } from "./compiler-compare-run.ts";
@@ -38,22 +38,60 @@ function setup(t: TestContext) {
   return { root, output, version: "0.5.3", digests };
 }
 
-function commands(
-  faults: (
-    | "divergence"
-    | "interrupt"
-    | "network"
-    | "missing"
-    | "wire"
-    | "different-lock"
-    | "green"
-  )[],
-) {
+type Fault =
+  | "divergence"
+  | "interrupt"
+  | "network"
+  | "missing"
+  | "wire"
+  | "different-lock"
+  | "green"
+  | "unstructured"
+  | "hook-exit"
+  | "hook-stderr"
+  | "hook-path"
+  | "hook-path-difference"
+  | "daemon"
+  | "bridge"
+  | "projection"
+  | "projection-infra";
+
+const failure = (stderr: string, stdout = "") =>
+  Promise.resolve({ status: 1, signal: null, stderr, stdout });
+
+function hookResult(fault: Fault, native: boolean, root: string) {
+  const ok = '{"ok":true}';
+  if (fault === "hook-exit" && native) return failure("", ok);
+  const stdout =
+    fault === "hook-path" || fault === "hook-path-difference"
+      ? join(root, "fixture", native && fault === "hook-path-difference" ? "changed" : "expected")
+      : fault === "wire" && native
+        ? '{"changed":true}'
+        : ok;
+  const stderr = fault === "hook-stderr" && native ? "different stderr" : "";
+  return Promise.resolve({ status: 0, stdout, stderr });
+}
+
+function coverageResult(fault: Fault): ReturnType<RunCommand> {
+  const mismatch = JSON.stringify({
+    schema: "scriptc-diagnostics",
+    schemaVersion: 1,
+    command: "coverage",
+    diagnostics: [{ category: "divergence", message: "fixture divergence" }],
+  });
+  if (fault === "interrupt")
+    return Promise.resolve({ status: null, signal: "SIGTERM", stdout: mismatch, stderr: "" });
+  if (fault === "divergence") return failure("", mismatch);
+  if (fault === "unstructured") return failure("unstructured coverage error");
+  return Promise.resolve({ status: 0, stdout: "", stderr: "" });
+}
+
+function commands(faults: [Fault, Fault], baseline: Fault = "green") {
   const calls: string[] = [];
   const run: RunCommand = (command) => {
     const { cwd, args, file, trial } = command;
     calls.push(trial + ":" + args.join(" "));
-    const fault = trial === "baseline" ? "green" : faults[trial === "candidate-1" ? 0 : 1];
+    const fault = trial === "baseline" ? baseline : faults[trial === "candidate-1" ? 0 : 1];
     const lock = join(cwd, "pnpm-lock.yaml");
     if (args.includes("--lockfile-only"))
       writeFileSync(
@@ -63,27 +101,21 @@ function commands(
           fault === "different-lock" ? "0.5.3-other" : "0.5.3",
         ),
       );
-    if (fault === "network" && file === "pnpm")
-      return Promise.resolve({ status: 1, stderr: "ERR_PNPM_FETCH_503", stdout: "" });
+    if (fault === "network" && file === "pnpm") return failure("ERR_PNPM_FETCH_503");
     if (fault === "missing" && file === "pnpm")
       return Promise.reject(new Error("spawn pnpm ENOENT"));
-    if (args.includes("hook") && args.includes("probe")) {
-      const stdout =
-        fault === "wire" && file === "./orch-compare" ? '{"changed":true}' : '{"ok":true}';
-      return Promise.resolve({ status: 0, stdout, stderr: "" });
+    if (args.includes("hook") && args.includes("probe"))
+      return hookResult(fault, file === "./orch-compare", dirname(cwd));
+    if (fault === "daemon" && args.includes("tooling/daemon-client-benchmark.ts"))
+      return failure("daemon reply differs at " + cwd + sep + "fixture");
+    if (fault === "bridge" && args.includes("tooling/bridge_checks.py"))
+      return failure("bridge reply differs at " + cwd + sep + "fixture");
+    if (args.includes("unittest")) {
+      if (fault === "projection") return failure("FAIL: test_vector\nRan 4 tests in 0.1s");
+      if (fault === "projection-infra")
+        return failure("FileNotFoundError: [Errno 2] No such file or directory: 'zig'");
     }
-    if (args.includes("coverage")) {
-      const mismatch = JSON.stringify({
-        schema: "scriptc-diagnostics",
-        schemaVersion: 1,
-        command: "coverage",
-        diagnostics: [{ category: "divergence", message: "fixture divergence" }],
-      });
-      if (fault === "interrupt")
-        return Promise.resolve({ status: null, signal: "SIGTERM", stdout: mismatch, stderr: "" });
-      if (fault === "divergence")
-        return Promise.resolve({ status: 1, stdout: mismatch, stderr: "" });
-    }
+    if (args.includes("coverage")) return coverageResult(fault);
     return Promise.resolve({ status: 0, stdout: "", stderr: "" });
   };
   return { run, calls };
@@ -121,7 +153,24 @@ void test("B9: two green candidate runs produce an exact proposal without editin
     assert.ok(typeof trial.buildMs === "number");
     assert.ok(typeof trial.parityMs === "number");
   }
-  assert.ok(calls.some((call) => call.startsWith("candidate-2:") && call.includes("coverage")));
+  for (const { id } of report.trials) {
+    const steps = calls.filter((call) => call.startsWith(id + ":"));
+    const parity = [
+      "coverage src/native.ts",
+      "hook probe",
+      "coverage tooling/projection-parity.ts",
+      "coverage src/index-store/entry.ts",
+      "tooling/daemon-client-benchmark.ts check",
+      "tooling/bridge_checks.py",
+      "-m unittest tests.test_projection_vectors tests.test_projection_recovery",
+    ];
+    for (const check of parity)
+      assert.ok(
+        steps.some((step) => step.includes(check)),
+        id + " missing " + check,
+      );
+    assert.equal(steps.filter((step) => step.includes("hook probe")).length, 2);
+  }
   assert.deepEqual(fixture.digests(), before);
   const patch = readFileSync(join(fixture.output, "candidate.patch"), "utf8");
   for (const file of Object.keys(pins)) assert.ok(patch.includes("+++ b/" + file));
@@ -157,4 +206,80 @@ void test("B8: repeated semantic mismatches include the request and observed rep
   const repro = readFileSync(join(fixture.output, "minimal-repro.json"), "utf8");
   assert.match(repro, /"stdin":/u);
   assert.match(repro, /changed/u);
+});
+
+for (const fault of ["daemon", "bridge", "projection", "hook-exit", "hook-stderr"] as const) {
+  void test("B8: matching failures are parity evidence for " + fault, async (t) => {
+    const fixture = setup(t);
+    const { run } = commands([fault, fault]);
+    const report = await compareCompiler(fixture, run);
+    assert.equal(report.status, "parity-failure", JSON.stringify(report.trials));
+    assert.equal(existsSync(join(fixture.output, "minimal-repro.json")), true);
+    assert.equal(existsSync(join(fixture.output, "upstream-issue.md")), true);
+  });
+}
+
+void test("B8: hook evidence ignores paths but preserves differences", async (t) => {
+  const matching = setup(t);
+  const { run } = commands(["hook-path", "hook-path"]);
+  assert.equal((await compareCompiler(matching, run)).status, "green");
+
+  const differing = setup(t);
+  const report = await compareCompiler(
+    differing,
+    commands(["hook-path-difference", "hook-path-difference"]).run,
+  );
+  assert.equal(report.status, "parity-failure");
+  const repro = readFileSync(join(differing.output, "minimal-repro.json"), "utf8");
+  assert.match(repro, /fixture.*changed/u);
+  assert.ok(!repro.includes(differing.output));
+});
+
+void test("B9: a candidate matching the baseline is rejected before setup", async (t) => {
+  const fixture = setup(t);
+  const { run, calls } = commands(["green", "green"]);
+  await assert.rejects(
+    compareCompiler({ ...fixture, version: "0.5.2" }, run),
+    /candidate equals baseline/iu,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(existsSync(fixture.output), false);
+});
+
+void test("B9: unstructured coverage errors, infrastructure failures and a red baseline are inconclusive", async (t) => {
+  for (const { candidate, baseline } of [
+    { candidate: "unstructured", baseline: "green" },
+    { candidate: "projection-infra", baseline: "green" },
+    { candidate: "divergence", baseline: "divergence" },
+  ] as const) {
+    const fixture = setup(t);
+    const { run } = commands([candidate, candidate], baseline);
+    const report = await compareCompiler(fixture, run);
+    assert.equal(report.status, "inconclusive", baseline + "/" + candidate);
+    assert.equal(existsSync(join(fixture.output, "minimal-repro.json")), false);
+  }
+});
+
+void test("B9: cancellation after the final command withholds the proposal", async (t) => {
+  const fixture = setup(t);
+  const abort = new AbortController();
+  const { run } = commands(["green", "green"]);
+  const original = abort.signal.throwIfAborted.bind(abort.signal);
+  let finalReply = false;
+  t.mock.method(abort.signal, "throwIfAborted", () => {
+    original();
+    if (finalReply) {
+      finalReply = false;
+      queueMicrotask(() => abort.abort(new Error("late cancellation")));
+    }
+  });
+  const runner: RunCommand = async (command) => {
+    const result = await run(command);
+    finalReply = command.trial === "candidate-2" && command.args.includes("unittest");
+    return result;
+  };
+  const report = await compareCompiler({ ...fixture, signal: abort.signal }, runner);
+  assert.equal(report.status, "inconclusive");
+  assert.match(report.reason ?? "", /late cancellation/u);
+  assert.equal(existsSync(join(fixture.output, "candidate.patch")), false);
 });
