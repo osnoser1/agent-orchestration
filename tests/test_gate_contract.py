@@ -24,11 +24,11 @@ KEY = c.Key(c.ObligationKind.CHECK, ("item", "cycle", "base", "head", "lint"), (
 WORK = c.Obligation(KEY, "reviewer", 1)
 PROOF = c.GateEvidence(KEY, "reviewer", SAME)
 CLEAR = c.Verified()
-BASE = c.Evaluation(budget.evaluate_budget(c.Spend(1, 3)), CLEAR, CLEAR, CLEAR, c.Inapplicable())
+BASE = c.Evaluation(budget.evaluate_budget(c.Spend(1, 3)), CLEAR, CLEAR, CLEAR, CLEAR)
 
 
 def decide(*work, evidence=(), **changes):
-    return core.combine(replace(BASE, coverage=c.Verified(work), **changes), evidence)
+    return core._combine(replace(BASE, coverage=c.Verified(work), **changes), evidence)
 
 
 class ContractTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             c.Denied("arbitrary text")
         for rule in c.Rule:
-            result = core.combine(replace(BASE, **{rule.name.lower(): None}))
+            result = core._combine(replace(BASE, **{rule.name.lower(): None}))
             self.assertEqual(result, c.GateHold(c.GateFailure.MISSING, rule))
         problems = (c.Problem(kind, c.Fact.HEAD) if kind in (c.GateFailure.MISSING, c.GateFailure.UNKNOWN)
                     else c.Problem(kind) for kind in c.GateFailure)
@@ -52,7 +52,7 @@ class ContractTests(unittest.TestCase):
         self.assertIsInstance(decide(budget=CLEAR), c.GateHold)
         self.assertIsInstance(decide(eligibility=BASE.budget), c.GateHold)
         with patch.object(core, "budget_rule", None):
-            self.assertIsInstance(core.combine(BASE), c.GateHold)
+            self.assertIsInstance(core._combine(BASE), c.GateHold)
 
     def test_stop_survives_clean_update_and_missing_answers(self):
         stop = c.Stop(c.Blocker.REDESIGN)
@@ -147,7 +147,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(decide(controlling=(DISTINCT,)), c.Continue())
 
     def test_one_fact_changes_only_its_answer_before_combination(self):
-        facts = c.GateObservation(c.Spend(2, 3), "peer", ("peer",), (), "H", "origin", CLEAR, c.Inapplicable())
+        facts = c.GateObservation(c.Spend(2, 3), "peer", ("peer",), (), "H", "origin", c.CheckFacts(), c.CheckFacts())
         baseline = core.evaluate_gate(c.Operation.LAND, facts)
         self.assertEqual(baseline, replace(BASE, budget=budget.evaluate_budget(facts.spend)))
         for changes, expected in (
@@ -231,13 +231,13 @@ class ContractTests(unittest.TestCase):
         for op in (c.Operation.SELECT, c.Operation.LAND):
             answers = core.evaluate_gate(op, facts)
             self.assertEqual(answers.budget, budget.evaluate_budget(facts.spend))
-            self.assertIsInstance(core.combine(replace(answers, budget=c.Inapplicable())), c.GateHold)
+            self.assertIsInstance(core._combine(replace(answers, budget=c.Inapplicable())), c.GateHold)
             with patch.object(core, "budget_rule", None):
-                self.assertEqual(core.combine(core.evaluate_gate(op, facts)).rule, c.Rule.BUDGET)
-        self.assertEqual(core.combine(core.evaluate_gate(c.Operation.SELECT, facts)), c.Continue())
+                self.assertEqual(core.combine(op, facts).rule, c.Rule.BUDGET)
+        self.assertEqual(core.combine(c.Operation.SELECT, facts), c.Continue())
         restricted = replace(facts, controlling=(CONFLICT,))
-        self.assertEqual(core.combine(core.evaluate_gate(c.Operation.SELECT, restricted)).identity, CONFLICT)
-        self.assertEqual(core.combine(core.evaluate_gate(c.Operation.LAND, facts)).rule, c.Rule.COVERAGE)
+        self.assertEqual(core.combine(c.Operation.SELECT, restricted).identity, CONFLICT)
+        self.assertEqual(core.combine(c.Operation.LAND, facts).rule, c.Rule.COVERAGE)
 
     def test_answer_reasons_reject_commands(self):
         command = "python3 orch.py land --merge 1056"
@@ -297,3 +297,16 @@ class ProductionGateTests(unittest.TestCase):
                                   blocking_final=True)
         for op in c.Operation:
             self.assertEqual(core.combine(op, facts), c.Stop(c.Blocker.BLOCKING_FINAL))
+
+    def test_only_observed_checks_can_pass_and_stops_always_apply(self):
+        facts = c.GateObservation(c.Spend(0, 3), "peer", ("peer",), (), "H", "origin", c.CheckFacts(), c.CheckFacts())
+        for op in c.Operation:
+            self.assertEqual(core.combine(op, facts), c.Continue())
+            with self.assertRaises(TypeError):
+                core.combine(op, BASE)
+            for slot in ("coverage", "external"):
+                stop = c.Stop(c.Blocker.REDESIGN)
+                self.assertEqual(core.combine(op, replace(facts, **{slot: stop})), stop)
+                for answer in (BASE.budget, CLEAR, c.Inapplicable()):
+                    with self.assertRaises(TypeError):
+                        replace(facts, **{slot: answer})

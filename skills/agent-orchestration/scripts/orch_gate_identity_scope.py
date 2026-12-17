@@ -262,10 +262,8 @@ class Scope:
                                                                for _, r in possible)
                                or cap.ordinary_rounds(unique.values(), options) >= limit)
         controls = self.conflicts or (self.uncertain if self.restricted else ())
-        clear = c.Inapplicable()
-        operation = c.Operation.LAND if self.change.args.cmd == "land-check" else c.Operation.SELECT
-        result = gate.combine(c.Evaluation(answer, clear, clear, clear, clear, tuple(controls), operation))
-        self.blocked = isinstance(result, c.GateHold)
+        # This reader only evaluates budget and identity. It cannot grant admission.
+        self.blocked = answer.denial is None and gate.identity_hold(controls) is not None
         return answer
 
     def conflict(self):
