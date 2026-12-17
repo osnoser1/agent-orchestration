@@ -440,6 +440,11 @@ def gate_import_self_tests():
     contract = "orch_gate_contract"
     rule = "orch_gate_rule_budget"
     core = "orch_gate_core"
+    frame_attributes = (
+        "gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code",
+        "f_back", "f_builtins", "f_globals", "f_locals", "f_code", "tb_frame", "tb_next",
+        "co_code", "co_consts", "func_globals",
+    )
     cases = [
         ("no gate modules", {}, ()),
         ("pure import matrix", {
@@ -483,6 +488,12 @@ def gate_import_self_tests():
         ("optional import handler imports", {
             core: "try:\n    import re\nexcept ImportError:\n    re = None\n    import os\n",
         }, ((core, 2, "import re"), (core, 5, "import os"))),
+        ("optional import body contains a statement", {
+            core: "try:\n    import re\n    pass\nexcept ImportError:\n    re = None\n",
+        }, ((core, 2, "import re"),)),
+        ("optional import handler contains a statement", {
+            core: "try:\n    import re\nexcept ImportError:\n    re = None\n    pass\n",
+        }, ((core, 2, "import re"),)),
         ("try import", {core: "try:\n    import re\nexcept ImportError:\n    pass\n"}, ((core, 2, "import re"),)),
         ("try with wrong exception", {core: "try:\n    import re\nexcept Exception:\n    re = None\n"},
          ((core, 2, "import re"),)),
@@ -525,7 +536,11 @@ def gate_import_self_tests():
         ("contract normalizes its own instance", {contract:
          "class Value:\n"
          "    def __new__(instance, value):\n        object.__setattr__(instance, 'value', value)\n"
-         "    def __post_init__(this, /):\n        if this.value:\n            object.__setattr__(this, 'value', 1)\n"}, ()),
+         "    def __post_init__(this, /):\n        if this.value:\n            object.__setattr__(this, 'value', 1)\n"},
+         ((contract, 3, "object.__setattr__"),)),
+        ("contract rejects object aliases", {contract:
+         "o = object\nclass Value:\n    def __post_init__(self):\n        o.__setattr__(self, 'value', 1)\n"},
+         ((contract, 4, "o.__setattr__"),)),
         ("core and rules cannot normalize instances", {
             module: "class Value:\n    def __post_init__(self):\n        object.__setattr__(self, 'value', 1)\n"
             for module in (rule, core)
@@ -558,6 +573,25 @@ def gate_import_self_tests():
          tuple((rule, line, name) for line, name in enumerate(("compile", "eval", "exec", "globals", "open", "print", "input"), 1))),
         ("interactive builtins", {rule: "debug = breakpoint\nhelp(v)\nexit()\nquit()\n"},
          tuple((rule, line, name) for line, name in enumerate(("breakpoint", "help", "exit", "quit"), 1))),
+        ("reflection builtins", {rule: "locals()\nvars(value)\n"}, ((rule, 1, "locals"), (rule, 2, "vars"))),
+        ("bare dunders", {rule: "__loader__\n__spec__\n__builtins__\n__file__\n__name__\n"},
+         tuple((rule, line, name) for line, name in enumerate(("__loader__", "__spec__", "__builtins__", "__file__"), 1))),
+        ("frame and code attributes", {rule: "".join(f"value.{name}\n" for name in frame_attributes)},
+         tuple((rule, line, f"value.{name}") for line, name in enumerate(frame_attributes, 1))),
+        ("literal frame reflection", {rule: "getattr(value, 'f_code')\n"}, ((rule, 1, "getattr"),)),
+        ("scoped builtin names", {rule:
+         "def normalize(input, /, *, print):\n"
+         "    def nested():\n        return input, print\n"
+         "    return nested()\n"
+         "def other():\n    print = 1\n    return print\n"
+         "def default(print=print):\n    return print\n"
+         "input()\n"}, ((rule, 8, "print"), (rule, 10, "input"))),
+        ("builtin names across scope boundaries", {rule:
+         "def outer(print):\n"
+         "    def uses_builtin():\n        global print\n        return print\n"
+         "class Example:\n    input = 1\n    def method(self):\n        return input\n"
+         "(lambda print: print)(1)\n"
+         "[input for input in input()]\n"}, ((rule, 4, "print"), (rule, 8, "input"), (rule, 10, "input"))),
     ]
     diagnostic_details = {
         "relative import without module": ("write an absolute import",),
