@@ -1,10 +1,14 @@
 """Broken repository fixtures and the maintainer self-test."""
 
+import enum
 import json
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
+
 from .repo_checks import PYTHON_FLOOR, cmd_check, run_checks
 from .repo_common import CAP, CHANGELOG_PATH, ORCH_SCRIPTS, SKILL_PATH, Report, capped, sh
 from .repo_gate_imports import check_gate_imports
@@ -448,26 +452,82 @@ def gate_import_self_tests():
         ("from dependency", {rule: "from os import environ as env\n"}, ((rule, 1, "from os import environ as env"),)),
         ("relative dependency", {rule: f"from .{contract} import Verdict\n"},
          ((rule, 1, f"from .{contract} import Verdict"),)),
+        ("relative import without module", {rule: f"from . import {contract}\n"},
+         ((rule, 1, f"from . import {contract}"),)),
         ("indirect dependency", {
             rule: "import helper\n", "helper": "import utility\n", "utility": "import helper\nimport os\n",
-        }, ((rule, 1, "import helper"), ("helper", 1, "import utility"),
-            ("utility", 1, "import helper"), ("utility", 2, "import os"))),
+        }, ((rule, 1, "import helper"),)),
+        ("production dependency", {
+            rule: "import production\n", "production": "import os\nimport subprocess\n",
+        }, ((rule, 1, "import production"),)),
+        ("multiple forbidden imports in one statement", {
+            rule: "import production, helper\n", "production": "import os\n", "helper": "import sys\n",
+        }, ((rule, 1, "import production, helper"),)),
+        ("helper inherits rule policy", {
+            core: f"import {rule}\n", rule: "import helper\n",
+            "helper": "import orch_gate_rule_coverage\n", "orch_gate_rule_coverage": "",
+        }, ((rule, 1, "import helper"),)),
         ("module loader", {rule: "load = __import__\nload('os')\n"}, ((rule, 1, "__import__"),)),
         ("importlib loader", {rule: "from importlib import import_module as load\nload('os')\n"},
          ((rule, 1, "from importlib import import_module as load"),)),
         ("reflected module", {rule: "import re\nmodule = re\ngetattr(module, name)\n"}, ((rule, 3, "getattr"),)),
         ("star import", {rule: "from typing import *\n"}, ((rule, 1, "from typing import *"),)),
         ("conditional import", {rule: "if condition:\n    import re\n"}, ((rule, 2, "import re"),)),
+        ("optional rule import", {core: f"try:\n    import {rule} as budget\nexcept ImportError:\n    budget = None\n"}, ()),
+        ("optional stdlib import with multiple names", {
+            rule: "try:\n    from re import compile as pattern, escape\nexcept ImportError:\n    pattern = escape = None\n",
+        }, ()),
+        ("optional import of disallowed dependency", {
+            core: "try:\n    import os\nexcept ImportError:\n    os = None\n",
+        }, ((core, 2, "import os"),)),
+        ("optional import handler imports", {
+            core: "try:\n    import re\nexcept ImportError:\n    re = None\n    import os\n",
+        }, ((core, 2, "import re"), (core, 5, "import os"))),
         ("try import", {core: "try:\n    import re\nexcept ImportError:\n    pass\n"}, ((core, 2, "import re"),)),
+        ("try with wrong exception", {core: "try:\n    import re\nexcept Exception:\n    re = None\n"},
+         ((core, 2, "import re"),)),
+        ("try with extra assignment", {core: "try:\n    import re\nexcept ImportError:\n    re = other = None\n"},
+         ((core, 2, "import re"),)),
+        ("try with else", {core: "try:\n    import re\nexcept ImportError:\n    re = None\nelse:\n    pass\n"},
+         ((core, 2, "import re"),)),
+        ("nested optional import", {core: "def load():\n    try:\n        import re\n    except ImportError:\n        re = None\n"},
+         ((core, 3, "import re"),)),
         ("function import", {contract: "def helper():\n    import re\n"}, ((contract, 2, "import re"),)),
         ("rule imports core", {rule: f"import {core}\n", core: f"import {rule}\n"}, ((rule, 1, f"import {core}"),)),
         ("rule imports rule", {rule: "import orch_gate_rule_coverage\n", "orch_gate_rule_coverage": ""},
          ((rule, 1, "import orch_gate_rule_coverage"),)),
         ("contract imports rule", {contract: f"import {rule}\n", rule: ""}, ((contract, 1, f"import {rule}"),)),
-        ("stdlib shadow", {rule: "import re\n", "re": "import os\n"}, ((rule, 1, "import re"), ("re", 1, "import os"))),
+        ("stdlib shadow", {rule: "import re\n", "re": "import os\n"}, ((rule, 1, "import re"),)),
+        ("stdlib re-export of sys", {rule: "from typing import sys\n"}, ((rule, 1, "from typing import sys"),)),
+        ("stdlib re-export of inspect", {rule: "from dataclasses import inspect\n"},
+         ((rule, 1, "from dataclasses import inspect"),)),
+        ("stdlib re-export of a module alias", {rule: "from enum import external_module\n"},
+         ((rule, 1, "from enum import external_module"),)),
+        ("stdlib attribute chain", {rule: "import typing as t\nmod = t\nmod.sys.modules\n"}, ((rule, 3, "mod.sys"),)),
+        ("stdlib package private attribute", {rule: "import collections.abc\ncollections._sys\n"},
+         ((rule, 2, "collections._sys"),)),
+        ("function globals attribute", {rule: "f.__globals__\n"}, ((rule, 1, "f.__globals__"),)),
+        ("object reflection chain", {rule: "().__class__.__base__.__subclasses__()\n"},
+         tuple((rule, 1, access) for access in (
+             "().__class__", "().__class__.__base__", "().__class__.__base__.__subclasses__",
+         ))),
+        ("literal dunder reflection", {rule: "getattr(f, '__globals__')\nsetattr(f, '__name__', v)\ndelattr(f, '__name__')\n"},
+         ((rule, 1, "getattr"), (rule, 2, "setattr"), (rule, 3, "delattr"))),
+        ("pure stdlib and record attributes", {
+            rule: "import collections.abc\nimport re\nre.compile('x')\ncollections.abc.Mapping\nrow.open, row.input, row.print\n"
+                  "value.__slots__, value.__name__\ngetattr(value, field.name)\n",
+        }, ()),
         ("builtins", {rule: "compile\neval\nexec\nglobals\nopen\nprint\ninput\n"},
          tuple((rule, line, name) for line, name in enumerate(("compile", "eval", "exec", "globals", "open", "print", "input"), 1))),
+        ("interactive builtins", {rule: "debug = breakpoint\nhelp(v)\nexit()\nquit()\n"},
+         tuple((rule, line, name) for line, name in enumerate(("breakpoint", "help", "exit", "quit"), 1))),
     ]
+    diagnostic_details = {
+        "relative import without module": ("write an absolute import",),
+        "production dependency": ("production.py:1: 'import os'", "production.py:2: 'import subprocess'"),
+        "helper inherits rule policy": ("under rule policy: helper.py:1: 'import orch_gate_rule_coverage'",),
+        "try import": ("place the import directly at module scope", "except ImportError"),
+    }
     for name, files, expected in cases:
         with tempfile.TemporaryDirectory(prefix="repo-gate-import-selftest-") as tmp:
             for module, source in files.items():
@@ -480,12 +540,15 @@ def gate_import_self_tests():
                 sources = {path.relative_to(scripts): path.read_text(encoding="utf-8")
                            for path in scripts.glob("*.py")}
                 report = Report()
-                check_gate_imports(sources, report, feature_version=PYTHON_FLOOR)
+                # Use a stable module-valued member across Python versions.
+                with patch.object(enum, "external_module", sys, create=True):
+                    check_gate_imports(sources, report, feature_version=PYTHON_FLOOR)
             errors = report.errors
             wanted = {f"gate-import: {ORCH_SCRIPTS}{module}.py:{line}: {offender!r}"
                       for module, line, offender in expected}
             actual = {error.partition("; action: ")[0] for error in errors if "; action: " in error}
-            yield f"gate imports: {name}", actual == wanted and len(errors) == len(wanted), errors
+            details = all(any(detail in error for error in errors) for detail in diagnostic_details.get(name, ()))
+            yield f"gate imports: {name}", actual == wanted and len(errors) == len(wanted) and details, errors
 
 
 def cmd_self_test(out=print, full=False):
