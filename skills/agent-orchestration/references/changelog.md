@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.106.1
+
+- Clarify upstream privacy, untrusted issue data, and authorization for persistent scheduling.
+
 ## 0.106.0
 
 - Print the moved follow-up's new selector and exact completion command after rekeying it.
