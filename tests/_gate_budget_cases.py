@@ -76,6 +76,9 @@ def moves():
 
 
 def other_contract(group, case):
+    extra = {"locality": locality_contract, "targets": target_contract, "transfers": transfer_contract}
+    if group in extra:
+        return extra[group](case)
     if group == "edges":
         if case in ("escalatenamed", "escalateunnamed"):
             return 3, "close or park", 1
@@ -99,11 +102,12 @@ def other_contract(group, case):
             return 3, "orch.py correct-identity --repo-dir", 0
         return
     if group == "moves":
-        if case.startswith("independent"):
+        if case.startswith(("independent", "concurrent")):
             if case.endswith("L"):
-                return 3, "action: hold landing; record a full review of ", 0
-            return
-        if case.startswith("concurrent"):
+                return 3, "action: hold landing; record a full review of ", 2
+            if case.startswith("concurrent"):
+                return {"S": (0, "action: dispatch reviewer", 1), "C": (3, "review cap has not been reached (0/2)", 0),
+                        "R": (0, "action: review complete", 1)}[case[-1]]
             return
         old, new = next(args[:2] for name, *args in moves() if name == case[:-1])
         return 3, f'"{old}": "{new}"', 0
@@ -118,8 +122,10 @@ def route_contract(case, layout, root, ref):
                    '--ledger ledger.jsonl --catalog catalog.yaml'), 0
     if case == "matching":
         return 0, "action: pass the receipt", 0
-    if case in ("issue", "host", "path", "number", "drift"):
-        return 3, "hold landing", 0
+    if case == "drift":
+        return 3, "action: hold landing; make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs", 0
+    if case in ("issue", "host", "path", "number"):
+        return 3, "action: hold landing; use the same canonical forge item for --ref and --target", 0
     return
 
 
@@ -144,7 +150,9 @@ def required(group, key):
         return other_contract(group, case)
     if group == "pairs":
         if case.startswith("fresh"):
-            if case.endswith("L") and not prime and "Solo" not in case:
+            if case.endswith("SoloL"):
+                return 3, "action: hold landing; record a full review of ", 2
+            if case.endswith("L") and not prime:
                 return 0, "action: land now", 0
             return
         for name, _, a, b_ref in pairs():
@@ -175,3 +183,51 @@ def boundary_contract(case):
     if case in ("plan", "manual"):
         return 1 if case == "plan" else 3, 'name the canonical project and run orch.py land-check', 0
     return
+
+
+def transfer_contract(case):
+    endpoints = {name: args for name, *args in moves()}
+    name = next(
+        label for label in ("basename_url", "basename", "gh_basename", "gl_group", "concurrent", "diff",
+                            "samelabel", "owner", "fork", "reverse", "authority", "chain", "override", "unspent") if case.startswith(label))
+    old, new, _, request = endpoints.get(name, endpoints["samelabel" if name in ("owner", "fork") else "basename"])
+    step = case[len(name):]
+    if step == "Before" or name == "fork":
+        if name == "concurrent":
+            return 0, "action: dispatch reviewer", 1
+        return 3, f'"{old}": "{new}"', 0
+    if step == "Retry":
+        if name in ("chain", "override", "authority"):
+            return 1, "repo_transfers", 0
+        if name in ("diff", "samelabel", "owner", "unspent"):
+            return 0, "action: land now", 0
+        return 3, "action: run orch.py review-round --cap --ref "+shlex.quote(request), 0
+    return {
+        "Cap": (0, "action: run orch.py select --final-review --role reviewer --ref "+shlex.quote(request), 1),
+        "Select": (0, "action: dispatch reviewer", 1),
+        "Bind": (0, "action: record the unverified settings in the report", 2),
+        "Record": (0, "action: run orch.py land-check --repo checkout --repo-name checkout --ref "+shlex.quote(request), 1),
+        "Land": (0, "action: land now", 0),
+    }[step]
+
+
+def locality_contract(case):
+    if case.startswith(("independent", "max3")) or case == "prefixb":
+        return {"S": (0, "action: dispatch reviewer", 1), "R": (0, "action: review complete", 1),
+                "L": (0, "action: land now", 0), "b": (0, "action: dispatch reviewer", 1)}[case[-1]]
+    verb = "landing" if case.endswith("L") else "review"
+    root, ref = ("other", "EX-7") if case.startswith("declared") else ("checkout", "'#41'")
+    if case == "prefixa":
+        return 3, "name the canonical project and run orch.py review-round --cap", 0
+    return (3, f"action: hold {verb}; name the canonical project and run orch.py review-round --cap --repo-dir {root} "
+            f'--repo-name "$CANONICAL_PROJECT" --ref {ref} --ledger ledger.jsonl --catalog catalog.yaml', 0)
+
+
+def target_contract(case):
+    if case in ("mixed", "exact"):
+        return 0, "action: pass the receipt", 0
+    if case == "opposed":
+        return 3, "action: hold landing; record a full review of ", 0
+    if case == "opaque":
+        return 3, "unsupported", 0
+    return 3, '--ref "$CHANGE_REQUEST_URL"', 0

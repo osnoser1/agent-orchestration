@@ -4,7 +4,8 @@ import re
 
 _ROUTE = r"pull-requests|pulls?|merge_requests|issues"
 _TAIL = re.compile(rf"/({_ROUTE})/(?:[./]+)?([^/?#]+)", re.I | re.ASCII)
-_FLAT = re.compile(rf"-({_ROUTE})-([A-Za-z0-9_.:-]+)$", re.I | re.ASCII)
+_FLAT = re.compile(rf"(?=-({_ROUTE})-)", re.I | re.ASCII)
+_FLAT_NAV = re.compile(r"([0-9]+)-(?:files|commits(?:-[a-fA-F0-9]+)?|changes|diffs|checks|overview)")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
 _SHORT = re.compile(r"(pr[-_ #]+)?([0-9]+)", re.I | re.ASCII)
 _NAV = re.compile(r"(?:/(?:files|commits|changes|diffs|checks|overview)(?:/[a-fA-F0-9]+)?)?/?$")
@@ -39,8 +40,14 @@ def spelling(raw):
         return shape, None, (suffix.lstrip("./"),)
     if short := _SHORT.fullmatch(raw):
         return "pr" if short[1] else "short", None, (short[2],)
-    if flat := _FLAT.search(path):
-        return "flattened", flat[1].lower(), (flat[2],)
+    flat = None
+    for flat in _FLAT.finditer(path):
+        pass
+    if flat:
+        tail = path[flat.end(1)+1:]
+        if _TOKEN.fullmatch(tail):
+            nav = _FLAT_NAV.fullmatch(tail)
+            return "flattened", flat[1].lower(), (nav[1] if nav else tail,)
     if "://" in raw or "@" in raw or "?" in raw or re.search(rf"/(?:{_ROUTE})/?$", raw):
         return "candidate", None, ()
     if raw.startswith(("/", "./", "../", "~", "\\")) or re.match(r"^[A-Za-z]:[/\\]", raw):
@@ -203,6 +210,8 @@ def derive(c, row, decode, clean, *, raw=None, position=None, digest=None):
 def compare_sources(c, left, right):
     """Only complete observations can demonstrate separation. No permission result."""
     a, b = left.derivation, right.derivation
+    if any(key.startswith("spelling:") for key in set(left.keys).intersection(right.keys)):
+        return c.SameItem.UNRESOLVED
     if a.complete and b.complete and (a.item.value != b.item.value or
             isinstance(a.authority, c.Valid) and isinstance(b.authority, c.Valid)
             and a.authority.value != b.authority.value):

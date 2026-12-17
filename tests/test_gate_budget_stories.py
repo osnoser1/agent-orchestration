@@ -27,7 +27,7 @@ SELECT = "select --role reviewer --run-id r3 --implementer engine-a --available 
 
 
 class Replay:
-    def __init__(self, ws, family):
+    def __init__(self, ws, family, *, fixed_label=False):
         self.ws = ws
         self.root = ws / "checkout"
         self.ledger = ws / "ledger.jsonl"
@@ -36,6 +36,9 @@ class Replay:
         for role in ("GIT_AUTHOR_", "GIT_COMMITTER_"):
             self.env.update({role+"NAME": "Example", role+"EMAIL": "test@example.invalid", role+"DATE": b.CLOCK})
         shutil.copytree(INPUT / "checkout", self.root)
+        if fixed_label:
+            with (self.root / ".agents/orchestration.md").open("a") as policy:
+                policy.write("- Repo-name: checkout\n")
         shutil.copy(INPUT / "catalog.yaml", ws)
         (ws / "pools.yaml").write_text((INPUT / "pools.yaml").read_text()+"preferences: {review: {max_rounds: 2}}\n")
         self.base, self.head = b.fixture_checkout(self.root, self.env)
@@ -67,6 +70,7 @@ class Replay:
             if status:
                 raise AssertionError((argv, output))
             return
+        assert "setup:" not in output and "usage: orch.py" not in output, (case, output)
         after = self.ledger.read_bytes()
         assert after.startswith(before), case
         cap = orch._sibling_module("orch_review_cap")
@@ -83,6 +87,9 @@ class Replay:
         assert key not in self.results, key
         self.results[key] = [status, action, cap.ordinary_rounds(rounds), len(after.splitlines()) - len(entries)]
 
+        if "--full" in argv:
+            self.results[key].append([line.replace(str(self.ws), "<ws>") for line in output.splitlines()
+                                      if "--target" in line or "correct-identity" in line or "unsupported" in line])
         if "--adapter" in argv or "--forge-state" in argv:
             self.results[key].extend([calls.read_text().splitlines() if calls.exists() else [],
                                       (self.ws / "receipt.json").exists() if "--write-receipt" in argv else None])
@@ -297,7 +304,12 @@ print(json.dumps({"status":"not admitted"}) if op == "status" else Path("state.j
         if final:
             self.final_review(writer)
         prefix = self.ledger.read_bytes()
+        assert {json.loads(line)["repo"] for line in prefix.splitlines() if json.loads(line).get("event") in
+                ("implementation", "review-round")} == {"checkout"}
         self.git("remote", "add" if concurrent else "set-url", "upstream" if concurrent else "origin", "https://"+new+".git")
+        if concurrent:
+            self.git("update-ref", "refs/remotes/upstream/main", self.base)
+            self.git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
         for root in ("checkout", "wt-abc"):
             if root != "checkout":
                 self.rename()
@@ -317,7 +329,7 @@ def replay_moves():
     rows = {}
     for case, *args in moves():
         with tempfile.TemporaryDirectory() as tmp:
-            r = Replay(Path(tmp).resolve(), "M")
+            r = Replay(Path(tmp).resolve(), "M", fixed_label=True)
             r.move(case, *args, final=case in ("diff", "samelabel", "independent"), concurrent=case == "concurrent")
             rows.update(r.results)
     return rows
@@ -611,8 +623,48 @@ def frozen(group):
             for case, (rc, index, *effects) in fixture["cases"].items()}
 
 
+def contract(group, key, row):
+    if group == "readers" and key.endswith("1"):
+        expected = "same" if key in ("M_own1", "M_githubIssue1", "M_githubPull1", "M_short1") else "unresolved"
+        return {"relation": expected}, {"relation": row[4]}
+    want = required(group, key)
+    if not want:
+        return {}, {}
+    rc, action, delta = want
+    retry = action in row[1]
+    if action.startswith("action:") and ("$CANONICAL_PROJECT" in action or action == "action: land now"
+                                         or group == "routes" and key in ("M_issue", "M_host", "M_number", "M_path", "M_drift")):
+        retry = row[1] == action
+    expected = {"rc": rc, "retry": True, "writes": delta}
+    actual = {"rc": row[0], "retry": retry, "writes": row[3]}
+    if group == "targets":
+        target_decision(key, row, expected, actual)
+    if group == "transfers" and key.endswith(("Cap", "Select", "Bind", "Record", "Land")):
+        expected["spent"] = 2
+        actual["spent"] = row[2]
+        if key.endswith("Land"):
+            expected["finals"] = 1
+            actual["finals"] = row[4]
+    return expected, actual
+
+
+def target_decision(key, row, expected, actual):
+    if key in ("M_exact", "M_mixed", "M_opposed"):
+        expected.update(reads=["read"], receipt=key != "M_opposed")
+        actual.update(reads=row[5], receipt=row[6])
+    elif key != "M_opaque":
+        target = {"M_bitbucket": "bitbucket.org/team/checkout", "M_ghe": "ghe.example/team/checkout",
+                  "M_gitea": "gitea.example/team/checkout", "M_routeOnly": "gitlab.example/test/checkout"}[key]
+        expected["canonical"] = True
+        actual["canonical"] = any(f"--target '{target}#41'" in line and '--ref "$CHANGE_REQUEST_URL"' in line
+                                  for line in row[4])
+
+
+PINS = json.loads((FIX.parent / "gate-budget-contracts.json").read_text())
+
+
 class BudgetStories(unittest.TestCase):
-    """Pin known #908 differences with the same comparison as gate-diff."""
+    """Pin known #908 differences independently of any regenerated observations."""
 
     def verify(self, group, actual, layout="", direction=""):
         baseline = {k: v for k, v in frozen(group).items() if k.startswith(layout) and direction in k}
@@ -620,26 +672,17 @@ class BudgetStories(unittest.TestCase):
         for key, observed in actual.items():
             with self.subTest(case=key):
                 self.assertEqual(observed, baseline[key])
-                if group == "readers" and key.endswith("1"):
-                    expected = "same" if key in ("M_own1", "M_githubIssue1", "M_githubPull1", "M_short1") else "unresolved"
-                    self.compare_case(key, {"relation": baseline[key][4]}, {"relation": observed[4]}, {"relation": expected})
+                expected, before = contract(group, key, baseline[key])
+                pin = PINS[group][key]
+                if not expected:
+                    self.assertEqual(pin, observed, key)
                     continue
-                want = required(group, key)
-                if want is None:
-                    continue
-                rc, action, delta = want
+                self.assertIsInstance(pin, dict)
+                self.compare_case(key, before, contract(group, key, observed)[1], expected, pin)
 
-                def decision(result, action=action):
-                    return {"rc": result[0], "retry": action in result[1], "writes": result[3]}
-
-                before = decision(baseline[key])
-                expected = {"rc": rc, "retry": True, "writes": delta}
-                self.compare_case(key, before, decision(observed), expected)
-
-    def compare_case(self, key, before, after, expected):
+    def compare_case(self, key, before, after, expected, pins):
         event = {"event": key, "expect": expected}
         story = {"events": [event]}
-        pins = {field: value for field, _, value in gate_diff.mismatches(expected, before)}
         if pins:
             event["known_actual"] = pins
             story["known_failure"] = "#908"
@@ -647,6 +690,53 @@ class BudgetStories(unittest.TestCase):
             Path(key+".json"), story, [before], [after], [], advisory=True)
         self.assertEqual(errors, [], key)
         self.assertEqual(notices, ["#908"] if pins else [])
+
+    def test_regenerated_binding_regression(self):
+        regressed = frozen("legacy")
+        key = "M_issue_merge_requestsWrite"
+        regressed[key] = [0, "action: binding recorded", 0, 1]
+        with patch(__name__+".frozen", return_value=regressed), self.assertRaisesRegex(AssertionError, key):
+            BudgetStories("test_legacy").verify("legacy", regressed)
+        parity = frozen("projects")
+        key = next(iter(parity))
+        parity[key] = [1, "action: different result", 0, 0]
+        with patch(__name__+".frozen", return_value=parity), self.assertRaisesRegex(AssertionError, key):
+            BudgetStories("test_disjoint").verify("projects", parity)
+
+    def test_inventory(self):
+        self.assertEqual(set(PINS), {p.stem for p in FIX.glob("*.json")})
+        for group, pins in PINS.items():
+            self.assertEqual(set(frozen(group)), set(pins))
+
+    def test_locality(self):
+        from tests._gate_budget_recovery import replay_locality
+
+        self.verify("locality", replay_locality())
+
+    def test_transfers(self):
+        from tests._gate_budget_recovery import replay_transfers
+
+        self.verify("transfers", replay_transfers())
+
+    def test_targets(self):
+        from tests._gate_budget_recovery import replay_targets
+
+        self.verify("targets", replay_targets())
+
+    def test_pending_bulk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Replay(Path(tmp).resolve(), "M")
+            status, help_text = run_orch(orch, ORCH, ["correct-identity", "--help"], r.ws, r.env)
+            self.assertEqual(status, 0)
+            self.assertNotIn("--bulk", help_text, "activate #990-F2 bulk stories when the command ships")
+            for case, expectation in (
+                ("preview", "print ordered set digest, no appends"), ("write", "append N corrections"),
+                ("replay", "append none"), ("mixed", "reject opposing issue with zero appends"),
+                ("drift", "reject changed digest set"), ("duplicate", "reject ambiguous source digest"),
+                ("conflict", "reject prior contradictory binding"), ("interrupted", "resume only the identical subset"),
+            ):
+                with self.subTest(case="#990-F2-"+case):
+                    self.skipTest("pending correct-identity --bulk, "+expectation)
 
     def test_associations(self):
         self.verify("associations", replay_associations())
@@ -676,7 +766,14 @@ class BudgetStories(unittest.TestCase):
         self.verify("controls", replay_controls())
 
     def test_moves(self):
-        self.verify("moves", replay_moves())
+        rows = replay_moves()
+        for layout in ("M", "Mp"):
+            for name in ("basename", "gh_basename", "gl_group"):
+                status, _, count, delta = rows[layout+"_"+name+"S"]
+                self.assertEqual((status, count, delta), (3, 2, 0))
+            self.assertTrue(rows[layout+"_concurrentL"][1].startswith(
+                "action: hold landing; run orch.py review-round --cap --ref 'forge.example/team/alpha#41'"))
+        self.verify("moves", rows)
 
 
     def pairs_for(self, family, direction=""):
