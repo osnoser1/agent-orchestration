@@ -70,9 +70,8 @@ preferences:
   quota_reset_timezone: null
   relative_reset_lag_minutes: 60  # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
   land_hold_hours: 4  # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
-  # Evidence priorities can still use a string, list, or custom map entries under evidence.
-  # When the store is unavailable, disabled, or fails, orch.py reports one evidence: line on stderr.
-  evidence:
+  evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
+  evidence_store:
     enabled: auto  # auto uses the command when found on PATH; true enables it; false disables it
     command: swarmready evidence  # executable and non-secret arguments before put
     producer: agent-orchestration  # lowercase letters, digits, and hyphens

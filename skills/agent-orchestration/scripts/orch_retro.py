@@ -541,9 +541,9 @@ def retro_check_cmd(core, a):
     report = core._sibling_module("orch_retro_report")
     cfg = _retro_options(core, assets, policy)
 
-    def render():
+    def render(archive):
         return report.show(core, a, assets, ap, ledger_path, repo, now, cfg,
-                           policy=policy, aliases=aliases, routes=routes, claim=claim)
+                           policy=policy, aliases=aliases, routes=routes, claim=claim, archive=archive)
 
     checkout = os.path.expanduser(a.repo_dir or ".") if policy else None
     return core._sibling_module("orch_evidence_sink").capture_report(

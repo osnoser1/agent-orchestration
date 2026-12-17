@@ -308,7 +308,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(rc, 0, out)
         self.assertIn("daily total drop for example: 3 -> 0", out)
         self.assertIn("daily friction drop for example: 2 -> 0", out)
-        self.assertRegex(out, r"(?m)^action: investigate 2 daily ledger drop\(s\)")
+        self.assertTrue(out.splitlines()[-1].startswith("action: investigate 2 daily ledger drop(s)"), out)
 
     def test_retro_reports_current_ledger_gaps_and_preserves_due_decision(self):
         self.snapshot([dict(id="active", ref="PR-5", role="implementer", state="running")])
@@ -333,7 +333,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertNotIn("\n  unknown\n", out)
         self.assertIn("1 unreadable thread snapshot(s)\n  matching", out)
         self.assertIn("friction: 1 new row(s)", out)
-        self.assertRegex(out, r"(?m)^action: run retro")
+        self.assertTrue(out.splitlines()[-1].startswith("action: run retro"), out)
 
     def test_friction_infers_repo_and_defaults_for_missing_fields(self):
         self.git("init", "-q")

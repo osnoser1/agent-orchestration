@@ -252,7 +252,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
         rc, out = self.orch("retro-check", "--repo", "sample")
         self.assertEqual(rc, 0, out)
         self.assertIn("unknown: 1/2 (50%)", out)
-        self.assertRegex(out, r"(?m)^ok: no retro for sample yet")
+        self.assertTrue(out.splitlines()[-1].startswith("ok: no retro"), out)
         self.assertEqual(self.orch(*opts, "--category", "Unknown")[0], 0)
         out = self.orch("retro-check", "--repo", "sample")[1]
         self.assertIn("classify unknown friction when grouping evidence for filing", out)

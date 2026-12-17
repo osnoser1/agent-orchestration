@@ -2,7 +2,6 @@
 version: 1
 preferences:
   pay_per_use: never
-  evidence: {command: ./missing-evidence-cli}
 providers:
   - id: claudeAgent
     policy: preserve
