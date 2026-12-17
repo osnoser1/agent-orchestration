@@ -20,6 +20,8 @@ def combine(operation: c.Operation, facts: c.GateObservation, evidence: tuple[c.
     """Only observed inputs may enter the public admission path."""
     if type(operation) is not c.Operation or type(facts) is not c.GateObservation:
         raise TypeError("expected a gate operation and observation")
+    if type(evidence) is not tuple or any(type(proof) is not c.GateEvidence for proof in evidence):
+        raise TypeError("expected a tuple of GateEvidence values")
     return _combine(evaluate_gate(operation, facts), evidence)
 
 
