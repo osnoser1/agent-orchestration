@@ -20,14 +20,41 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/validate.yml
 
 
 class ValidateMatrix(unittest.TestCase):
-    def validate(self, shards, *, event="merge_group", count=26, suite="success"):
+    def validate(self, shards, *, event="merge_group", count=26, suite="success", rules="success", fuzz=None):
         aggregate = WORKFLOW.read_text(encoding="utf-8").split("\n  validate:\n", 1)[1]
         script = dedent(aggregate.split("        run: |\n", 1)[1])
         return subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
                               env=dict(os.environ, AO_EVENT=event, AO_SELECTED_SHARDS=json.dumps(shards),
-                                       AO_SHARD_COUNT=str(count), AO_RULES_RESULT="success", AO_SUITE_RESULT=suite,
+                                       AO_SHARD_COUNT=str(count), AO_RULES_RESULT=rules, AO_SUITE_RESULT=suite,
+                                       AO_FUZZ_RESULT=fuzz if fuzz is not None else (
+                                           "success" if event == "pull_request" else "skipped"),
                                        AO_SELECTION_RESULT="success",
                                        AO_PYTHON_FLOOR_RESULT="skipped" if event == "pull_request" else "success"))
+
+    def test_validate_depends_on_both_parallel_jobs(self):
+        jobs = WORKFLOW.read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+        sections = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)*)", jobs, re.MULTILINE))
+        for job, env in (("repo-rules-check", "AO_RULES_RESULT"), ("gate-fuzz", "AO_FUZZ_RESULT")):
+            with self.subTest(job=job):
+                self.assertNotIn("\n    needs:", sections[job])
+                self.assertIn(job, re.search(r"needs: \[(.*)\]", sections["validate"])[1].split(", "))
+                self.assertIn(f"{env}: ${{{{ needs.{job}.result }}}}", sections["validate"])
+        self.assertIn("\n    if: github.event_name == 'pull_request'\n", "\n" + sections["gate-fuzz"])
+        self.assertIn("if: ${{ !cancelled() }}", sections["validate"])
+
+    def test_required_jobs_reject_failures_and_unexpected_skips(self):
+        for job in ("rules", "fuzz"):
+            for status in ("failure", "skipped", "cancelled", ""):
+                with self.subTest(job=job, status=status):
+                    result = self.validate(["2/26"], event="pull_request", **{job: status})
+                    self.assertNotEqual(result.returncode, 0)
+                    label = "Repository rules check" if job == "rules" else "gate fuzz"
+                    self.assertIn(f"{label}: {status} (expected success)", result.stdout)
+        for status in ("failure", "success", "cancelled", ""):
+            with self.subTest(event="merge_group", status=status):
+                result = self.validate(["1/1"], count=1, fuzz=status)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"gate fuzz: {status} (expected skipped)", result.stdout)
 
     def test_full_events_require_the_complete_computed_matrix(self):
         full = [f"{i}/26" for i in range(1, 27)]
