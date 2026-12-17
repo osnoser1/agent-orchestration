@@ -107,9 +107,11 @@ def classify(values):
         for host, path, proof, fact in claims():
             name = host + "/" + path if path else host
             equal = name == REPO and spelling in ("raw", "host", "typed")
-            # Partial claims, authority spellings and case variants can deny, never prove distinct.
-            plausible = (spelling in ("short", "clean") or not host or not path
-                         or path.casefold() == requested.casefold()) and not (proven and proof)
+            # An unqualified repository (the cleaned spelling, or a claim missing its host or path), a
+            # one-sided partial claim, another authority or a case variant can deny, never prove distinct.
+            partial = spelling in ("short", "clean"), not (host and path)
+            plausible = (spelling == "clean" or bool(host) != bool(path) or partial[0] != partial[1]
+                         or not any(partial) and path.casefold() == requested.casefold()) and not (proven and proof)
             if different and (equal or lineage == "both" or plausible):
                 expected = "conflict"
             elif different or (proven and proof and not equal):
@@ -148,9 +150,10 @@ def unqualified(request, row, different, fetched, remotes):
             elsewhere = bool(host and path) and path.casefold() != REPO.split("/", 1)[1]
             yield current, dict(row, ref=orch._clean_ref(name+"#41"), ref_identity=fact), allowed(fetched and proof, elsewhere)
         recorded = dict(row, ref=orch._clean_ref(raw))
-        yield canonical, recorded, allowed(False)
         yield canonical, dict(recorded, ref_identity=orch._refs.resolve_ref(orch, raw, "checkout", remotes)), allowed(False)
         if "://" not in spelt:
+            # A cleaned URL keeps no item key, so only other spellings are candidates without a fact.
+            yield canonical, recorded, allowed(False)
             yield canonical, dict(recorded, ref_identity=dict(version=1, kind="unverified", claim=spelt, item_id="41")), allowed(False)
 
 

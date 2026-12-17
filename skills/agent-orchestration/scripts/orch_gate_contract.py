@@ -78,6 +78,8 @@ class Row(_Record):
     kind_verified: bool = False
     on_lineage: bool | None = None
     verified_aliases: tuple[ProjectLabel, ...] = ()
+    # The ref names a repository the normalizer cannot qualify. It carries no authority or path.
+    unqualified: bool = False
 
 
 @dataclass(frozen=True, slots=True)

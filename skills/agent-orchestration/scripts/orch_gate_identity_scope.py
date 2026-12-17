@@ -42,10 +42,12 @@ def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
     if b.project not in aliases:
         if b.on_lineage or path or (local and not a.project_verified):
             return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
-        # Partial claims and case variants can deny a fresh budget, never prove a join.
-        if (a.number and b.number and not a.project_verified and not (a.path_verified and b.path_verified)
-                and (bool(a.authority and a.repo_path) != bool(b.authority and b.repo_path)
-                     or (host and a.repo_path and b.repo_path and not path and a.repo_path.casefold() == b.repo_path.casefold()))):
+        # Unless both paths are verified, an unqualified repository, a partial claim, another authority
+        # spelling or a case variant can deny a fresh budget, never prove distinct or a join.
+        full = bool(a.repo_path), bool(b.repo_path)
+        if not a.project_verified and not (a.path_verified and b.path_verified) and (
+                a.unqualified or b.unqualified or a.number and b.number and (
+                    full[0] != full[1] or all(full) and a.repo_path.casefold() == b.repo_path.casefold())):
             return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
         return DISTINCT
     if local:
@@ -104,8 +106,11 @@ def _row(change, label, project, fact, key, **kwargs):
         kind = None
         name = info.get("claim") or (claim and claim[0]) or ""
         item = item or (claim and claim[2])
-    if isinstance(name, str):
-        name = refs._qualified(name) or name
+        if isinstance(name, str) and name:
+            # Reject control and format characters in the raw claim, but take authority and path
+            # facts only from a repository #908 qualifies.
+            c.IdentityValue(name)
+            kwargs["unqualified"] = not (name := refs._qualified(name) or "")
     host, _, path = name.partition("/") if isinstance(name, str) else ("", "", "")
     number = int(item) if isinstance(item, str) and item.isascii() and item.isdigit() and len(item) < 32 else None
     return c.Row(project, tuple(sorted(keys)), authority=host or None, repo_path=path or None,
