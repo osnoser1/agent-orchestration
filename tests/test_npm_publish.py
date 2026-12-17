@@ -386,6 +386,20 @@ class PublishTests(PackCases, unittest.TestCase):
             self.assertEqual(lock.call_args.args[0], self.lock)
             self.assertFalse(self.reads or self.writes)
 
+    def test_custom_bootstrap_command(self):
+        packages, target, registry, age = load_npm_manifest(DEFAULT_MANIFEST)
+        target["bootstrap_command"] = ["orch", "npm", "bootstrap"]
+        self.fail_at = 0
+        with patch.object(publish, "load_npm_manifest", return_value=(packages, target, registry, age)):
+            for self.failure in ("E401", "E403", "E404", "ENEEDAUTH"):
+                with self.subTest(failure=self.failure):
+                    self.writes.clear()
+                    self.registry.clear()
+                    line = self.invoke(expected=1)[0]
+                    self.assertTrue(line.startswith("action: orch npm bootstrap --apply --renew-trust | "), line)
+            self.failure = "E503"
+            self.assertIn("gh run rerun 123", self.invoke(expected=1)[0])
+
     def test_custom_refs(self):
         packages, target, registry, age = load_npm_manifest(DEFAULT_MANIFEST)
         target.update(branch="trunk", tag_pattern="rel-*", enable_switch="TEST_RELEASE")

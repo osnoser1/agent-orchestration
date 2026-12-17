@@ -230,7 +230,10 @@ def publish_diagnostic(name, code, summary):
     return version_conflict, f"{status} - {message}" if status else message
 
 
-def publish_batch(npm, batch, version, retry, options, timeout):
+DEFAULT_BOOTSTRAP = ("python3", "tools/npm_bootstrap.py")
+
+
+def publish_batch(npm, batch, version, retry, options, timeout, bootstrap=DEFAULT_BOOTSTRAP):
     reserved = version == OIDC_MARKER
     tag = "reserved" if reserved else "latest"
     if not reserved:
@@ -255,7 +258,7 @@ def publish_batch(npm, batch, version, retry, options, timeout):
         version_conflict, message = publish_diagnostic(name, code, publish_error_line(result, code))
         publish_error = " | ".join(part for part in (f"npm error code {code}" if code else "", message) if part)
         if reserved and code in ("E401", "E403", "E404", "ENEEDAUTH"):
-            renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+            renew = [*bootstrap, *options, "--apply", "--renew-trust"]
             wait_for_registry([name], timeout, retry, visible, absent=renew, publish_error=publish_error)
             continue
         if code != "E409" and not version_conflict:
@@ -388,7 +391,8 @@ def main(argv=None):
             with load_orch()._file_lock(lock, blocking=False) as acquired:
                 if not acquired:
                     raise Hold("release lock busy", retry)
-                publish_batch(npm, batch, version, retry, options, target["propagation_timeout_seconds"])
+                publish_batch(npm, batch, version, retry, options, target["propagation_timeout_seconds"],
+                              target.get("bootstrap_command", DEFAULT_BOOTSTRAP))
         return 0
     except Hold as error:
         report_hold(error, mode, retry)
