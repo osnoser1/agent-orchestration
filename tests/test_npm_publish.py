@@ -201,7 +201,7 @@ class PublishTests(PackCases, unittest.TestCase):
                 with self.assertRaises(publish.Hold):
                     publish.check_latest(npm, self.names[0], "1.2.9")
         for latest in ("1.2.9-rc.2", "1.2.9+build", "1.2.8"):
-            result = CompletedProcess([], 0, f"latest: {latest}\n")
+            result = CompletedProcess([], 0, f"latest: {latest}\nlatest-foo: 9.9.9\n")
             with patch.object(npm, "read", return_value=result):
                 publish.check_latest(npm, self.names[0], "1.2.9")
 
@@ -311,7 +311,8 @@ class PublishTests(PackCases, unittest.TestCase):
             "release": {"types": ["published"]}})
         self.assertEqual(pack["on"], {"schedule": [{"cron": "17 5 * * 2"}], "pull_request": {"paths": [
             "engine/npm/**", "tools/npm_*.py", "tests/test_npm_*.py", "tests/fixtures/npm_bootstrap/**",
-            "tests/fixtures/npm_consumer/**", "tools/repo_markdown.py", ".nvmrc", ".github/workflows/npm-*.yml"]}})
+            "tests/fixtures/npm_consumer/**", "tools/repo_markdown.py", "tools/repo_common.py",
+            ".nvmrc", ".github/workflows/npm-*.yml"]}})
         self.assertEqual([list(step) for step in job["steps"]], [
             ["uses", "with"], ["name", "run"], ["uses", "with"], ["run"], ["name", "env", "run"]])
         self.assertEqual(job["steps"][0]["with"], {"persist-credentials": False, "fetch-depth": 0})

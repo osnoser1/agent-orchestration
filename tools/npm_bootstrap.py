@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "engine/npm/packages.json"
-NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier", "--no-progress"]
+NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier", "--no-progress", "--loglevel=notice"]
 DEFAULT_NPM_COMMAND = ("npx", "-y", "npm@latest")
 AUTH_PROMPT = b"Authenticate your account at:"
 AUTH_URL = re.compile(rb"(?:Authenticate your account at:\s*(https?://[^\s]+)|"
@@ -379,12 +379,6 @@ def deprecate_placeholder(npm, name, retry):
     run_pty(npm, npm.command("deprecate", spec, DEPRECATION, "--no-dry-run"), ROOT, retry)
 
 
-def verify_deprecation(npm, name, retry):
-    spec = f"{name}@{PLACEHOLDER}"
-    if view_records(view(npm, spec, "deprecated")) != [DEPRECATION]:
-        raise Hold(f"could not verify deprecation for {spec}", retry)
-
-
 def publish_placeholder(npm, package, target, retry):
     with TemporaryDirectory(prefix="orch-npm-reservation-") as directory:
         metadata = {key: package[key] for key in ("name", "os", "cpu", "libc") if key in package}
@@ -397,7 +391,11 @@ def publish_placeholder(npm, package, target, retry):
             encoding="utf-8")
         command = npm.command("publish", "--access", "public", "--ignore-scripts", "--tag=latest",
                               "--no-dry-run", "--no-provenance")
-        run_pty(npm, command, directory, retry)
+        try:
+            run_pty(npm, command, directory, retry)
+        except Hold as error:
+            raise Hold(f"wait about 4 minutes for registry propagation before rerunning | {error.reason}",
+                       retry) from None
 
 
 def report_latest(npm, name):
@@ -479,7 +477,8 @@ def wait_for_placeholders(npm, names, timeout, retry):
     wait_for_registry(names, timeout, retry, visible)
 
 
-def wait_for_registry(names, timeout, retry, visible, *, absent=None):
+def wait_for_registry(names, timeout, retry, visible, *, absent=None,
+                      timeout_reason="registry propagation timed out for"):
     pending = list(names)
     missing = set()
     deadline = monotonic() + timeout
@@ -502,7 +501,11 @@ def wait_for_registry(names, timeout, retry, visible, *, absent=None):
             if pending:
                 sleep(max(0, next_poll - monotonic()))
     except (TimeoutError, subprocess.TimeoutExpired):
-        raise Hold(f"registry propagation timed out for {name}; rerun the same command to resume", retry) from None
+        raise Hold(f"{timeout_reason} {name}; rerun the same command to resume", retry) from None
+    except Hold as error:
+        if not error.transient:
+            raise
+        raise Hold(f"{error.reason}; rerun the same command to resume", retry, transient=True) from None
 
 
 def report_approvals(plan):
@@ -519,11 +522,11 @@ def apply_plan(npm, plan, target, retry, manual):
     pending = [pkg["name"] for pkg, exists, deprecate, _, _ in plan if not exists or deprecate]
     configure = [(pkg["name"], ids) for pkg, _, _, status, ids in plan
                  if not manual and (status == "absent" or ids)]
+    timeout = target["propagation_timeout_seconds"]
 
     for package in missing:
         publish_placeholder(npm, package, target, retry)
     if missing:
-        timeout = target["propagation_timeout_seconds"]
         print(f"wait: checking {len(missing)} new placeholders for up to {timeout} seconds", flush=True)
         wait_for_placeholders(npm, [pkg["name"] for pkg in missing], timeout, retry)
 
@@ -540,8 +543,11 @@ def apply_plan(npm, plan, target, retry, manual):
 
     for package in missing:
         report_latest(npm, package["name"])
-    for name in pending:
-        verify_deprecation(npm, name, retry)
+    def deprecation_visible(spec, remaining):
+        return view_records(view(npm, spec, "deprecated", timeout=remaining)) == [DEPRECATION]
+
+    wait_for_registry((f"{name}@{PLACEHOLDER}" for name in pending), timeout, retry, deprecation_visible,
+                      timeout_reason="could not verify deprecation for")
     for name, _ in configure:
         if publishers(npm, name, target, retry)[0] != "present":
             raise Hold(f"could not verify publish trust for {name}",
@@ -566,7 +572,9 @@ def bootstrap(args, retry):
     print(f"tag pattern: {target['tag_pattern']}")
     print("Phase A: publish missing placeholders. Wait for registry propagation. "
           "Phase B: deprecate, then configure or renew trust. Phase C: verify, with trust reads last.")
-    print("2FA: target about 3 approvals for seven packages if five-minute windows hold.", flush=True)
+    print("2FA: observed for seven packages: about 12 approvals with 2 expiries (fresh second consumer), "
+          "5 approvals plus about 5 expired links (before batching), "
+          "2 approvals on a batched resume.", flush=True)
     plan = []
     due = []
     mismatch = []

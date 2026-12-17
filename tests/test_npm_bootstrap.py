@@ -58,7 +58,8 @@ class BootstrapTests(unittest.TestCase):
         self.invocations = [json.loads(line) for line in calls_path.read_text().splitlines()] \
             if calls_path.exists() else []
         self.calls = [[arg for arg in (["npm", *cmd[3:]] if cmd[0] == "npx" else cmd)
-                       if arg != "--no-progress" and not arg.startswith(("--registry=", "--@"))]
+                       if arg not in ("--no-progress", "--loglevel=notice")
+                       and not arg.startswith(("--registry=", "--@"))]
                       for cmd in self.invocations]
         self.writes = [cmd for cmd in self.calls if cmd[:2] == ["npm", "publish"]
                        or cmd[:2] == ["npm", "deprecate"]
@@ -76,7 +77,10 @@ class BootstrapTests(unittest.TestCase):
         self.assert_ok(result)
         self.assertIn("21 writes + 7 trust reads", result.stdout)
         self.assertIn("Up to 28", result.stdout)
-        self.assertIn("about 3 approvals", result.stdout)
+        observed = next(line for line in result.stdout.splitlines() if line.startswith("2FA: observed"))
+        self.assertIn("about 12 approvals with 2 expiries", observed)
+        self.assertIn("5 approvals plus about 5 expired links", observed)
+        self.assertIn("2 approvals on a batched resume", observed)
         for phase in ("Phase A", "Wait", "Phase B", "Phase C"):
             self.assertIn(phase, result.stdout)
         self.assertIn("--no-allow-stage-publish", next(c for c in self.calls if c[:3] == ["npm", "trust", "github"]))
@@ -84,6 +88,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertIn(f"latest: {name} 0.0.0", result.stdout)
         self.assertTrue(all(cmd[:3] == ["npx", "-y", "npm@latest"]
                             for cmd in self.invocations if cmd[0] != "gh"))
+        self.assertTrue(all("--loglevel=notice" in cmd for cmd in self.invocations if cmd[0] != "gh"))
         self.assertEqual(list(self.state["reservations"]), list(NAMES))
         self.assertEqual(self.state["packages"], dict.fromkeys(NAMES, [TRUST]))
         self.assertTrue(self.state["environment"])
@@ -132,10 +137,28 @@ class BootstrapTests(unittest.TestCase):
 
     def test_deprecation_readback(self):
         self.set_registry(environment=True, silent_failure=True)
-        result = self.bootstrap("--apply", *self.manifest_for(1))
+        result = self.bootstrap("--apply", *self.manifest_for(1, timeout=1))
         self.assertEqual(result.returncode, 1)
         self.assertIn("could not verify deprecation", result.stdout)
         self.assertEqual(len(self.writes), 3)
+
+    def test_deprecation_visibility_lag(self):
+        package = {"name": BASE}
+        plan = [(package, True, True, "present", [])]
+        retry = ["python3", "tools/npm_bootstrap.py", "--apply"]
+        now = [0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with patch.object(bootstrap, "deprecate_placeholder") as deprecate, \
+                patch.object(bootstrap, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(bootstrap, "sleep", side_effect=sleep), \
+                patch.object(bootstrap, "view", side_effect=[{}, bootstrap.DEPRECATION]) as view:
+            bootstrap.apply_plan(None, plan, {"propagation_timeout_seconds": 24}, retry, None)
+        deprecate.assert_called_once_with(None, BASE, retry)
+        self.assertEqual([call.args[1:] for call in view.call_args_list], [(f"{BASE}@0.0.0", "deprecated")] * 2)
+        self.assertEqual([call.kwargs["timeout"] for call in view.call_args_list], [24, 12])
 
     def test_unwrapped_metadata(self):
         self.set_registry({BASE: []}, published=self.placeholder_state(1)["published"])
@@ -181,18 +204,34 @@ class BootstrapTests(unittest.TestCase):
         retry = ["python3", "tools/npm_bootstrap.py", "--apply"]
         with patch.object(bootstrap, "monotonic", side_effect=lambda: now[0]), \
                 patch.object(bootstrap, "sleep", side_effect=sleep), \
-                patch.object(bootstrap, "view", side_effect=[None, ["0.0.0"], "0.0.0"]) as view:
+                patch.object(bootstrap, "view", side_effect=[{}, ["0.0.0"], "0.0.1", "0.0.0"]) as view:
             bootstrap.wait_for_placeholders(None, NAMES[:2], 60, retry)
             self.assertEqual([call.args[1:] for call in view.call_args_list],
-                             [(name + "@0.0.0", "version") for name in (BASE, NAMES[1], BASE)])
-            self.assertEqual(now[0], 12)
+                             [(name + "@0.0.0", "version") for name in (BASE, NAMES[1], BASE, BASE)])
+            self.assertEqual([call.kwargs["timeout"] for call in view.call_args_list], [60, 60, 48, 36])
+            self.assertEqual(now[0], 24)
             view.side_effect = None
             view.return_value = None
             with self.assertRaises(bootstrap.Hold) as caught:
                 bootstrap.wait_for_placeholders(None, [BASE], 24, retry)
-            self.assertEqual(now[0], 36)
+            self.assertEqual(now[0], 48)
             self.assertIn("rerun the same command", caught.exception.reason)
             self.assertEqual(caught.exception.command, retry)
+            view.side_effect = subprocess.TimeoutExpired("npm view", 12)
+            with self.assertRaises(bootstrap.Hold) as caught:
+                bootstrap.wait_for_placeholders(None, [BASE], 12, retry)
+            self.assertIn("registry propagation timed out", caught.exception.reason)
+            self.assertEqual(caught.exception.command, retry)
+
+    def test_transient_propagation_hold(self):
+        retry = ["python3", "tools/npm_bootstrap.py", "--apply", "--skip-trust"]
+        transient = bootstrap.Hold("could not read package metadata | npm error code E503",
+                                   ["npm", "view"], transient=True)
+        with patch.object(bootstrap, "view", side_effect=transient), self.assertRaises(bootstrap.Hold) as caught:
+            bootstrap.wait_for_placeholders(None, [BASE], 24, retry)
+        self.assertIn("E503", caught.exception.reason)
+        self.assertIn("rerun the same command", caught.exception.reason)
+        self.assertEqual(caught.exception.command, retry)
 
     def test_trust_notices_before_web_prompt(self):
         self.set_registry({BASE: [TRUST]}, trust_notices=True, trust_2fa=True)
@@ -238,6 +277,13 @@ class BootstrapTests(unittest.TestCase):
         self.assert_text_mismatch({key: value for key, value in TRUST.items() if key != "permissions"})
         self.assert_text_mismatch({**TRUST, "permissions": ["createPackage", "unknown"]})
         self.assert_text_mismatch({**TRUST, "permissions": ["createStagedPackage"]})
+
+    def test_duplicate_publish_permissions(self):
+        duplicate = {**TRUST, "permissions": ["createPackage", "createPackage"]}
+        for challenged in (False, True):
+            with self.subTest(challenged=challenged):
+                self.set_registry({BASE: [duplicate]}, trust_2fa=challenged)
+                self.assertEqual(self.trust_status(), "mismatch")
 
     def test_injected_trust(self):
         for text_only in (False, True):
@@ -305,6 +351,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("npm error code E404", failure)
         self.assertIn("npm error code EOTP", failure)
         self.assertIn("2FA approval expired; rerun the same command to resume", failure)
+        self.assertIn("wait about 4 minutes for registry propagation before rerunning", failure)
         self.assertIn("--apply", failure)
         self.assertNotRegex(failure, r"(?i)https?://|-/v1/|npm_private|bearer|hidden|123456")
 
@@ -337,11 +384,14 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(self.writes, [])
 
     def test_denied_environment_continues(self):
-        self.set_registry(dict.fromkeys(NAMES, [TRUST]), deny_environment=True)
-        result = self.bootstrap("--apply")
+        self.set_registry(deny_environment=True)
+        result = self.bootstrap("--apply", *self.manifest_for(1))
         self.assertEqual(result.returncode, 1)
         self.assertIn("need: gh api repos/swarm-ax/agent-orchestration/environments/npm-release "
                       "--method PUT", result.stdout)
+        self.assertEqual(self.state["deprecated"], {BASE: bootstrap.DEPRECATION})
+        self.assertEqual(self.state["packages"], {BASE: []})
+        self.assertFalse(any(cmd[:3] == ["npm", "trust", "github"] for cmd in self.calls))
 
     def test_latest_view_forms(self):
         for version in ("0.0.0", ["0.0.0"]):
@@ -411,10 +461,12 @@ class BootstrapTests(unittest.TestCase):
         return {"published": {BASE: published.isoformat()},
                 "deprecated": {BASE: "reserved; not yet released"}}
 
-    def manifest_for(self, count):
+    def manifest_for(self, count, *, timeout=None):
         path = self.home / "subset.json"
         data = json.loads(MANIFEST.read_text())
         data["platforms"] = data["platforms"][:count - 1]
+        if timeout is not None:
+            data["propagation_timeout_seconds"] = timeout
         path.write_text(json.dumps(data))
         return ["--manifest", str(path)]
 

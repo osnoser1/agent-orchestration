@@ -280,7 +280,7 @@ class RealNpmTests(unittest.TestCase):
                "npm_config_cache": str(home / "cache"), "npm_config_update_notifier": "false"}
         self.enterContext(patch.dict(os.environ, env, clear=True))
         registry = self.enterContext(Registry())
-        (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
+        (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\nloglevel=verbose\n")
         original = bootstrap.NpmCommand.command
 
         def command(npm, *args):

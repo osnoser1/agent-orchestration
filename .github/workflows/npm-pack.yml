@@ -10,6 +10,7 @@ on:
       - tests/fixtures/npm_bootstrap/**
       - tests/fixtures/npm_consumer/**
       - tools/repo_markdown.py
+      - tools/repo_common.py
       - .nvmrc
       - .github/workflows/npm-*.yml
 
