@@ -686,17 +686,18 @@ def _review_round(core, a):
         return 1
     except ValueError as exc:
         return _report_review_record_error(core, exc)
-    _store_imported_report(core, a, assets, aliases, repo, repo_dir, ref, written)
+    _store_imported_report(core, a, assets, aliases, repo, repo_dir, ref, written, path)
     return _finish_recording(core, a, path, repo_dir, repo, ref, options, gate, self_limit,
                              n, recorded, row, retry, ci, report)
 
 
-def _store_imported_report(core, a, assets, aliases, repo, repo_dir, ref, written):
+def _store_imported_report(core, a, assets, aliases, repo, repo_dir, ref, written, ledger_path):
+    # Import is best-effort. Replaying an unchanged review does not retry a failed put.
     if not (a.from_report and written):
         return
     local = a.repo is None or a.repo_dir is not None or repo == core._log_repo(None, aliases, repo_dir)
     core._sibling_module("orch_evidence_sink").put_file(
-        core, assets, a.from_report, checkout=repo_dir if local else None, repo=repo,
+        core, assets, a.from_report, ledger_path=ledger_path, checkout=repo_dir if local else None, repo=repo,
         identity=("review-round", ref, a.run_id))
 
 

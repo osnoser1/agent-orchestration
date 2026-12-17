@@ -12,7 +12,7 @@ Scale verification effort and evidence collection to task risk and what the user
 
 *Done when*: each child's `VERIFICATION` block names the required evidence commands and omits the deprioritized classes.
 
-`preferences.evidence_store` configures the best-effort artifact store. Auto mode with no store and disabled mode stay quiet. A timeout kills the store process and the local command continues.
+`preferences.evidence_store` configures best-effort storage. Auto mode without a store and disabled mode stay quiet. A timeout kills the store process. Treat `evidence:` as informational and follow the decision line.
 
 ## Scope check before review
 

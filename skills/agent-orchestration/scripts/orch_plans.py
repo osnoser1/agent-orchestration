@@ -611,7 +611,8 @@ def plan_cmd(core, a):
         return 1
     if closed_text is not None:
         core._sibling_module("orch_evidence_sink").put_text(
-            core, assets, os.path.basename(path), closed_text, checkout=os.path.expanduser(a.repo or "."),
+            core, assets, os.path.basename(path), closed_text, ledger_path=core.def_ledger(ap),
+            checkout=os.path.expanduser(a.repo or "."),
             repo=_plan_repo(core, plan, options), identity=("plan-close", os.path.realpath(path)))
     core._action("none; plan closed")
     return 0

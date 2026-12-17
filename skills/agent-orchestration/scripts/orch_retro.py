@@ -547,7 +547,7 @@ def retro_check_cmd(core, a):
 
     checkout = os.path.expanduser(a.repo_dir or ".") if policy else None
     return core._sibling_module("orch_evidence_sink").capture_report(
-        core, assets, render, checkout=checkout, repo=repo)
+        core, assets, render, ledger_path=ledger_path, checkout=checkout, repo=repo)
 
 
 def retro_advisory(core, a, assets, policy, ledger_path, repo, now, preference):
