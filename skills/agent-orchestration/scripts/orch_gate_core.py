@@ -110,9 +110,7 @@ def _outstanding(work, evidence):
 
 
 def _complete_obligation(item):
-    key = item.key
-    return (key.scope and key.origin and all(part.strip() for part in
-            (key.kind, *key.scope, *key.origin, item.authority)))
+    return bool(item.key.scope and item.key.origin)
 
 
 def combine(inputs: c.Evaluation, evidence: tuple[c.GateEvidence, ...] = ()) -> c.Decision:
@@ -139,7 +137,7 @@ def combine(inputs: c.Evaluation, evidence: tuple[c.GateEvidence, ...] = ()) -> 
         if invalid:
             return invalid
         if isinstance(answer, (c.Verified, c.Budget)):
-            for item in answer.obligations:
+            for item in sorted(answer.obligations, key=lambda row: (_complete_obligation(row), row.key)):
                 if not _complete_obligation(item):
                     return c.GateHold(c.GateFailure.MISSING, rule, item.key)
                 if item.key in work and work[item.key] != item:

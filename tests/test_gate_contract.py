@@ -20,7 +20,7 @@ SAME = c.Identity(c.SameItem.SAME, c.Reason.VERIFIED)
 DISTINCT = c.Identity(c.SameItem.DISTINCT, c.Reason.DIFFERENT)
 UNKNOWN = c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROOF)
 CONFLICT = c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict("X", "Y"))
-KEY = c.Key("check", ("item", "cycle", "base", "head", "lint"), ("brief", "run"))
+KEY = c.Key(c.ObligationKind.CHECK, ("item", "cycle", "base", "head", "lint"), ("brief", "run"))
 WORK = c.Obligation(KEY, "reviewer", 1)
 PROOF = c.GateEvidence(KEY, "reviewer", SAME)
 CLEAR = c.Verified()
@@ -74,16 +74,16 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(hash(snapshot), hash(replace(snapshot)))
 
     def test_evidence_needs_exact_key_and_authority(self):
-        for wrong in (replace(KEY, kind="patch"), replace(KEY, scope=("other",)),
+        for wrong in (replace(KEY, kind=c.ObligationKind.FINDING), replace(KEY, scope=("other",)),
                       replace(KEY, origin=("other",))):
             self.assertEqual(decide(WORK, evidence=(replace(PROOF, key=wrong),)), c.Need(WORK))
         self.assertEqual(decide(WORK, evidence=(replace(PROOF, authority="other"),)), c.Need(WORK))
         self.assertEqual(decide(WORK, evidence=(PROOF,)), c.Continue())
 
     def test_topological_order_and_progress_even_with_preexisting_parent_proof(self):
-        first = replace(WORK, key=replace(KEY, kind="a"))
-        early = replace(WORK, key=replace(KEY, kind="z"), position=0)
-        parent = replace(WORK, key=replace(KEY, kind="0"), position=0,
+        first = replace(WORK, key=replace(KEY, scope=("a",)))
+        early = replace(WORK, key=replace(KEY, scope=("z",)), position=0)
+        parent = replace(WORK, key=replace(KEY, scope=("0",)), position=0,
                          requires=(first.key, KEY))
         work = (parent, WORK, first, early)
         for order in (work, work[::-1]):
@@ -95,8 +95,8 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(decide(*order, evidence=evidence), c.Continue())
 
     def test_closed_prerequisite_does_not_delay_an_earlier_ready_item(self):
-        later = replace(WORK, key=replace(KEY, kind="b"), position=2)
-        earlier = replace(WORK, key=replace(KEY, kind="a"), position=0, requires=(KEY,))
+        later = replace(WORK, key=replace(KEY, scope=("b",)), position=2)
+        earlier = replace(WORK, key=replace(KEY, scope=("a",)), position=0, requires=(KEY,))
         self.assertEqual(decide(later, earlier, replace(WORK, position=3), evidence=(PROOF,)),
                          c.Need(earlier))
 
@@ -112,7 +112,7 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(decide(*order), c.GateHold(c.GateFailure.MISSING, c.Rule.COVERAGE, first.key))
 
     def test_invalid_graph_holds_even_with_proof(self):
-        other = replace(KEY, kind="coverage")
+        other = replace(KEY, kind=c.ObligationKind.COVERAGE)
         dependent = replace(WORK, requires=(other,))
         result = decide(dependent, evidence=(PROOF,))
         self.assertEqual((result.failure, result.key), (c.GateFailure.MISSING, other))
@@ -161,7 +161,7 @@ class ContractTests(unittest.TestCase):
         self.assertIsInstance(decide(budget=budget.evaluate_budget(c.Spend(2, 2))), c.Denied)
 
     def test_equal_position_uses_stable_key(self):
-        a, b = (replace(WORK, key=replace(KEY, kind=k)) for k in ("az", "ba"))
+        a, b = WORK, replace(WORK, key=replace(KEY, kind=c.ObligationKind.COVERAGE))
         for pair in ((a, b), (b, a)):
             self.assertEqual(decide(*pair), c.Need(a))
 

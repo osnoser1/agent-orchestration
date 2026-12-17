@@ -15,6 +15,10 @@ class IdentityValue(str):
             raise TypeError("expected text")
         if not value.strip() or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value):
             raise ValueError("empty identity or control character")
+        value.encode("utf-8", errors="strict")
+        if value.splitlines() != [value] or any(
+                ord(ch) > 159 and not ch.isprintable() and not ch.isspace() for ch in value):
+            raise ValueError("invalid identity line or format character")
         return super().__new__(cls, value)
 
 
@@ -157,9 +161,15 @@ class Comparison(_Record):
         return boundary.same_item(self.request, self.candidate)
 
 
+class ObligationKind(str, Enum):
+    CHECK = "check"
+    COVERAGE = "coverage"
+    FINDING = "finding"
+
+
 @dataclass(frozen=True, slots=True, order=True)
 class Key(_Record):
-    kind: IdentityValue
+    kind: ObligationKind
     scope: tuple[IdentityValue, ...]
     origin: tuple[IdentityValue, ...]
 
