@@ -163,8 +163,9 @@ access** settings. [Trusted publisher expiry](https://docs.npmjs.com/trusted-pub
    never become `latest`. A failed run prints an `action:` command. Inspect
    mismatches before retrying. Never overwrite a published version.
 4. Follow the printed action. An authorization error (`E401`, `E403`, `E404`
-   or `ENEEDAUTH`) with the marker still absent on readback prompts renewal,
-   even after partial success. Other publish failures prompt a run retry.
+   or `ENEEDAUTH`) prompts renewal only when the marker remains absent
+   through the propagation deadline. A verified marker after `E403` or
+   `E409` lets the run continue. A conflict alone never prompts renewal.
    When the guard or publisher prompts renewal, run
    `python3 tools/npm_bootstrap.py --apply --renew-trust` and dispatch again
    promptly. A partial run resumes with the same command from step 2.
@@ -180,9 +181,8 @@ the same integrity, tag and provenance checks as the publisher.
 
 For a loopback rehearsal run
 `AO_TEST_REAL_NPM=1 python3 -m unittest -v tests.test_npm_consumer.RealNpmTests`.
-It downloads the CLI with `npx -y npm@latest` into a temporary cache,
-uses both manifests and simulates GitHub, OIDC and provenance. It skips
-if the CLI is unavailable.
+It uses npm on PATH with both manifests and simulates GitHub, OIDC and
+provenance. The pack workflow runs both loopback suites with npm latest and npm 11.
 
 In the checked-in manifest, `trusted_publisher.branch` defaults to `main`
 and `trusted_publisher.tag_pattern` defaults to `v*` (a literal prefix
@@ -268,7 +268,8 @@ The workflow is responsible for sourcing the assets for the tagged release.
 
 Run `python3 -m tools.npm_publish release --manifest "$manifest"` with the
 configured switch set to `1` in the trusted repository's release or tag push
-job. The publisher checks every exact version before writing, skips verified
+job. Before writing, the publisher checks each package’s `latest` and stops
+if any tag points to a higher version. It checks each exact version, skips verified
 versions and verifies each new platform before publishing the wrapper.
 Readback checks integrity, the `latest` tag and provenance. A conflict also
 requires verified readback. Both release and reservation jobs poll for

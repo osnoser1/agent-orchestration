@@ -273,19 +273,12 @@ class ConsumerTests(unittest.TestCase):
 class RealNpmTests(unittest.TestCase):
     def test_loopback(self):
         from tests.fixtures.npm_bootstrap.registry import Registry
-        import subprocess
-
-        if not shutil.which("npx") or not shutil.which("npm"):
-            self.skipTest("npm or npx unavailable")
+        cli = shutil.which("npm")
+        self.assertIsNotNone(cli, "install npm before running loopback tests")
         home = Path(self.enterContext(TemporaryDirectory()))
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "npm_config_fetch_retries": "0",
                "npm_config_cache": str(home / "cache"), "npm_config_update_notifier": "false"}
         self.enterContext(patch.dict(os.environ, env, clear=True))
-        try:
-            subprocess.run(["npx", "-y", "npm@latest", "help", "--help"], check=True, timeout=60, capture_output=True)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            self.skipTest(f"npm@latest download unavailable: {error}")
-        cli, = (home / "cache/_npx").glob("*/node_modules/.bin/npm")
         registry = self.enterContext(Registry())
         (home / ".npmrc").write_text(f"//127.0.0.1:{registry.server_port}/:_authToken=fixture\n")
         original = bootstrap.NpmCommand.command

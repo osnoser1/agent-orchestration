@@ -139,9 +139,31 @@ def verified(npm, name, integrity, version=OIDC_MARKER, timeout=None):
     return True
 
 
+def check_latest(npm, name, version):
+    """A prerelease with the same numeric core sorts below the stable target."""
+    latest = view(npm, name, "dist-tags.latest", "--tag=latest")
+    if latest is None:
+        return
+    inspect = npm.command("view", name, "dist-tags.latest", "--tag=latest", "--json")
+    values = view_records(latest)
+    core = r"(0|[1-9][0-9]*)"
+    identifier = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    suffix = rf"(?:-{identifier}(?:[.]{identifier})*)?(?:[+][0-9A-Za-z-]+(?:[.][0-9A-Za-z-]+)*)?"
+    if len(values) != 1 or not isinstance(values[0], str):
+        raise Hold(f"unexpected latest tag for {name}", inspect)
+    match = re.fullmatch(rf"{core}[.]{core}[.]{core}{suffix}", values[0])
+    if not match:
+        raise Hold(f"invalid latest version for {name}", inspect)
+    if tuple(map(int, match.groups())) > tuple(map(int, version.split("."))):
+        raise Hold(f"{name}@{version} would move latest back from {values[0]}", inspect)
+
+
 def publish_batch(npm, batch, version, retry, options, timeout):
     reserved = version == OIDC_MARKER
     tag = "reserved" if reserved else "latest"
+    if not reserved:
+        for name in batch:
+            check_latest(npm, name, version)
     missing = [name for name, (_, digest) in batch.items() if not verified(npm, name, digest, version)]
 
     def visible(name, remaining):
@@ -157,9 +179,10 @@ def publish_batch(npm, batch, version, retry, options, timeout):
                               "--ignore-scripts", "--tag", tag, "--no-dry-run")
         result = npm.read(command)
         if result.returncode and error_code(result) != "E409":
-            if (reserved and error_code(result) in ("E401", "E403", "E404", "ENEEDAUTH")
-                    and not verified(npm, name, batch[name][1])):
-                retry = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+            if reserved and error_code(result) in ("E401", "E403", "E404", "ENEEDAUTH"):
+                renew = ["python3", "tools/npm_bootstrap.py", *options, "--apply", "--renew-trust"]
+                wait_for_registry([name], timeout, retry, visible, absent=renew)
+                continue
             raise npm_failure(result, f"publish failed for {name}", retry)
         if not reserved or result.returncode:
             wait([name])
@@ -177,21 +200,33 @@ def verify_batch(npm, batch):
             print(f"not reserved yet: {name}")
 
 
-def release_version(target, dry_run, retry):
+def release_version(target, dry_run):
+    inspect = ["gh", "release", "list", "--repo", target["repository"]]
     prefix = "refs/tags/" + target["tag_pattern"][:-1]
     ref = os.getenv("GITHUB_REF", "")
     if not ref.startswith(prefix):
-        raise Hold("unexpected release tag", retry)
+        raise Hold("unexpected release tag", inspect)
     version = ref[len(prefix):]
     if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
-        raise Hold("unexpected release version", retry)
+        raise Hold("unexpected release version", inspect)
     if not dry_run:
         if version == "0.0.0" or any(part != "0" and part.startswith("0") for part in version.split(".")):
-            raise Hold("unexpected release version", retry)
+            raise Hold("unexpected release version", inspect)
         if (os.getenv("GITHUB_REPOSITORY") != target["repository"]
                 or os.getenv("GITHUB_EVENT_NAME") not in ("push", "release")):
-            raise Hold("unexpected release context", retry)
+            raise Hold("unexpected release context", inspect)
     return version
+
+
+def report_hold(error, mode, retry):
+    reason = error.reason
+    rerun = mode == "release" and error.transient and error.command != retry
+    if rerun:
+        reason += f" | rerun: {shlex.join(retry)}"
+    if mode in ("release", "reserved") and retry[0] == "python3" and "--dry-run" not in retry:
+        if error.command == retry or rerun:
+            reason += " (requires release workflow context)"
+    print(f"action: {shlex.join(error.command)} | {reason}")
 
 
 def main(argv=None):
@@ -223,7 +258,7 @@ def main(argv=None):
             if not args.dry_run and os.environ.get(target["enable_switch"]) != "1":
                 print("npm: disabled")
                 return 0
-            version = release_version(target, args.dry_run, retry)
+            version = release_version(target, args.dry_run)
             payload = True
         if mode == "reserved" and (os.getenv("GITHUB_REF") != "refs/heads/" + branch
                                    or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"
@@ -251,7 +286,9 @@ def main(argv=None):
                     print(f"packed: {name} {digest}")
                 return 0
             if mode == "release":
-                check_assets(batch, packages, args.release_assets or root / "assets", retry)
+                inspect = ["gh", "release", "view", os.environ["GITHUB_REF"].removeprefix("refs/tags/"),
+                           "--repo", target["repository"]]
+                check_assets(batch, packages, args.release_assets or root / "assets", inspect)
             common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
                                              text=True).strip()
             with load_orch()._file_lock(Path(common, "orchestration-release.lock"), blocking=False) as acquired:
@@ -260,12 +297,10 @@ def main(argv=None):
                 publish_batch(npm, batch, version, retry, options, target["propagation_timeout_seconds"])
         return 0
     except Hold as error:
-        if mode in ("reserved", "release") and error.command[:2] == ["npm", "view"]:
-            error.reason += f" | rerun: {shlex.join(retry)}"
-        print(f"action: {shlex.join(error.command)} | {error.reason}")
+        report_hold(error, mode, retry)
     except (tarfile.TarError, EOFError, ValueError, OverflowError, OSError, KeyError,
             AttributeError, TypeError, subprocess.CalledProcessError) as error:
-        print(f"action: {shlex.join(retry)} | npm preparation failed ({type(error).__name__})")
+        report_hold(Hold(f"npm preparation failed ({type(error).__name__})", retry), mode, retry)
     return 1
 
 

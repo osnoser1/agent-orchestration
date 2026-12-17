@@ -4,11 +4,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tests.fixtures.npm_bootstrap.registry import Registry
+from tests.fixtures.npm_bootstrap.registry import Handler, Registry
 from tests.test_npm_consumer import FIXTURE
 from tools import npm_bootstrap as bootstrap, npm_publish as publish
 
@@ -59,6 +60,7 @@ class ReleaseTests(unittest.TestCase):
         if failure:
             self.assertIn(failure, output.getvalue())
             self.assertIn("action: ", output.getvalue())
+        return output.getvalue()
 
     def test_fresh_and_resume(self):
         self.registry.lag = 2
@@ -103,4 +105,102 @@ class ReleaseTests(unittest.TestCase):
         self.invoke("reserved")
         self.registry.packages.clear()
         self.registry.conflict = "corrupt"
-        self.invoke("reserved", "integrity mismatch")
+        self.registry.published.clear()
+        out = self.invoke("reserved", "integrity mismatch")
+        self.assertNotIn("rerun", out)
+        self.assertEqual(self.registry.published, self.names[-1:])
+
+    def test_a_latest_regression(self):
+        os.environ["GITHUB_REF"] = "refs/tags/tools-v1.2.4"
+        self.invoke()
+        self.registry.published.clear()
+        os.environ.update(GITHUB_REF="refs/tags/tools-v1.2.3", GITHUB_RUN_ID="77")
+        out = self.invoke(failure="latest")
+        self.assertNotIn("rerun", out)
+        self.assertFalse(self.registry.published)
+        for name in self.names:
+            self.assertEqual(self.registry.packages[name]["dist-tags"]["latest"], "1.2.4")
+        for name in (self.names[0], self.names[-1]):
+            del self.registry.packages[name]
+        os.environ["GITHUB_REF"] = "refs/tags/tools-v1.2.2"
+        self.invoke(failure="latest")
+        self.assertFalse(self.registry.published)
+
+    def test_wrong_latest_after_conflict(self):
+        self.registry.conflict = True
+        original = Handler.do_PUT
+
+        def put(handler):
+            original(handler)
+            handler.server.packages[handler.key]["dist-tags"]["latest"] = "9.9.9"
+
+        with patch.object(Handler, "do_PUT", put):
+            self.invoke(failure="check latest")
+        self.assertEqual(self.registry.published, self.names[:1])
+
+    def test_transient_poll_error(self):
+        original = Handler.do_GET
+
+        def get(handler):
+            if handler.key in handler.server.published:
+                return handler.respond({"error": "unavailable"}, 503)
+            return original(handler)
+
+        with patch.object(Handler, "do_GET", get):
+            out = self.invoke(failure="could not read")
+        self.assertIn("release workflow context", out)
+        self.assertEqual(self.registry.published, self.names[:1])
+
+    def test_asset_boundaries(self):
+        os.environ["GITHUB_RUN_ID"] = "77"
+        other = self.asset.rename(self.asset.with_suffix(".copy"))
+        self.assertNotIn("rerun", self.invoke(failure="missing release asset"))
+        self.asset.symlink_to(other)
+        self.invoke(failure="missing release asset")
+        self.asset.unlink()
+        other.rename(self.asset)
+        with self.asset.open("ab") as stream:
+            stream.write(b"x")
+        self.invoke(failure="bytes mismatch")
+        self.assertFalse(self.registry.published)
+
+    def test_nonexecutable_archive(self):
+        original = publish.pack
+
+        def pack(*args, **kwargs):
+            batch = original(*args, **kwargs)
+            with tarfile.open(batch[self.names[1]][0], "w:gz") as archive:
+                archive.add(self.asset, "package/bin/tools")
+            return batch
+
+        self.asset.chmod(0o644)
+        with patch.object(publish, "pack", pack):
+            self.invoke(failure="mode mismatch")
+        self.assertFalse(self.registry.published)
+
+    def test_wrong_event(self):
+        os.environ["GITHUB_EVENT_NAME"] = "pull_request"
+        self.invoke(failure="unexpected release context")
+        self.assertFalse(self.registry.published)
+
+    def test_inflight_reserved(self):
+        self.invoke("reserved")
+        self.registry.published.clear()
+        for status in (409, 403):
+            with self.subTest(status=status):
+                self.registry.duplicate_status = status
+                self.registry.hidden[self.names[-1]] = 8
+                self.sleep.reset_mock()
+                self.assertNotIn("--renew-trust", self.invoke("reserved"))
+                self.assertTrue(self.sleep.called)
+                self.assertFalse(self.registry.published)
+
+    def test_absent_reserved(self):
+        def deny(handler):
+            handler.body()
+            handler.respond({"error": "denied"}, 403)
+
+        with patch.object(Handler, "do_PUT", deny), patch.object(
+                bootstrap, "monotonic", side_effect=[0, 0, 0, 0, 30, 30]):
+            self.invoke("reserved", "--renew-trust")
+        self.sleep.assert_called_once_with(12)

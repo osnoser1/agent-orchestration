@@ -32,7 +32,8 @@ OIDC_MARKER = "0.0.1-reserved.0"
 
 
 class Hold(Exception):
-    def __init__(self, reason, command):
+    def __init__(self, reason, command, *, transient=False):
+        self.transient = transient
         self.reason = reason
         self.command = command
 
@@ -165,10 +166,13 @@ def error_code(result):
 
 
 def npm_failure(result, reason, retry):
-    if error_code(result) == "EOTP":
+    code = error_code(result)
+    if code == "EOTP":
         reason = "2FA approval expired; rerun the same command to resume"
     details = [f"npm error code {code}" for code in npm_codes(result)[-3:]]
-    return Hold(" | ".join([reason, *details]), retry)
+    transient = code in ("E408", "E429", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND")
+    return Hold(" | ".join([reason, *details]), retry,
+                transient=transient or bool(re.fullmatch(r"E5[0-9]{2}", str(code))))
 
 
 def view(npm, package, *fields, timeout=None):
@@ -475,8 +479,9 @@ def wait_for_placeholders(npm, names, timeout, retry):
     wait_for_registry(names, timeout, retry, visible)
 
 
-def wait_for_registry(names, timeout, retry, visible):
+def wait_for_registry(names, timeout, retry, visible, *, absent=None):
     pending = list(names)
+    missing = set()
     deadline = monotonic() + timeout
     try:
         while pending:
@@ -484,9 +489,13 @@ def wait_for_registry(names, timeout, retry, visible):
             for name in pending.copy():
                 remaining = deadline - monotonic()
                 if remaining <= 0:
+                    if absent and name in missing:
+                        raise Hold(f"{name} still absent after {timeout} seconds", absent)
                     raise TimeoutError
                 if visible(name, remaining):
                     pending.remove(name)
+                else:
+                    missing.add(name)
             if pending:
                 sleep(max(0, next_poll - monotonic()))
     except (TimeoutError, subprocess.TimeoutExpired):
