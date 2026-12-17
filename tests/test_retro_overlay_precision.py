@@ -7,7 +7,7 @@ import sys
 
 from tests import test_retro_cap_config as cap_config
 from tests._isolation import isolate_module
-from tests._orch_test_support import _OrchCliFixture, smoke_each_command
+from tests._orch_test_support import _OrchCliFixture, run_orch_in_process, smoke_each_command
 from tests.test_orch_retro import filing, friction, start
 
 setUpModule = isolate_module
@@ -128,28 +128,33 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             "['a'', ]',\n      x]",
             "[{a: 'b'', }'},\n      x]",
         )
-        for value in values:
+        run_subprocess = self.cli_runner
+        for index, value in enumerate(values):
             self.assets.write_text(
                 "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
                 "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
                 f"  other:\n    topics: {value}\n", encoding="utf-8",
             )
-            for at_cap in (True, False):
-                for args, flags in self.commands():
-                    with self.subTest(value=value, at_cap=at_cap, command=args):
-                        self.seed_at_cap()
-                        if not at_cap:
-                            self.ledger.unlink()
-                            self.seed(friction(severity="P0"), start(),
-                                      {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
-                        if args[0] == "check":
-                            out = self.cli("--harness", "demo", *args, flags=flags, want=1)
-                            self.assertIn("unknown key 'topics'", out)
-                            self.assertNotIn("check --assets", out)
-                        else:
-                            out = self.cli("--harness", "demo", *args, flags=flags)
-                            if args[0] == "retro-check" and at_cap:
-                                self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
+            # Smoke all four invocations at both cap states through the script.
+            # The runner reuses imports for the remaining YAML forms.
+            runner = run_subprocess if index == 0 else run_orch_in_process
+            with patch.object(self, "cli_runner", runner):
+                for at_cap in (True, False):
+                    for args, flags in self.commands():
+                        with self.subTest(value=value, at_cap=at_cap, command=args):
+                            self.seed_at_cap()
+                            if not at_cap:
+                                self.ledger.unlink()
+                                self.seed(friction(severity="P0"), start(),
+                                          {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
+                            if args[0] == "check":
+                                out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                                self.assertIn("unknown key 'topics'", out)
+                                self.assertNotIn("check --assets", out)
+                            else:
+                                out = self.cli("--harness", "demo", *args, flags=flags)
+                                if args[0] == "retro-check" and at_cap:
+                                    self.assertIn("action: file critical-group," if "--file" in args else "exempt from the daily cap", out)
 
     def test_discarded_yaml_key_properties_and_complex_key_cannot_exempt(self):
         setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
