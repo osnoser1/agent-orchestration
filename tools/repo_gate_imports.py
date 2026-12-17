@@ -35,6 +35,8 @@ _ALLOWED_DUNDERS = {
     "__post_init__", "__init__", "__eq__", "__hash__", "__repr__", "__slots__", "__name__", "__members__",
 }
 _IMPORT_NODES = (ast.Import, ast.ImportFrom)
+_FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+_SCOPE_NODES = (*_FUNCTION_NODES, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
 def gate_role(module):
@@ -168,8 +170,36 @@ def _literal_dunder(call):
             and _dunder(name.value))
 
 
-def _dynamic_access(nodes, imports):
+def _normalizer_receiver(call, parents):
+    child = call
+    while (scope := parents.get(child)) is not None:
+        if isinstance(scope, _SCOPE_NODES):
+            if (isinstance(scope, _FUNCTION_NODES) and scope.name in {"__post_init__", "__new__"}
+                    and isinstance(parents.get(scope), ast.ClassDef) and child in scope.body):
+                positional = scope.args.posonlyargs or scope.args.args
+                return positional[0].arg if positional else None
+            return None
+        child = scope
+    return None
+
+
+def _allowed_dunder_call(node, parents, is_contract_file):
+    call = parents.get(node)
+    if not isinstance(call, ast.Call) or call.func is not node:
+        return False
+    receiver = node.value
+    if node.attr == "__new__":
+        return (isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Name)
+                and receiver.func.id == "super" and not receiver.args and not receiver.keywords)
+    return (node.attr == "__setattr__" and is_contract_file and isinstance(receiver, ast.Name)
+            and receiver.id == "object" and len(call.args) == 3 and not call.keywords
+            and isinstance(call.args[0], ast.Name) and not any(isinstance(arg, ast.Starred) for arg in call.args)
+            and call.args[0].id == _normalizer_receiver(call, parents))
+
+
+def _dynamic_access(nodes, imports, *, is_contract_file):
     modules, stdlib = _import_bindings(nodes, imports)
+    parents = {child: parent for parent in nodes for child in ast.iter_child_nodes(parent)}
     reflection_calls = {node.func for node in nodes if isinstance(node, ast.Call)
                         and isinstance(node.func, ast.Name) and node.func.id in _REFLECTION
                         and node.args and not _module_expression(node.args[0], modules) and not _literal_dunder(node)}
@@ -178,7 +208,8 @@ def _dynamic_access(nodes, imports):
             if node.id in _BLOCKED_NAMES or (node.id in _REFLECTION and node not in reflection_calls):
                 yield node, node.id
         elif isinstance(node, ast.Attribute) and (
-            (_dunder(node.attr) and node.attr not in _ALLOWED_DUNDERS)
+            (_dunder(node.attr) and node.attr not in _ALLOWED_DUNDERS
+             and not _allowed_dunder_call(node, parents, is_contract_file))
             or any(_stdlib_member_blocked(module, node.attr, attribute=True) for module in _stdlib_modules(node.value, stdlib))
         ):
             yield node, ast.unparse(node)
@@ -230,7 +261,7 @@ def _inspect_module(tree, path, role, paths):
             if edit and edit not in edits:
                 edits.append(edit)
         yield node.lineno, ast.unparse(node), ", then ".join(edits), dependencies
-    for node, name in _dynamic_access(nodes, imports):
+    for node, name in _dynamic_access(nodes, imports, is_contract_file=path.parts == ("orch_gate_contract.py",)):
         yield (node.lineno, name, f"replace {name!r} with an explicit import from GATE_IMPORTS "
                "or pass a resolved value into the module", ())
 

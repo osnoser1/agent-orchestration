@@ -513,6 +513,43 @@ def gate_import_self_tests():
          ))),
         ("literal dunder reflection", {rule: "getattr(f, '__globals__')\nsetattr(f, '__name__', v)\ndelattr(f, '__name__')\n"},
          ((rule, 1, "getattr"), (rule, 2, "setattr"), (rule, 3, "delattr"))),
+        ("inherited constructor and post-init", {contract:
+         "class Value(Base):\n"
+         "    def __new__(cls, value):\n        return super().__new__(cls, value)\n"
+         "    def __post_init__(self):\n        super().__post_init__()\n        super(Value, self).__post_init__()\n"}, ()),
+        ("other constructor access", {contract: "Value.__new__(Value)\nctor = super().__new__\nsuper(Value, self).__new__(Value)\n"},
+         ((contract, 1, "Value.__new__"), (contract, 2, "super().__new__"),
+          (contract, 3, "super(Value, self).__new__"))),
+        ("other inherited dunder", {contract: "class Value(Base):\n    def __post_init__(self):\n        super().__getattribute__('x')\n"},
+         ((contract, 3, "super().__getattribute__"),)),
+        ("contract normalizes its own instance", {contract:
+         "class Value:\n"
+         "    def __new__(instance, value):\n        object.__setattr__(instance, 'value', value)\n"
+         "    def __post_init__(this, /):\n        if this.value:\n            object.__setattr__(this, 'value', 1)\n"}, ()),
+        ("core and rules cannot normalize instances", {
+            module: "class Value:\n    def __post_init__(self):\n        object.__setattr__(self, 'value', 1)\n"
+            for module in (rule, core)
+        }, ((rule, 3, "object.__setattr__"), (core, 3, "object.__setattr__"))),
+        ("contract write must be inside a normalizer method", {contract:
+         "def __post_init__(self):\n    object.__setattr__(self, 'value', 1)\n"
+         "class Value:\n    def update(self):\n        object.__setattr__(self, 'value', 1)\n"
+         "    def __post_init__(self):\n        def helper(self):\n            object.__setattr__(self, 'value', 1)\n"
+         "    def __new__(cls, init=object.__setattr__(cls, 'value', 1)):\n        pass\n"},
+         tuple((contract, line, "object.__setattr__") for line in (2, 5, 8, 9))),
+        ("contract write requires a direct call on its first parameter", {contract:
+         "class Value:\n    def __post_init__(this, other):\n"
+         "        object.__setattr__(other, 'value', 1)\n"
+         "        object.__setattr__(this.child, 'value', 1)\n"
+         "        write = object.__setattr__\n"
+         "        object.__setattr__(this, *args)\n"
+         "        object.__setattr__(this, 'value', value=1)\n"
+         "        [object.__setattr__(this, 'value', 1) for this in others]\n"},
+         tuple((contract, line, "object.__setattr__") for line in range(3, 9))),
+        ("other setters and deleters remain blocked", {contract:
+         "class Value:\n    def __post_init__(self):\n"
+         "        self.__setattr__('value', 1)\n        object.__delattr__(self, 'value')\n"
+         "        getattr(object, '__setattr__')(self, 'value', 1)\n"},
+         ((contract, 3, "self.__setattr__"), (contract, 4, "object.__delattr__"), (contract, 5, "getattr"))),
         ("pure stdlib and record attributes", {
             rule: "import collections.abc\nimport re\nre.compile('x')\ncollections.abc.Mapping\nrow.open, row.input, row.print\n"
                   "value.__slots__, value.__name__\ngetattr(value, field.name)\n",
