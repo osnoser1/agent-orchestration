@@ -74,7 +74,7 @@ PREFERENCE_KEYS = (
     "board.close_after_days", "supervision.report_progress", "supervision.child_health", "release.notify", "followups.expire_after_days",
     # Map-valued leaves are opaque to namespace checks. Their value readers
     # and validators own the keys (such as provider IDs, labels, or tiers).
-    "board.state_prefixes", "evidence", "history.quality_signals", "ledger.repo_aliases",
+    "board.state_prefixes", "evidence", "evidence_store", "history.quality_signals", "ledger.repo_aliases",
     "orchestrator.defaults", "orchestrator.tiers", "refusal.patterns", "refusal.text_patterns",
     "review.legacy_item_refs", "severity_scale", "tick.signals", "tick.stall_minutes_by_work_type",
     "tier_floors", "workspace.pr_commands",

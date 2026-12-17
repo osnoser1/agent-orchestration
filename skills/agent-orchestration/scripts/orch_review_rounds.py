@@ -252,7 +252,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         ci_lines = []
         failed_checks, ci_fixes = [], []
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
-            return len(rows), record, (ci_lines, failed_checks, ci_fixes), (None, 0, None)
+            return len(rows), record, (ci_lines, failed_checks, ci_fixes), (None, 0, None), False
         previous = rows[n - 1] if n <= len(rows) else {}
         earlier = rows[:n - 1]
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
@@ -332,9 +332,10 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
         report = _report_inputs(core, path, record, effective, previous, aliases, assets, snapshot)
-        if effective != previous:
+        written = effective != previous
+        if written:
             _append_review(core, path, effective, previous, added, now)
-        return n, effective, (ci_lines, failed_checks, ci_fixes), report
+        return n, effective, (ci_lines, failed_checks, ci_fixes), report, written
 
 
 def _report_inputs(core, path, record, effective, previous, aliases, assets, snapshot):
@@ -674,7 +675,7 @@ def _review_round(core, a):
                 row["finding_classes"] = counts
             if a.resolves:
                 row["resolves"] = list(dict.fromkeys(a.resolves))
-        n, recorded, ci, report = _record_review(
+        n, recorded, ci, report, written = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
             rebase_from=a.rebase_from, merge_from=a.merge_from, assets=assets, options=options, command_args=a, retry=retry,
             catalog=lambda: review_catalog if review_catalog is not None else
@@ -685,8 +686,19 @@ def _review_round(core, a):
         return 1
     except ValueError as exc:
         return _report_review_record_error(core, exc)
+    _store_imported_report(core, a, assets, aliases, repo, repo_dir, ref, written, path)
     return _finish_recording(core, a, path, repo_dir, repo, ref, options, gate, self_limit,
                              n, recorded, row, retry, ci, report)
+
+
+def _store_imported_report(core, a, assets, aliases, repo, repo_dir, ref, written, ledger_path):
+    # Import is best-effort. Replaying an unchanged review does not retry a failed put.
+    if not (a.from_report and written):
+        return
+    local = a.repo is None or a.repo_dir is not None or repo == core._log_repo(None, aliases, repo_dir)
+    core._sibling_module("orch_evidence_sink").put_file(
+        core, assets, a.from_report, ledger_path=ledger_path, checkout=repo_dir if local else None, repo=repo,
+        identity=("review-round", ref, a.run_id))
 
 
 def _finding_total(core, path, repo, ref, implementer, aliases, pending=None):

@@ -58,7 +58,7 @@ def _retro_print_friction(core, rows, name, since, backlog=""):
     return unknown
 
 
-def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, routes, claim):
+def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, routes, claim, archive):
     try:
         entries = list(_report_entries(core, ledger_path, full=core._FULL))
     except (OSError, UnicodeError):
@@ -86,17 +86,19 @@ def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, r
     if gate_friction:
         tail += "; review gate clears in the next retro (history --gates)"
     if claim:
-        core._action("inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
-        return 0
+        return _archive_retro_action(core, archive, claim,
+                                     "inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
     urgent = retro._urgent_rows(core, rows, cfg)
     bands = "/".join(core.SEVERITIES[:retro.RETRO_BYPASS[cfg["urgent"]]])
     if core._retro_due(rows, cfg):
         if core._retro_gap(marker, since, rows, now, cfg, tail):
             return 0
         why = f"{len(rows)} new friction row(s)" + (f", {urgent} {bands}" if urgent else "")
-        core._action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
-                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md){tail}")
-        return 0
+        return _archive_retro_action(
+            core, archive, since,
+            f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
+            f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md){tail}")
+
     levels = f", no {bands}; a retro starts at {retro.RETRO_MIN_ROWS} or any {bands}" if bands else f"; a retro starts at {retro.RETRO_MIN_ROWS} rows"
     status = f"no retro for {name} yet ({len(rows)} new friction row(s){levels})"
     if audit or gate_friction:
@@ -104,6 +106,13 @@ def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, r
             "; review gate clears in the next retro (history --gates)" if gate_friction else ""))
     else:
         print(f"ok: {status}")
+    return 0
+
+
+def _archive_retro_action(core, archive, ref, decision):
+    if archive is not None:
+        archive(decision, ref)
+    core._action(decision)
     return 0
 
 
