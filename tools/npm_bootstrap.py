@@ -37,7 +37,36 @@ class Hold(Exception):
         self.command = command
 
 
-def load_npm_manifest(path):
+BIN_NAME = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
+DEFAULT_SWITCH = "AO_NPM_PUBLISH"
+
+
+def manifest_arguments(parser, default=DEFAULT_MANIFEST):
+    parser.add_argument("--manifest", "--manifest-path", type=Path, default=default)
+    parser.add_argument("--tag-prefix")
+    parser.add_argument("--entrypoint")
+    parser.add_argument("--enable-switch")
+
+
+def validate_wrapper(wrapper):
+    primary = wrapper.get("bin")
+    if "bin" in wrapper and not re.fullmatch(BIN_NAME, primary):
+        raise ValueError("wrapper bin")
+    if "bins" in wrapper:
+        bins = wrapper["bins"]
+        if (not isinstance(bins, dict) or not bins
+                or any(not re.fullmatch(BIN_NAME, alias) or not re.fullmatch("bin/" + BIN_NAME, path)
+                       for alias, path in bins.items())
+                or len(set(bins.values())) != 1
+                or (primary and bins.get(primary) != "bin/" + primary)):
+            raise ValueError("wrapper bins")
+    elif not primary:
+        raise ValueError("missing wrapper bin")
+    if type(wrapper.get("includeDist", False)) is not bool:
+        raise ValueError("wrapper includeDist")
+
+
+def load_npm_manifest(path, args=None):
     data = json.loads(path.read_text())
     wrapper, platforms = data["wrapper"], data["platforms"]
     packages = [wrapper, *platforms]
@@ -45,8 +74,7 @@ def load_npm_manifest(path):
     names = [package["name"] for package in packages]
     if len(names) != len(set(names)) or not all(re.fullmatch(name_pattern, name) for name in names):
         raise ValueError("package names")
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", wrapper["bin"]):
-        raise ValueError("wrapper bin")
+    validate_wrapper(wrapper)
     for package in platforms:
         if (package["os"] not in (["linux"], ["darwin"]) or
                 package["cpu"] not in (["x64"], ["arm64"]) or
@@ -54,7 +82,14 @@ def load_npm_manifest(path):
                  else "libc" in package)):
             raise ValueError("platform selectors")
     trust = {"branch": "main", "tag_pattern": "v*", **data["trusted_publisher"]}
+    for key, default in (("tag_prefix", trust["tag_pattern"]), ("entrypoint", "dist/cli.js"),
+                         ("enable_switch", DEFAULT_SWITCH)):
+        override = getattr(args, key, None)
+        trust["tag_pattern" if key == "tag_prefix" else key] = (
+            data.get(key, default) if override is None else override)
     for key, pattern in {
+        "entrypoint": rf"dist/(?:{BIN_NAME}/)*{BIN_NAME}",
+        "enable_switch": r"[A-Za-z_][A-Za-z0-9_]*",
         "branch": r"[A-Za-z0-9_][A-Za-z0-9_./-]*",
         "tag_pattern": r"[A-Za-z0-9_][A-Za-z0-9_.-]*\*",
         "repository": r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+",
@@ -337,7 +372,7 @@ def bootstrap(args, retry):
         raise Hold("invalid AO_NPM_COMMAND quoting",
                    ["env", "AO_NPM_COMMAND=", *retry]) from None
     try:
-        packages, target, registry, max_age = load_npm_manifest(args.manifest)
+        packages, target, registry, max_age = load_npm_manifest(args.manifest, args)
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         raise Hold("invalid package manifest; correct its path or contents", retry) from None
 
@@ -369,7 +404,8 @@ def bootstrap(args, retry):
         plan.append((package, exists, deprecate, status, ids if renew else []))
         print(json.dumps({"name": name, "registry": registry, "exists_on_npm": exists,
                           "latest_is_placeholder": PLACEHOLDER in view_records(version),
-                          "trusted_publisher": status, "action": action}))
+                          "trusted_publisher": status, "action": action,
+                          **{key: package[key] for key in ("bins", "includeDist") if key in package}}))
 
     if mismatch:
         raise Hold(f"review the trusted publisher for {mismatch[0]} before retrying",
@@ -415,9 +451,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="perform the planned setup")
-    parser.add_argument("--manifest", type=Path,
-                        default=os.environ.get("AO_NPM_PACKAGES_MANIFEST", DEFAULT_MANIFEST),
-                        help="override the engine npm package manifest")
+    manifest_arguments(parser, os.environ.get("AO_NPM_PACKAGES_MANIFEST", DEFAULT_MANIFEST))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--skip-trust", action="store_true", help="claim package names without configuring trust")
     modes.add_argument("--renew-trust", action="store_true", help="replace matching trust by ID")

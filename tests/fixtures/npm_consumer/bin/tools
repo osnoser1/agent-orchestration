@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+launcher=$0
+while [ -L "$launcher" ]; do
+    target=$(readlink "$launcher")
+    case $target in
+        /*) launcher=$target ;;
+        *) launcher=$(dirname "$launcher")/$target ;;
+    esac
+done
+entry=$(dirname "$launcher")/../dist/cli.js
+if command -v node >/dev/null; then
+    exec node "$entry" "$@"
+fi
+exec bun "$entry" "$@"

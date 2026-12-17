@@ -1,0 +1,23 @@
+{"name": "@swarm-ax/agent-orchestration", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+{"name": "@swarm-ax/agent-orchestration-linux-x64-gnu", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+{"name": "@swarm-ax/agent-orchestration-linux-x64-musl", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+{"name": "@swarm-ax/agent-orchestration-linux-arm64-gnu", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+{"name": "@swarm-ax/agent-orchestration-linux-arm64-musl", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+{"name": "@swarm-ax/agent-orchestration-darwin-arm64", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+{"name": "@swarm-ax/agent-orchestration-darwin-x64", "registry": "https://registry.npmjs.org/", "exists_on_npm": false, "latest_is_placeholder": false, "trusted_publisher": "absent", "action": "publish-placeholder-and-configure-trust"}
+environment: npm-release absent
+packed: @swarm-ax/agent-orchestration hash-@swarm-ax/agent-orchestration
+packed: @swarm-ax/agent-orchestration-linux-x64-gnu hash-@swarm-ax/agent-orchestration-linux-x64-gnu
+packed: @swarm-ax/agent-orchestration-linux-x64-musl hash-@swarm-ax/agent-orchestration-linux-x64-musl
+packed: @swarm-ax/agent-orchestration-linux-arm64-gnu hash-@swarm-ax/agent-orchestration-linux-arm64-gnu
+packed: @swarm-ax/agent-orchestration-linux-arm64-musl hash-@swarm-ax/agent-orchestration-linux-arm64-musl
+packed: @swarm-ax/agent-orchestration-darwin-arm64 hash-@swarm-ax/agent-orchestration-darwin-arm64
+packed: @swarm-ax/agent-orchestration-darwin-x64 hash-@swarm-ax/agent-orchestration-darwin-x64
+verified: @swarm-ax/agent-orchestration@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration
+verified: @swarm-ax/agent-orchestration-linux-x64-gnu@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration-linux-x64-gnu
+verified: @swarm-ax/agent-orchestration-linux-x64-musl@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration-linux-x64-musl
+verified: @swarm-ax/agent-orchestration-linux-arm64-gnu@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration-linux-arm64-gnu
+verified: @swarm-ax/agent-orchestration-linux-arm64-musl@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration-linux-arm64-musl
+verified: @swarm-ax/agent-orchestration-darwin-arm64@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration-darwin-arm64
+verified: @swarm-ax/agent-orchestration-darwin-x64@0.0.1-reserved.0 reserved provenance hash-@swarm-ax/agent-orchestration-darwin-x64
+npm: enabled (AO_NPM_PUBLISH=1)
