@@ -17,9 +17,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 from tests._isolation import UserStateAccess, isolate_module, protect_paths, run_cli  # noqa: E402
+from tests._ruff import requires_ruff  # noqa: E402
 
 setUpModule = isolate_module
-
 _spec = importlib.util.spec_from_file_location("repo_tool", os.path.join(REPO_ROOT, "tools", "repo.py"))
 repo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(repo)
@@ -342,6 +342,7 @@ class TestRelease(unittest.TestCase):
                 self.assertEqual(files[".claude-plugin/plugin.json"], read(root, ".claude-plugin/plugin.json").replace("1.0.0", want))
                 self.assertEqual(files[repo.SKILL_PATH + "SKILL.md"], repo.FIX_SKILL.replace("1.0.0", want))
 
+    @requires_ruff
     def test_release_rotates_only_over_the_limit_and_still_passes_check(self):
         for limit in (9, 8):
             with self.subTest(limit=limit):
@@ -363,8 +364,7 @@ class TestRelease(unittest.TestCase):
                     write(root, path, content)
                 for path in removed:
                     Path(root, path).unlink()
-                result = run_cli(Path(REPO_ROOT, "tools/repo.py"), "check", "--root", root,
-                                 "--base", "HEAD", capture_output=True, text=True)
+                result = run_cli(repo.__file__, "check", "--root", root, "--base", "HEAD", capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_release_refuses_a_single_oversized_section(self):

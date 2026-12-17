@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module, run_cli
+from tests._ruff import requires_ruff
 from tools import repo, repo_lint
 
 setUpModule = isolate_module
@@ -63,6 +64,7 @@ class RepoLintTests(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
+    @requires_ruff
     def test_file_size_and_monotonic_update(self):
         self.configure(limits={"*.py": 5}, baseline={"legacy.py": 8})
         source = "def useful():\n    return True\n"
@@ -83,6 +85,7 @@ class RepoLintTests(unittest.TestCase):
         self.lint(0, "--update-baseline")
         self.assertEqual(json.loads((self.root / LIMITS).read_text())["baseline"], {})
 
+    @requires_ruff
     def test_new_module_must_comply_with_ruff_function_limits(self):
         body = "".join(f"    print({number})\n" for number in range(76))
         self.set_ruff_exceptions({"src/legacy.py": ["PLR0915"]})
@@ -93,6 +96,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("fresh.py:1:5: PLR0915", errors[0]["detail"])
 
+    @requires_ruff
     def test_pr_rejects_growth_even_when_recorded_allowance_is_stale(self):
         self.git("init", "-q")
         self.configure(limits={"*.py": 1}, baseline={"legacy.py": 5})
@@ -102,6 +106,7 @@ class RepoLintTests(unittest.TestCase):
         self.lint(0)
         self.assertIn("legacy.py (3 > baseline 2", self.lint(1, "--base", base)["decision"])
 
+    @requires_ruff
     def test_pr_rejects_new_ruff_exceptions_and_allows_removals(self):
         self.git("init", "-q")
         self.set_ruff_exceptions({"src/legacy.py": ["C901"]})
@@ -135,6 +140,7 @@ class RepoLintTests(unittest.TestCase):
                 self.write(rel, "")
                 self.assertEqual(repo_lint.find_ruff(target), str(directory / ".venv/bin/ruff"))
 
+    @requires_ruff
     def test_force_added_gitignored_python_is_linted(self):
         self.git("init", "-q")
         self.write(".gitignore", "ignored.py\n")
@@ -142,12 +148,14 @@ class RepoLintTests(unittest.TestCase):
         self.git("add", "-f", "ignored.py")
         self.assertIn("F821", self.lint(1)["decision"])
 
+    @requires_ruff
     def test_untracked_gitignored_python_is_skipped(self):
         self.git("init", "-q")
         self.write(".gitignore", "scratch/\n")
         self.write("scratch/example.py", "print(undefined_name)\n")
         self.lint(0)
 
+    @requires_ruff
     def test_unused_setup_module_import_keeps_isolation_action(self):
         self.write("tests/test_example.py", "from tests.test_land_receipts import setUpModule\n")
         findings = self.lint(1)["findings"]
@@ -160,6 +168,7 @@ class RepoLintTests(unittest.TestCase):
             self.assertEqual(repo.main(["check-pr", "--base", "HEAD", "--body-file", "body.md"]), 3)
         check.assert_called_once()
 
+    @requires_ruff
     def test_aggregate_guard_activates_when_fragments_exist(self):
         repo.write_fixture(self.root)
         self.git("init", "-q")
@@ -178,6 +187,7 @@ class RepoLintTests(unittest.TestCase):
         self.write("aggregate.json", "[1, 2]\n")
         self.assertIn("fixtures/items/", self.lint(1, "--base", base)["decision"])
 
+    @requires_ruff
     def test_pr_cannot_raise_size_allowances(self):
         self.git("init", "-q")
         self.configure(limits={"*.py": 1}, baseline={"legacy.py": 2})
@@ -187,6 +197,7 @@ class RepoLintTests(unittest.TestCase):
         self.write("legacy.py", "\n" * 3)
         self.assertEqual(self.lint(1, "--base", base)["findings"][0]["rule"], "baseline-growth")
 
+    @requires_ruff
     def test_unittest_isolation_convention_and_noqa(self):
         path = "tests/test_isolated.py"
         self.write(path, "from tests._isolation import isolate_module as setUpModule  # noqa: F401\n")
@@ -195,6 +206,7 @@ class RepoLintTests(unittest.TestCase):
         self.write(path, "from tests._isolation import isolate_module\n\nsetUpModule = isolate_module\n")
         self.lint(0)
 
+    @requires_ruff
     def test_under_limit_ruff_exception_does_not_freeze_file(self):
         self.set_ruff_exceptions({"src/legacy.py": ["F401"]})
         self.configure(baseline={"src/legacy.py": 1})
@@ -203,6 +215,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / LIMITS).read_text())["baseline"], {})
         self.lint(0)
 
+    @requires_ruff
     def test_deleted_excepted_file_names_both_entries_to_remove(self):
         self.git("init", "-q")
         path = "src/legacy.py"
@@ -220,6 +233,7 @@ class RepoLintTests(unittest.TestCase):
         self.lint(0, "--base", base, "--update-baseline")
         self.lint(0, "--base", base)
 
+    @requires_ruff
     def test_base_exception_without_a_file_cannot_be_reused(self):
         self.git("init", "-q")
         path = "src/new.py"
@@ -230,6 +244,7 @@ class RepoLintTests(unittest.TestCase):
         rules = {finding["rule"] for finding in self.lint(1, "--base", base)["findings"]}
         self.assertEqual(rules, {"baseline-growth", "ruff-exception"})
 
+    @requires_ruff
     def test_line_limit_ratchet_includes_globs_and_deletions(self):
         self.git("init", "-q")
         self.configure(limits={"src/*": 10, "*.py": 20})
@@ -244,6 +259,7 @@ class RepoLintTests(unittest.TestCase):
         self.configure(limits={"src/*": 9, "*.py": 20})
         self.lint(0, "--base", base)
 
+    @requires_ruff
     def test_aggregate_config_cannot_be_removed_or_redirected(self):
         self.git("init", "-q")
         self.configure(aggregates={"aggregate.json": "fixtures/items"})
@@ -255,6 +271,7 @@ class RepoLintTests(unittest.TestCase):
                 self.assertEqual(finding["rule"], "aggregate-config")
                 self.assertIn("set aggregates['aggregate.json'] to 'fixtures/items'", finding["action"])
 
+    @requires_ruff
     def test_ruff_settings_ratchet_rejects_relaxations(self):
         self.git("init", "-q")
         path = "ruff.toml"
@@ -283,6 +300,7 @@ class RepoLintTests(unittest.TestCase):
         self.write(path, original.replace("max-complexity = 20", "max-complexity = 19"))
         self.lint(0, "--base", base)
 
+    @requires_ruff
     def test_version_config_and_base_failures_have_specific_actions(self):
         self.git("init", "-q")
         path = "ruff.toml"
@@ -295,6 +313,7 @@ class RepoLintTests(unittest.TestCase):
         self.write(path, original)
         self.assertIn("action: run git fetch origin", self.invoke("lint", "--base", "missing").stdout)
 
+    @requires_ruff
     def test_check_base_runs_both_checks_and_lint(self):
         repo.write_fixture(str(self.root))
         self.git("init", "-q")
@@ -308,6 +327,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("error: links:", result.stdout)
         self.assertNotIn("ok: all checks passed", result.stdout)
 
+    @requires_ruff
     def test_only_new_duplicate_names_outside_tests_and_entry_points_warn(self):
         self.git("init", "-q")
         names = "class old: pass\ndef main(): pass\ndef build_parser(): pass\ndef run(): pass\n"
@@ -324,6 +344,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("action: rename duplicate at b.py:6", self.invoke("lint", "--base", base).stdout)
         self.assertEqual(self.lint(0)["warnings"], [])
 
+    @requires_ruff
     def test_whole_repo_lint_takes_under_two_seconds_without_cache(self):
         start = time.monotonic()
         self.lint(0, root=ROOT)

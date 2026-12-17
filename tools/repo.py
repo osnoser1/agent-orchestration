@@ -322,6 +322,7 @@ def build_parser():
     shard_mode.add_argument("--base", help="Git ref for the candidate's change range")
     shard_mode.add_argument("--all", action="store_true", help="print the full matrix")
     shards.add_argument("--with-count", action="store_true", help="print an object with the computed count and shard list")
+    shards.add_argument("--with-ruff", action="store_true", help="include shards that can run without Ruff in the plan")
     shards.add_argument("--run", action="store_true", help="also run each selected shard with the CI CPU budget")
     perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
     perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")
@@ -415,7 +416,7 @@ def _main(argv):
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "unit-shards":
         from . import unit_shards
-        return unit_shards.run_selection(a.root, a.base, run=a.run, with_count=a.with_count)
+        return unit_shards.run_selection(a.root, a.base, run=a.run, with_count=a.with_count, with_ruff=a.with_ruff)
     if a.cmd == "perf":
         return cmd_perf(a)
     if a.cmd == "gate-diff":

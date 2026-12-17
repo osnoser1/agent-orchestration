@@ -20,6 +20,7 @@ jobs:
     outputs:
       count: ${{ steps.selection.outputs.count }}
       shards: ${{ steps.selection.outputs.shards }}
+      ruff_free: ${{ steps.selection.outputs.ruff_free }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false }
@@ -35,9 +36,9 @@ jobs:
           fi
           # Keep warnings visible to Actions while capturing the JSON separately.
           exec 3>&1
-          if ! plan=$(python3 -I tools/repo.py unit-shards "${args[@]}" --with-count 2>&3); then
+          if ! plan=$(python3 -I tools/repo.py unit-shards "${args[@]}" --with-ruff 2>&3); then
             printf '::warning::Unit shard selector exited unsuccessfully. Using all 24 shards. Check the traceback and rerun python3 -I tools/repo.py unit-shards'
-            printf ' %q' "${args[@]}" --with-count
+            printf ' %q' "${args[@]}" --with-ruff
             printf '\n'
             plan=$(python3 -I -c '
           import json
@@ -51,6 +52,12 @@ jobs:
           plan = json.load(sys.stdin)
           print("count=" + json.dumps(plan["count"], separators=(",", ":")))
           print("shards=" + json.dumps(plan["shards"], separators=(",", ":")))
+          ruff_free = plan.get("ruff_free")
+          if not isinstance(ruff_free, list) or any(
+              not isinstance(shard, str) or shard not in plan["shards"] for shard in ruff_free
+          ):
+              ruff_free = []
+          print("ruff_free=" + json.dumps(ruff_free, separators=(",", ":")))
           ' <<<"$plan" >> "$GITHUB_OUTPUT"
 
   unit:
@@ -68,7 +75,8 @@ jobs:
         with: { ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
-      - run: pip install ruff==0.15.6
+      - if: ${{ !contains(fromJSON(needs.unit_selection.outputs.ruff_free || '[]'), matrix.shard) }}
+        run: pip install ruff==0.15.6
       - run: python3 -I tools/repo.py perf --suite --full --suite-seconds 90 --shard "$AO_SUITE_SHARD"
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
