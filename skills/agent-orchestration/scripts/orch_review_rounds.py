@@ -147,8 +147,6 @@ def _review_row_shape(core, row):
     def sha(value):
         return isinstance(value, str) and core.COMMIT_SHA.fullmatch(value)
 
-    if row.get("checkout_head") is not None and not sha(row["checkout_head"]):
-        return False
     resolves = row.get("resolves", [])
     if not isinstance(resolves, list) or not all(isinstance(run, str) and core._runs.key(run) for run in resolves):
         return False
@@ -236,6 +234,22 @@ def _moved_review(core, peers, record, aliases):
     return None
 
 
+def _check_repeat(record, previous, added, explicit, retry):
+    if previous:
+        record.pop("supplied_base", None)
+        if record.get("candidate_parent"):
+            if not previous.get("candidate_parent"):
+                raise ValueError("review the committed range with a new reviewer turn ID")
+            record.pop("candidate_parent")
+    changes = {k: v for k, v in record.items() if k not in ("repo", "resolves")}
+    if previous and (any(previous.get(k) not in (None, val) for k, val in changes.items())
+                     or (added and any(previous.get(k) != val for k, val in changes.items()))):
+        message = f"use the original result and evidence for review {record['run_id']} or pass a new reviewer turn ID"
+        if explicit:
+            message += "; record the new report with " + retry(previous, explicit)
+        raise ValueError(message)
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -255,8 +269,6 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             return len(rows), record, (ci_lines, failed_checks, ci_fixes), (None, 0, None)
         previous = rows[n - 1] if n <= len(rows) else {}
         earlier = rows[:n - 1]
-        if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
-            record["checkout_head"] = checkout_head
         requested = None
         if rebase_from is not None or merge_from is not None:
             scope = "merge-resolution" if merge_from is not None else "range-diff"
@@ -279,13 +291,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         explicit = record.get("resolves", [])
         saved = previous.get("resolves") or []
         added = [run for run in explicit if core._runs.key(run) not in saved]
-        changes = {k: v for k, v in record.items() if k not in ("repo", "resolves", "checkout_head")}
-        if previous and (any(previous.get(k) not in (None, val) for k, val in changes.items())
-                         or (added and any(previous.get(k) != val for k, val in changes.items()))):
-            message = f"use the original result and evidence for review {run_id} or pass a new reviewer turn ID"
-            if explicit:
-                message += "; record the new report with " + retry(previous, explicit)
-            raise ValueError(message)
+        _check_repeat(record, previous, added, explicit, retry)
         effective = dict(previous) if previous and added else {**previous, **record}
         snapshot = None
         if event == "review-round":
@@ -333,6 +339,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 effective.setdefault("finding_classes", None)
         report = _report_inputs(core, path, record, effective, previous, aliases, assets, snapshot)
         if effective != previous:
+            _record_provenance(core, repo_dir, previous, effective)
             _append_review(core, path, effective, previous, added, now)
         return n, effective, (ci_lines, failed_checks, ci_fixes), report
 
@@ -351,6 +358,14 @@ def _report_inputs(core, path, record, effective, previous, aliases, assets, sna
     pending = effective if effective != previous else None
     total = _finding_total(core, path, repo, ref, author, aliases, pending)
     return snapshot, total, _selected_rung(core, path, repo, ref, author, aliases)
+
+
+def _record_provenance(core, repo_dir, previous, effective):
+    if not previous and not effective.get("head") and effective["event"] == "review-round":
+        if anchor := core._repo_identity.repository_anchor(core, repo_dir):
+            effective["repository_anchor"] = anchor
+    if checkout_head := _review_commit(core, repo_dir, "HEAD"):
+        effective["checkout_head"] = checkout_head
 
 
 def _append_review(core, path, effective, previous, added, now):
@@ -373,6 +388,7 @@ def _record_review_ci(core, args, row, emit):
         return [], []
     failed_checks, fixes, red_ci = core._landing_preflight._review_forge_ci(
         core, core._opt_str(args, "forge_state"), row["ref"], row.get("head"), emit=emit,
+        snapshot=getattr(args, "_review_snapshot", None),
     )
     if red_ci is not None:
         if row.get("red_ci") not in (None, red_ci):
@@ -511,6 +527,9 @@ def _report_review_record_error(core, exc):
 
 def _selection_review_range(core, a, bound):
     if not (bound.get("base") or bound.get("head")) or (bound.get("base"), bound.get("head")) == (a.base, a.head):
+        return True
+    if a.base is None and a.head is None and bound.get("base") and bound.get("head"):
+        a.base, a.head = bound["base"], bound["head"]
         return True
     if not a.base or not a.head or a.head != bound.get("head"):
         return False

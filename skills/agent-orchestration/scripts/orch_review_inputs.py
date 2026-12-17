@@ -187,7 +187,10 @@ def _unverified_review_base(core, a, root, base, head, resolved, tip):
         reason = f"cannot verify --base {base} against a unique fetched target tip (merge-base {resolved})"
     else:
         reason = f"--base {base} is outside the fetched target history at {tip} (merge-base {resolved})"
-    if not resolved or not tip:
+    target = getattr(a, "_review_target", None)
+    if target and target.span and target.span.error == "multiple merge bases":
+        reason += "; resolve the multiple merge bases before reviewing the range"
+    elif not resolved or not tip:
         rc, shallow = core._git(root, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
         flag = "--unshallow" if rc == 0 and shallow.strip() == "true" else "--all"
         fetch = core.shlex.join(("git", "-C", root, "fetch", flag))
@@ -209,7 +212,8 @@ def review_merge_base(core, a, root, base, head, *, required=True):
     # A known target tip is the ancestry evidence. Without one, as for a target that contains the
     # head or an ambiguous remote, discover the fetched default tip as main does (#1012 review r1, F15).
     result = core._landing_preflight.resolve_review_base(
-        core, root, head, supplied=base, target_tip=tip, discover_ref=None if tip else core._opt_str(a, "ref") or "",
+        core, root, head, supplied=base, target_tip=tip, span=target.span if target else None,
+        discover_ref=None if tip else core._opt_str(a, "ref") or "",
     )
     if result.base:
         return result.base
@@ -227,7 +231,11 @@ def resolve_dispatch_base(core, a):
     if not (a.base and a.head):
         return
     root = core._opt_str(a, "repo_dir") or core._default_repo_dir()
-    base, head = (core._review_commit(root, revision) for revision in (a.base, a.head))
+    target = getattr(a, "_review_target", None)
+    if target and target.span:
+        base, head = target.span.supplied, target.span.head
+    else:
+        base, head = (core._review_commit(root, revision) for revision in (a.base, a.head))
     if base and head:
         resolved = review_merge_base(core, a, root, base, head, required=False)
         print_review_base(base, resolved)
@@ -239,7 +247,12 @@ def reviewed_range(core, a, repo_dir, result, counts):
     review_head(core, a.head)
     if not core.COMMIT_SHA.fullmatch(a.base.lower()):
         raise ValueError(f"--base {a.base!r}: pass --base with the full reviewed base SHA and rerun review-round")
-    base, head = (core._review_commit(repo_dir, revision) for revision in (a.base, a.head))
+    target = getattr(a, "_review_target", None)
+    span = target.span if target else None
+    if span:
+        base, head = span.supplied, span.head
+    else:
+        base, head = (core._review_commit(repo_dir, revision) for revision in (a.base, a.head))
     if base and not head:
         candidate = core._sibling_module("orch_review_candidate").capture(core, a, repo_dir, base, result, counts)
         if candidate:
@@ -261,5 +274,6 @@ def reviewed_range(core, a, repo_dir, result, counts):
         if rc != 0:
             raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
         dirty = bool(status.strip())
-    return {"base": base, "head": head, "dirty": dirty,
+    raw = {"supplied_base": a.base.lower()} if a.base.lower() != base else {}
+    return {"base": base, "head": head, "dirty": dirty, **raw,
             "evidence": pointers, **({"delta_from": delta} if delta else {})}

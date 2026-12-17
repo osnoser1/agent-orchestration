@@ -302,10 +302,10 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
             raise ValueError(rebase_errors[len(rows)])
         return [(len(rows), rows[-1])] if rows else [], (head_arg or "").lower(), []
     base = core._review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
-    head = core._review_commit(repo_dir, head_arg or "HEAD")
+    head = core._review_commit(repo_dir, head_arg)
     if not base or not head:
         if options.get("chain_automatic_merges") and base_arg and (missing := [sha for sha, commit in (
-                (base_arg, base), (head_arg or "HEAD", head)) if not commit]):
+                (base_arg, base), (head_arg, head)) if not commit]):
             rc, shallow = core._git(repo_dir, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
             flag = "--unshallow" if rc == 0 and shallow.strip() == "true" else "--all"
             fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", flag))

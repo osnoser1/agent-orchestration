@@ -6,6 +6,6 @@
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "select", "head_input": "blob", "expect": {"rc": 0, "text": "dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection pick ...", "messages": ["is a blob, not a commit"]}, "messages": ["is a blob, not a commit"]},
     {"event": "report", "head_input": "blob", "run": "review", "result": "clean", "args": [], "expect": {"rc": 1, "text": "--head '294186e497a23bf3fbfde12aacc7f720f668fe9a': commit unavailable; point --repo-dir at a checkout containing '294186e497a23bf3fbfde12aacc7f720f668fe9a' and rerun review-round", "messages": ["is a blob, not a commit"]}, "messages": ["is a blob, not a commit"]},
-    {"event": "land-check", "head_input": "blob", "expect": {"rc": 3, "messages": ["is a blob, not a commit", "${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}"]}, "messages": ["is a blob, not a commit", "${REVIEW_HEAD:?set REVIEW_HEAD to the reviewed commit SHA}", "$(git", "land now"]}
+    {"event": "land-check", "head_input": "blob", "expect": {"rc": 3, "messages": ["is a blob, not a commit", "${REVIEW_HEAD:?set REVIEW_HEAD to the current PR head SHA}"]}, "messages": ["is a blob, not a commit", "${REVIEW_HEAD:?set REVIEW_HEAD to the current PR head SHA}", "$(git", "land now"]}
   ]
 }

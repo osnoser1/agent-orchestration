@@ -1,0 +1,14 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "forge.example/test/checkout#41",
+  "risk": "high",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "report", "run": "first", "result": "clean", "expect": {"rc": 0}},
+    {"event": "commit", "head": "edit", "expect": {"rc": 0}},
+    {"event": "land-check", "infer_base": true, "omit_head": true, "messages": ["--head omitted", "checkout HEAD", "bound head", "current PR head SHA", "land now"], "expect": {"rc": 3, "messages": ["--head omitted", "checkout HEAD", "bound head", "current PR head SHA"]}},
+    {"event": "land-check", "infer_base": true, "omit_head": true, "args": ["--plan"], "messages": ["land-check --plan", "current PR head SHA", "land now"], "expect": {"rc": 0, "messages": ["land-check --plan", "current PR head SHA"]}},
+    {"event": "land-check", "infer_base": true, "messages": ["re-review the delta", "land now"], "expect": {"rc": 3, "messages": ["re-review the delta"]}},
+    {"event": "land-check", "forge_branch": "main", "forge_base": "B", "args": ["--head", "{H}"], "messages": ["live review range is", "land now"], "expect": {"rc": 3, "messages": ["live review range is"]}}
+  ]
+}

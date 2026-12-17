@@ -209,6 +209,8 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
 def _anchor_implementer(core, entry, role, root):
     if role == "implementer" and (head := core._sibling_module("orch_review_rounds")._review_commit(core, root, "HEAD")):
         entry["checkout_head"] = head
+        if entry.get("event") == "complete" and (anchor := core._repo_identity.repository_anchor(core, root)):
+            entry["repository_anchor"] = anchor
 
 
 def _handback_log_args(core, a, event, root, ap, ledger_path, *, catalog=None):

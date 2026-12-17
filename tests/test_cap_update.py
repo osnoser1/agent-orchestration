@@ -504,12 +504,16 @@ class CapUpdate(ReceiptFixture, unittest.TestCase):
                 "--available", "pool-a:engine-a,pool-b:engine-b,pool-a:engine-z"]
         self.assertIn("independent reviewer", self.cli(*args, rc=3))
 
-    def test_ledger_author_invalidates_existing_review(self):
+    def test_only_scoped_author_invalidates_existing_review(self):
         self.merge_update(False, scope=False)
         self.route()
-        with self.ledger.open("a") as stream:
-            print(json.dumps(dict(event="complete", role="implementer", repo="example", ref=self.ref,
-                                  checkout_head=self.head, run_id="other", model="vendor/engine-b")), file=stream)
+        initial = self.ledger.read_text()
+        author = dict(event="complete", role="implementer", repo="example", ref=self.ref,
+                      run_id="other", model="vendor/engine-b")
+        for value in (None, self.head, self.base, "invalid"):
+            self.ledger.write_text(initial + json.dumps(dict(author, checkout_head=value)) + "\n")
+            self.assertIn("land now", self.land())
+        self.ledger.write_text(initial + json.dumps(dict(author, head=self.head)) + "\n")
         self.assert_no_reviewer()
         self.land(rc=3)
 

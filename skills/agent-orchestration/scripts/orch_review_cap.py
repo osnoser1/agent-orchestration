@@ -264,9 +264,8 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
             if decision["decision"] == "final-review":
                 last = rounds[-1] if rounds else {}
                 base = core._review_commit(root, a.base or last.get("base") or "")
-                head = core._review_commit(root, a.head or "HEAD")
-                if (not base or not head or base == head
-                        or (not a.head and last.get("head") != head)):
+                head = core._review_commit(root, a.head or last.get("head"))
+                if not base or not head or base == head:
                     retry = cap_command(core, a, ref, repo, root)
                     core._action(f'run {retry} --base "$REVIEW_BASE" --head "$REVIEW_HEAD" with the current PR range')
                     return 3
@@ -306,7 +305,8 @@ def _resume_regular_review(core, a, root, repo, ref, count, maximum):
 
 def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options):
     rounds, decision, final = history(core, path, row["repo"], row["ref"], assets)
-    record_patch(core, repo_dir, row, rounds)
+    target = getattr(command_args, "_review_target", None)
+    record_patch(core, repo_dir, row, rounds if not decision else (), target.span if target else None)
     if not decision:
         if ordinary_rounds(rounds, options) >= options["max_rounds"]:
             ref = recorded_ref(rounds, decision, row["ref"])
@@ -349,19 +349,47 @@ def cap_rebase_receipt(row):
     return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
 
 
-def record_patch(core, root, row, earlier):
-    """Keep both whitespace-sensitive identity components from the reviewed PR range."""
+def _unknown_patch(reason, action="Follow the recovery steps from land-check."):
+    print(f"warning: {reason}; counted as a new round; counts are not recomputed. {action}")
+
+
+def record_patch(core, root, row, earlier, span=None):
+    """Persist only the ordered accounting consequence. Never recompute past charges."""
     if row.get("dirty") is not False or not row.get("base") or not row.get("head"):
         return
-    base = core._landing_preflight._landing_merge_base(core, root, row["base"], row["head"])
-    if not base or not (patch := core._review_patch_id(root, base, row["head"])):
+    versions = core._sibling_module("orch_review_version")
+    evidence = core._sibling_module("orch_review_range_evidence")
+    try:
+        if not span or (span.base, span.head) != (row["base"], row["head"]):
+            base, error = versions.common_base(core, root, row["base"], row["head"])
+            head, tree = versions.commit_tree(core, root, row["head"])
+            span = versions.Span(row["base"], base, head, tree, error)
+        pair = evidence.patch_pair(root, span.base, span.head) if span.base and span.tree else None
+        if pair:
+            patch = pair[0].decode("ascii") + ":" + pair[1].hex()
+    except Exception:
+        pair = None
+    if pair is None:
+        if evidence.verbatim_patch_ids(root):
+            _unknown_patch(f"cannot read {row['base']}..{row['head']}")
+        else:
+            _unknown_patch("patch identity needs Git 2.39 or later (git patch-id --verbatim)",
+                           "Upgrade Git so later rounds can compare patches.")
         return
-    row["patch_id"] = patch[0].decode("ascii") + ":" + patch[1].hex()
+    if not pair:
+        return
+    row["patch_id"] = patch
     prior = next((r for r in reversed(earlier) if not r.get("cap_decision")), {})
-    if (prior.get("patch_id") and prior.get("base") and prior.get("head") and prior["base"] != base
-            and prior["patch_id"] != row["patch_id"]
-            and core._sibling_module("orch_cap_update")._matches_clean_update(core, root, prior, base, row["head"])):
+    if not isinstance(prior.get("patch_id"), str) or not prior["patch_id"]:
+        return
+    facts = versions.compare_versions(core, root, prior, span, patch)
+    change = versions.classify_change(facts)
+    if change == "unknown":
+        _unknown_patch(facts.missing or "incomplete patch evidence")
+    if change == "base-update-preserving-patch" and not facts.same_patch:
         row["preserved_from"] = prior["patch_id"]
+    elif facts.same_patch and change in ("unknown", "patch-changed"):
+        row["independent_patch"] = True
 
 
 def numbered_rounds(rows, options):
@@ -373,7 +401,7 @@ def numbered_rounds(rows, options):
             patch = row.get("patch_id")
             if not isinstance(patch, str) or not patch:
                 patch = None
-            if (options.get("round_counting") == "review" or not previous or not patch
+            if (options.get("round_counting") == "review" or not previous or not patch or row.get("independent_patch")
                     or (patch != previous and row.get("preserved_from") != previous)):
                 count += 1
             previous = patch
@@ -538,7 +566,7 @@ def landing_recovery(core, a, preflight, policy, entries):
     if final["cap_decision"] != "land":
         close = close_cap_command(core, a, ref, repo, root)
         return gate.hold("review-cap", f"hold landing; run {close}"), None, None
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    head = core._review_commit(root, core._opt_str(a, "head"))
     base = core._review_commit(root, core._opt_str(a, "base")) or preflight.local_tip
     if head and preflight.target_tip:
         base = core._landing_preflight._landing_merge_base(core, root, preflight.target_tip, head)

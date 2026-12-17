@@ -1,6 +1,17 @@
 {
   "workflows": [
     {
+      "git": true,
+      "checkout_default_branch": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "ref": "EX-7"},
+      "steps": {
+        "ordinary-normalized-repeat": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--base", "4fcd3785acde38567a5ff862989d9b26faf85bf4", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "feature-review", "--result", "clean", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "checks:green", "--ref", "EX-7", "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"], "response": "action: review complete", "round": 1, "advanced_target": "4fcd3785acde38567a5ff862989d9b26faf85bf4"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "repeat", "--result", "clean", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "checks:green", "--ref", "EX-7", "--ledger", "ledger.jsonl", "--catalog", "catalog.yaml"], "response": "action: review complete", "round": 1}
+        ]
+      }
+    },
+    {
       "thread": "child-1",
       "steps": {
         "child-approval-routing": [

@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "ordinary-normalized-repeat": 2,
     "child-approval-routing": 2,
     "record-blocking-review-report": 2,
     "verified-handback": 4,
