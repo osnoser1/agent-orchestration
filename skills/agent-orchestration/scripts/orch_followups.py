@@ -425,6 +425,7 @@ def _followup_choices(core, a, entries, option, ref, *, target=None):
 
 def _apply_followup_edit(core, a, *, ap, now, done_ref, restore_ref, rekey, target, selector, expire, stale_only):
     affected, found = [], False
+    rekeyed = []
     try:
         if os.path.exists(ap) or (restore_ref and os.path.isfile(_followup_archive(ap))):
             with _edit_followups(core, ap, now) as (assets, followups):
@@ -448,6 +449,9 @@ def _apply_followup_edit(core, a, *, ap, now, done_ref, restore_ref, rekey, targ
                                for other in _followups_with_ref(followups, target)):
                             raise _FollowupEditError("clear the conflicting destination follow-up before re-keying")
                         followups[:] = [moved if other is entry else other for other in followups]
+                        destination = _followups_with_ref(followups, target)
+                        rekeyed = [(token, item) for token, item in _followup_selectors(core, destination)
+                                   if item is moved]
                 else:
                     affected = [entry for entry in followups if isinstance(entry, dict) and _expired_followup(core, entry, assets, now)]
                     if expire:
@@ -465,6 +469,9 @@ def _apply_followup_edit(core, a, *, ap, now, done_ref, restore_ref, rekey, targ
         return 1
     if rekey:
         core._gate_followups_cleared(a, affected, now, reason="resolved-association")
+        for token, item in rekeyed:
+            command = _followup_edit_command(core, a, "--done", target, token)
+            print(f"followup: {_followup_origin(core, item)}; entry {token}; if complete, clear it with {command}")
         core._action(f"re-keyed {len(affected)} follow-up(s) from {rekey} to {target}" if affected else
                 "no follow-up matches --rekey")
         return 0 if affected else 1

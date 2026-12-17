@@ -1,9 +1,12 @@
 """Landing adapter review evidence and follow-up resolution."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import shlex
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from tests.test_land_receipts import SKILL
 
 from tests._isolation import isolate_module, run_cli
@@ -420,14 +423,22 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
             "    ref: current-task\n    needs: '!family-a/T4'\n    after: 2026-12-04T10:00:00Z # after note\n"
             "# preferences note\npreferences: {}\n"
         )
-        self.cli("followups", "--rekey", "current-task", "--ref", self.ref)
+        choices = self.cli("followups", "--done", "current-task", "--entry", "missing", rc=1)
+        old_selector = choices.split(" --entry ", 1)[1].splitlines()[0]
+        output = self.cli("followups", "--rekey", "current-task", "--ref", self.ref, "--entry", old_selector)
+        line, action = output.splitlines()
+        advice, command = line.split("; if complete, clear it with ")
+        new_selector = advice.rsplit("; entry ", 1)[1]
+        self.assertNotEqual(old_selector, new_selector)
+        self.assertEqual(command, f"orch.py followups --done '{self.ref}' --entry {new_selector}")
+        self.assertEqual(action, f"action: re-keyed 1 follow-up(s) from current-task to {self.ref}")
         changed = assets.read_text()
         self.assertIn("preferred-review # kind note", changed)
         self.assertIn("2026-12-04T10:00:00Z # after note", changed)
         for text in (self.ref, "preferred-review", "!family-a/T4", "2026-12-04T10:00:00Z"):
             self.assertIn(text, changed)
         self.assertNotIn("current-task", changed)
-        self.cli("followups", "--done", self.ref)
+        self.cli(*shlex.split(command)[1:])
         cleared = assets.read_text()
         for note in ("block", "entry", "preferences"):
             self.assertIn(f"# {note} note", cleared)
@@ -440,6 +451,32 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         assets.write_text("followups: [\n  {kind: preferred-review, ref: current-task}\n]\n")
         result = self.cli("followups", "--done", "current-task", rc=1)
         self.assertIn("multi-line flow list", result)
+
+    def test_rekey_reports_disambiguated_selector_at_destination(self):
+        from tests._orch_test_support import orch
+
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        destination = {"kind": "preferred-review", "ref": self.ref, "needs": "existing"}
+        source = {"kind": "preferred-review", "ref": "current-task", "needs": "moving"}
+        assets.write_text("followups: " + json.dumps([destination, source]) + "\n")
+        fingerprint = "a" * 64
+        output = io.StringIO()
+        with patch.object(orch, "_landing_fingerprint", return_value=fingerprint), redirect_stdout(output):
+            self.assertEqual(orch.main(["followups", "--assets", str(assets), "--catalog", str(self.catalog),
+                                        "--ledger", str(self.ledger), "--rekey", "current-task", "--ref", self.ref,
+                                        "--entry", fingerprint[:16]]), 0)
+            line, action = output.getvalue().splitlines()
+            advice, command = line.split("; if complete, clear it with ")
+            selector = f"{fingerprint[:16]}-2-of-2"
+            self.assertTrue(advice.endswith(f"; entry {selector}"))
+            self.assertEqual(shlex.split(command), [
+                "orch.py", "followups", "--done", self.ref, "--assets", str(assets),
+                "--ledger", str(self.ledger), "--entry", selector,
+            ])
+            self.assertEqual(action, f"action: re-keyed 1 follow-up(s) from current-task to {self.ref}")
+            self.assertEqual(orch.main(shlex.split(command)[1:]), 0)
+        self.assertIn("existing", assets.read_text())
+        self.assertNotIn("moving", assets.read_text())
 
     def test_delta_does_not_require_resolving_capped_nonblocking_findings(self):
         self.policy.write_text('- Repo-name: example\n'
