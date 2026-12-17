@@ -63,11 +63,11 @@ def _scope_receipts(core, path, repo, ref, aliases, legacy, *, events=("implemen
     scope = core._refs.active_scope()
     entries = scope.entries if scope and scope.complete else core._ledger.backend(path).iter_entries(strict=True)
     for _, row in entries:
-        if row.get("event") not in events or not core._repo_identity.matches_row(core, row, {repo}, aliases):
+        if row.get("event") not in events:
             continue
         label = row.get("ref")
         actual = ref_key(core, label) if ref_key else (core._ledger_ref_key(label) if legacy else label)
-        if core._refs.shadow_match(row, actual == expected, "scope", repo, aliases=aliases):
+        if core._refs.reader_match(core, row, actual == expected, "scope", repo, aliases=aliases):
             yield {**row, "ref": ref} if legacy or ref_key else row
 
 

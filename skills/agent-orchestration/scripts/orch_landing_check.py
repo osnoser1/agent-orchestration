@@ -311,17 +311,19 @@ def _review_evidence_with_cap(core, a, preflight, policy):
         print(advisory)
     cap = core._sibling_module("orch_review_cap")
     linked = []
+    primary = None
     if preflight.item and core._landing_preflight._one_call(a):
         try:
-            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy, snapshot)
+            primary = core._sibling_module("orch_gate_identity_scope").Scope(core._refs.current_change(), policy.repo, policy.aliases)
+            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy, snapshot, primary)
         except (OSError, UnicodeError, ValueError):
             return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
-        for issue in issues:
-            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), snapshot, linked=True)
+        for issue, linked_scope in issues.items():
+            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), snapshot, item_scope=linked_scope)
             if stopped:
                 return stopped, recovery, final
             linked.append(core._refs.active_scope())
-    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, snapshot)
+    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, snapshot, item_scope=primary)
     if linked and (scope := core._refs.active_scope()):
         scope.linked = linked
     return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
@@ -331,20 +333,20 @@ def _github_receipt_key(core, ref):
     return core._forge.github_receipt_key(core, ref)
 
 
-def _one_call_evidence_keys(core, a, policy, snapshot):
+def _one_call_evidence_keys(core, a, policy, snapshot, primary):
     forge = core._sibling_module("orch_forge")
     pr = forge.landing_ref_key(core, policy.ref)
-    issues = []
-    scoped_labels = {
-        row.get("ref") for _, row in snapshot
-        if row.get("event") == "implementation" and (row.get("base"), row.get("head")) == (a.base, a.head)
-        and isinstance(row.get("ref"), str)
-        and core._repo_identity.matches_row(core, row, {policy.repo}, policy.aliases)
-    } if a._linked_issues else set()
+    issues = {}
+    implementations = [row for _, row in snapshot if row.get("event") == "implementation"
+                       and (row.get("base"), row.get("head")) == (a.base, a.head)
+                       and isinstance(row.get("ref"), str)] if a._linked_issues else []
     for issue in a._linked_issues:
         issue_key = forge.landing_ref_key(core, issue)
-        if any(issue_key(label) == issue for label in scoped_labels):
-            issues.append(issue)
+        scope = core._sibling_module("orch_gate_identity_scope").Scope(
+            core._refs.current_change(), policy.repo, policy.aliases, issue)
+        if any(issue_key(row["ref"]) == issue and (scope.match(row, True, "linked-issue")
+                                                    or primary.match(row, True, "linked-issue")) for row in implementations):
+            issues[issue] = scope
     joined = forge.landing_ref_key(core, policy.ref, issues=issues) if issues else pr
 
     def pr_key(_, label):
@@ -368,7 +370,7 @@ def _landing_rows(core, a, policy, strict, names, *, key, pr_key, legacy, hold_o
         if pr_key and pr_key(core, row.get("ref")) != pr_key(core, ref):
             if (row.get("base"), row.get("head")) != (a.base, a.head):
                 return False
-        return (not hold_only or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
+        return (not hold_only or core._refs.reader_match(core, row, True, "trusted", policy.repo, names=policy.trusted_names, aliases=policy.aliases)
                 or core._review_outcome(row, policy.options["max_rounds"], policy.options) not in ("clean", "nonblocking"))
 
     scope = core._refs.active_scope()

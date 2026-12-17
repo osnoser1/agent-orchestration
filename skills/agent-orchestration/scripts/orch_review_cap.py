@@ -27,7 +27,7 @@ def cap_ref_key(core, ref):
     return key
 
 
-def history(core, path, repo, ref, assets, entries=None, *, linked=False):
+def history(core, path, repo, ref, assets, entries=None, *, item_scope=None):
     aliases = core._repo_aliases(assets)
     ref_key = cap_ref_key(core, ref)
     reader = core._sibling_module("orch_selection_history")
@@ -35,15 +35,14 @@ def history(core, path, repo, ref, assets, entries=None, *, linked=False):
     change = core._refs.current_change()
 
     def legacy(row):
-        return (core._repo_identity.matches_row(core, row, {repo}, aliases)
-                and cap_ref_key(core, row.get("ref")) == ref_key)
+        return cap_ref_key(core, row.get("ref")) == ref_key
 
     if change and change.raw and change.args.cmd in ("review-round", "select", "dispatch-check", "land-check"):
-        change.scope = core._sibling_module("orch_gate_identity_scope").Scope(change, repo, aliases, ref if linked else None)
+        change.scope = item_scope or core._sibling_module("orch_gate_identity_scope").Scope(change, repo, aliases)
         scoped = list(change.scope.collect(rows, legacy))
     else:
         scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
-                  and core._refs.shadow_match(row, legacy(row), "cap", repo, aliases=aliases)]
+                  and core._refs.reader_match(core, row, legacy(row), "cap", repo, aliases=aliases)]
     scoped = core._runs.historical(scoped, evidence=core._review_rounds._round_evidence)
     rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: ref_key,
                                defer_range_diff_validation=True)
@@ -162,7 +161,7 @@ def _update_conflict(core, path, repo, assets, decision, selection, run, base, h
     entries = core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
     for _, row in entries:
         if (row.get("event") != "select" or row.get("role") != "reviewer"
-                or not core._repo_identity.matches_row(core, row, {repo}, aliases)
+                or not core._refs.reader_match(core, row, True, "update-conflict", repo, aliases=aliases)
                 or row.get("cycle") != decision.get("cycle")):
             continue
         bound = core._runs.replays(row, "worker_run", run, core._ledger.backend(path).iter_decisions())
@@ -488,9 +487,8 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     scope = core._refs.active_scope()
     entries = scope.entries if scope and scope.complete else core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
     for _, entry in entries:
-        if (not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)
-                or not core._refs.shadow_match(entry, cap_ref_key(core, entry.get("ref")) == key,
-                                               "selected-review", row["repo"], aliases=aliases, target=target)):
+        if not core._refs.reader_match(core, entry, cap_ref_key(core, entry.get("ref")) == key,
+                                       "selected-review", row["repo"], aliases=aliases, target=target):
             continue
         event, run = entry.get("event"), entry.get("run_id")
         if event == "review-round":
@@ -615,8 +613,8 @@ def _before_limit(core, a, preflight, policy, scope, rounds):
     return None, None, None
 
 
-def landing_recovery(core, a, preflight, policy, entries, *, linked=False):
-    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries, linked=linked)
+def landing_recovery(core, a, preflight, policy, entries, *, item_scope=None):
+    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries, item_scope=item_scope)
     count, scope = evaluate_scope(core, (rounds, decision, final), policy.options)
     if scope and scope.problem:
         return identity_stop(core, a, scope.conflict())

@@ -436,6 +436,25 @@ def active_scope():
     return change.scope if change else None
 
 
+def reader_match(core, row, admitted, reader, namespace, *, aliases=None, names=None, target=None):
+    """Legacy project membership affects only the unscoped reader or unresolved legacy count."""
+    scope = active_scope()
+    if scope:
+        if not row.get("ref") and "ref_identity" not in row:
+            return False
+        if reader == "author" and scope.excludes_author(row, admitted):
+            return True
+        admitted = admitted and core._alias_repo(row.get("repo"), scope.aliases) in (
+            names if names is not None else {scope.project})
+        if reader in ("trusted", "update-conflict"):
+            return scope.match(row, admitted, reader)
+    elif not core._repo_identity.matches_row(core, row, names if names is not None else {namespace}, aliases or {}):
+        return False
+    elif reader in ("trusted", "update-conflict"):
+        return admitted
+    return shadow_match(row, admitted, reader, namespace, aliases=aliases, target=target)
+
+
 def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None):
     """Keep diagnostics observational. Scoped admission uses only the boundary answer."""
     change = _current.get()

@@ -91,7 +91,7 @@ def classify(values):
             fact = (orch._refs.resolve_ref(orch, f"https://{name}/pull/41", "checkout", {name}) if proof else
                     dict(version=1, kind="unverified", claim=name, item_id="41"))
             equal = name == REPO and spelling in ("raw", "host", "typed")
-            plausible = (spelling in ("short", "clean") or not host or not path or
+            plausible = ((spelling in ("short", "clean")) != (not host or not path) or
                          (spelling == "path" and name == REPO))
             if different and (equal or lineage == "both" or plausible):
                 expected = "conflict"
@@ -128,6 +128,23 @@ class IdentityProperties(unittest.TestCase):
                 minimal = shrink(values, failure)
                 self.fail((SEED, minimal, failure(minimal)))
         self.assertEqual(cells, set(itertools.product(c.SameItem, ("count", "authorize", "reader"))))
+
+    def test_shrink_preserves_minimal_trigger(self):
+        values = ("other", "unrelated", "base", "Dp", "short", "wt-abc")
+        self.assertEqual(shrink(values, lambda v: v[0] == "other" and v[4] == "short"),
+                         ("other", "none", "rebased", "P", "short", "checkout"))
+
+    def test_verified_path_case_depends_on_forge(self):
+        for host, expected in (("github.com", scope.SAME), ("forge.example", scope.DISTINCT)):
+            repo = host + "/test/checkout"
+            raw = f"https://{repo}/pull/41"
+            change = orch._refs.Change(orch, Namespace(cmd="select", repo="checkout", ref=raw))
+            change.remotes, change.corrections = {repo}, {}
+            current = scope.Scope(change, "checkout", {})
+            prior = repo.replace("checkout", "Checkout")
+            label = f"https://{prior}/pull/41"
+            fact = orch._refs.resolve_ref(orch, label, "checkout", {prior})
+            self.assertEqual(current.compare(dict(repo="checkout", ref=label, ref_identity=fact)), expected)
 
     def test_legacy_short_item_key(self):
         change = orch._refs.Change(orch, Namespace(cmd="select", repo="checkout", ref=REPO+"#41"))
@@ -202,7 +219,12 @@ class IdentityProperties(unittest.TestCase):
                 results = [evaluate(cmd, directory, "checkout", rows, {"wt-abc": "checkout"})
                            for directory in ("checkout", "wt-abc")]
                 self.assertEqual(results[0], results[1], (SEED, case, rows))
-                self.assertEqual(results[0], (1, None, ["first"]), (SEED, case, rows))
+                count, action, runs = results[0]
+                self.assertEqual((count, runs), (1, ["first"]), (SEED, case, rows))
+                self.assertIn("map checkout to other", action)
+                without_foreign = tuple(row for row in rows if row is not foreign)
+                self.assertEqual(evaluate(cmd, "wt-abc", "checkout", without_foreign, {"wt-abc": "checkout"}),
+                                 (1, None, ["first"]))
 
     def test_quoted_verified_candidates(self):
         from contextlib import redirect_stdout

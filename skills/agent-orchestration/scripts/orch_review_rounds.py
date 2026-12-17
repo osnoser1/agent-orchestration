@@ -94,12 +94,11 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
     for pos, row in entries:
         if row.get("event") != event or (row_filter is not None and not row_filter(row)):
             continue
-        if not core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}):
-            continue
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
-        if ref is None or core._refs.shadow_match(row, row_ref == ref, event, repo, aliases=aliases):
+        if (ref is None and core._refs.active_scope()) or core._refs.reader_match(
+                core, row, ref is None or row_ref == ref, event, repo, aliases=aliases, names=names):
             matched.append(((pos, ref or row_ref), row))
-        if candidate and core._refs.shadow_match(row, cap_key(core, row_ref) == target, "peers", repo, aliases=aliases):
+        if candidate and core._refs.reader_match(core, row, cap_key(core, row_ref) == target, "peers", repo, aliases=aliases, names=names):
             peers[(row_ref, core._runs.key(row.get("run_id")))] = row
     if ref is not None:
         matched = core._runs.historical(matched, evidence=_round_evidence, candidate=candidate)
@@ -128,9 +127,8 @@ def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("impl
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
-        and (core._refs.shadow_match(row, key(row.get("ref")) == ref_key, "author", row.get("repo"), aliases=aliases)
-             if core._repo_identity.matches_row(core, row, names, aliases)
-             else scope and scope.excludes_author(row, key(row.get("ref")) == ref_key))
+        and core._refs.reader_match(core, row, key(row.get("ref")) == ref_key, "author", row.get("repo"),
+                                    aliases=aliases, names=names)
     }
 
 

@@ -335,7 +335,7 @@ class GateFuzzIntegration(unittest.TestCase):
         self.assertEqual(story["events"][-1]["run"], "replacement")
 
     def test_shared_history_crash_cannot_pass_the_binding_mutation(self):
-        signature = "def history(core, path, repo, ref, assets, entries=None, *, linked=False):\n"
+        signature = "def history(core, path, repo, ref, assets, entries=None, *, item_scope=None):\n"
         crashing = replace_mutation_anchor(self.original, signature, signature +
             '    raise RuntimeError("shared history crash")\n', mutation="shared history crash")
         self.rule.write_text(crashing)

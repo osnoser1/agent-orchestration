@@ -37,9 +37,15 @@ def same_item(request: c.Request, candidate: c.Candidate) -> c.Identity:
     if not a.project or not b.project:
         return c.Identity(c.SameItem.UNRESOLVED, c.Reason.MISSING_PROJECT)
     aliases = set(a.verified_aliases) | {a.project}
-    path = a.authority and a.repo_path and (a.authority, a.repo_path) == (b.authority, b.repo_path)
+    host = a.authority and b.authority and a.authority.lower() == b.authority.lower()
+    path = host and a.repo_path and a.repo_path == b.repo_path
     if b.project not in aliases:
         if b.on_lineage or path or (local and not a.project_verified):
+            return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
+        # Partial claims and case variants can deny a fresh budget, never prove a join.
+        if (a.number and b.number and not a.project_verified and not (a.path_verified and b.path_verified)
+                and (bool(a.authority and a.repo_path) != bool(b.authority and b.repo_path)
+                     or (host and a.repo_path and b.repo_path and not path and a.repo_path.casefold() == b.repo_path.casefold()))):
             return c.Identity(c.SameItem.UNRESOLVED, c.LabelConflict(a.project, b.project))
         return DISTINCT
     if local:
@@ -81,7 +87,10 @@ def _row(change, label, project, fact, key, **kwargs):
     if isinstance(item, str) and item:
         keys.add("item:" + item)
     if key and key[0] in ("legacy", "local"):
-        if label not in (key[2], core._clean_ref(key[2])):
+        local_id = refs._local_identity(project, label)["local_id"]
+        if key[0] == "legacy":
+            key = (key[0], key[1], local_id)
+        if local_id != key[2] and label != core._clean_ref(key[2]):
             return c.Row(project, tuple(sorted(keys | {key[2]})), **kwargs)
         keys.add(key[2])
         return c.Row(project, tuple(sorted(keys)), key[1], key[2], **kwargs)
@@ -95,6 +104,8 @@ def _row(change, label, project, fact, key, **kwargs):
         kind = None
         name = info.get("claim") or (claim and claim[0]) or ""
         item = item or (claim and claim[2])
+    if isinstance(name, str):
+        name = refs._qualified(name) or name
     host, _, path = name.partition("/") if isinstance(name, str) else ("", "", "")
     number = int(item) if isinstance(item, str) and item.isascii() and item.isdigit() and len(item) < 32 else None
     return c.Row(project, tuple(sorted(keys)), authority=host or None, repo_path=path or None,
@@ -132,15 +143,17 @@ class Scope:
         self.complete = change.args.cmd in ("review-round", "land-check")
         self.identities = {}
         self.verified = set()
+        policy_project = None
         if change.explicit:
             try:
                 policy = core._project_options(change.root).get("Repo-name")
             except core._policy_module.PolicyReadError:
                 policy = None
             if policy and (name := self._project(core._alias_repo(policy, aliases))):
+                policy_project = name
                 self.verified.add(name)
         names = tuple(sorted(name for k, v in aliases.items() if project and v == project and (name := self._project(k))))
-        if names:
+        if core._refs.project_name(core, change.args) in names:
             self.verified.add(project)
         if linked_ref:
             raw = linked_ref
@@ -150,7 +163,7 @@ class Scope:
             raw, fact = change.raw.strip(), change.identity(project)
             key, _ = change.target(project)
         self.request = self._project_row(raw, project, fact, key, verified_aliases=names,
-                                         project_verified=project in self.verified)
+                                         project_verified=bool(project and policy_project == project))
         self.linked = []
         self.head = None
         self.lineages = {}
@@ -220,12 +233,11 @@ class Scope:
             return core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", anchor, "HEAD")[0] == 0
         if not self.verified:
             return False
-        if not hasattr(self, "declared"):
-            self.declared = core._repo_identity.checkout_identity(core, root, base_tip=None, aliases=self.aliases)
+        if not hasattr(self, "unnamed"):
             rc, roots = core._git(root, "--no-replace-objects", "rev-list", "--max-parents=0", "HEAD")
             self.unnamed = not rc and any(not core._load_repo_policy(root, check_fs=False, base_tip=rev)["parsed"].get("Repo-name")
                                           for rev in roots.split())
-        return row.get("repo") in self.declared or bool(anchor and self.unnamed)
+        return bool(anchor and self.unnamed)
 
     def collect(self, entries, legacy):
         self.entries = tuple(entries)
@@ -253,7 +265,9 @@ class Scope:
             if event not in ("review-round", "review-cap"):
                 continue
             admitted = legacy(row)
-            if self.change.core._alias_repo(row.get("repo"), self.aliases) == self.project:
+            scoped = self.change.core._alias_repo(row.get("repo"), self.aliases) == self.project
+            admitted = admitted and scoped
+            if scoped:
                 self.observations.append((row, admitted, match))
                 if change.args.cmd != "review-round" or getattr(change.args, "cap", False):
                     self.observe_cap()
@@ -280,15 +294,15 @@ class Scope:
             if self.head is None:
                 self.head = core._review_commit(self.change.root, "HEAD") or ""
             if anchor == self.head:
-                fact = replace(self._candidate(row), project=None)
-                result = same_item(c.Request(self.request), c.Candidate(fact))
-                return counts(result, legacy)
+                return legacy
         return False
 
     def match(self, row, legacy, reader):
         identity = self.compare(row)
         if identity == DISTINCT and self.linked:
             return any(link.match(row, legacy, reader) for link in self.linked)
+        if reader == "linked-issue":
+            legacy = legacy and self.change.core._alias_repo(row.get("repo"), self.aliases) == self.project
         if isinstance(identity.reason, c.LabelConflict):
             return False
         if reader in ("cap-update", "selected-review") or (self.restricted and self.change.args.cmd == "land-check"):
