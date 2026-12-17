@@ -65,4 +65,5 @@ class RuntimeEvidenceTests(unittest.TestCase):
                 self.assertEqual(orch_core.main(args), 0)
             with redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(orch_core.main(['history', '--usage', '--assets', assets]), 0)
+            self.assertIn('advisory: npm-need | 1 | linux', out.getvalue())
             self.assertIn('runtime evidence needs review; run orch.py runtime-evidence --ledger', out.getvalue())
