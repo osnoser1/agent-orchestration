@@ -6,6 +6,16 @@ from collections import defaultdict
 
 
 ACTION = "read the child thread and plan; reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign)"
+REDESIGN_ACTION = ("read the child thread and plan; caps keep closing its PRs: open or route to a redesign epic, not more patches "
+                   "(old-path fixes only for security leaks or P1 landing blockers)")
+
+
+def action(summaries):
+    return REDESIGN_ACTION if any(row["alert"] and row["cap_alert"] for row in summaries) else ACTION
+
+
+def _done(core, state, options):
+    return core._state_kind(state, options) == "done" or bool(re.match(r"^hecho(?:\W|$)", state.casefold().strip()))
 
 
 def child_health_settings(core, assets, policy=None):
@@ -51,7 +61,7 @@ def discover_children(core, pdir, coordinator, options, known=None):
         if owner:
             plans.append((name, plan, owner))
     delegated = {thread for _, plan, owner in plans if owner == coordinator
-                 for row in core._item_rows(plan) for thread in row["threads"]}
+                 for row in core._item_rows(plan) if not _done(core, row["state"], options) for thread in row["threads"]}
     return [(name, plan, owner) for name, plan, owner in plans if owner != coordinator and
             (_header(core, plan, "reports to") == coordinator or owner in delegated)]
 
@@ -99,7 +109,7 @@ def summarize(core, children, entries, assets, options, now, policy):
         for row in rows:
             kind = core._state_kind(row["state"], options)
             spanish = row["state"].casefold().strip()
-            done_state = kind == "done" or bool(re.match(r"^hecho(?:\W|$)", spanish))
+            done_state = _done(core, row["state"], options)
             parked = kind == "blocked" or bool(re.match(r"^bloqueado(?:\W|$)", spanish))
             landed = bool(re.match(r"^(?:merged|landed)(?:\W|$)", spanish))
             stamp = core._ts({"ts": row["updated"]})
@@ -148,7 +158,8 @@ def summarize(core, children, entries, assets, options, now, policy):
         result["caps"] = len(result["caps"])
         result["escalated"] = len(result["escalated"])
         result["repeated_friction"] = repeats
-        result["alert"] = (result["caps"] >= config["cap_closures"] or bool(repeats)
+        result["cap_alert"] = result["caps"] >= config["cap_closures"]
+        result["alert"] = (result["cap_alert"] or bool(repeats)
                            or result["escalations"] >= config["escalations"])
     return summaries
 
@@ -166,10 +177,10 @@ def lines(core, summaries):
 
 def board(core, a, pdir, assets, options, now, policy, entries, plans):
     if not child_health_settings(core, assets, policy) or not a.mine:
-        return [], False
+        return [], None
     children = discover_children(core, pdir, a.mine, options, plans)
     summaries = summarize(core, children, entries, assets, options, now, policy)
-    return list(lines(core, summaries)), any(row["alert"] for row in summaries)
+    return list(lines(core, summaries)), action(summaries) if any(row["alert"] for row in summaries) else None
 
 
 def tick_batch(core, a, pdir, options, now):

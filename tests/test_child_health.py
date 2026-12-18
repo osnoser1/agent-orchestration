@@ -55,7 +55,7 @@ class ChildHealth(unittest.TestCase):
         self.assertIn("cap 2", out)
         self.assertIn("test:repeat:example", out)
         self.assertIn("items 2 done, 0 open", out)
-        self.assertIn("reprioritise it", out.splitlines()[-1])
+        self.assertIn("redesign epic", out.splitlines()[-1])
         self.assets.write_text("preferences:\n  supervision:\n    child_health: off\n")
         self.assertNotIn("child health:", self.board())
 
@@ -118,7 +118,7 @@ class ChildHealth(unittest.TestCase):
         snapshot.write_text('{"threads": []}')
         out = self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot, "--mine", "parent")
         self.assertIn("child health: child", out)
-        self.assertIn("reprioritise it", out.splitlines()[-1])
+        self.assertIn("redesign epic", out.splitlines()[-1])
         self.run_orch("item", self.plans / "child.md", "a", "--state", "done")
         self.assertIn("Reports to: parent", (self.plans / "child.md").read_text())
         self.run_orch("plan-check", self.plans / "child.md")
@@ -177,3 +177,42 @@ class ChildHealth(unittest.TestCase):
         self.assets.write_text("preferences:\n  supervision:\n    child_health:\n      escalations: 3\n")
         self.assertNotIn("reprioritise it", self.board())
         self.assertFalse(orch._PROCESS_MAPS["Supervision"]["child_health"]({"escalations": 0}))
+
+    def test_done_rows_do_not_make_a_peer_a_child(self):
+        self.write_events(2)
+        child = self.plans / "child.md"
+        child.write_text(child.read_text().replace("- Reports to: parent\n", ""))
+        parent = self.plans / "parent.md"
+        self.assertIn("child health: child", self.board())
+        parent.write_text(parent.read_text().replace("| child | Child | running |", "| child | Child | done |"))
+        self.assertNotIn("child health:", self.board())
+        parent.write_text(parent.read_text().replace("| child | Child | done |", "| child | Child | hecho |"))
+        self.assertNotIn("child health:", self.board())
+        parent.write_text(parent.read_text().replace("| child | Child | hecho |", "| child | Child | dropped |"))
+        self.assertNotIn("child health:", self.board())
+
+    def test_reports_to_still_counts_when_the_row_is_done(self):
+        self.write_events(2)
+        parent = self.plans / "parent.md"
+        parent.write_text(parent.read_text().replace("| child | Child | running |", "| child | Child | done |"))
+        self.assertIn("child health: child", self.board())
+
+    def test_cap_closures_name_the_redesign_route_and_other_signals_keep_the_text(self):
+        redesign = "open or route to a redesign epic"
+        self.write_events(2)
+        out = self.board()
+        self.assertIn(redesign, out.splitlines()[-1])
+        self.assertLessEqual(len(out.splitlines()[-1]), 350)
+        rows = [{"repo": "example", "ref": f"PR-{n}", "ts": NOW, "event": "friction", "signature": "test:repeat:example"}
+                for n in (1, 2)]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        out = self.board()
+        self.assertIn("reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign)", out)
+        self.assertNotIn(redesign, out)
+
+    def test_tick_names_the_redesign_route_for_cap_closures(self):
+        self.write_events(2)
+        snapshot = self.root / "snapshot.json"
+        snapshot.write_text('{"threads": []}')
+        out = self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot, "--mine", "parent")
+        self.assertIn("open or route to a redesign epic", out.splitlines()[-1])
