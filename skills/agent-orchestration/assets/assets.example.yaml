@@ -214,7 +214,7 @@ preferences:
     chain_plan: off  # advisory prints next commands on review-evidence holds. Use land-check --plan on demand.
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head
-    followup_target: null  # Optional aggregate target for minor findings.
+    followup_target: null  # Cleanup bundle or open issue that takes minor findings as comments; unset files one issue per cause.
     block_followups_before_cap: false
     warn_red_ci_on_clean: true
     after_cap_blocking: [regression-vs-base, security, data-loss]
