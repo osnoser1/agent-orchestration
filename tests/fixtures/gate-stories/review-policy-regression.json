@@ -5,6 +5,6 @@
   "events": [
     {"event": "scope", "expect": {"rc": 0}},
     {"event": "report", "run": "regression", "result": "regression",
-      "args": ["--finding-class", "regression-vs-base"], "expect": {"action": "stop-and-redesign"}}
+      "args": ["--finding-class", "regression-vs-base"], "expect": {"action": "stop-and-redesign", "commands": ["select"]}}
   ]
 }

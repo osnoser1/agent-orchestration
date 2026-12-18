@@ -51,7 +51,7 @@
           "round: 2/3 for github.com/team/example#7",
           "review families: family-a -> family-b; run run1",
           "evidence: {B}..{H} (full)",
-          "action: fix the findings and re-review the delta"
+          "action: fix the findings and re-review the delta; last fix round before the cap: fix only the blocking findings and defer new design rows"
         ]
       }
     }

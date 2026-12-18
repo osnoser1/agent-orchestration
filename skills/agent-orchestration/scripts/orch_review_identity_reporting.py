@@ -76,6 +76,24 @@ def _print_review_range(recorded):
         else:
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({'delta' if delta else 'full'}{dirty})")
 
+LAST_FIX_ROUND = "last fix round before the cap: fix only the blocking findings and defer new design rows"
+
+
+def _redesign_action(core, a, recorded, ref):
+    args = ["--role", "reviewer", "--ref", ref, "--repo", recorded["repo"]]
+    if a.repo_dir is not None:
+        args.extend(("--repo-dir", a.repo_dir))
+    select = core._orch_command(a, "select", *args, preserve=("assets", "catalog", "ledger"))
+    return (
+        "stop-and-redesign; start no fix round; run one final review of the full range, blocking only for "
+        "regression vs base, security, data loss, false pass or hang, with "
+        f'{select} --implementer "$IMPLEMENTER" --available "$AVAILABLE_MODELS" '
+        '--complexity "$TASK_COMPLEXITY" --risk "$REVIEW_RISK"; '
+        f"if it is clean, record it with review-round --resolves {recorded['run_id']} and run land-check; "
+        "if it finds anything, close or park the PR, keep the base behavior, "
+        "and file a redesign issue with the round evidence")
+
+
 def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
@@ -157,9 +175,11 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     actions = {
         "clean": "review complete",
         "classify": "classify remaining findings and rerun review-round with --finding-class and the same --run-id",
-        "redesign": "stop-and-redesign; report the finding and round evidence to the orchestrator",
-        "continue": "fix the findings and re-review the delta",
+        "continue": "fix the findings and re-review the delta" + (
+            f"; {LAST_FIX_ROUND}" if n == options["max_rounds"] - 1 else ""),
     }
+    if outcome == "redesign":
+        actions[outcome] = _redesign_action(core, a, recorded, ref)
     if outcome == "clean":
         gate.passed()
     else:

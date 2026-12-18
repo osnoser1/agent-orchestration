@@ -39,7 +39,7 @@
       },
       "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-695", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "late", "--result", "findings", "--finding-class", "security", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
       "rc": 0,
-      "response": "action: fix the findings and re-review the delta"
+      "response": "action: fix the findings and re-review the delta; last fix round before the cap: fix only the blocking findings and defer new design rows"
     },
     {
       "call": {
@@ -61,7 +61,7 @@
       "action": "review_round",
       "run_id": "late",
       "result": "findings",
-      "decision": "action: fix the findings and re-review the delta"
+      "decision": "action: fix the findings and re-review the delta; last fix round before the cap: fix only the blocking findings and defer new design rows"
     },
     {
       "action": "land_check",

@@ -46,6 +46,7 @@
       "expect": {
         "rc": 0,
         "budget": "2/3",
+        "text": "fix the findings and re-review the delta; last fix round before the cap: fix only the blocking findings and defer new design rows",
         "ledger_delta": [
           {
             "repo": "example",
