@@ -117,6 +117,9 @@ def _land_one_call(core, a):
             print(str(settled))
             result = 0
     lines = output.getvalue().splitlines()
+    if vars(a).get("_identity_stop") or (manual and vars(local).get("_identity_stop")):
+        print(output.getvalue(), end="")
+        return result
     if lines and lines[-1] in ("queued", "merged") and result == 0:
         print(output.getvalue(), end="")
         return 0
@@ -157,6 +160,18 @@ def _check_landing(core, a):
     if (preflight.prepared is not None and a.adapter == "github" and not a.forge_state
             and core._preference(policy.assets, "landing.github_check_evidence", False) is True):
         core._landing_preflight._report_github_landing_ci(core, preflight.replay, preflight.prepared)
+    if preflight.clearing:
+        return _checked_reviews(core, a, preflight, policy)
+    try:
+        path = os.path.realpath(policy.ledger_path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with core._file_lock(path + ".reviews.lock"):
+            return _checked_reviews(core, a, preflight, policy)
+    except OSError:
+        return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger")
+
+
+def _checked_reviews(core, a, preflight, policy):
     evidence, cap_recovery, cap_final = _review_evidence_with_cap(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence
@@ -183,6 +198,8 @@ def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recove
                              "rerun without --clear-followup")
         if (result := _check_landing_target(core, a, preflight, policy, evidence.head, cap_recovery, cap_final)) is not None:
             return result
+        if vars(a).get("_revalidate_only"):
+            return 0
         if evidence.chain:
             entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
                      "head": evidence.head, **evidence.chain}
@@ -281,22 +298,34 @@ def _review_evidence_with_cap(core, a, preflight, policy):
     protocol = core._sibling_module("orch_protocol_advisories")
 
     targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
-    entries = list(protocol.review_entries(core._ledger.backend(policy.ledger_path).iter_entries()))
+    try:
+        snapshot = list(core._ledger.backend(policy.ledger_path).iter_entries(strict=True, validate=True))
+    except (OSError, UnicodeError):
+        return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
+    except ValueError as exc:
+        return preflight.gate.hold("review-evidence", f"hold landing; {exc}"), None, None
+    entries = list(protocol.review_entries(snapshot))
     advisories = protocol.review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
     for advisory in core._capped("advisory: " + message for _, state, kind, message in advisories
                                  if (kind, state) != ("review-cap", "land")):
         print(advisory)
     cap = core._sibling_module("orch_review_cap")
+    linked = []
+    primary = None
     if preflight.item and core._landing_preflight._one_call(a):
         try:
-            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy)
+            primary = core._sibling_module("orch_gate_identity_scope").Scope(core._refs.current_change(), policy.repo, policy.aliases)
+            a._landing_ref_keys, issues = _one_call_evidence_keys(core, a, policy, snapshot, primary)
         except (OSError, UnicodeError, ValueError):
             return preflight.gate.hold("review-ledger", "hold landing; restore access to the review ledger"), None, None
-        for issue in issues:
-            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), entries)
+        for issue, linked_scope in issues.items():
+            stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy._replace(ref=issue), snapshot, item_scope=linked_scope)
             if stopped:
                 return stopped, recovery, final
-    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, entries)
+            linked.append(core._refs.active_scope())
+    stopped, recovery, final = cap.landing_recovery(core, a, preflight, policy, snapshot, item_scope=primary)
+    if linked and (scope := core._refs.active_scope()):
+        scope.linked = linked
     return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery, final
 
 
@@ -304,21 +333,20 @@ def _github_receipt_key(core, ref):
     return core._forge.github_receipt_key(core, ref)
 
 
-def _one_call_evidence_keys(core, a, policy):
+def _one_call_evidence_keys(core, a, policy, snapshot, primary):
     forge = core._sibling_module("orch_forge")
     pr = forge.landing_ref_key(core, policy.ref)
-    issues = []
-    path = policy.ledger_path
-    scoped_labels = {
-        row.get("ref") for _, row in core._ledger.backend(path).iter_entries(strict=True)
-        if row.get("event") == "implementation" and (row.get("base"), row.get("head")) == (a.base, a.head)
-        and isinstance(row.get("ref"), str)
-        and core._repo_identity.matches_row(core, row, {policy.repo}, policy.aliases)
-    } if a._linked_issues else set()
+    issues = {}
+    implementations = [row for _, row in snapshot if row.get("event") == "implementation"
+                       and (row.get("base"), row.get("head")) == (a.base, a.head)
+                       and isinstance(row.get("ref"), str)] if a._linked_issues else []
     for issue in a._linked_issues:
         issue_key = forge.landing_ref_key(core, issue)
-        if any(issue_key(label) == issue for label in scoped_labels):
-            issues.append(issue)
+        scope = core._sibling_module("orch_gate_identity_scope").Scope(
+            core._refs.current_change(), policy.repo, policy.aliases, issue)
+        if any(issue_key(row["ref"]) == issue and (scope.match(row, True, "linked-issue")
+                                                    or primary.match(row, True, "linked-issue")) for row in implementations):
+            issues[issue] = scope
     joined = forge.landing_ref_key(core, policy.ref, issues=issues) if issues else pr
 
     def pr_key(_, label):
@@ -342,14 +370,28 @@ def _landing_rows(core, a, policy, strict, names, *, key, pr_key, legacy, hold_o
         if pr_key and pr_key(core, row.get("ref")) != pr_key(core, ref):
             if (row.get("base"), row.get("head")) != (a.base, a.head):
                 return False
-        return (not hold_only or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
+        return (not hold_only or core._refs.reader_match(core, row, True, "trusted", policy.repo, names=policy.trusted_names, aliases=policy.aliases)
                 or core._review_outcome(row, policy.options["max_rounds"], policy.options) not in ("clean", "nonblocking"))
 
+    scope = core._refs.active_scope()
+    if scope and not scope.restricted and not policy.repo:
+        names = {row.get("repo") for _, row in scope.possible}
+        hold_only = False
     return core._review_rows(
         policy.ledger_path, policy.repo, key(ref) if key else ref, aliases=policy.aliases, strict=strict, ref_key=key,
         validate=policy.required, legacy=legacy,
         defer_range_diff_validation=True, names=names, row_filter=included,
+        entries=core._refs.active_scope().entries if core._refs.active_scope() else None,
     )
+
+
+def _budget_ready(core, rows, accepted, cap_recovery):
+    ready = core._review_ranges.ready_reviews(rows, accepted)
+    if (scope := core._refs.active_scope()) and scope.limit_run:
+        ready = [row for row in ready if core._runs.key(row.get("run_id")) == scope.limit_run]
+        if not ready:
+            raise ValueError(cap_recovery)
+    return ready
 
 
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
@@ -453,7 +495,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
-            ready = core._review_ranges.ready_reviews(rows, accepted)
+            ready = _budget_ready(core, rows, accepted, cap_recovery)
             if inherited_findings or blocked:
                 verified = [row for n, row in enumerate(classified, 1) if n not in rebase_errors]
                 return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery,

@@ -37,7 +37,11 @@ def execute(core, args, invoke):
                 core._sibling_module("orch_group").sync_replay(core._ledger, ledger, path, receipt)
             if "result" not in receipt:
                 raise ValueError("inspect the interrupted mutation and its receipt before retrying with a fresh key")
-            return receipt["result"]
+            result = receipt["result"]
+            if (result.get("status") == 0 and args.cmd in ("select", "dispatch-check", "review-round", "land-check")
+                    and core._opt_str(args, "ref") and not core._opt_str(args, "operation")):
+                return core._sibling_module("orch_review_cap").revalidate_key(core, args, invoke, result)
+            return result
         # Reserve the key before any side effects, so a killed process cannot repeat a partial mutation.
         receipt = {"fingerprint": fingerprint, "ledger": _ledger_path(core, args, assets)}
         core._atomic_text(path, json.dumps(receipt), mode=0o600)

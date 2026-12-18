@@ -29,9 +29,19 @@ def golden_decision(body):
     return (rc.group(1) if rc else "?"), (re.sub(r"\s*\([^()]*\)", "", acts[-1]).strip() if acts else "(none)")
 
 
+def action_parts(action):
+    """Keep quoted arguments intact and retain the original spelling for diffs."""
+    start = 0
+    for token in re.finditer(r"""'(?:[^']*)'|"(?:\\.|[^"\\])*"|\\.|; ?""", action):
+        if token[0].startswith(";"):
+            yield action[start:token.start()]
+            start = token.end()
+    yield action[start:]
+
+
 def decision_change(old, new):
     """`old -> new`; `;`-segments both share at either end print once, around a bracketed `[old -> new]` middle."""
-    a, b = old.split("; "), new.split("; ")
+    a, b = list(action_parts(old)), list(action_parts(new))
     p = 0
     while p < min(len(a), len(b)) and a[p] == b[p]:
         p += 1

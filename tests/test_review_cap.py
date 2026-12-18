@@ -180,10 +180,12 @@ class ReviewCapTests(RetroWorkspace):
         self.seed_rounds()
         base, head = self.checkout()
         rounds = self.rows()
+        for row in rounds:
+            row["ref"] = "EX-7"
         rounds[-1].update(base=base, head=head, dirty=False)
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rounds))
         self.assets.write_text("preferences: {review: {cross_family_high_risk: true}}\n")
-        ref = ("--ref", "PR-7")
+        ref = ("--ref", "EX-7")
         author = ("--author", "pool-b:claude-sonnet-5-5@high", "--author-role", "implementer")
         identity = ("--reviewer", "pool-a:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
         land = ("land-check", *ref, "--repo", self.root, "--risk", "high")
@@ -223,7 +225,7 @@ class ReviewCapTests(RetroWorkspace):
 
         snapshot = self.plans / "cap.threads.json"
         snapshot.write_text(json.dumps({"repo": "app", "threads": [
-            {"id": "worker", "role": "reviewer", "ref": "PR-7", "state": "idle", "review_rounds": 4},
+            {"id": "worker", "role": "reviewer", "ref": "EX-7", "state": "idle", "review_rounds": 4},
         ]}))
         self.assertNotIn("exceed cap", self.orch("tick", snapshot)[1])
 

@@ -64,7 +64,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.record("later-full", current)
         self.assert_lands_all_risks()
 
-    def test_same_family_follow_up_full_review_supersedes(self):
+    def test_same_family_follow_up_full_review_requires_disposition_at_limit(self):
         self.review_limit(4)
         self.configure_target("- Repo-name: example\n")
         original = self.head
@@ -74,7 +74,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.record("late", original, "--finding-class", "security", result="findings")
         self.record("full-follow-up", current, "--finding-class", "follow-up",
                     result="findings", reviewer="pool-a:engine-z@high")
-        self.assertIn("action: land now", self.land(risk="low"))
+        self.assertIn("review-round --cap", self.land(risk="low", rc=3))
 
     def assert_lands_all_risks(self):
         for risk in ("low", "medium", "high"):

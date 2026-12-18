@@ -14,6 +14,6 @@
     {"event": "dispatch", "run": "final", "expect": {"rc": 0, "action": "record the unverified settings in the report", "worker_run": "final"}},
     {"event": "dispatch", "run": "replacement", "expect": {"rc": 3, "action": "cap"}},
     {"event": "report", "run": "final", "result": "clean", "expect": {"rc": 0, "action": "land-check", "cap_decision": "land", "range": "{B}..{H}"}},
-    {"event": "follow", "expect": {"rc": 0, "action": "land now", "used": "final"}, "command": "land-check"}
+    {"event": "follow", "expect": {"rc": 3, "action": "hold landing", "used": {"$missing": true}}, "command": "land-check"}
   ]
 }

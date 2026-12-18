@@ -27,20 +27,79 @@ def cap_ref_key(core, ref):
     return key
 
 
-def history(core, path, repo, ref, assets, entries=None):
+def history(core, path, repo, ref, assets, entries=None, *, item_scope=None):
     aliases = core._repo_aliases(assets)
     ref_key = cap_ref_key(core, ref)
     reader = core._sibling_module("orch_selection_history")
     rows = reader.ranking_rows(core, path, strict=True) if entries is None else entries
-    scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
-              and core._repo_identity.matches_row(core, row, {repo}, aliases)
-              and core._refs.shadow_match(row, cap_ref_key(core, row.get("ref")) == ref_key, "cap", repo, aliases=aliases)]
+    change = core._refs.current_change()
+
+    def legacy(row):
+        return cap_ref_key(core, row.get("ref")) == ref_key
+
+    if change and change.raw and change.args.cmd in ("review-round", "select", "dispatch-check", "land-check"):
+        change.scope = item_scope or core._sibling_module("orch_gate_identity_scope").Scope(change, repo, aliases)
+        scoped = list(change.scope.collect(rows, legacy))
+    else:
+        scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
+                  and core._refs.reader_match(core, row, legacy(row), "cap", repo, aliases=aliases)]
     scoped = core._runs.historical(scoped, evidence=core._review_rounds._round_evidence)
-    rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
+    rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: ref_key,
                                defer_range_diff_validation=True)
     decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
     final = next((row for row in rounds if row.get("cap_decision") and core._runs.same(row.get("run_id"), decision.get("worker_run"))), {})
     return rounds, decision, final
+
+
+def evaluate_scope(core, snapshot, options):
+    rounds, decision, _ = snapshot
+    scope = core._refs.active_scope()
+    if scope:
+        budget = scope.evaluate(rounds, decision, options, core._sibling_module("orch_review_cap"))
+        return budget.count, scope
+    return ordinary_rounds(rounds, options), None
+
+
+def review_hold(scope, count, options):
+    if scope:
+        if conflict := scope.conflict():
+            return conflict
+        if scope.blocked:
+            print(f"review cap: {count}/{options['max_rounds']}")
+            return scope.correction("review")
+    return None
+
+
+def revalidate_key(core, args, invoke, previous):
+    """Never repeat the stored mutation. A manual landing preflight has no external effect."""
+    if args.cmd == "land-check":
+        if vars(args).get("clear_followup"):
+            return previous
+        args._revalidate_only = True
+        result = invoke(args)
+        return result if result["status"] else previous
+    import io
+    from contextlib import redirect_stdout
+
+    output = io.StringIO()
+    with redirect_stdout(output), core._refs.change_input(core, args):
+        ap = core._opt_str(args, "assets") or core.def_assets()
+        path = core._opt_str(args, "ledger") or core.def_ledger(ap)
+        assets = core._assets_at(ap)
+        root, repo, options = context(core, args, assets)
+        snapshot = history(core, path, repo, args.ref, assets)
+        count, scope = evaluate_scope(core, snapshot, options)
+        hold = review_hold(scope, count, options)
+        if not hold and args.cmd in ("select", "dispatch-check") and not core._opt_bool(args, "final_review"):
+            if snapshot[1] or count >= options["max_rounds"]:
+                hold = cap_action(core, args, args.ref, repo, options, root)
+        if not hold:
+            return previous
+        core._action(hold)
+    text = output.getvalue()
+    if core._opt_bool(args, "json"):
+        text = core._sibling_module("orch_json").command_output(args, 3, text)
+    return {"status": 3, "stdout": text, "stderr": ""}
 
 
 def recorded_ref(rounds, decision, fallback):
@@ -51,7 +110,7 @@ def context(core, a, assets, repo=None):
     root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
     aliases = core._repo_aliases(assets)
     local = core._log_repo(None, aliases, root)
-    repo = repo or core._log_repo(a, aliases, root)
+    repo = core._alias_repo(core._refs.project_name(core, a), aliases) or repo or core._log_repo(a, aliases, root)
     policy = core._project_options(root) if repo == local or core._opt_str(a, "repo_dir") else {}
     return root, repo, core._review_options(assets, policy)
 
@@ -102,7 +161,7 @@ def _update_conflict(core, path, repo, assets, decision, selection, run, base, h
     entries = core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
     for _, row in entries:
         if (row.get("event") != "select" or row.get("role") != "reviewer"
-                or not core._repo_identity.matches_row(core, row, {repo}, aliases)
+                or not core._refs.reader_match(core, row, True, "update-conflict", repo, aliases=aliases)
                 or row.get("cycle") != decision.get("cycle")):
             continue
         bound = core._runs.replays(row, "worker_run", run, core._ledger.backend(path).iter_decisions())
@@ -122,6 +181,11 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
 
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
+        count, scope = evaluate_scope(core, (rounds, decision, final), options)
+        if not repo and a.cmd == "select" and not (scope and scope.problem):
+            return None
+        if hold := review_hold(scope, count, options):
+            return hold
         if role == "reviewer" and decision.get("decision") == "final-review" and final.get("cap_decision") == "land":
             base, head = core._opt_str(a, "base"), core._opt_str(a, "head")
             if (base and head and base != head and head != final["head"]
@@ -161,9 +225,11 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                     bind(core._runs.claim(decision, core._opt_str(a, "selection"), decision.get("worker_run") or run,
                                          core._opt_str(a, "base"), core._opt_str(a, "head"), now.isoformat(timespec="seconds")))
                 return None
-        elif not decision and ordinary_rounds(rounds, options) < options["max_rounds"]:
+        elif not decision and count < options["max_rounds"]:
             return None
         canonical = recorded_ref(rounds, decision, ref)
+        if scope and scope.request.kind_verified and scope.change.raw.startswith(("https://", "http://")):
+            canonical = scope.change.raw
         checkout = root if core._opt_str(a, "repo_dir") else None
         return cap_action(core, a, canonical, repo, options, checkout, decision.get("decision"))
 
@@ -242,8 +308,14 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         rounds, decision, final = history(core, path, repo, ref, assets)
-        ref = recorded_ref(rounds, decision, ref)
-        count = ordinary_rounds(rounds, options)
+        count, scope = evaluate_scope(core, (rounds, decision, final), options)
+        report_only = (count >= options["max_rounds"] and not decision and not a.head
+                       and not a.close_and_redesign and options["on_cap"] == "final-review"
+                       and rounds and rounds[-1].get("head") != core._review_commit(root, "HEAD"))
+        if (not report_only or (scope and scope.problem)) and (hold := review_hold(scope, count, options)):
+            core._action(hold)
+            return 3
+        ref = scope.change.raw if scope and scope.request.kind_verified else recorded_ref(rounds, decision, ref)
         if not decision and count < options["max_rounds"]:
             core._action(_resume_regular_review(core, a, root, repo, ref, count, options["max_rounds"]))
             return 3
@@ -304,11 +376,11 @@ def _resume_regular_review(core, a, root, repo, ref, count, maximum):
             '--available "$AVAILABLE_MODELS" --complexity "$TASK_COMPLEXITY" --risk "$REVIEW_RISK"')
 
 
-def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options):
-    rounds, decision, final = history(core, path, row["repo"], row["ref"], assets)
+def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options, snapshot, count):
+    rounds, decision, final = snapshot
     record_patch(core, repo_dir, row, rounds)
     if not decision:
-        if ordinary_rounds(rounds, options) >= options["max_rounds"]:
+        if count >= options["max_rounds"]:
             ref = recorded_ref(rounds, decision, row["ref"])
             raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
         return rounds, decision, final
@@ -412,10 +484,11 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     started = bound = False
     target = core._refs.comparison_target(core, row)
     key = cap_ref_key(core, row["ref"])
-    for _, entry in core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True):
-        if (not core._repo_identity.matches_row(core, entry, {row["repo"]}, aliases)
-                or not core._refs.shadow_match(entry, cap_ref_key(core, entry.get("ref")) == key,
-                                               "selected-review", row["repo"], aliases=aliases, target=target)):
+    scope = core._refs.active_scope()
+    entries = scope.entries if scope and scope.complete else core._sibling_module("orch_selection_history").ranking_rows(core, path, strict=True)
+    for _, entry in entries:
+        if not core._refs.reader_match(core, entry, cap_ref_key(core, entry.get("ref")) == key,
+                                       "selected-review", row["repo"], aliases=aliases, target=target):
             continue
         event, run = entry.get("event"), entry.get("run_id")
         if event == "review-round":
@@ -523,10 +596,32 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
     return None
 
 
-def landing_recovery(core, a, preflight, policy, entries):
-    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
-    if not decision and ordinary_rounds(rounds, policy.options) < policy.options["max_rounds"]:
-        return None, None, None
+def _before_limit(core, a, preflight, policy, scope, rounds):
+    if scope and scope.anchors:
+        for row in scope.anchors:
+            print("review findings: " + core._shown(row.get("run_id") or "unrecorded", 100))
+        if not scope.conflicts:
+            if not policy.repo:
+                return identity_stop(core, a, scope.missing(preflight.replay), missing=True)
+            return identity_stop(core, a, scope.alias_question(policy.repo, scope.anchors[0]["repo"]))
+    if scope and scope.conflicts:
+        if scope.restricted and not a.repo_name and not rounds and not preflight.replay.base:
+            return identity_stop(core, a, scope.missing(preflight.replay, foreign=True))
+        return identity_stop(core, a, scope.conflict())
+    if scope and scope.blocked:
+        return identity_stop(core, a, scope.correction("landing"))
+    return None, None, None
+
+
+def landing_recovery(core, a, preflight, policy, entries, *, item_scope=None):
+    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries, item_scope=item_scope)
+    count, scope = evaluate_scope(core, (rounds, decision, final), policy.options)
+    if scope and scope.problem:
+        return identity_stop(core, a, scope.conflict())
+    if scope and scope.restricted and not scope.project:
+        return identity_stop(core, a, scope.missing(preflight.replay), missing=True)
+    if not decision and count < policy.options["max_rounds"]:
+        return _before_limit(core, a, preflight, policy, scope, rounds)
     ref = recorded_ref(rounds, decision, policy.ref)
     root, repo = preflight.repo_dir, policy.repo
     pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
@@ -534,6 +629,21 @@ def landing_recovery(core, a, preflight, policy, entries):
     if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final):
         return gate.hold("review-cap", f"hold landing; {pending}"), None, None
     if not final:
+        last = next((r for n, r in numbered_rounds(rounds, policy.options)
+                     if n == policy.options["max_rounds"] and not r.get("cap_decision")), {})
+        observed = (core._review_commit(root, a.base or ""), core._review_commit(root, a.head or "HEAD"))
+        if last.get("candidate_sha256") and all(observed):
+            last, = core._sibling_module("orch_review_candidate").bind_candidate(core, root, [last], *observed)
+        if (decision or count != policy.options["max_rounds"] or last.get("result") != "clean"
+                or last.get("dirty") is not False or last.get("delta_from") or core._has_range_diff(last)
+                or _reviewed_range(last) != observed or not all(observed)):
+            return gate.hold("review-cap", f"hold landing; {pending}"), None, None
+        if scope and scope.uncertain:
+            return identity_stop(core, a, scope.conflict() or scope.correction("landing"))
+        if scope:
+            scope.limit_run = core._runs.key(last.get("run_id"))
+            if not scope.limit_run:
+                return gate.hold("review-cap", f"hold landing; {pending}"), None, None
         return None, pending, None
     if final["cap_decision"] != "land":
         close = close_cap_command(core, a, ref, repo, root)
@@ -550,16 +660,27 @@ def landing_recovery(core, a, preflight, policy, entries):
             if hold := core._sibling_module("orch_cap_update").patch_hold(core, a, root, repo, ref, final, base, head):
                 return gate.hold("review-cap", f"hold landing; {hold}"), None, None
             verified = _accepted_update(core, a, preflight, policy, rounds, final, base, head)
+            if scope and scope.uncertain:
+                return identity_stop(core, a, scope.conflict() or scope.correction("landing"))
             if verified:
                 a.base = base
                 a.cap_source = _reviewed_range(final)
                 return None, None, verified
-            action = updated_range_action(core, a, root, repo, policy.ref, final, base, head, required=policy.required)
+            retry_ref = core._refs.strip_url_credentials(scope.change.raw) if scope and scope.request.kind_verified else policy.ref
+            action = updated_range_action(core, a, root, repo, retry_ref, final, base, head, required=policy.required)
         except (OSError, ValueError) as exc:
             action = (str(exc) if isinstance(exc, ValueError) else
                       "restore ledger and catalog access, then run " + core._land_check_command(a))
         return gate.hold("review-cap", f"hold landing; {action}"), None, None
+    if scope and scope.uncertain:
+        return identity_stop(core, a, scope.conflict() or scope.correction("landing"))
     return None, None, final
+
+
+def identity_stop(core, a, message, missing=False):
+    a._identity_stop = True
+    core._action(message)
+    return (1 if missing and a.plan else 3), None, None
 
 
 def rebase_stale_action(core, a, root, repo, ref, final, tip):

@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 
 from . import behaviour, gate_observations
+from .repo_golden import action_parts
 
 STORIES = Path("tests/fixtures/gate-stories")
 SKILL = Path(behaviour.SKILL_PATH)
@@ -458,7 +459,7 @@ class History:
 
 def action_commands(action):
     result = {}
-    for part in action.split("; "):
+    for part in action_parts(action):
         if "orch.py " in part:
             text = part.split("orch.py ", 1)[1].split(" and follow its landing action")[0]
             args = shlex.split(text)
@@ -469,7 +470,7 @@ def action_commands(action):
 
 def observe(rc, output, action, rows):
     decision = {"rc": rc, "text": action, "output": output.splitlines(),
-                "action": action.split(";")[0], "next": action_commands(action)}
+                "action": next(action_parts(action)), "next": action_commands(action)}
     decision["ledger_delta"] = [
         {key: value for key, value in row.items() if key not in {"ts", "idempotency_key", "skill_version"}}
         for row in rows

@@ -73,11 +73,15 @@ class Row(_Record):
     repo_path: IdentityValue | None = None
     kind: IdentityValue | None = None
     number: int | None = None
+    item_id: IdentityValue | None = None
     project_verified: bool = False
     path_verified: bool = False
     kind_verified: bool = False
     on_lineage: bool | None = None
     verified_aliases: tuple[ProjectLabel, ...] = ()
+    # The ref names a repository the normalizer cannot qualify. It carries no authority or path.
+    unqualified: bool = False
+    transport_url: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +116,7 @@ class SameItem(Enum):
 class Reason(Enum):
     VERIFIED = auto()
     DIFFERENT = auto()
+    NO_SHARED_KEY = auto()
     MISSING_PROJECT = auto()
     MISSING_PROOF = auto()
     CONTRADICTORY = auto()
@@ -287,6 +292,12 @@ Answer = Inapplicable | Problem | Verified | Denied | Stop | Budget
 
 
 @dataclass(frozen=True, slots=True)
+class CheckFacts(_Record):
+    obligations: tuple[Obligation, ...] = ()
+    stop: Blocker | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GateObservation(_Record):
     spend: Spend
     family: IdentityValue
@@ -294,9 +305,10 @@ class GateObservation(_Record):
     findings: tuple[Obligation, ...]
     checkout: str
     remote: str
-    coverage: Answer | None
-    external: Answer | None
+    coverage: CheckFacts | None
+    external: CheckFacts | None
     controlling: tuple[Identity, ...] = ()
+    blocking_final: bool = False
 
 
 @dataclass(frozen=True, slots=True)

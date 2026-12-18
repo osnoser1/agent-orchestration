@@ -98,7 +98,7 @@ class CommandDispatcher:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             status = self.run(args) or 0
         stdout = output.getvalue()
-        if status and getattr(args, "idempotency_key", None) is not None:
+        if status and getattr(args, "idempotency_key", None) is not None and not vars(args).get("_identity_stop"):
             head, _, last = stdout.rstrip("\n").rpartition("\n")
             hint = "use a new --idempotency-key after addressing this result"
             if last.startswith("action: ") or "; action: " in last:

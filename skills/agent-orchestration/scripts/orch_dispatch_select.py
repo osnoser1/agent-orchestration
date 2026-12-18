@@ -556,6 +556,19 @@ def select(core, a):
     receipts = core._sibling_module("orch_selection_receipts")
     gate = core._Gate(a=a, gate="select", root=core._opt_str(a, "repo_dir"))
     ref = core._opt_str(a, "ref")
+    if ref and core._opt_str(a, "run_id"):
+        try:
+            path = os.path.realpath(gate.path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with core._file_lock(path + ".reviews.lock"):
+                return _select_with_history(core, a, plan, receipts, gate, ref)
+        except OSError:
+            core._action("restore ledger access and rerun select")
+            return 1
+    return _select_with_history(core, a, plan, receipts, gate, ref)
+
+
+def _select_with_history(core, a, plan, receipts, gate, ref):
     history = core._ranking_history(a, gate.ap, strict=bool(ref))
     try:
         if hold := _selection_hold(core, a, gate, ref, history):

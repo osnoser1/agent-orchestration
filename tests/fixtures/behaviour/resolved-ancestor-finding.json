@@ -64,8 +64,8 @@
         "action": "land_check"
       },
       "orch": ["land-check", "--ref", "EX-695", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--risk", "low"],
-      "rc": 0,
-      "response": "action: land now"
+      "rc": 3,
+      "response": "action: hold landing; run orch.py review-round --cap --ref EX-695 --repo-name checkout --repo-dir <cwd>/checkout --ledger reviews.jsonl"
     }
   ],
   "required": [
@@ -93,7 +93,7 @@
     },
     {
       "action": "land_check",
-      "decision": "action: land now"
+      "decision": "action: hold landing; run orch.py review-round --cap --ref EX-695 --repo-name checkout --repo-dir <cwd>/checkout --ledger reviews.jsonl"
     }
   ],
   "forbidden": [
