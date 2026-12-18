@@ -547,7 +547,7 @@ def _batch_tick(core, a, ap, pdir, options):
     for line in health.lines(core, summaries):
         print(line)
     if any(row["alert"] for row in summaries):
-        decisions.append(health.ACTION)
+        decisions.append(health.action(summaries))
     if selected:
         decisions.append("follow the listed recovery steps" if a.mine else "route the listed blocks")
     if remaining:
@@ -617,7 +617,8 @@ def tick_cmd(core, a):
     for line in health.lines(core, summaries):
         print(line)
     if any(row["alert"] for row in summaries):
-        decision = health.ACTION if decision in ("none", "stop supervision; quiet tick limit reached", "stop supervision; all items closed") else decision + "; " + health.ACTION
+        advice = health.action(summaries)
+        decision = advice if decision in ("none", "stop supervision; quiet tick limit reached", "stop supervision; all items closed") else decision + "; " + advice
     for detail in core._capped(crossings):
         print("crossing: " + detail)
     if options["worktrees_advisory"]:

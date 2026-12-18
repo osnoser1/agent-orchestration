@@ -8,7 +8,7 @@
     [
       "references/supervision.md",
       "For a child orchestrator, set `Reports to` in its plan",
-      "49d90dc7cabfdaddf7f50140df4063d2c19b1b7bd724bb7901daf1da2d07a355"
+      "c107fe286ebbcc4d95120a830fcae21d9c29624393b49e1abb9c9c080c4f4713"
     ]
   ],
   "replay": [
@@ -53,7 +53,7 @@
         "child-health-high.jsonl"
       ],
       "rc": 0,
-      "response": "action: read the skill update and follow the acknowledgement above; read the child thread and plan; reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign); file an issue for test:repeat:example with <!-- orch:friction-signature test:repeat:example -->"
+      "response": "action: read the skill update and follow the acknowledgement above; read the child thread and plan; caps keep closing its PRs: open or route to a redesign epic, not more patches (old-path fixes only for security leaks or P1 landing blockers); file an issue for test:repeat:example with <!-- orch:friction-signature test:repeat:example -->"
     }
   ],
   "required": [
@@ -62,7 +62,7 @@
     },
     {
       "action": "board-high",
-      "decision": "action: read the skill update and follow the acknowledgement above; read the child thread and plan; reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign); file an issue for test:repeat:example with <!-- orch:friction-signature test:repeat:example -->"
+      "decision": "action: read the skill update and follow the acknowledgement above; read the child thread and plan; caps keep closing its PRs: open or route to a redesign epic, not more patches (old-path fixes only for security leaks or P1 landing blockers); file an issue for test:repeat:example with <!-- orch:friction-signature test:repeat:example -->"
     }
   ],
   "forbidden": [

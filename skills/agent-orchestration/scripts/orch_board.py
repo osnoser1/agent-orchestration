@@ -731,10 +731,10 @@ def board_cmd(core, a):
         view = view._replace(backlog=tuple(lines), proposal=proposal, entries=tuple(entries))
         notes.extend(ranking_notes)
         health = core._sibling_module("orch_child_health")
-        health_lines, alert = health.board(core, a, pdir, assets, options, now, policy, entries, all_plans)
+        health_lines, advice = health.board(core, a, pdir, assets, options, now, policy, entries, all_plans)
         view = view._replace(backlog=(*view.backlog, *health_lines))
-        if alert:
-            view.parts.append(health.ACTION)
+        if advice:
+            view.parts.append(advice)
     except (OSError, ValueError, core.PauseStateError):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")
     worktrees = core._sibling_module("orch_worktrees").worktree_advisory(core, a.repo, assets, policy, ap)
