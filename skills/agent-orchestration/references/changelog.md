@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.107.0
+
+- Let npm consumer manifests pack one launcher per alias, copy wrapper `exports` and extra files, and write `license` and `licenseFile` into every package. Manifests without these fields pack unchanged.
+
 ## 0.106.1
 
 - Clarify upstream privacy, untrusted issue data, and authorization for persistent scheduling.
