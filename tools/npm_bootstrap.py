@@ -17,6 +17,11 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from urllib.parse import quote, urlsplit
 
+if __package__:
+    from .npm_manifest import BIN_NAME, validate_license, validate_wrapper
+else:
+    from npm_manifest import BIN_NAME, validate_license, validate_wrapper
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "engine/npm/packages.json"
 NPM_OPTIONS = ["--logs-max=0", "--no-update-notifier", "--no-progress", "--loglevel=notice"]
@@ -45,7 +50,6 @@ class Hold(Exception):
         self.command = command
 
 
-BIN_NAME = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
 DEFAULT_SWITCH = "AO_NPM_PUBLISH"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -55,24 +59,6 @@ def manifest_arguments(parser, default=DEFAULT_MANIFEST):
     parser.add_argument("--tag-prefix")
     parser.add_argument("--entrypoint")
     parser.add_argument("--enable-switch")
-
-
-def validate_wrapper(wrapper):
-    primary = wrapper.get("bin")
-    if "bin" in wrapper and not re.fullmatch(BIN_NAME, primary):
-        raise ValueError("wrapper bin")
-    if "bins" in wrapper:
-        bins = wrapper["bins"]
-        if (not isinstance(bins, dict) or not bins
-                or any(not re.fullmatch(BIN_NAME, alias) or not re.fullmatch("bin/" + BIN_NAME, path)
-                       for alias, path in bins.items())
-                or len(set(bins.values())) != 1
-                or (primary and bins.get(primary) != "bin/" + primary)):
-            raise ValueError("wrapper bins")
-    elif not primary:
-        raise ValueError("missing wrapper bin")
-    if type(wrapper.get("includeDist", False)) is not bool:
-        raise ValueError("wrapper includeDist")
 
 
 def load_npm_manifest(path, args=None):
@@ -129,6 +115,7 @@ def load_npm_manifest(path, args=None):
                 or any(type(part) is not str or not part or CONTROL.search(part) for part in command)):
             raise ValueError("bootstrap_command")
         trust["bootstrap_command"] = command
+    trust.update(validate_license(data))
     return packages, trust, registry.geturl().rstrip("/") + "/", timedelta(hours=max_age)
 
 

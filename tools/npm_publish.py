@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from .npm_bootstrap import (ANSI_ESCAPE, DEFAULT_MANIFEST, DEFAULT_SWITCH, Hold, NpmCommand, OIDC_MARKER,
                             error_code, has_provenance, load_npm_manifest, manifest_arguments, npm_failure,
                             view, view_records, wait_for_registry)
+from .npm_manifest import exports_targets, launcher_path
 from .repo_markdown import load_orch
 
 SEMVER_CORE = r"(0|[1-9][0-9]*)"
@@ -44,13 +45,51 @@ def wrapper_bins(wrapper):
     return wrapper.get("bins") or {wrapper["bin"]: "bin/" + wrapper["bin"]}
 
 
+def source_path(root, relative):
+    """A regular file or directory under root reached without a symlink."""
+    path = root
+    for part in relative.split("/"):
+        path /= part
+        if path.is_symlink():
+            raise ValueError(f"symlink in {relative}")
+    if not path.is_file() and not path.is_dir():
+        raise ValueError(f"missing {relative}")
+    if path.is_dir() and any(p.is_symlink() or not (p.is_file() or p.is_dir()) for p in path.rglob("*")):
+        raise ValueError(f"invalid tree {relative}")
+    return path
+
+
+def copy_extras(root, source, wrapper, target, package):
+    """Copy `extraFiles` and the `licenseFile` as LICENSE into one package tree."""
+    extras = wrapper.get("extraFiles", []) if package is wrapper else []
+    for relative in extras:
+        path, destination = source_path(root, relative), source / relative
+        if destination.exists():
+            raise ValueError(f"extra file collision {relative}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copytree if path.is_dir() else shutil.copy2)(path, destination)
+    names = {extra.casefold(): extra for extra in extras}
+    provided = "license" in names and source_path(root, names["license"]).is_file()
+    if "licenseFile" in target and not provided:
+        if "license" in {name.split("/")[0] for name in names}:
+            raise ValueError("extra file collision LICENSE")
+        path = source_path(root, target["licenseFile"])
+        if not path.is_file() or (source / "LICENSE").exists():
+            raise ValueError("invalid licenseFile")
+        shutil.copy2(path, source / "LICENSE")
+
+
 def stage_payload(root, source, package, packages, target, metadata):
-    wrapper = packages[0]
+    wrapper, consumer = packages[0], root
     bins = wrapper_bins(wrapper)
-    launcher = next(iter(bins.values()))
+    launcher = launcher_path(wrapper)
     (source / "bin").mkdir()
+    if "license" in target:
+        metadata["license"] = target["license"]
     if package is wrapper:
         metadata.update(bin=bins, optionalDependencies={p["name"]: metadata["version"] for p in packages[1:]})
+        if "exports" in wrapper:
+            metadata["exports"] = wrapper["exports"]
         if wrapper.get("includeDist"):
             metadata.update(type="module", main=target["entrypoint"])
             dist = root / "dist"
@@ -65,10 +104,19 @@ def stage_payload(root, source, package, packages, target, metadata):
     if executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError(f"missing executable {executable}")
     shutil.copy2(executable, source / launcher)
+    if package is wrapper:
+        for path in set(bins.values()) - {launcher}:
+            shutil.copy2(source / launcher, source / path)
+    copy_extras(consumer, source, wrapper, target, package)
+    for export in exports_targets(metadata.get("exports")):
+        if export != "./package.json" and not (source / export[2:]).is_file():
+            raise ValueError(f"missing export target {export}")
 
 
 def pack(npm, packages, target, folder, dry, root=None, version=OIDC_MARKER, *, retry):
     batch = {}
+    if root is not None and "licenseFile" in target and not source_path(root, target["licenseFile"]).is_file():
+        raise ValueError("invalid licenseFile")
     for index, package in enumerate(packages):
         name = package["name"]
         source = folder / str(index)
@@ -104,7 +152,7 @@ def pack(npm, packages, target, folder, dry, root=None, version=OIDC_MARKER, *, 
 
 
 def check_assets(batch, packages, assets, retry):
-    path = "package/" + next(iter(wrapper_bins(packages[0]).values()))
+    path = "package/" + launcher_path(packages[0])
     for package in packages[1:]:
         name = package["name"]
         asset = assets / name.split("/")[1]
