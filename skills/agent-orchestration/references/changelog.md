@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.108.0
+
+- Make `review-round` print one final review at `stop-and-redesign` before the cap, with no fix round first, instead of "report to the orchestrator". Mark the last fix round before the cap as blocking findings only, and document the redesign-after-the-cap steps in `references/review.md`.
+
 ## 0.107.0
 
 - Let npm consumer manifests pack one launcher per alias, copy wrapper `exports` and extra files, and write `license` and `licenseFile` into every package. Manifests without these fields pack unchanged.
