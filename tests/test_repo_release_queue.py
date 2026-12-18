@@ -3,7 +3,9 @@
 import json
 from pathlib import Path
 import shlex
+import sys
 import unittest
+from unittest.mock import patch
 
 from tests import test_repo
 from tests._isolation import isolate_module
@@ -331,13 +333,87 @@ class TestQueuedRelease(unittest.TestCase):
         self.assertIn("/pull/3 was closed again; action: rerun", lines[-1])
         self.assertFalse(any(call[:2] == ("git", "tag") for call in calls))
 
+    def run_release_wait(self, root, *, queue, wait_seconds=10, on_sleep=None):
+        """Run queued release with polling enabled and `time.sleep`/`time.monotonic` driven deterministically."""
+        calls, lines, now, sleeps = [], [], [0.0], [0]
+
+        def run(argv, cwd):
+            calls.append(tuple(argv))
+            if argv == ["git", "remote", "get-url", "origin"]:
+                return 0, "https://github.com/acme/widgets.git\n"
+            if argv[:3] == ["gh", "api", "graphql"] and "mergeQueue(branch:" in argv[6]:
+                return 0, json.dumps({"data": {"repository": {"mergeQueue": {"id": "queue"}}}})
+            if (response := queue(argv)) is not None:
+                return response
+            if argv[:3] in (["env", "GOLDEN_UPDATE=1", sys.executable], ["gh", "pr", "list"]):
+                return 0, ""
+            if argv[:3] == ["gh", "release", "view"]:
+                return 1, "release not found"
+            if argv[:3] == ["gh", "release", "create"]:
+                return 0, ""
+            return repo.sh(argv, cwd)
+
+        def fake_sleep(seconds):
+            sleeps[0] += 1
+            now[0] += seconds
+            if on_sleep and sleeps[0] == 1:
+                on_sleep()
+
+        with (
+            patch.object(repo.repo_release, "release_notice_lines", return_value=[]),
+            patch.object(repo.repo_release.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(repo.repo_release.time, "sleep", side_effect=fake_sleep),
+        ):
+            rc = repo.cmd_release(root, True, run, repo.run_checks, out=lines.append, wait_seconds=wait_seconds)
+        return rc, lines, calls
+
+    def test_second_human_close_after_reopen_stops_the_release(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        prs, pr_state, polls = [], "OPEN", 0
+
+        def queue(argv):
+            nonlocal polls
+            if argv[:3] == ["gh", "pr", "create"]:
+                prs.append(len(prs) + 1)
+                return 0, f"https://github.com/acme/widgets/pull/{prs[-1]}"
+            if argv[:3] == ["gh", "api", "graphql"]:
+                if "pullRequest(number:" in argv[6]:
+                    polls += 1
+                    status = self.queue_status(root, state=pr_state)
+                    return 0, json.dumps({"data": {"repository": {"pullRequest": status}}})
+                return self.admission()
+            if argv[:3] == ["gh", "pr", "checks"]:
+                return 8, '[{"bucket": "pending"}]'
+            return None
+
+        def close_on_sleep():
+            nonlocal pr_state
+            pr_state = "CLOSED"
+
+        rc, lines, calls = self.run_release_wait(root, queue=queue, on_sleep=close_on_sleep)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(prs, [1])
+        self.assertEqual(polls, 2)
+        self.assertIn("/pull/1 was closed; action: rerun", lines[-1])
+        self.assertFalse(any("enqueuePullRequest" in " ".join(call) or call[:2] == ("git", "tag") for call in calls))
+
+        pr_state, polls = "OPEN", 0
+        rc, lines, calls = self.run_release_wait(root, queue=queue, on_sleep=close_on_sleep)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(prs, [1])
+        self.assertEqual(polls, 2)
+        self.assertIn("/pull/1 was closed; action: rerun", lines[-1])
+        self.assertFalse(any("enqueuePullRequest" in " ".join(call) or call[:2] == ("git", "tag") for call in calls))
+
     def failed_release_queue(self, root, *, failing, state):
         """Fake gh where the required checks of the PRs listed in `failing` fail and `state` records the PRs it sees."""
+        branches = state.setdefault("branches", {})
+
         def queue(argv):
             if argv[:3] == ["gh", "api", "graphql"]:
                 if "pullRequest(number:" in argv[6]:
-                    number = int(argv[argv.index("number=1") if "number=1" in argv else argv.index("number=2")][-1])
-                    branch = "release/v1.1.0" if state["recut"] and number == 2 else "release/v1.0.1"
+                    number = next(int(arg.split("=", 1)[1]) for arg in argv if arg.startswith("number="))
+                    branch = branches.get(number, "release/v1.1.0" if state["recut"] and number == 2 else "release/v1.0.1")
                     status = self.queue_status(root, branch=branch, state="CLOSED" if number in state["closed"] else "OPEN")
                     status["mergeStateStatus"] = "BLOCKED" if number in failing else "CLEAN"
                     return 0, json.dumps({"data": {"repository": {"pullRequest": status}}})
@@ -350,6 +426,8 @@ class TestQueuedRelease(unittest.TestCase):
                 return 0, ""
             if argv[:3] == ["gh", "pr", "create"]:
                 state["created"] += 1
+                if "--head" in argv:
+                    branches[state["created"]] = argv[argv.index("--head") + 1]
                 return 0, f"https://github.com/acme/widgets/pull/{state['created']}"
             return None
         return queue
@@ -393,7 +471,7 @@ class TestQueuedRelease(unittest.TestCase):
     def test_failed_check_on_a_current_base_keeps_the_waiting_action_and_a_replacement_replaces_once_per_base(self):
         root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
         state = {"closed": set(), "created": 0, "recut": False}
-        queue = self.failed_release_queue(root, failing={1, 2, 3}, state=state)
+        queue = self.failed_release_queue(root, failing={1, 2, 3, 4}, state=state)
         self.run_release(root, True, queue=queue)
         expected = (1, "/pull/1")
         for step in range(4):
@@ -409,16 +487,132 @@ class TestQueuedRelease(unittest.TestCase):
             self.assertEqual(any(call[:3] == ("gh", "pr", "close") for call in calls), step == 2, step)
         self.assertEqual(state["closed"], {1})
 
-    def test_competing_landed_release_gets_tagged_and_obsolete_state_is_cleared(self):
+        repo._append(root, "README.md", "\nAdvance again before manual close.\n")
+        git(root, "commit", "-qam", "Advance again")
+        git(root, "push", "-q", "origin", "trunk")
+        state["closed"].add(2)
+        for _ in range(2):
+            rc, lines, calls = self.run_release(root, True, queue=queue)
+            self.assertEqual(rc, 0, lines)
+            self.assertIn("/pull/3 (waiting for required checks or queue admission); action: rerun", lines[-1])
+            self.assertEqual(state["created"], 3)
+            self.assertFalse(any(call[:3] == ("gh", "pr", "close") for call in calls))
+        self.assertEqual(state["closed"], {1, 2})
+
+    def test_polling_blocked_pr_refreshes_base_for_recut_and_mid_wait_fix(self):
+        root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        state = {"closed": set(), "created": 0, "recut": True}
+        pr1_checks = (8, '[{"bucket": "pending"}]')
+
+        def make_queue(cur_root, cur_state):
+            base_q = self.failed_release_queue(cur_root, failing={1}, state=cur_state)
+
+            def queue(argv):
+                if argv[:3] == ["gh", "pr", "checks"] and argv[3].endswith("/1"):
+                    return pr1_checks
+                return base_q(argv)
+            return queue
+
+        queue = make_queue(root, state)
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        repo._append(root, "README.md", "\nCompatible commit before polling.\n")
+        git(root, "commit", "-qam", "Compatible commit")
+        git(root, "push", "-q", "origin", "trunk")
+
+        def land_incompatible_on_sleep():
+            nonlocal pr1_checks
+            write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT.replace("bump: patch", "bump: minor"))
+            git(root, "commit", "-qam", "Incompatible fragment bump mid-wait")
+            git(root, "push", "-q", "origin", "trunk")
+            pr1_checks = (1, '[{"bucket": "fail"}]')
+
+        rc, lines, _ = self.run_release_wait(root, queue=queue, on_sleep=land_incompatible_on_sleep)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("/pull/2 (queued)", lines[-1])
+        self.assertEqual(state["closed"], {1})
+        self.assertEqual(git(remote, "branch", "--list", "release/v1.0.1"), "")
+        self.assertTrue(git(remote, "branch", "--list", "release/v1.1.0").strip())
+
+        root2, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        state2 = {"closed": set(), "created": 0, "recut": False}
+        queue2 = self.failed_release_queue(root2, failing={1}, state=state2)
+
+        def land_fix_on_sleep():
+            repo._append(root2, "README.md", "\nFix lands mid-wait.\n")
+            git(root2, "commit", "-qam", "Fix mid-wait")
+            git(root2, "push", "-q", "origin", "trunk")
+
+        rc, lines, _ = self.run_release_wait(root2, queue=queue2, on_sleep=land_fix_on_sleep)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("/pull/2 (queued)", lines[-1])
+        self.assertEqual(state2["closed"], {1})
+
+    def test_behind_default_ignores_negative_check_outputs_queued_and_enqueued_prs(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        checks_resp = (8, '[{"bucket": "pending"}]')
+        queue_entry = None
+        merge_status = "BLOCKED"
+
+        def queue(argv):
+            if argv[:3] == ["gh", "api", "graphql"]:
+                if "pullRequest(number:" in argv[6]:
+                    status = self.queue_status(root)
+                    status["mergeStateStatus"] = merge_status
+                    status["mergeQueueEntry"] = queue_entry
+                    return 0, json.dumps({"data": {"repository": {"pullRequest": status}}})
+                return self.admission()
+            if argv[:3] == ["gh", "pr", "checks"]:
+                return checks_resp
+            if argv[:3] == ["gh", "pr", "close"]:
+                return 0, ""
+            if argv[:3] == ["gh", "pr", "create"]:
+                return 0, "https://github.com/acme/widgets/pull/1"
+            return None
+
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        repo._append(root, "README.md", "\nAdvance default branch.\n")
+        git(root, "commit", "-qam", "Advance default branch")
+        git(root, "push", "-q", "origin", "trunk")
+
+        for resp in ((1, "gh: error reading checks"), (1, ""), (0, '{"bucket": "fail"}'), (8, '[{"bucket": "pending"}]')):
+            checks_resp = resp
+            rc, lines, calls = self.run_release(root, True, queue=queue)
+            self.assertEqual(rc, 0, (resp, lines))
+            self.assertIn("/pull/1 (waiting for required checks", lines[-1])
+            self.assertFalse(any(call[:3] in (("gh", "pr", "close"), ("gh", "pr", "create")) for call in calls), resp)
+
+        merge_status = "CLEAN"
+        checks_resp = (0, '[{"bucket": "pass"}]')
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("/pull/1 (queued)", lines[-1])
+
+        merge_status = "BLOCKED"
+        checks_resp = (1, '[{"bucket": "fail"}]')
+        queue_entry = {"id": "entry", "enqueuedAt": ADMITTED}
+        rc, lines, calls = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("/pull/1 (queued)", lines[-1])
+        self.assertFalse(any(call[:3] in (("gh", "pr", "close"), ("gh", "pr", "create")) for call in calls))
+
+        queue_entry = None
+        rc, lines, calls = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("/pull/1 (awaiting queue status)", lines[-1])
+        self.assertFalse(any(call[:3] in (("gh", "pr", "close"), ("gh", "pr", "create")) for call in calls))
+
+    def _assert_competing_landed_release(self, *, closed):
         root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
         removal = None
-        changed_head, published = False, False
+        changed_head, published, pr_closed = False, False, False
 
         def queue(argv):
             nonlocal published
             if argv[:3] == ["gh", "api", "graphql"]:
                 if "pullRequest(number:" in argv[6]:
-                    status = self.queue_status(root, removal=removal)
+                    status = self.queue_status(root, removal=removal, state="CLOSED" if pr_closed else "OPEN")
                     if changed_head:
                         status["headRefOid"] = "0" * 40
                     return 0, json.dumps({"data": {"repository": {"pullRequest": status}}})
@@ -442,32 +636,40 @@ class TestQueuedRelease(unittest.TestCase):
         landed = git(root, "rev-parse", "HEAD").strip()
         git(root, "push", "-q", "origin", "trunk")
         removal = "failed_checks"
-        changed_head = True
-        rc, lines, calls = self.run_release(root, True, queue=queue)
-        self.assertEqual(rc, 1, lines)
-        self.assertIn("config --local --unset-all orchestration.activeRelease", lines[-1])
-        self.assertEqual(git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}").strip(), landed)
-        self.assertFalse(any(call[:3] == ("gh", "pr", "close") for call in calls))
+        pr_closed = closed
+        if not closed:
+            changed_head = True
+            rc, lines, calls = self.run_release(root, True, queue=queue)
+            self.assertEqual(rc, 1, lines)
+            self.assertIn("config --local --unset-all orchestration.activeRelease", lines[-1])
+            self.assertEqual(git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}").strip(), landed)
+            self.assertFalse(any(call[:3] == ("gh", "pr", "close") for call in calls))
+            changed_head = False
 
-        changed_head = False
         rc, lines, calls = self.run_release(root, True, queue=queue)
         self.assertEqual(rc, 0, lines)
         self.assertIn("released v1.0.1", lines[-1])
         self.assertEqual(git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}").strip(), landed)
-        self.assertFalse(any(call[:3] == ("gh", "release", "create") for call in calls))
+        self.assertEqual(any(call[:3] == ("gh", "release", "create") for call in calls), closed)
+        self.assertFalse(any(call[:3] == ("gh", "pr", "create") for call in calls))
         rc, _ = repo.sh(["git", "config", "--local", "--get", "orchestration.activeRelease"], root)
         self.assertEqual(rc, 1)
 
+    def test_competing_landed_release_gets_tagged_and_obsolete_state_is_cleared(self):
+        for closed in (False, True):
+            with self.subTest(closed=closed):
+                self._assert_competing_landed_release(closed=closed)
+
     def test_saved_release_with_changed_head_names_the_reset_command(self):
         root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
-        closed = False
+        closed, pr_state, changed_head = False, "OPEN", False
 
         def queue(argv):
             nonlocal closed
             if argv[:3] == ["gh", "api", "graphql"]:
                 if "pullRequest(number:" in argv[6]:
-                    status = self.queue_status(root)
-                    if not closed:
+                    status = self.queue_status(root, state=pr_state)
+                    if changed_head and not closed:
                         status["headRefOid"] = "0" * 40
                     return 0, json.dumps({"data": {"repository": {"pullRequest": status}}})
                 return self.admission()
@@ -482,6 +684,19 @@ class TestQueuedRelease(unittest.TestCase):
                 return 0, '[{"bucket": "pass"}]'
             return None
 
+        rc, lines, _ = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        changed_head = True
+        pr_state = "CLOSED"
+        rc, lines, calls = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("release PR head or target changed", "\n".join(lines))
+        self.assertIn("--force-with-lease=refs/heads/release/v1.0.1:", lines[-1])
+        self.assertIn("config --local --unset-all orchestration.activeRelease", lines[-1])
+        self.assertNotIn("git push failed", "\n".join(lines))
+        self.assertFalse(any(call[:3] == ("gh", "pr", "create") for call in calls))
+
+        pr_state = "OPEN"
         rc, lines, calls = self.run_release(root, True, queue=queue)
         self.assertEqual(rc, 1, lines)
         self.assertIn("config --local --unset-all orchestration.activeRelease", lines[-1])
