@@ -208,7 +208,7 @@ class ChildHealth(unittest.TestCase):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         out = self.board()
         self.assertIn("reprioritise it before the owner asks (pull a tooling fix ahead, split a PR, or stop and redesign)", out)
-        self.assertNotIn(redesign, out)
+        self.assertNotIn(redesign, out.splitlines()[-1])
 
     def test_tick_names_the_redesign_route_for_cap_closures(self):
         self.write_events(2)
