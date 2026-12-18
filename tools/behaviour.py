@@ -176,17 +176,24 @@ def _fixture_checkout_template(path_env, git_env, hook_change, seed_policy):
             policy.write_bytes(seed_policy)
         env = {**fixture_env(root), **dict(git_env), "PATH": path_env}
         base, head = _build_fixture_checkout(checkout, env, hook_change)
-        archive = BytesIO()
-        with ZipFile(archive, "w") as template:
-            for path in sorted(checkout.rglob("*")):
-                relative = path.relative_to(checkout)
-                if relative != FIXTURE_POLICY:
-                    template.write(path, relative)
-        return archive.getvalue(), base, head
+        return _snapshot_checkout(checkout), base, head
+
+
+def _snapshot_checkout(checkout):
+    """Zip a checkout without the policy seed or transient `*.lock` files that Git may remove mid-listing."""
+    archive = BytesIO()
+    with ZipFile(archive, "w") as template:
+        for path in sorted(checkout.rglob("*")):
+            relative = path.relative_to(checkout)
+            if relative != FIXTURE_POLICY and path.suffix != ".lock":
+                template.write(path, relative)
+    return archive.getvalue()
 
 
 def _build_fixture_checkout(cwd, env, hook_change):
     fixture_git(cwd, env, "init", "--quiet", "--object-format=sha1", "--template=")
+    fixture_git(cwd, env, "config", "maintenance.auto", "false")
+    fixture_git(cwd, env, "config", "gc.auto", "0")
     (cwd / "index.txt").write_text("before\n", encoding="utf-8")
     fixture_git(cwd, env, "add", ".")
     fixture_git(cwd, env, "commit", "--quiet", "-m", "base")
