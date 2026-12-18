@@ -43,7 +43,7 @@ For work requiring review before merge, set `PUBLISH_MODE` to `draft+hold` or `r
 
 Use this at `stop-and-redesign` and when a cap review parks the PR. The parked PR keeps its head as evidence.
 
-1. **One final review first.** At `stop-and-redesign`, run the single final review the action line prints, with no fix round before it; the cap review is that review at the cap. Clean: land. Findings: park the PR and open the redesign issue.
+1. **One final review first.** At `stop-and-redesign`, run the single final review the action line names with `select --role reviewer`, with no fix round before it; the cap review is that review at the cap. The reviewer blocks only for regression vs base, security, data loss, false pass or hang. Clean: record it with `review-round --resolves RUN` (the blocking round) and run `land-check`. Findings: close or park the PR, keep the base behavior, and file the redesign issue with the round evidence.
 2. **Design on the issue before code.** Put the design and a short case table (input shape, expected result, which earlier finding it covers) on the redesign issue. Code starts after both are there.
 3. **Split into small independent PRs**, each reviewable alone.
 4. **Red tests first.** Commit a test for every earlier blocking finding. Each must fail on the parked head and pass on the redesign.

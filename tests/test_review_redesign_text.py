@@ -5,8 +5,6 @@ from tests.test_retro_stack import RetroWorkspace
 
 setUpModule = isolate_module
 
-BLOCKERS = "regression vs base, security, data loss, false pass or hang"
-
 
 class ReviewRedesignTextTests(RetroWorkspace):
     def record(self, ref, run, *extra):
@@ -17,18 +15,16 @@ class ReviewRedesignTextTests(RetroWorkspace):
     def test_stop_and_redesign_before_the_cap_prints_the_single_final_review(self):
         for result in ("design-gap", "regression"):
             action = self.record(f"PR-{result}", "r1", "--result", result)
-            self.assertTrue(action.startswith("action: stop-and-redesign; start no fix round"), action)
-            self.assertIn("one final review", action)
-            self.assertIn(BLOCKERS, action)
-            self.assertIn("orch.py select --role reviewer --ref PR-" + result, action)
-            self.assertIn("if it is clean, record it with review-round --resolves r1 and run land-check", action)
-            self.assertIn("if it finds anything, close or park the PR, keep the base behavior, "
-                          "and file a redesign issue with the round evidence", action)
+            self.assertTrue(action.startswith("action: stop-and-redesign; no fix round; one final review ("), action)
+            self.assertIn("orch.py select --role reviewer --ref PR-" + result + ")", action)
+            self.assertIn("references/review.md#redesign-after-the-cap", action)
             self.assertNotIn("report the finding and round evidence to the orchestrator", action)
+            self.assertLessEqual(len(action), 350, action)
 
     def test_stop_and_redesign_keeps_the_escalation_step(self):
         action = self.record("PR-1", "r1", "--result", "design-gap")
         self.assertIn("; run orch.py escalate --role implementer --ref PR-1", action)
+        self.assertLessEqual(len(action), 350, action)
 
     def test_the_cap_still_prints_the_cap_command(self):
         self.assets.write_text("preferences: {review: {max_rounds: 1, stop_on_regression: false}}\n")
@@ -42,6 +38,7 @@ class ReviewRedesignTextTests(RetroWorkspace):
         second = self.record("PR-3", "r2", "--finding-class", "security")
         self.assertNotIn("last fix round", first)
         self.assertIn(hint, second)
+        self.assertLessEqual(len(second), 350, second)
         self.assertTrue(second.startswith("action: fix the findings and re-review the delta"), second)
 
     def test_hint_follows_the_configured_cap_and_ignores_nonblocking_rounds(self):
