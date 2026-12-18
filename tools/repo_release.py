@@ -581,6 +581,8 @@ def queued_release(root, run, state, wait_seconds, out, full):
         pr = release_pr_status(root, run, state, active, stop_on_close=stop_on_close)
         url = active["url"]
         if stop_on_close and manually_closed_release(pr, active):
+            if active.pop("enqueued_at", None):
+                save_queue_release(root, run, active)
             out(closed_release_message(url, state["resume"], replaced=replaced))
             return 0
         seen_open = seen_open or pr["state"] == "OPEN"

@@ -583,6 +583,11 @@ class TestQueuedRelease(unittest.TestCase):
             self.assertIn("/pull/1 (waiting for required checks", lines[-1])
             self.assertFalse(any(call[:3] in (("gh", "pr", "close"), ("gh", "pr", "create")) for call in calls), resp)
 
+        checks_resp, queue_entry = (1, '[{"bucket": "fail"}]'), {"id": "entry", "enqueuedAt": ADMITTED}
+        rc, lines, calls = self.run_release(root, True, queue=queue)
+        self.assertEqual(rc, 0, lines)
+        self.assertFalse(any(call[:3] in (("gh", "pr", "close"), ("gh", "pr", "create")) for call in calls), lines)
+
         merge_status = "CLEAN"
         checks_resp = (0, '[{"bucket": "pass"}]')
         rc, lines, _ = self.run_release(root, True, queue=queue)
