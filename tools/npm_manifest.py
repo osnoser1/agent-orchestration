@@ -5,7 +5,7 @@ import re
 BIN_NAME = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
 LICENSE_EXPRESSION = re.compile(r"[A-Za-z0-9.+ ()-]+", re.ASCII)
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-EXPORT_RESERVED = ("..", ".", "node_modules")
+EXPORT_RESERVED = ("", "..", ".", "node_modules")
 
 
 def launcher_path(wrapper):
@@ -101,18 +101,19 @@ def exports_targets(exports):
 
 
 def validate_extra_files(paths, include_dist):
+    """Compare case-folded: tarballs are extracted on case-insensitive filesystems too."""
     if type(paths) is not list or not paths:
         raise ValueError("wrapper extraFiles")
     seen = []
     for path in paths:
         relative_path(path, "wrapper extraFiles path")
-        top = path.split("/")[0]
-        if path == "package.json" or top == "bin" or (include_dist and top == "dist"):
+        folded = path.casefold()
+        if folded.split("/")[0] in ("package.json", "bin") or (include_dist and folded.split("/")[0] == "dist"):
             raise ValueError("wrapper extraFiles collision")
-        if any(path == other or path.startswith(other + "/") or other.startswith(path + "/")
+        if any(folded == other or folded.startswith(other + "/") or other.startswith(folded + "/")
                for other in seen):
             raise ValueError("wrapper extraFiles duplicate")
-        seen.append(path)
+        seen.append(folded)
 
 
 def validate_license(data):

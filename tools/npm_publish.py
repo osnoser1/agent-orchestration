@@ -68,7 +68,11 @@ def copy_extras(root, source, wrapper, target, package):
             raise ValueError(f"extra file collision {relative}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         (shutil.copytree if path.is_dir() else shutil.copy2)(path, destination)
-    if "licenseFile" in target and "LICENSE" not in extras:
+    names = {extra.casefold(): extra for extra in extras}
+    provided = "license" in names and source_path(root, names["license"]).is_file()
+    if "licenseFile" in target and not provided:
+        if "license" in {name.split("/")[0] for name in names}:
+            raise ValueError("extra file collision LICENSE")
         path = source_path(root, target["licenseFile"])
         if not path.is_file() or (source / "LICENSE").exists():
             raise ValueError("invalid licenseFile")

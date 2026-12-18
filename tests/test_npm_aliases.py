@@ -109,7 +109,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_invalid_exports(self):
         for exports in (5, [], [{"a": "./b"}], {}, "a.js", "/abs", "../x", "./a/../x", "./a/./x", "./a\\b",
-                        "./node_modules/x", {"./a": "b.js"}, {"./a": "./x\\y"}, {"./a": "../x"},
+                        "./node_modules/x", "./", "./a//b", "./a/", "./a/b/", "./a/*/", {"./a": "./b//c"}, {"./a": "b.js"}, {"./a": "./x\\y"}, {"./a": "../x"},
                         {".": "./a", "import": "./b"}, {"import": "./a", "./b": "./c"}, {"a": "x", "./b": "./c"},
                         {"import": {"./a": "./b"}}, {"./a": {"./b": "./c"}}, {"./a": {}}, {"./a": []},
                         {"./a": 1}, {"./a": True}, {"x": "./a", "1": "./b"}, {"": "./a"}, {"a": {"b": "c"}},
@@ -126,10 +126,20 @@ class SchemaTests(unittest.TestCase):
         for paths in ("README.md", [], [1], [""], ["/etc/passwd"], ["../x"], ["a/../b"], ["./README.md"], ["a//b"],
                       ["a\\b"], ["skills/"], ["README.md", "README.md"], ["skills", "skills/demo"],
                       ["skills/demo", "skills"], ["package.json"], ["bin"], ["bin/alpha"], ["bin/extra/x"],
-                      ["dist"], ["dist/cli.js"], ["README.md\n"], ["."]):
+                      ["dist"], ["dist/cli.js"], ["README.md\n"], ["."], ["Package.json"], ["PACKAGE.JSON"],
+                      ["package.json/foo"], ["Package.JSON/foo"], ["BIN"], ["Bin/alpha"], ["DIST"], ["Dist/cli.js"],
+                      ["README.md", "readme.md"], ["skills", "Skills/demo"], ["Skills/demo", "skills"],
+                      ["skills/demo/SKILL.md", "SKILLS/DEMO/skill.md"]):
             with self.subTest(paths=paths), self.assertRaises(ValueError):
                 bootstrap.load_npm_manifest(copy_fixture(self, wrapper=dict(
                     extraFiles=paths, includeDist=True)) / "packages.json")
+
+    def test_case_variants_without_collision(self):
+        for paths, include_dist in ((["DIST"], False), (["README.md", "docs/readme.md"], False),
+                                    (["skills", "skillset"], False), (["bin2"], False), (["Dist/x"], False)):
+            with self.subTest(paths=paths):
+                bootstrap.load_npm_manifest(copy_fixture(self, wrapper=dict(
+                    extraFiles=paths, includeDist=include_dist)) / "packages.json")
 
     def test_dist_is_free_without_include_dist(self):
         bootstrap.load_npm_manifest(copy_fixture(self, wrapper=dict(extraFiles=["dist"])) / "packages.json")
@@ -213,6 +223,11 @@ class SchemaTests(unittest.TestCase):
 
 
 class PackTests(unittest.TestCase):
+    def assert_invalid(self, root):
+        with patch.object(publish.NpmCommand, "read") as npm, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(publish.main(["check", "--manifest", str(root / "packages.json")]), 1)
+            npm.assert_not_called()
+
     def test_wrapper_and_platforms(self):
         staged = staged_packs(self, FIXTURE)
         files, metadata = staged["@example/aliases"]
@@ -245,6 +260,19 @@ class PackTests(unittest.TestCase):
         root = copy_fixture(self, wrapper=dict(extraFiles=["README.md", "skills"]))
         files, _ = staged_packs(self, root / "packages.json")["@example/aliases"]
         self.assertEqual(files["LICENSE"][1], (root / "legal/LICENSE.txt").read_bytes())
+
+    def test_extra_license_in_any_case_wins(self):
+        root = copy_fixture(self, wrapper=dict(extraFiles=["README.md", "License"]))
+        (root / "LICENSE").rename(root / "License")
+        files, _ = staged_packs(self, root / "packages.json")["@example/aliases"]
+        self.assertEqual([name for name in files if name.casefold() == "license"], ["License"])
+        self.assertEqual(files["License"][1], b"Wrapper licence text (from extraFiles).\n")
+
+    def test_license_directory_collides_with_license_file(self):
+        root = copy_fixture(self, wrapper=dict(extraFiles=["license"]))
+        (root / "license").mkdir()
+        (root / "license/MIT").write_text("text")
+        self.assert_invalid(root)
 
     def test_without_license_fields(self):
         root = copy_fixture(self, license=DROP, licenseFile=DROP, wrapper=dict(extraFiles=["README.md"], exports=DROP))
@@ -342,6 +370,7 @@ class RealPackageManagerTests(unittest.TestCase):
         for package in packages[1:]:
             unscoped = package["name"].split("/")[1]
             shutil.copy2(FIXTURE.parent / "platforms" / unscoped / "bin/alpha", assets / unscoped)
+            (assets / unscoped).chmod(0o755)  # npm packs executables as 0755 whatever the checkout umask
         publish.check_assets(batch, packages, assets, [])
 
     def test_aliases_resolve_to_their_own_name(self):
