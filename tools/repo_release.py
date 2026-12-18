@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from .repo_release_recovery import failed_behind_default
 from .repo_release_weights import WEIGHTS_RUN_TRAILER, refresh_release_weights, release_weights_body
 from .repo_checks import run_checks
 from .repo_common import CHANGELOG_PATH, REPO_ROOT, Report, VERSIONS_PATH, capped, load_repo_tool, sh
@@ -320,7 +321,7 @@ def release_has_queue(root, run, state):
 
 
 def manually_closed_release(pr, active):
-    return pr["state"] == "CLOSED" and not (active.get("recut") or active.get("closed_manually"))
+    return pr["state"] == "CLOSED" and not active.get("recut")
 
 
 def release_pr_status(root, run, state, active):
@@ -579,15 +580,9 @@ def queued_release(root, run, state, wait_seconds, out, full):
             resume_queue_pr(root, run, state, active)
         pr = release_pr_status(root, run, state, active)
         url = active["url"]
-        if manually_closed_release(pr, active):
-            active["closed_manually"] = True
-            save_queue_release(root, run, active)
-            out(f"ok: release PR {url} was closed; action: rerun {state['resume']} to open a replacement")
+        if replaced and manually_closed_release(pr, active):
+            out(f"ok: release PR {url} was closed again; action: rerun {state['resume']} to open another replacement")
             return 0
-        if pr["state"] == "OPEN" and active.pop("closed_manually", None):
-            # A reopened PR clears the stop mark so a later human close stops the release again.
-            active.pop("enqueued_at", None)
-            save_queue_release(root, run, active)
         if pr["state"] == "MERGED":
             base = fetch_release_base(root, run, state["branch"])
             return finish_queue_release(
@@ -598,7 +593,7 @@ def queued_release(root, run, state, wait_seconds, out, full):
         recut_reason = reason or active.get("acknowledged_reason")
         closed = pr["state"] == "CLOSED"
         reconsider = active.get("recut") or recut_reason or closed or pr["mergeStateStatus"] == "DIRTY"
-        if reconsider and not pr["mergeQueueEntry"]:
+        if (reconsider or pr["mergeStateStatus"] == "BEHIND") and not pr["mergeQueueEntry"]:
             base = fetch_release_base(root, run, state["branch"])
         if winner := competing_release(root, run, active, base):
             sha, version = winner
@@ -606,11 +601,14 @@ def queued_release(root, run, state, wait_seconds, out, full):
         recut = reconsider and not pr["mergeQueueEntry"] and (
             active.get("recut") or queue_release_needs_recut(root, run, pr, active, base, recut_reason)
         )
-        if recut or closed:
+        stale = not (recut or closed) and failed_behind_default(root, run, pr, active, base, recut_reason, url)
+        if stale:
+            recut = queue_release_needs_recut(root, run, pr, active, base, "FAILED_CHECKS")
+        if recut or closed or stale:
             if replaced and time.monotonic() >= deadline:
                 out(f"ok: release PR {url} needs replacement; action: rerun {state['resume']} to resume")
                 return 0
-            active = replace_queue_release(root, run, active, pr, recut=recut)
+            active = replace_queue_release(root, run, active, pr, recut=recut, base=base)
             replaced = True
             continue
 
@@ -624,14 +622,17 @@ def queued_release(root, run, state, wait_seconds, out, full):
         time.sleep(min(10, remaining))
 
 
-def replace_queue_release(root, run, active, pr, *, recut):
+def replace_queue_release(root, run, active, pr, *, recut, base=None):
     if recut:
         active["recut"] = True
         save_queue_release(root, run, active)
         retire_queue_release(root, run, active, pr)
         clear_queue_release(root, run)
         return None
-    active = {key: active[key] for key in ("repo", "branch", "version", "cut", "target")}
+    if pr["state"] == "OPEN":
+        release_step(root, run, ["gh", "pr", "close", active["url"]])
+    restacked = {"restacked": base} if pr["state"] == "OPEN" and base else {}
+    active = {key: active[key] for key in ("repo", "branch", "version", "cut", "target")} | restacked
     save_queue_release(root, run, active)
     return active
 
