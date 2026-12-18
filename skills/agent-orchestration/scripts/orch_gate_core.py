@@ -16,16 +16,33 @@ _REQUIRED = MappingProxyType({
 })
 
 
+def combine(operation: c.Operation, facts: c.GateObservation, evidence: tuple[c.GateEvidence, ...] = ()) -> c.Decision:
+    """Only observed inputs may enter the public admission path."""
+    if type(operation) is not c.Operation or type(facts) is not c.GateObservation:
+        raise TypeError("expected a gate operation and observation")
+    if type(evidence) is not tuple or any(type(proof) is not c.GateEvidence for proof in evidence):
+        raise TypeError("expected a tuple of GateEvidence values")
+    return _combine(evaluate_gate(operation, facts), evidence)
+
+
 def evaluate_gate(operation: c.Operation, facts: c.GateObservation) -> c.Evaluation:
     """Project observed facts onto the required rules before combination."""
     required = _REQUIRED[operation]
+
+    def check(rule, observed):
+        if observed is not None and observed.stop is not None:
+            return c.Stop(observed.stop)
+        if rule not in required:
+            return c.Inapplicable()
+        return c.Verified(observed.obligations) if observed is not None else None
+
     budget = budget_rule.evaluate_budget(facts.spend) if budget_rule is not None else None
     eligible = facts.family in facts.eligible_families
     return c.Evaluation(
         budget, c.Verified() if eligible else c.Denied(c.Blocker.INELIGIBLE),
-        facts.coverage if c.Rule.COVERAGE in required else c.Inapplicable(),
-        c.Verified(facts.findings),
-        facts.external if c.Rule.EXTERNAL in required else c.Inapplicable(),
+        check(c.Rule.COVERAGE, facts.coverage),
+        c.Stop(c.Blocker.BLOCKING_FINAL) if facts.blocking_final else c.Verified(facts.findings),
+        check(c.Rule.EXTERNAL, facts.external),
         controlling=facts.controlling, operation=operation,
     )
 
@@ -37,10 +54,10 @@ def _invalid(rule, answer):
         if answer.missing is not None:
             return c.GateHold(answer.failure, rule, missing=answer.missing)
         return c.GateHold(answer.failure, rule)
-    if rule is c.Rule.BUDGET and type(answer) is c.Inapplicable:
+    if type(answer) is c.Inapplicable:
         return c.GateHold(c.GateFailure.MISSING, rule)
     expected = c.Budget if rule is c.Rule.BUDGET else c.Verified
-    if type(answer) not in (expected, c.Inapplicable):
+    if type(answer) is not expected:
         return c.GateHold(c.GateFailure.UNKNOWN, rule)
     return None
 
@@ -76,7 +93,7 @@ def _reason_order(identity):
              c.Reason.MISSING_PROOF: 3}.get(reason, 4),)
 
 
-def _identity_hold(identities):
+def identity_hold(identities):
     for identity in sorted(identities, key=_reason_order):
         if identity.reason is c.Reason.MISSING_PROJECT:
             projects = tuple(sorted({name for i in identities for name in i.verified_candidates}))
@@ -104,7 +121,7 @@ def _outstanding(work, evidence):
         if item.key in closed:
             continue
         if item.key in unresolved:
-            return _identity_hold(unresolved[item.key])
+            return identity_hold(unresolved[item.key])
         return c.Need(item)
     return c.Continue()
 
@@ -113,7 +130,7 @@ def _complete_obligation(item):
     return bool(item.key.scope and item.key.origin)
 
 
-def combine(inputs: c.Evaluation, evidence: tuple[c.GateEvidence, ...] = ()) -> c.Decision:
+def _combine(inputs: c.Evaluation, evidence: tuple[c.GateEvidence, ...] = ()) -> c.Decision:
     answers = (
         (c.Rule.BUDGET, inputs.budget),
         (c.Rule.ELIGIBILITY, inputs.eligibility),
@@ -147,4 +164,4 @@ def combine(inputs: c.Evaluation, evidence: tuple[c.GateEvidence, ...] = ()) -> 
     for identity in inputs.controlling:
         if identity.relation is c.SameItem.UNRESOLVED:
             controlling.append(identity)
-    return _identity_hold(controlling) or _outstanding(work, evidence)
+    return identity_hold(controlling) or _outstanding(work, evidence)

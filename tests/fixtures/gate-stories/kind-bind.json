@@ -54,7 +54,7 @@
         "rc": 0,
         "output": [
           "advisory: gitlab.example/team/example#7 (review-round) current=distinct shadow=same",
-          "round: 1/3 for https:-gitlab.example-team-example---issues-7",
+          "round: 2/3 for https:-gitlab.example-team-example---issues-7",
           "review families: family-a -> family-b; run run1",
           "evidence: {B}..{H} (full)",
           "action: review complete"

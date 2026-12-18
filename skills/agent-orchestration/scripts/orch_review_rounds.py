@@ -79,11 +79,14 @@ except ModuleNotFoundError:
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
                  validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None, ref_key=None,
-                 candidate=None, peers=None):
+                 candidate=None, peers=None, audit=None):
     """Collect equivalent reviews before projecting the incoming turn onto the local history."""
     rounds = {}
     if entries is None:
         entries = core._ledger.backend(path).iter_entries(strict=strict, validate=validate)
+    if audit:
+        entries = tuple(entries)
+        audit(entries)
     matched = []
     if candidate:
         cap_key = core._sibling_module("orch_review_cap").cap_ref_key
@@ -91,12 +94,11 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
     for pos, row in entries:
         if row.get("event") != event or (row_filter is not None and not row_filter(row)):
             continue
-        if not core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}):
-            continue
         row_ref = ref_key(row.get("ref")) if ref_key else (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref"))
-        if ref is None or core._refs.shadow_match(row, row_ref == ref, event, repo, aliases=aliases):
-            matched.append(((pos, row_ref), row))
-        if candidate and core._refs.shadow_match(row, cap_key(core, row_ref) == target, "peers", repo, aliases=aliases):
+        if (ref is None and core._refs.active_scope()) or core._refs.reader_match(
+                core, row, ref is None or row_ref == ref, event, repo, aliases=aliases, names=names):
+            matched.append(((pos, ref or row_ref), row))
+        if candidate and core._refs.reader_match(core, row, cap_key(core, row_ref) == target, "peers", repo, aliases=aliases, names=names):
             peers[(row_ref, core._runs.key(row.get("run_id")))] = row
     if ref is not None:
         matched = core._runs.historical(matched, evidence=_round_evidence, candidate=candidate)
@@ -116,15 +118,17 @@ def remember_round(core, rounds, row_ref, pos, row, validate=False, defer_range_
 def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("implementer",), key=None):
     key = key or core._ledger_ref_key
     ref_key = key(ref)
+    scope = core._refs.active_scope()
+    entries = scope.entries if scope and scope.complete else core._ledger.backend(path).iter_entries(strict=strict)
     return {
-        run for _, row in core._ledger.backend(path).iter_entries(strict=strict)
+        run for _, row in entries
         for field in ("run_id", "worker_run")
         if (run := core._runs.key(row.get(field)))
         and (("implementer" in roles and row.get("event") == "self-review") or (
             row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
-        and core._repo_identity.matches_row(core, row, names, aliases)
-        and core._refs.shadow_match(row, key(row.get("ref")) == ref_key, "author", row.get("repo"), aliases=aliases)
+        and core._refs.reader_match(core, row, key(row.get("ref")) == ref_key, "author", row.get("repo"),
+                                    aliases=aliases, names=names)
     }
 
 
@@ -236,18 +240,42 @@ def _moved_review(core, peers, record, aliases):
     return None
 
 
+class _IdentityHold(Exception):
+    pass
+
+
+def _record_history(core, path, record, aliases, assets, options, cap):
+    event, run_id = record["event"], record["run_id"]
+    names = {record["repo"]}
+
+    def audit(entries):
+        nonlocal snapshot, count
+        snapshot = cap.history(core, path, record["repo"], record["ref"], assets, entries)
+        count, scope = cap.evaluate_scope(core, snapshot, options)
+        if hold := cap.review_hold(scope, count, options):
+            raise _IdentityHold(hold)
+        if scope and (bound := vars(scope.change.args).get("_review_binding")):
+            if not any(row == bound for _, row in entries) or not scope.match(
+                    bound, bound["ref"] == core._ledger_ref_key(scope.change.raw), "binding"):
+                raise ValueError("pass the same --ref used for select and rerun review-round with the bound selection")
+
+    snapshot, count = None, 0
+    peers = {}
+    rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names,
+                        candidate=run_id if event == "review-round" else None, peers=peers, audit=audit)
+    if scope := core._refs.active_scope():
+        scope.observe_cap()
+    return rows, peers, snapshot, count
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
-        names = core._repo_identity.checkout_identity(core, repo_dir, base_tip=None, aliases=aliases)
-        names.add(record["repo"])
-        core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
-        names.update(core._alias_repo(name, aliases) for name in tuple(names))
-        peers = {}
-        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True, names=names,
-                            candidate=run_id if event == "review-round" else None, peers=peers)
+        names = {record["repo"]}
+        cap = core._sibling_module("orch_review_cap")
+        rows, peers, snapshot, count = _record_history(core, path, record, aliases, assets, options, cap)
         n = next((i for i, row in enumerate(rows, 1) if core._runs.same(row.get("run_id"), run_id)), len(rows) + 1)
         ci_lines = []
         failed_checks, ci_fixes = [], []
@@ -287,7 +315,6 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 message += "; record the new report with " + retry(previous, explicit)
             raise ValueError(message)
         effective = dict(previous) if previous and added else {**previous, **record}
-        snapshot = None
         if event == "review-round":
             if not previous:
                 effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
@@ -314,12 +341,9 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result == "clean" and any(k not in REVIEW_NONBLOCKING_CLASSES for k in effective.get("finding_classes", {})):
                 raise ValueError("pass only follow-up or accepted-risk --finding-class for a clean review")
             effective["result"] = result
-            cap = core._sibling_module("orch_review_cap")
-            if previous:
-                snapshot = cap.history(core, path, record["repo"], record["ref"], assets)
-            else:
+            if not previous:
                 snapshot = cap.validate_new_round(
-                    core, path, effective, assets, command_args, repo_dir, retry, names, aliases, options,
+                    core, path, effective, assets, command_args, repo_dir, retry, names, aliases, options, snapshot, count,
                 )
             core._sibling_module("orch_review_receipts").validate_review_evidence(
                 core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
@@ -533,7 +557,6 @@ def _load_selection(core, a):
             if receipt["role"] != "reviewer" or (bound and bound["role"] != "reviewer"):
                 raise ValueError(receipts.fresh_reviewer(core, a, receipt, bound))
             if (not bound or a.run_id or a.reviewer
-                    or not core._refs.shadow_match(bound, bound["ref"] == core._ledger_ref_key(a.ref), "binding", bound["repo"])
                     or not _selection_review_range(core, a, bound)):
                 dispatch = receipts.retry_dispatch(core, a, receipt)
                 retry = core._orch_command(a, "review-round", "--repo-name", receipt["repo"],
@@ -541,6 +564,7 @@ def _load_selection(core, a):
                                            "--selection=" + selection, "--from-report", a.from_report or selection + ".md",
                                            "--evidence", selection, preserve=("repo_dir", "implementer", "assets", "catalog", "ledger"))
                 raise ValueError(f"run {dispatch}, then run {retry}")
+            a._review_binding = bound
             a.run_id = bound["worker_run"]
             a.reviewer = bound.get("effective") or bound["rung"]
         except (OSError, ValueError) as exc:
@@ -577,7 +601,11 @@ def _review_result(core, a):
 
 def review_round_cmd(core, a):
     core._begin(a)
-    return _load_selection(core, a) or _review_round(core, a)
+    try:
+        return _load_selection(core, a) or _review_round(core, a)
+    except _IdentityHold as exc:
+        core._action(str(exc))
+        return 3
 
 
 def _round_policy(core, a, target, root, aliases, repo, assets):
@@ -705,9 +733,12 @@ def _finding_total(core, path, repo, ref, implementer, aliases, pending=None):
     if not implementer or not repo:
         return 0
     rounds = {}
-    scoped = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=True)
+    scope = core._refs.active_scope()
+    entries = scope.entries if scope else core._ledger.backend(path).iter_entries(strict=True)
+    scoped = [(pos, row) for pos, row in entries
               if row.get("event") in ("review-round", "escalate") and core._alias_repo(row.get("repo"), aliases) == repo
-              and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref)]
+              and core._refs.shadow_match(row, core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref),
+                                           "findings", repo, aliases=aliases)]
     if pending:
         scoped.append((scoped[-1][0] + 1 if scoped else 0, dict(pending, exact_run=True)))
     start = max((i for i, (_, row) in enumerate(scoped, 1)
@@ -721,9 +752,11 @@ def _finding_total(core, path, repo, ref, implementer, aliases, pending=None):
 
 def _selected_rung(core, path, repo, ref, implementer, aliases):
     rung = None
-    for _, row in core._ledger.backend(path).iter_entries(strict=True):
+    scope = core._refs.active_scope()
+    entries = scope.entries if scope else core._ledger.backend(path).iter_entries(strict=True)
+    for _, row in entries:
         if (row.get("event") == "select" and core._entry_role(row) == "implementer"
-                and core._alias_repo(row.get("repo"), aliases) == repo and row.get("ref") == ref):
+                and core._alias_repo(row.get("repo"), aliases) == repo and core._refs.shadow_match(row, row.get("ref") == ref, "selection", repo, aliases=aliases)):
             candidate = row.get("effective") or row.get("requested")
             parsed = core._parse_pme(candidate, allow_slash=True) if isinstance(candidate, str) else None
             if parsed and (not implementer or parsed[1] == implementer):

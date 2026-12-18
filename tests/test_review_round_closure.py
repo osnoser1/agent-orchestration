@@ -311,7 +311,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
                           "--resolves", "follow-up", result="findings")
         self.assertIn("resolved findings: follow-up", out)
         self.assertEqual(self.review_rows()[-1]["resolves_added"], ["follow-up"])
-        self.assertIn("action: land now", self.land())
+        self.assertIn("review-round --cap", self.land(rc=3))
 
     def test_amend_rejects_changed_result_or_evidence(self):
         previous = self.head
@@ -364,7 +364,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         current = self.advance("Fix the original finding")
         self.record("attempt", current, "--delta-from", previous, "--finding-class", "other",
                     "--resolves", "original", result="findings")
-        self.assertIn("action: land now", self.land())
+        self.assertIn("review-round --cap", self.land(rc=3))
 
     def test_land_offers_verified_follow_up_amendment(self):
         previous = self.head

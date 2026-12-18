@@ -167,6 +167,8 @@ def _plan_range(core, a, preflight, policy, review_evidence, review_approval):
         core._action("pass --base with the merge base of the target tip and the proposed --head, then rerun land-check --plan")
         return 1
     evidence, cap_recovery, cap_final = review_evidence(core, a, preflight, policy)
+    if vars(a).get("_identity_stop"):
+        return 1 if evidence == 1 else 0
     if isinstance(evidence, int) and not gate.steps:
         core._action(gate.action or f"run {retry}")
         return 0

@@ -552,3 +552,19 @@ class GateObservationReview(unittest.TestCase):
         self.assertNotIn("item_kind", row)
         updated = dict(self.report, ledger_delta=[dict(row, item_kind="issue")])
         self.assert_divergence(self.report_event, self.report, updated, "ledger_delta")
+
+
+class QuotedGateActions(unittest.TestCase):
+    def test_quoted_project_separator(self):
+        import shlex
+        from tools.repo_golden import decision_change
+
+        for label in ('Project "A"; beta', "O'Brien; beta", "semi; colon; rest"):
+            command = f"run orch.py select --repo {shlex.quote(label)}"
+            action = f"hold {shlex.quote(label)}; {command}; run orch.py land-check --plan"
+            decision = gates.observe(3, action, action, [])
+            self.assertEqual(decision["action"], f"hold {shlex.quote(label)}")
+            self.assertEqual(decision["next"], {"select": ["select", "--repo", label],
+                                                "land-check": ["land-check", "--plan"]})
+            changed = command.replace("beta", "new").replace("rest", "new")
+            self.assertEqual(decision_change(command, changed), f"{command} -> {changed}")

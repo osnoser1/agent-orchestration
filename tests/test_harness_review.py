@@ -80,7 +80,7 @@ class HarnessReview(ReceiptFixture, unittest.TestCase):
                         "--base", self.base, "--head", self.head, *discovery, *extra, harness=harness, rc=rc)
 
     def select(self, available, implementer, rc=0):
-        return self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "high",
+        return self.cli("select", "--role", "reviewer", "--repo-dir", str(self.checkout), "--complexity", "standard", "--risk", "high",
                         "--ref", "EX-7", "--implementer", implementer, "--available", available, "--full", rc=rc)
 
     def test_single_family_requires_another_model_even_at_higher_effort(self):

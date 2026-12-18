@@ -78,6 +78,8 @@ class Row(_Record):
     kind_verified: bool = False
     on_lineage: bool | None = None
     verified_aliases: tuple[ProjectLabel, ...] = ()
+    # The ref names a repository the normalizer cannot qualify. It carries no authority or path.
+    unqualified: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,6 +289,12 @@ Answer = Inapplicable | Problem | Verified | Denied | Stop | Budget
 
 
 @dataclass(frozen=True, slots=True)
+class CheckFacts(_Record):
+    obligations: tuple[Obligation, ...] = ()
+    stop: Blocker | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GateObservation(_Record):
     spend: Spend
     family: IdentityValue
@@ -294,9 +302,10 @@ class GateObservation(_Record):
     findings: tuple[Obligation, ...]
     checkout: str
     remote: str
-    coverage: Answer | None
-    external: Answer | None
+    coverage: CheckFacts | None
+    external: CheckFacts | None
     controlling: tuple[Identity, ...] = ()
+    blocking_final: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -478,7 +478,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("existing", assets.read_text())
         self.assertNotIn("moving", assets.read_text())
 
-    def test_delta_does_not_require_resolving_capped_nonblocking_findings(self):
+    def test_over_budget_delta_cannot_issue_a_receipt(self):
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"cross_family_high_risk": true, "max_rounds": 1}\n')
         self.set_base_policy(self.policy.read_text())
@@ -501,7 +501,8 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         del receipt["finding_classes"]
         with self.ledger.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(receipt) + "\n")
-        self.prepare()
+        self.assertIn("review-round --cap", self.prepare(rc=3))
+        self.assertFalse(self.receipt.exists())
 
     def test_select_prompts_to_scope_new_generic_followup_once(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
