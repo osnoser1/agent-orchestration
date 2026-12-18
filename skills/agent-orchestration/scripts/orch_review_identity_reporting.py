@@ -76,6 +76,15 @@ def _print_review_range(recorded):
         else:
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({'delta' if delta else 'full'}{dirty})")
 
+LAST_FIX_ROUND = "last fix round before the cap: fix only the blocking findings and defer new design rows"
+
+
+def _redesign_action(core, a, ref):
+    select = core._orch_command(a, "select", "--role", "reviewer", "--ref", ref)
+    return (f"stop-and-redesign; no fix round; one final review ({select}); "
+            "then see references/review.md#redesign-after-the-cap")
+
+
 def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
@@ -157,9 +166,11 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     actions = {
         "clean": "review complete",
         "classify": "classify remaining findings and rerun review-round with --finding-class and the same --run-id",
-        "redesign": "stop-and-redesign; report the finding and round evidence to the orchestrator",
-        "continue": "fix the findings and re-review the delta",
+        "continue": "fix the findings and re-review the delta" + (
+            f"; {LAST_FIX_ROUND}" if n == options["max_rounds"] - 1 else ""),
     }
+    if outcome == "redesign":
+        actions[outcome] = _redesign_action(core, a, ref)
     if outcome == "clean":
         gate.passed()
     else:
