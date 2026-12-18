@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.110.0
+
+- Child health no longer treats a peer coordinator as a child once its row in the coordinator's plan is done, and repeated cap closures now print "open or route to a redesign epic" as the board and tick advice. Document the peer-versus-child and architecture-before-patches rules in `references/supervision.md`, and the implementer workspace rule (harness-provided isolated checkout, no worktree creation in the brief) in `references/harnesses.md`.
+
 ## 0.109.0
 
 - Add an orchestrator triage step to `references/review.md`: judge every reviewer finding before the fix brief, fix legitimate ones, and cut or downgrade far-fetched edge cases while reporting what was cut. State that minor follow-ups go to `followup_target` as comments, not issues, and that follow-ups only a closed PR motivated are closed or retargeted.
