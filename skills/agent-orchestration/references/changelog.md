@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.109.0
+
+- Add an orchestrator triage step to `references/review.md`: judge every reviewer finding before the fix brief, fix legitimate ones, and cut or downgrade far-fetched edge cases while reporting what was cut. State that minor follow-ups go to `followup_target` as comments, not issues, and that follow-ups only a closed PR motivated are closed or retargeted.
+
 ## 0.108.0
 
 - Make `review-round` print one final review at `stop-and-redesign` before the cap, with no fix round first, instead of "report to the orchestrator". Mark the last fix round before the cap as blocking findings only, and document the redesign-after-the-cap steps in `references/review.md`.
