@@ -3,9 +3,13 @@
 from argparse import Namespace
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
+from unittest.mock import patch
 
+from tests._isolation import run_orch
+from tests._orch_test_support import ORCH
 from tests.test_gate_budget_stories import AV, E, FIX, INPUT, PATH, SELECT, Replay, b, moves, orch
 
 LAND = "land-check --repo checkout --repo-name checkout "+AV
@@ -183,3 +187,120 @@ def replay_targets():
             target_probe(r, name, repo, ref, target, live)
             rows.update(r.results)
     return rows
+
+
+def _bulk_reject(case, r, mr_url, set_digest, snapshot):
+    for flags in (("--dry-run",), ("--expect", set_digest)):
+        status, out = run_orch(orch, ORCH, ["correct-identity", "--repo-dir", "checkout", "--ledger",
+                                            "ledger.jsonl", "--ref", mr_url, "--bulk", *flags], r.ws, r.env)
+        case.assertEqual(status, 1, out)
+        case.assertEqual(r.ledger.read_bytes(), snapshot)
+
+
+def _bulk_interrupted(case, r, corr, gitlab, mr_url, prefix, digests, set_digest):
+    store_mod = orch._sibling_module("orch_store")
+    orig_write = store_mod.JsonlStore._write
+
+    def partial_write(store, target, rows, mode, limit, paired):
+        orig_write(store, target, rows[:1], mode, limit, paired)
+        raise OSError("simulated partial I/O failure")
+
+    argv = ["correct-identity", "--repo-dir", "checkout", "--ledger", "ledger.jsonl",
+            "--ref", mr_url, "--bulk", "--expect", set_digest]
+    r.restore(prefix)
+    with patch.object(store_mod.JsonlStore, "_write", partial_write):
+        status, out = run_orch(orch, ORCH, argv, r.ws, r.env)
+    case.assertEqual(status, 1, out)
+    partial = r.ledger.read_bytes()
+    case.assertEqual(len(partial.splitlines()) - len(prefix.splitlines()), 1)
+    partial_bindings = corr.load_bindings(orch, str(r.ledger))
+    case.assertEqual(partial_bindings.get(digests[0]), ("pr", gitlab, "7"))
+    case.assertIsNone(partial_bindings.get(digests[1]))
+    status, out = run_orch(orch, ORCH, argv, r.ws, r.env)
+    case.assertEqual(status, 0, out)
+    resumed = r.ledger.read_bytes()
+    case.assertEqual(len(resumed.splitlines()) - len(partial.splitlines()), 2)
+    for d in digests:
+        case.assertEqual(corr.load_bindings(orch, str(r.ledger)).get(d), ("pr", gitlab, "7"))
+    status, out = run_orch(orch, ORCH, argv, r.ws, r.env)
+    case.assertEqual(status, 0, out)
+    case.assertEqual(r.ledger.read_bytes(), resumed)
+
+
+def verify_bulk_stories(case):
+    corr = orch._sibling_module("orch_identity_corrections")
+    gitlab = "gitlab.example/g/r"
+    mr_url, issue_url, shorthand = f"https://{gitlab}/-/merge_requests/7", f"https://{gitlab}/-/issues/7", gitlab + "#7"
+
+    def run_bulk(r, *extra):
+        return run_orch(orch, ORCH, ["correct-identity", "--repo-dir", "checkout", "--ledger", "ledger.jsonl", *extra],
+                        r.ws, r.env)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Replay(Path(tmp).resolve(), "M", fixed_label=True)
+        status, help_text = run_orch(orch, ORCH, ["correct-identity", "--help"], r.ws, r.env)
+        case.assertEqual(status, 0)
+        case.assertIn("--bulk", help_text)
+        case.assertIn("--expect", help_text)
+        r.git("remote", "set-url", "origin", f"https://{gitlab}.git")
+        r.ledger.unlink(missing_ok=True)
+        r.call(mr_url, f"{SCOPE} --base {r.base} --head {r.head}")
+        r.call(shorthand, f"review-round --repo-dir checkout --base {r.base} --head {r.head} --run-id r1 --result findings {E}")
+        r.call(shorthand, f"review-round --repo-dir checkout --base {r.base} --head {r.head} --run-id r1 --result findings --finding-class security {E}")
+        r.second = r.commit("H2", "fix one")
+        r.call(shorthand, f"review-round --repo-dir checkout --base {r.base} --head {r.second} --run-id r2 --result findings {E}")
+        prefix = r.ledger.read_bytes()
+        digests = [corr.digest(row) for row in map(json.loads, prefix.splitlines()) if corr.uncertain(orch, row)]
+        case.assertEqual(len(digests), 3)
+
+        with case.subTest(case="#990-F2-preview"):
+            status, out = run_bulk(r, "--ref", mr_url, "--bulk", "--dry-run")
+            case.assertEqual(status, 0, out)
+            case.assertEqual(r.ledger.read_bytes(), prefix)
+            match = re.search(r"^set-digest:\s+([0-9a-f]{64})$", out, re.M)
+            case.assertIsNotNone(match, out)
+            set_digest = match[1]
+            case.assertEqual([out.index(d) for d in digests], sorted(out.index(d) for d in digests))
+            case.assertIn(f"--bulk --expect {set_digest}", out.splitlines()[-1])
+
+        with case.subTest(case="#990-F2-write"):
+            r.restore(prefix)
+            status, out = run_bulk(r, "--ref", mr_url, "--bulk", "--expect", set_digest)
+            case.assertEqual(status, 0, out)
+            written = r.ledger.read_bytes()
+            case.assertEqual(len(written.splitlines()) - len(prefix.splitlines()), 3)
+            for d in digests:
+                case.assertEqual(corr.load_bindings(orch, str(r.ledger)).get(d), ("pr", gitlab, "7"))
+
+        with case.subTest(case="#990-F2-replay"):
+            r.restore(written)
+            status, out = run_bulk(r, "--ref", mr_url, "--bulk", "--expect", set_digest)
+            case.assertEqual(status, 0, out)
+            case.assertEqual(r.ledger.read_bytes(), written)
+
+        with case.subTest(case="#990-F2-mixed"):
+            r.restore(prefix)
+            r.call(issue_url, f"review-round --repo-dir checkout --base {r.base} --head {r.head} --run-id iss1 --result findings {E}")
+            _bulk_reject(case, r, mr_url, set_digest, r.ledger.read_bytes())
+
+        with case.subTest(case="#990-F2-drift"):
+            r.restore(prefix)
+            r.call(shorthand, f"review-round --repo-dir checkout --base {r.base} --head {r.second} --run-id r2 --result findings --finding-class security {E}")
+            drifted = r.ledger.read_bytes()
+            status, out = run_bulk(r, "--ref", mr_url, "--bulk", "--expect", set_digest)
+            case.assertEqual(status, 1, out)
+            case.assertIn("drift", out.lower())
+            case.assertEqual(r.ledger.read_bytes(), drifted)
+
+        with case.subTest(case="#990-F2-duplicate"):
+            dup = next(line for line in prefix.splitlines(True) if corr.uncertain(orch, json.loads(line)))
+            r.restore(prefix + dup)
+            _bulk_reject(case, r, mr_url, set_digest, prefix + dup)
+
+        with case.subTest(case="#990-F2-conflict"):
+            r.restore(prefix)
+            case.assertEqual(run_bulk(r, "--digest", digests[0], "--ref", issue_url)[0], 0)
+            _bulk_reject(case, r, mr_url, set_digest, r.ledger.read_bytes())
+
+        with case.subTest(case="#990-F2-interrupted"):
+            _bulk_interrupted(case, r, corr, gitlab, mr_url, prefix, digests, set_digest)
