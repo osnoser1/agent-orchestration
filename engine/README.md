@@ -73,6 +73,34 @@ The Linux native CI job sets `AO_REQUIRE_ENGINE_SANDBOX=1` to fail the isolation
 proof if Bubblewrap cannot run. With the variable unset, the sandbox-specific
 Python tests skip on hosts where the sandbox is unavailable.
 
+### Compare a compiler candidate
+
+From `engine/`, choose an exact scriptc version and a new report directory
+outside the checkout:
+
+```sh
+node tooling/compiler-compare.ts <version> /tmp/ao-compiler-report
+```
+
+This opt-in comparison needs Node, pnpm, Python, a native linker and access to
+the package registry. It installs the candidate and matching cross-runtime
+packs into disposable copies, builds for the host and runs coverage, bridge,
+daemon and projection parity checks. The report records SHA-256 hashes of the
+source pins, build and parity times in milliseconds, and the outcomes of one
+baseline and two independent candidate trials. Setup time is excluded.
+
+| Result           | Exit | Output alongside `report.json`                                                                      |
+| ---------------- | ---- | --------------------------------------------------------------------------------------------------- |
+| `green`          | 0    | `candidate.patch` with the matching package, policy and lock edits for review                       |
+| `parity-failure` | 1    | `minimal-repro.json` and `upstream-issue.md` for a repeatable divergence against a passing baseline |
+| `inconclusive`   | 2    | Reason for interruption, setup or tool failure, or disagreement between trials                      |
+
+Review a green patch before applying it. The command writes only to its report
+directory and files no issues. The default engine suite uses offline fixtures
+to exercise these decisions. Set `AO_TEST_COMPILER_COMPARE` to a different exact version when
+running the process test to opt into a real comparison. The CLI exits 2 when
+the requested version equals the baseline.
+
 ## Local JSON-RPC daemon
 
 Run `node /path/to/engine/src/cli.ts daemon --foreground` in the caller's working directory.
