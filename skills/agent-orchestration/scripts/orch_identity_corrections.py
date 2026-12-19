@@ -740,6 +740,15 @@ def correct(core, a):
         core._action("set Repo-name in the checkout policy, then run " + command + " --dry-run")
         return 1
     try:
+        bulk, expect = bool(getattr(a, "bulk", False)), getattr(a, "expect", None)
+        if a.digest and (bulk or expect is not None):
+            raise ValueError("omit --digest when using --bulk or --expect; inspect with " + command + " --dry-run")
+        if expect is not None and not bulk:
+            raise ValueError("pass --bulk with --expect; inspect with " + command + " --dry-run")
+        if bulk:
+            return core._sibling_module("orch_identity_corrections_bulk").run_bulk(
+                core, core._sibling_module("orch_identity_corrections"), a, change, path, command, scope
+            )
         entries = list(core._ledger.backend(path).iter_decisions())
         if not a.digest or not a.ref:
             if a.ref and not key:

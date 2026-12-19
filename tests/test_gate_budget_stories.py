@@ -723,20 +723,10 @@ class BudgetStories(unittest.TestCase):
 
         self.verify("targets", replay_targets())
 
-    def test_pending_bulk(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = Replay(Path(tmp).resolve(), "M")
-            status, help_text = run_orch(orch, ORCH, ["correct-identity", "--help"], r.ws, r.env)
-            self.assertEqual(status, 0)
-            self.assertNotIn("--bulk", help_text, "activate #990-F2 bulk stories when the command ships")
-            for case, expectation in (
-                ("preview", "print ordered set digest, no appends"), ("write", "append N corrections"),
-                ("replay", "append none"), ("mixed", "reject opposing issue with zero appends"),
-                ("drift", "reject changed digest set"), ("duplicate", "reject ambiguous source digest"),
-                ("conflict", "reject prior contradictory binding"), ("interrupted", "resume only the identical subset"),
-            ):
-                with self.subTest(case="#990-F2-"+case):
-                    self.skipTest("pending correct-identity --bulk, "+expectation)
+    def test_bulk_correction(self):
+        from tests._gate_budget_recovery import verify_bulk_stories
+
+        verify_bulk_stories(self)
 
     def test_associations(self):
         self.verify("associations", replay_associations())

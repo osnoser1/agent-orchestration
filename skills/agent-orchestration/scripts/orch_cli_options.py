@@ -477,6 +477,8 @@ def _review_command_options(core, n, p):
         p.add_argument("--repo-dir", metavar="DIR", help="checkout with the verified fetch endpoint")
         p.add_argument("--digest", help="full row SHA-256 from the candidate list")
         p.add_argument("--ref", help="verified item URL or qualified item")
+        p.add_argument("--bulk", action="store_true", help="preview or bind one verified cohort of uncertain rows")
+        p.add_argument("--expect", metavar="DIGEST", help="expected set digest from --bulk --dry-run")
         p.add_argument("--dry-run", action="store_true", help="validate without appending a missing item kind")
     if n == "review-round":
         p.add_argument("--selection", help=argparse.SUPPRESS)
