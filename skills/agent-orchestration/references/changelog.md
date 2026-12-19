@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.111.0
+
+- Fall back in `select --role reviewer`, `defer --role reviewer`, and `launch` across different family available now -> different model of the author's family -> author's model in a fresh context (never an implementer run), holding only when no candidate across those steps meets the reviewer tier.
+- Replace "degraded" labels on valid tier-meeting same-family fresh-context reviews with `same-family` (`same-model, fresh context` when the author's model reviews in a fresh context) and stop queueing blocking `preferred-review` follow-ups for them.
+- Key `cross_family_high_risk: true` on families available now (exposed and usable per `probe`), and add `cross_family_high_risk: "strict"` across `assets.yaml`, harness overlays, and `Review-options` to hold whenever another family is exposed even if exhausted.
+- Accept fresh-context same-model reviews in `review-round` and `land-check` while keeping self-review (implementer runs and spoofed aliases) strictly excluded.
+
 ## 0.110.1
 
 - `repo.py release --publish` now replaces a release PR in the same pass when a required check failed and the default branch has moved past the PR's base (it closes the PR, then reopens on the same cut or recuts), and opens the replacement for a closed release PR without a second rerun. A failure that persists on the same base is left to the human.
