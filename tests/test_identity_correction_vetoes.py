@@ -282,3 +282,114 @@ class CorrectionVetoes(ReceiptFixture, unittest.TestCase):
         self.assertIn("binding already recorded", self.correct("--digest", d, "--ref", mr))
         self.assertEqual(self.ledger.read_bytes(), after_write)
         self.assertEqual(correction.load_bindings(orch, str(self.ledger))[d], ("pr", GITLAB, "7"))
+
+    def test_opaque_external_local_id_matching_ref_is_rejected(self):
+        row = dict(
+            event="review-round", role="reviewer", repo="example", run_id="r1", result="findings", ref="EX-7",
+            ref_identity=dict(version=1, kind="local", namespace="example", local_id="EX-7", external="unverified"),
+        )
+        d = correction.digest(row)
+        self.assertFalse(correction.compatible(orch, row, ("pr", REMOTE, "7"), ("example", {})))
+        self.ledger.write_text(json.dumps(row) + "\n")
+        listing = self.correct("--dry-run")
+        self.assertIn("unsupported nonnumeric item ID", listing)
+        self.assertNotIn("candidate:", listing)
+        old = self.ledger.read_bytes()
+        err = self.correct("--digest", d, "--ref", REMOTE + "#7", "--dry-run", rc=1)
+        self.assertIn("unsupported nonnumeric item ID", err)
+        self.correct("--digest", d, "--ref", REMOTE + "#7", rc=1)
+        self.assertEqual(self.ledger.read_bytes(), old)
+        forged = dict(event=correction.EVENT, repo="example", row_digest=d,
+                      identity=refs.resolve_ref(orch, REMOTE + "#7", "example", [REMOTE]))
+        self.assertIsNone(correction.bindings(orch, [(0, row), (1, forged)])[d])
+
+    def test_schemeless_route_with_query_or_fragment_vetoes(self):
+        self.git("remote", "set-url", "origin", f"https://{GITLAB}.git")
+        mr, issue = f"https://{GITLAB}/-/merge_requests/7", f"https://{GITLAB}/-/issues/7"
+        for bad_ref, allow_issue in (
+            (f"{GITLAB}/-/issues/7?tab=1", True),
+            (f"{GITLAB}/-/issues/7#note-1", True),
+            ("gitlab.example/other/repo/-/issues/7?tab=1", False),
+            (f"{GITLAB}/-/issues/7/merge_requests/7?tab=1", False),
+        ):
+            with self.subTest(bad_ref=bad_ref):
+                row = self._proven_row(GITLAB, bad_ref)
+                d = correction.digest(row)
+                self.ledger.write_text(json.dumps(row) + "\n")
+                old = self.ledger.read_bytes()
+                listing = self.correct("--dry-run")
+                self.assertNotIn(mr, listing)
+                if allow_issue:
+                    self.assertIn(issue, listing)
+                else:
+                    self.assertIn("contradictory or ambiguous row identity", listing)
+                self.correct("--digest", d, "--ref", mr, "--dry-run", rc=1)
+                self.correct("--digest", d, "--ref", mr, rc=1)
+                self.assertEqual(self.ledger.read_bytes(), old)
+        self.git("remote", "set-url", "origin", f"https://{REMOTE}.git")
+        foreign = dict(event="review-round", repo="example", run_id="r1",
+                       ref="github.com/other/repo/issues/8?tab=1", ref_identity=unverified("", item="8"))
+        d = correction.digest(foreign)
+        self.ledger.write_text(json.dumps(foreign) + "\n")
+        self.correct("--digest", d, "--ref", REMOTE + "#8", "--dry-run", rc=1)
+        forged = dict(event=correction.EVENT, repo="example", row_digest=d,
+                      identity=refs.resolve_ref(orch, REMOTE + "#8", "example", [REMOTE]))
+        self.assertIsNone(correction.bindings(orch, [(0, foreign), (1, forged)])[d])
+
+    def test_truncated_flat_url_delimited_item_and_bad_tails_veto(self):
+        for tail, repo_seg, accept_12, accept_120 in (
+            ("12-files", "x" * 11, True, False),
+            ("12-gar", "x" * 13, False, False),
+            ("12-files-9", "x" * 9, False, False),
+            ("12#commen", "x" * 10, True, False),
+            ("12-fil", "x" * 13, True, False),
+            ("12", "x" * 17, True, True),
+        ):
+            remote = f"gitlab.example/team/{repo_seg}"
+            label_ref = f"https:-gitlab.example-team-{repo_seg}---merge_requests-{tail}"
+            self.assertEqual(len(label_ref), 64, label_ref)
+            self.git("remote", "set-url", "origin", f"https://{remote}.git")
+            for item_id, expected in (("12", accept_12), ("120", accept_120)):
+                with self.subTest(tail=tail, item_id=item_id):
+                    host, path = remote.split("/", 1)
+                    fact = dict(version=1, authority=host, repo_path=path, kind="unknown",
+                                item_id=item_id, proof={"fetch": remote})
+                    row = dict(event="review-round", role="reviewer", repo="example", run_id="r1",
+                               result="findings", ref=label_ref, ref_identity=fact)
+                    d = correction.digest(row)
+                    self.ledger.write_text(json.dumps(row) + "\n")
+                    old = self.ledger.read_bytes()
+                    mr_url = f"https://{remote}/-/merge_requests/{item_id}"
+                    self.assertIs(correction.compatible(orch, row, ("pr", remote, item_id), ("example", {})), expected)
+                    self.correct("--digest", d, "--ref", mr_url, "--dry-run", rc=0 if expected else 1)
+                    if not expected:
+                        self.correct("--digest", d, "--ref", mr_url, rc=1)
+                        self.assertEqual(self.ledger.read_bytes(), old)
+        gh_repo = "github.com/team/" + "x" * 39
+        gh_label = "https:-github.com-Team-" + "x" * 39 + "--"
+        self.assertEqual(len(gh_label), 64)
+        gh_row = dict(event="review-round", repo="example", run_id="r1", ref=gh_label,
+                      ref_identity=dict(version=1, authority="github.com", repo_path="team/" + "x" * 39,
+                                        kind="unknown", item_id="7", proof={"fetch": gh_repo}))
+        self.assertTrue(correction.compatible(orch, gh_row, ("pr", gh_repo, "7"), ("example", {})))
+
+    def test_whitespace_labels_and_conflicting_local_shown_ref(self):
+        self.git("remote", "set-url", "origin", f"https://{GITLAB}.git")
+        ws_issue = self._proven_row(GITLAB, " https:-gitlab.example-g-r---issues-7")
+        self.assertFalse(correction.compatible(orch, ws_issue, ("pr", GITLAB, "7"), ("example", {})))
+        self.assertTrue(correction.compatible(orch, ws_issue, ("issue", GITLAB, "7"), ("example", {})))
+        for ws_pr in (" PR-7 ", "PR-7\n"):
+            row = dict(event="review-round", repo="example", run_id="r1", ref=ws_pr)
+            self.assertFalse(correction.compatible(orch, row, ("issue", GITLAB, "7"), ("example", {})))
+            self.assertTrue(correction.compatible(orch, row, ("pr", GITLAB, "7"), ("example", {})))
+        conflict_local = dict(
+            event="review-round", repo="example", run_id="r1",
+            ref=f"https://{REMOTE}/issues/9",
+            ref_identity=dict(version=1, kind="local", namespace="example", local_id="PR-7", external="unverified"),
+        )
+        self.assertIn("conflicting route", correction.shown_ref(orch, conflict_local))
+        self.assertFalse(correction.compatible(orch, conflict_local, ("pr", REMOTE, "7"), ("example", {})))
+        conflict_repo = self._proven_row(GITLAB, "gitlab.example/other/repo/-/merge_requests/7")
+        self.ledger.write_text(json.dumps(conflict_repo) + "\n")
+        self.assertIn("contradictory or ambiguous row identity", self.correct("--dry-run"))
+

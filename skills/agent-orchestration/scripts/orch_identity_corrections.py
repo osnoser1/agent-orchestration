@@ -25,7 +25,9 @@ _FLAT_ROUTE_MARK = re.compile(rf"(?=-({_ROUTE_SEG})-(?=[^-]))", re.I)
 _FLAT_NUMERIC_TAIL = re.compile(
     r"^([1-9][0-9]*)(?:-(?:files|commits(?:-[a-fA-F0-9]+)?|changes|diffs|checks|overview))?(?:#.*)?$", re.I)
 _FLAT_NONNUMERIC_TAIL = re.compile(r"^(0[0-9]*|[A-Za-z][A-Za-z0-9_.:-]*)(?:#.*)?$")
-_SCHEMELESS_ROUTE = re.compile(rf"^([^/?#]+(?:/[^/?#]+)*?)(?:/-)?/({_ROUTE_SEG})/([^/?#]+)(?:/[^?#]*)?$", re.I)
+_SCHEMELESS_ROUTE = re.compile(
+    rf"^([^/?#]+(?:/[^/?#]+)*?)(?:/-)?/({_ROUTE_SEG})/([^/?#]+)(?:/[^?#]*)?(?:\?[^#]*)?(?:#.*)?$", re.I)
+_FLAT_NAV_WORDS = ("files", "commits", "changes", "diffs", "checks", "overview")
 _ALL_PATH_ROUTES = re.compile(rf"(?:^|/)({_ROUTE_SEG})/", re.I)
 _ANY_URL_ROUTE = re.compile(rf"/({_ROUTE_SEG})/([^/?#]+)", re.I)
 _UNVERIFIED_KEYS = frozenset(("version", "kind", "claim", "item_id", "item_kind"))
@@ -106,23 +108,37 @@ def _same_repo(core, claim, repo, project):
     return any(isinstance(name, str) and name and fold(claim) == fold(name) for name in names)
 
 
+def _valid_truncated_rest(rest):
+    if not rest:
+        return True, True
+    if rest.startswith("#"):
+        return True, False
+    if not rest.startswith("-"):
+        return False, False
+    nav = rest[1:].lower()
+    if nav.startswith("commits-"):
+        return bool(re.fullmatch(r"[0-9a-f]*", nav[8:])), False
+    return any(word.startswith(nav) for word in _FLAT_NAV_WORDS), False
+
+
 def _parse_flat_url(core, value):
     """Extract route, item, and unique split (if any) from a cleaned http(s):- label."""
     prefix = _FLAT_URL.match(value)
     truncated = len(value) >= 64
     routes = list(_FLAT_ROUTE_MARK.finditer(value, prefix.end()))
     if len(routes) != 1:
-        return dict(before="" if routes else value[prefix.end():], route=None, kind=None, item=None,
-                    split_repo=None, truncated=truncated, mixed=len(routes) > 1, nonnumeric=False, valid_tail=False)
+        return dict(before="" if routes else value[prefix.end():], route=None, kind=None, item=None, split_repo=None,
+                    truncated=truncated, item_cut=False, mixed=len(routes) > 1, nonnumeric=False, valid_tail=False)
     match = routes[0]
     route = match[1].lower()
     kind = "issue" if route == "issues" else "pr"
     before, tail = value[prefix.end():match.start()], value[match.start() + len(match[1]) + 2:]
-    item, valid_tail, nonnumeric = None, False, False
+    item, valid_tail, nonnumeric, item_cut = None, False, False, False
     if m_num := _FLAT_NUMERIC_TAIL.fullmatch(tail):
-        item, valid_tail = m_num[1], True
-    elif truncated and (m_pre := re.match(r"^([1-9][0-9]*)(?=-|#|$)", tail)):
-        item = m_pre[1]
+        item, valid_tail, item_cut = m_num[1], True, truncated and tail == m_num[1]
+    elif truncated and (m_pre := re.match(r"^([1-9][0-9]*)(.*)$", tail)):
+        valid_tail, item_cut = _valid_truncated_rest(m_pre[2])
+        item = m_pre[1] if valid_tail else None
     elif m_non := _FLAT_NONNUMERIC_TAIL.fullmatch(tail):
         item, nonnumeric = m_non[1], True
     split_repo = None
@@ -130,8 +146,8 @@ def _parse_flat_url(core, value):
         parts = before.split("-")
         if len(parts) == 3 and all(parts):
             split_repo = core._refs._claim(core, f"{prefix[1]}://{'/'.join(parts)}/{route}/{item}")[0] or None
-    return dict(before=before, route=route, kind=kind, item=item, split_repo=split_repo,
-                truncated=truncated, mixed=False, nonnumeric=nonnumeric, valid_tail=valid_tail)
+    return dict(before=before, route=route, kind=kind, item=item, split_repo=split_repo, truncated=truncated,
+                item_cut=item_cut, mixed=False, nonnumeric=nonnumeric, valid_tail=valid_tail)
 
 
 def _flat_claim(core, value):
@@ -152,11 +168,12 @@ def _observe_flat(core, state, value):
     flat = _parse_flat_url(core, value)
     state["flats"].append((value, flat))
     state["explicit_route"] |= bool(flat["route"])
-    state["invalid"] |= flat["mixed"] or (not flat["truncated"] and not flat["valid_tail"] and not flat["nonnumeric"])
+    bad_tail = (bool(flat["route"]) or not flat["truncated"]) and not flat["valid_tail"] and not flat["nonnumeric"]
+    state["invalid"] |= flat["mixed"] or bad_tail
     state["nonnumeric"] |= flat["nonnumeric"]
     if flat["kind"]:
         state["kinds"].add(flat["kind"])
-    if flat["item"] and not flat["truncated"]:
+    if flat["item"] and not flat["item_cut"]:
         state["items"].add(flat["item"])
 
 
@@ -181,6 +198,9 @@ def _observe_url(core, state, value):
 
 
 def _observe_label(core, state, value, *, from_local=False):
+    value = value.strip()
+    if not value:
+        return
     refs = core._refs
     if _FLAT_URL.match(value):
         _observe_flat(core, state, value)
@@ -191,11 +211,14 @@ def _observe_label(core, state, value, *, from_local=False):
         if value[:2].lower() == "pr":
             state["kinds"].add("pr")
     elif m := _SCHEMELESS_ROUTE.fullmatch(value):
+        path_only = value.partition("#")[0].partition("?")[0]
         state["explicit_route"] = True
-        state["invalid"] |= len(_ALL_PATH_ROUTES.findall(value)) > 1
+        state["invalid"] |= len(_ALL_PATH_ROUTES.findall(path_only)) > 1
         state["repo_claims"].append(m[1].removesuffix("/-"))
         state["kinds"].add("issue" if m[2].lower() == "issues" else "pr")
         state["items"].add(m[3])
+    elif _ALL_PATH_ROUTES.search(value.partition("#")[0].partition("?")[0]):
+        state["invalid"] = True
     elif "#" in value:
         repo_part, _, item_part = value.rpartition("#")
         if repo_part and refs._ITEM.fullmatch(item_part):
@@ -208,6 +231,20 @@ def _observe_label(core, state, value, *, from_local=False):
         state["items"].add(value)
     else:
         state["plain_labels"].append(value)
+
+
+def _conflicting_repos(core, state, project):
+    repos = {r.lower() if r.startswith("github.com/") else r for r in state["exact_repos"]}
+    if len(repos) > 1:
+        return True
+    if len(repos) == 1:
+        repo = next(iter(state["exact_repos"]))
+        fold = str.lower if repo.startswith("github.com/") else str
+        if any(c and not _same_repo(core, c, repo, project) for c in state["repo_claims"]):
+            return True
+        if any(f["split_repo"] and fold(f["split_repo"]) != fold(repo) for _, f in state["flats"]):
+            return True
+    return False
 
 
 def _inspect_row(core, row):
@@ -229,18 +266,20 @@ def _inspect_row(core, row):
             state["items"].add(fact["item_id"])
         if fact.get("item_kind") in ("pr", "issue"):
             state["kinds"].add(fact["item_kind"])
-        if claim_val := fact.get("claim"):
+        if claim_val := (fact.get("claim") or "").strip():
             if "://" in claim_val or _FLAT_URL.match(claim_val) or "#" in claim_val or _SCHEMELESS_ROUTE.fullmatch(claim_val):
                 _observe_label(core, state, claim_val)
             else:
                 state["repo_claims"].append(claim_val)
     seen = set()
-    for field, is_local in ((row.get("ref"), False), (fact.get("local_id"), fact.get("external") == "unverified")):
-        if isinstance(field, str) and field and field not in seen:
-            seen.add(field)
-            _observe_label(core, state, field, from_local=is_local)
+    for field, is_local in ((fact.get("local_id"), fact.get("external") == "unverified"), (row.get("ref"), False)):
+        if isinstance(field, str) and field:
+            key = (field.strip(), is_local)
+            if key not in seen:
+                seen.add(key)
+                _observe_label(core, state, field, from_local=is_local)
     state["nonnumeric"] |= any(not _NUMERIC.fullmatch(item) for item in state["items"])
-    state["contradictory"] = len(state["items"]) > 1 or len(state["kinds"]) > 1
+    state["contradictory"] = len(state["items"]) > 1 or len(state["kinds"]) > 1 or _conflicting_repos(core, state, row.get("repo"))
     return state
 
 
@@ -258,13 +297,16 @@ def _validate_flat_entry(raw_val, flat, key, fold, has_proven):
         if not flat["truncated"]:
             return False, "route"
         body = raw_val[_FLAT_URL.match(raw_val).end():]
-        full_prefix = expected_flat + ("--" if body.startswith(expected_flat + "--") else "")
+        full_prefix = expected_flat + ("--" if fold(body).startswith(fold(expected_flat) + "--") else "")
         return (True, "ok") if fold(full_prefix).startswith(fold(body)) else (False, "repo")
     if flat["kind"] != kind:
         return False, "route"
-    if not flat["truncated"] and (not flat["valid_tail"] or flat["item"] != item):
+    if not flat["valid_tail"]:
         return False, "item"
-    if flat["truncated"] and flat["item"] and not (item == flat["item"] or item.startswith(flat["item"])):
+    if flat["truncated"] and flat["item_cut"]:
+        if not flat["item"] or not item.startswith(flat["item"]):
+            return False, "item"
+    elif flat["item"] != item:
         return False, "item"
     prefix_body = flat["before"][:-2] if flat["before"].endswith("--") else flat["before"]
     return (True, "ok") if fold(prefix_body) == fold(expected_flat) else (False, "repo")
@@ -571,12 +613,13 @@ def shown_ref(core, row):
     refs = core._refs
     fact = core._map(row.get("ref_identity"))
     value = row.get("ref") if isinstance(row.get("ref"), str) else ""
-    if fact.get("external") == "unverified":
+    info = _inspect_row(core, row)
+    if (fact.get("external") == "unverified" and not info["contradictory"] and not info["invalid"]
+            and not any(flat["mixed"] for _, flat in info["flats"]) and not (info["kinds"] - {"pr"})):
         local = fact.get("local_id")
         return local if isinstance(local, str) and refs._SHORT.fullmatch(local) else "local label"
-    info = _inspect_row(core, row)
-    if "ref_identity" not in row and refs._SHORT.fullmatch(value):
-        return value
+    if "ref_identity" not in row and refs._SHORT.fullmatch(value.strip()):
+        return value.strip()
     name = (next(iter(info["exact_repos"])) if len(info["exact_repos"]) == 1 else
             next((c for c in info["repo_claims"] if isinstance(c, str) and (refs._REPO.fullmatch(c) or _NAME.fullmatch(c))), ""))
     item = (next(iter(info["items"])) if len(info["items"]) == 1 else
