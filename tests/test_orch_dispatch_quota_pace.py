@@ -432,7 +432,7 @@ class TestAuditBlocking(unittest.TestCase):
             self.assertNotIn("not offered", out)
             self.assertIn("[provisional] preferred ui-ux-review exhausted", out)
 
-    def test_b2_stage_high_risk_reviewer_waits_for_an_independent_model(self):
+    def test_b2_stage_high_risk_reviewer_falls_back_to_same_model_and_holds_only_when_all_tier_exhausted(self):
         with tempfile.TemporaryDirectory() as tmp:
             ap = os.path.join(tmp, "assets.yaml")
             _write(
@@ -444,8 +444,22 @@ class TestAuditBlocking(unittest.TestCase):
             )
             avail = "antigravity:gemini-4-neon,claude:claude-opus-5-5,codex:gpt-6-2-sol"
             rc, out = _run(orch.select, _sel(ap, avail, implementer="gemini-4-neon", ref="rev-high-1"))
-            self.assertEqual(rc, 4, out)
-            self.assertIn("NO REVIEWER", out)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("same-model, fresh context", out)
+            self.assertIn("dispatch reviewer antigravity/gemini-4-neon @ high", out)
+            self.assertNotIn("degrad", out.lower())
+            self.assertFalse(orch.load_file(ap).get("followups"))
+
+            _write(
+                ap,
+                "version: 1\npreferences:\n  below_tier: stage\nproviders:\n"
+                "  - id: antigravity\n    status: exhausted\n    exhausted_until: 2026-11-23T09:00:00+00:00\n"
+                "  - id: claude\n    status: exhausted\n    exhausted_until: 2026-11-23T08:00:00+00:00\n"
+                "  - id: codex\n    status: ok\n",
+            )
+            rc2, out2 = _run(orch.select, _sel(ap, avail, implementer="gemini-4-neon", ref="rev-high-1"))
+            self.assertEqual(rc2, 4, out2)
+            self.assertIn("NO REVIEWER", out2)
             self.assertEqual(orch.load_file(ap)["followups"][0]["kind"], "resume")
 
 

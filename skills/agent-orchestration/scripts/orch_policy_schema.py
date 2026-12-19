@@ -197,11 +197,15 @@ def _valid_state_prefixes(board_prefixes, value):
     return len(prefixes) == len(set(prefixes))
 
 
+def _cross_family_high_risk(value):
+    return _bool(value) or value == "strict"
+
+
 def _review_harness_scopes(value):
     return isinstance(value, dict) and all(
         isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
         and isinstance(options, dict) and set(options) == {"cross_family_high_risk"}
-        and _bool(options["cross_family_high_risk"])
+        and _cross_family_high_risk(options["cross_family_high_risk"])
         for name, options in value.items()
     )
 
@@ -281,7 +285,7 @@ def policy_bindings(core):
                            "text_only_paths": lambda v: isinstance(v, list) and all(map(_review_text_path, v)),
                            "after_cap_blocking": core._review_blocking_classes,
                            "after_cap_nonblocking": core._review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
-                           "cross_family_high_risk": _bool, "allow_authorized_exception": _bool, "by_harness": _review_harness_scopes},
+                           "cross_family_high_risk": _cross_family_high_risk, "allow_authorized_exception": _bool, "by_harness": _review_harness_scopes},
         "Refusal": {"retries": _RETRY_COUNT, "reword_first": _bool, "max_families": _POSITIVE_INT},
         "Priority": {"enabled": _bool, "default_reach": ("repo", "skill").__contains__,
                      "skill_reach": lambda v: _POSITIVE_INT(v) and v > 1,

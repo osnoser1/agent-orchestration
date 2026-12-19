@@ -48,7 +48,9 @@ def _review_identity(core, a, assets_path):
     for model in (implemented, reviewed):
         if not core.review_family(model):
             raise ValueError(f"set a non-empty family for {model['id']} in the catalog and rerun review-round")
-    if not _policy.independent(implemented, reviewed):
+    declared = {reviewed["id"], *(reviewed.get("aliases") or ())}
+    if not _policy.fresh_context_eligible(implemented, reviewed) or (
+            _policy.same_model(implemented, reviewed) and selection[1] not in declared):
         raise ValueError("run select --role reviewer with a different model and rerun review-round")
     if a.report and not _review_report(a.report):
         raise ValueError("pass the reviewer's report link with --report URL")
@@ -94,11 +96,13 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return 0
     print(f"round: {n}/{options['max_rounds']} for {ref}")
     if recorded.get("family") and recorded.get("base"):
+        same_model = recorded.get("model") and recorded.get("model") == recorded.get("implementer")
+        tag = " (same-model, fresh context)" if same_model else ""
         if core._review_discovery(a) is None:
-            print(f"review families: {recorded['author_family']} -> {recorded['family']}; run {a.run_id}")
+            print(f"review families: {recorded['author_family']} -> {recorded['family']}{tag}; run {a.run_id}")
         else:
             relation = _review_relation(recorded["author_family"], recorded["family"])
-            print(f"review relation: {relation}; run {a.run_id}")
+            print(f"review relation: {relation}{tag}; run {a.run_id}")
     _print_review_range(recorded)
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))

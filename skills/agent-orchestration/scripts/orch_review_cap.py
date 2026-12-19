@@ -79,10 +79,15 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     if policy is None:
         policy = core._project_options(root)
     options = core._review_options(assets, policy)
-    required = options["cross_family_high_risk"] and a.risk == "high"
+    required = bool(options["cross_family_high_risk"]) and a.risk == "high"
     families = core._review_families(core._exposed_review_models(catalog, assets, offers))
-    excluded, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
+    now = core.get_now(core._opt_str(a, "now"))
+    floor = core._author_reviewer_floor(catalog, assets, core._opt_str(a, "implementer"),
+                                         risk=a.risk, complexity=core._opt_str(a, "complexity"))
+    usable_families = core._review_families(core._usable_review_models(catalog, assets, offers, now, floor=floor))
+    excluded, blocked = update.exclusions(core, catalog, authors, required, options, policy, families, usable_families=usable_families)
     a.review_families = sorted(families)
+    a.usable_review_families = sorted(usable_families)
     allowed = [offer for offer in offers if not any(model["id"] in excluded or core.review_family(model) in blocked
                for model in core._exposed_review_models(catalog, assets, [offer]))]
     if not allowed:
@@ -320,7 +325,8 @@ def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, n
     else:
         check_result(core, command_args, row, decision, final, repo_dir, retry)
     if core._runs.key(row["run_id"]) in core._review_author_runs(path, row["ref"], names, aliases, strict=True,
-                                                 key=lambda label: cap_ref_key(core, label)):
+                                                 key=lambda label: cap_ref_key(core, label),
+                                                 roles=("implementer", "orchestrator")):
         command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
         raise ValueError(f"run {command} and record the independent reviewer run")
     return rounds, decision, final
@@ -438,11 +444,30 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     if not bound:
         return False
     if required is None:
-        required = options["cross_family_high_risk"] and bound.get("risk") == "high"
+        required = bool(options["cross_family_high_risk"]) and bound.get("risk") == "high"
         families = set(bound.get("review_families", ()))
+        if isinstance(bound.get("usable_review_families"), list):
+            usable_families = set(bound["usable_review_families"])
+        elif (offers := core._review_discovery(a)) is not None:
+            floor = core._author_reviewer_floor(catalog, assets, author["id"],
+                                                 risk=bound.get("risk") or "high", complexity=bound.get("complexity"))
+            usable_families = core._review_families(
+                core._usable_review_models(catalog, assets, offers, core.get_now(core._opt_str(a, "now")), floor=floor),
+            )
+        else:
+            usable_families = None
     else:
-        families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
-    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
+        offers = core._review_discovery(a)
+        families = core._review_families(core._exposed_review_models(catalog, assets, offers))
+        floor = core._author_reviewer_floor(
+            catalog, assets, author["id"],
+            risk="high" if required else (bound.get("risk") or core._opt_str(a, "risk") or "low"),
+            complexity=bound.get("complexity"),
+        )
+        usable_families = core._review_families(
+            core._usable_review_models(catalog, assets, offers, core.get_now(core._opt_str(a, "now")), floor=floor),
+        )
+    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families, usable_families=usable_families)
     return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
 
 
@@ -513,10 +538,17 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
         author = core.resolve_implementer(catalog, row["implementer"])
         if not author:
             raise ValueError(f"restore model {row['implementer']!r} in the catalog and run orch.py check")
-        families = core._review_families(core._exposed_review_models(catalog, policy.assets, core._review_discovery(a)))
-        explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        same = core._sibling_module("orch_review_policy").same_family_allowed(
-            policy.required, policy.options, explicit, families, core.review_family(author))
+        review_policy = core._sibling_module("orch_review_policy")
+        offers = core._review_discovery(a)
+        families = core._review_families(core._exposed_review_models(catalog, policy.assets, offers))
+        floor = core._author_reviewer_floor(
+            catalog, policy.assets, author["id"],
+            risk="high" if policy.required else (core._opt_str(a, "risk") or "low"),
+        )
+        usable_families = core._review_families(core._usable_review_models(catalog, policy.assets, offers, policy.now, floor=floor))
+        explicit = review_policy.explicit_cross_family(core, policy.parsed)
+        same = review_policy.same_family_allowed(
+            policy.required, policy.options, explicit, families, core.review_family(author), usable_families=usable_families)
         if core._qualifying_review([row], [row], catalog, {"model": author["id"]}, core.review_family(author),
                                    same_family_range=(base, head) if same else None):
             return row

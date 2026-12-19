@@ -83,14 +83,17 @@ class HarnessReview(ReceiptFixture, unittest.TestCase):
         return self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "high",
                         "--ref", "EX-7", "--implementer", implementer, "--available", available, "--full", rc=rc)
 
-    def test_single_family_requires_another_model_even_at_higher_effort(self):
+    def test_single_family_prefers_another_model_and_falls_back_to_same_model_fresh_context(self):
         different = self.select(self.NATIVE, "local:work-alias@medium")
-        same = self.select("local:work-alias", "local:work-alias@medium", rc=2)
+        same = self.select("local:work-alias", "local:work-alias@medium", rc=0)
         self.assertIn("dispatch reviewer peer/peer-alias @ high", different)
-        self.assertNotIn("dispatch reviewer", same)
+        self.assertIn("dispatch reviewer local/work-alias @ medium", same)
+        self.assertIn("same-model, fresh context", same)
         self.assertIn("use a fresh review context", different)
+        self.assertIn("use a fresh review context", same)
         for hidden in ("family-b", "engine-b", "degraded", "followup"):
             self.assertNotIn(hidden, different)
+            self.assertNotIn(hidden, same)
         self.assertFalse(self.assets.exists())
 
     def test_historical_implementer_names_stay_out_of_selection_output(self):

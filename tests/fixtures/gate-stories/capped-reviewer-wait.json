@@ -7,10 +7,9 @@
     {"event": "report", "run": "initial", "result": "findings", "expect": {"action": "cap"}},
     {"event": "cap", "expect": {"decision": "final-review"}},
     {"event": "follow", "command": "select", "run": "deferred",
-      "expect": {"rc": 4, "output": [
-        "note: provider exhausted: pool-b",
-        "followup recorded: [resume] EX-7 (needs T3, after 2099-01-01T00:02:00+00:00)",
-        "action: hold the review until 2099-01-01T00:02:00+00:00; follow-up recorded: schedule its wakeup"
+      "expect": {"rc": 0, "output": [
+        "[note] same-family review (same-model, fresh context): no other model meets T3; using the implementer's model in a fresh context.",
+        "action: dispatch reviewer pool-a/engine-a @ high (service_tier=default) now; use a fresh review context; bind its run with orch.py dispatch-check --final-review --ref EX-7 --selection=deferred --repo-dir checkout --catalog catalog.yaml --ledger ledger.jsonl --observed \"$DISPATCH_OBSERVATION\""
       ]}}
   ]
 }

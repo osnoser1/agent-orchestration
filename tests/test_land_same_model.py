@@ -27,7 +27,7 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
         self.review("same", "pool-c", "engine-z")
         self.assertIn("review receipt: same-family family-a -> family-a", self.land())
 
-    def test_same_model_fresh_runs_cannot_approve(self):
+    def test_same_model_fresh_runs_can_approve(self):
         self.configure_target("- Repo-name: example\n- High risk: index.txt\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
         self.scope()
@@ -37,8 +37,10 @@ class SameModelReview(ReceiptFixture, unittest.TestCase):
                               ("same-setting", "pool-a:engine-a@high")):
             with self.subTest(reviewer=reviewer):
                 self.ledger.write_text(initial)
-                self.assertIn("different model", self.record(run, self.head, reviewer=reviewer, rc=1))
-                self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=3)
+                recorded = self.record(run, self.head, reviewer=reviewer, rc=0)
+                self.assertIn("same-model, fresh context", recorded)
+                receipt = self.land("--available", "pool-a:engine-a,pool-b:engine-b", rc=0)
+                self.assertIn("review receipt: same-family (same-model, fresh context)", receipt)
 
     def test_implementer_run_cannot_be_a_fresh_review(self):
         self.configure_target("- Repo-name: example\n- High risk: index.txt\n")
@@ -221,7 +223,7 @@ class LocalReview(ReceiptFixture, unittest.TestCase):
                 catalog["models"].append(entry)
             self.catalog.write_text(json.dumps(catalog))
             self.cli("select", "--role", "reviewer", "--ref", "EX-88", "--complexity", "standard", "--risk", "low",
-                     "--implementer", "engine-a", "--available", "pool-a:engine-a", rc=2)
+                     "--implementer", "engine-a", "--available", "pool-a:unknown-model", rc=2)
             self.land("--target", self.ref, "--forge-state", str(forge), "--write-receipt", str(receipt), risk="low")
             for path in (receipt, gates, self.ledger):
                 self.assertNotIn("_review_vouched", path.read_text())

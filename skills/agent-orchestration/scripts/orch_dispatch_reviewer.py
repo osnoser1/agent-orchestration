@@ -7,13 +7,22 @@ def reviewer_tier(tier, risk):
 def _pick_reviewer(core, meet, anyc, impl_model, floor):
     """Return `(stage, candidate, below_tier)` for the first usable reviewer, or None.
 
-    Try all reviewers meeting the floor first. Below the floor, take the best score
-    from a different family if available, then from the implementer's family.
+    Preference order: different family -> different model of the author's family ->
+    the author's model in a fresh context. Try candidates meeting the floor first,
+    then below the floor.
     """
-    independent = core._sibling_module("orch_review_policy").independent
-    for stage, pool, same in ((1, meet, False), (2, meet, True), (4, anyc, False), (5, anyc, True)):
-        hit = next((c for c in pool if (core.review_family(c["model"]) == core.review_family(impl_model)) == same
-                    and independent(impl_model, c["model"])), None)
+    policy = core._sibling_module("orch_review_policy")
+    author_family = core.review_family(impl_model)
+    checks = (
+        (1, meet, lambda m: core.review_family(m) != author_family and policy.independent(impl_model, m)),
+        (2, meet, lambda m: core.review_family(m) == author_family and policy.independent(impl_model, m)),
+        (3, meet, lambda m: policy.same_model(impl_model, m)),
+        (4, anyc, lambda m: core.review_family(m) != author_family and policy.independent(impl_model, m)),
+        (5, anyc, lambda m: core.review_family(m) == author_family and policy.independent(impl_model, m)),
+        (6, anyc, lambda m: policy.same_model(impl_model, m)),
+    )
+    for stage, pool, pred in checks:
+        hit = next((c for c in pool if pred(c["model"])), None)
         if hit is not None:
             return stage, hit, hit["score"] < floor
     return None
@@ -21,31 +30,54 @@ def _pick_reviewer(core, meet, anyc, impl_model, floor):
 
 def _reviewer_why(rt, pick, impl_model, floor, native_review=False):
     stage, c, below = pick
-    if stage == 1 or native_review:
+    if stage in (1, 2, 3) or native_review:
         return None
     reasons = {
-        2: f"no different-family candidate meets {rt}; using a different model with fresh context",
         4: f"no candidate meets {rt}; using the best different-family score",
         5: f"no candidate meets {rt} and no different-family candidate is usable; using the best same-family score",
+        6: f"no candidate meets {rt} and no other model is usable; using the implementer's model in a fresh context",
     }
     return reasons[stage] + (f" (below {rt}: score {c['score']} < {floor})" if below else "")
 
 
+def _reviewer_header(rt, pick, impl_model, floor, native_review=False):
+    stage = pick[0]
+    if stage == 1:
+        return None
+    if stage == 2:
+        return "reviewer: same-family (different model, fresh context)"
+    if stage == 3:
+        return "reviewer: same-family (same-model, fresh context)"
+    why = _reviewer_why(rt, pick, impl_model, floor, native_review=native_review)
+    return f"reviewer degraded: {why} (step {stage}); state it in the report" if why else None
+
+
 def _reviewer_lines(core, rt, pick, impl_model, floor, always=False, native_review=False):
-    """Reviewer lines; the degradation note shows in compact mode only when the reviewer is the output (`always`)."""
+    """Reviewer lines; notes show in compact mode only when the reviewer is the output (`always`)."""
     stage, c, _ = pick
     labels = {
         1: "different family",
         2: "same family, different model, fresh context",
+        3: "same-model, fresh context",
         4: "different family, below tier",
         5: "same family, different model, fresh context, below tier",
+        6: "same-model, fresh context, below tier",
     }
     lines = []
     if core._FULL:
         lines.append(f"reviewer ({rt}, {labels[stage]}): {core._fmt_cand(c)}")
-    why = _reviewer_why(rt, pick, impl_model, floor, native_review=native_review)
-    if why and (always or core._FULL):
-        lines.append(f"[note] reviewer degraded: {why}. State this in the report.")
+    if always or core._FULL:
+        if stage == 2 and not native_review:
+            lines.append(f"[note] same-family review: no different-family candidate meets {rt}; using a different model with fresh context.")
+        elif stage == 3:
+            if native_review:
+                lines.append("[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.")
+            else:
+                lines.append(f"[note] same-family review (same-model, fresh context): no other model meets {rt}; using the implementer's model in a fresh context.")
+        else:
+            why = _reviewer_why(rt, pick, impl_model, floor, native_review=native_review)
+            if why:
+                lines.append(f"[note] reviewer degraded: {why}. State this in the report.")
     return lines
 
 
@@ -59,8 +91,13 @@ def print_reviewer(core, rt, pick, impl_model, floor, always=False, native_revie
 
 
 def _reviewer_action_suffix(core, pick, impl_model, native_review):
-    if core.review_family(pick[1]["model"]) != core.review_family(impl_model):
-        return "; state the reviewer degradation in the report" if not native_review and pick[0] != 1 else ""
+    stage = pick[0]
+    if stage == 1:
+        return ""
+    if stage in (2, 3):
+        return "; use a fresh review context"
+    if stage == 4:
+        return "" if native_review else "; state the reviewer degradation in the report"
     fresh = "; use a fresh review context"
     return fresh if native_review else fresh + "; state the reviewer degradation in the report"
 
@@ -110,6 +147,48 @@ def _exposed_review_models(core, catalog, assets, available):
         if model is not None:
             models.append(model)
     return models
+
+
+def _review_floors(core, assets):
+    return {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
+
+
+def _author_reviewer_floor(core, catalog, assets, author=None, *, risk="high", complexity=None):
+    floors = _review_floors(core, assets)
+    if complexity in core.TIER and risk in core.TIER[complexity]:
+        return floors[reviewer_tier(core.TIER[complexity][risk], risk)]
+    name = author.get("model") if isinstance(author, dict) else author if isinstance(author, str) else None
+    if isinstance(name, str) and (model := core.resolve_implementer(catalog, name)):
+        scores = model.get("scores") or {}
+        effort = author.get("effort") if isinstance(author, dict) else None
+        score = scores.get(effort) if isinstance(effort, str) else None
+        if not isinstance(score, (int, float)) or isinstance(score, bool):
+            emerg = core._emergency_efforts(catalog)
+            rated = [val for key, val in scores.items()
+                     if key not in emerg and isinstance(val, (int, float)) and not isinstance(val, bool)]
+            if not rated:
+                rated = [val for val in scores.values() if isinstance(val, (int, float)) and not isinstance(val, bool)]
+            score = max(rated) if rated else None
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            impl_tier = next((t for t in ("T4", "T3", "T2", "T1") if score >= floors[t]), "T1")
+            return floors[reviewer_tier(impl_tier, risk)]
+    return 0
+
+
+def _usable_review_models(core, catalog, assets, available, now, *, floor=0):
+    if available is None:
+        return None
+    floors = _review_floors(core, assets)
+    offers, _, _ = core._candidate_offers(
+        catalog=catalog, assets=assets, available=available, floor=floor,
+        floors=floors, now=now, pick_top=(floor == 0), exclude_coordinator=True,
+    )
+    if not offers and floor > 0 and core._preference(assets, "below_tier") == "proceed":
+        offers, _, _ = core._candidate_offers(
+            catalog=catalog, assets=assets, available=available, floor=0,
+            floors=floors, now=now, pick_top=True, exclude_coordinator=True,
+        )
+    return [row["model"] for row, *_ in offers]
 
 
 def _review_families(core, models):
@@ -222,7 +301,7 @@ def _eval_select_reviewer(
         reviewer_suffix = _reviewer_action_suffix(core, pick, m, native_review)
         act = f"dispatch reviewer {core._dispatch_ref(pick[1])} now{reviewer_suffix}"
         fu_suffix = ""
-        if a.risk == "high" and pick[0] != 1 and record_followups and not native_review:
+        if a.risk == "high" and pick[2] and pick[0] != 4 and record_followups and not native_review:
             needs = f"!{core.review_family(m)}/{rt}"
             shown_need = _review_need_label(core, needs, exposed)
             if ref:

@@ -6,9 +6,9 @@ For work requiring review before merge, set `PUBLISH_MODE` to `draft+hold` or `r
 
 ## Reviewer selection
 
-- Run `scripts/orch.py probe` at review start, then `orch.py select --role reviewer --implementer MODEL --ref ITEM` and follow its `action:` line. Use the canonical forge item once it exists. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence. Prefer a cross-family reviewer among capable choices.
-- Record `same-family` or `cross-family` in the receipt. A same-family selection may still fail a [repo or scoped review requirement](harness-settings.md#review-requirement) at landing.
-- **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier when available. Follow the selection action when it calls for a quota hold or a degraded review.
+- Run `scripts/orch.py probe` at review start, then `orch.py select --role reviewer --implementer MODEL --ref ITEM` and follow its `action:` line. Use the canonical forge item once it exists. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence. Preference order among tier-meeting offers: different family available now, different model of the author's family, then the author's model in a fresh context (never an implementer run).
+- Record `same-family` (with `same-model, fresh context` when the author's model reviews in a fresh context) or `cross-family` in the receipt; treat valid same-family fresh-context reviews as standard review evidence. A same-family selection may still hold under a [strict or scoped review requirement](harness-settings.md#review-requirement) at landing.
+- **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier across those three steps; `select` and `defer` hold only when no candidate meets the tier. Follow the selection `action:` line for a quota hold or a below-tier review.
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. For a quota stop, use [quota recovery](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume) with reviewer selection arguments. Pass `--paths` from the brief for `Review-skip` policy. For a refusal, follow the [failure action](supervision.md#failure-mode-retries).
 
 ## Re-reviews and evidence packs

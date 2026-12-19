@@ -62,7 +62,7 @@ class OrchContract(unittest.TestCase):
             ],
             "select": [
                 Case(sel, 5, ORCH_FINAL, last="ex39", env=env, cwd=w.dir, shows=("note: provider exhausted: ex00, ex01",),
-                     hides=("reviewer degraded",)),  # the reviewer is chosen later: its degradation belongs to that step
+                     hides=("same-family review",)),
                 Case(["select", "--role", "orchestrator", "--coordination", "2", "--available", avail, *w.common(assets)],
                      6, ORCH_FINAL, last="ex39", env=env, cwd=w.dir, shows=("orchestrator tier T3", "ladder:")),
                 Case(["select", "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--available", avail, "--implementer", "gpt-6-2-sol", *w.common(assets)],
@@ -499,7 +499,7 @@ class OrchContract(unittest.TestCase):
             Case(["defer", "--ref", "item-rev", "--role", "reviewer", "--complexity", "standard", "--risk", "medium",
                   "--available", "claude:claude-opus-5-5,claude:claude-sonnet-5-5,codex:gpt-6-2-sol",
                   "--implementer", "claude:claude-opus-5-5", *w.common(fresh_assets(rev_text))],
-                 4, ORCH_FINAL, rc=5, env=env, cwd=w.dir, shows=("[note] reviewer degraded:", "do not defer item-rev")),
+                 4, ORCH_FINAL, rc=5, env=env, cwd=w.dir, shows=("[note] same-family review:", "do not defer item-rev")),
             Case(["defer", "--ref", "item-orch", "--role", "orchestrator", "--coordination", "2",
                   "--available", avail, *w.common(assets)],
                  6, ORCH_FINAL, rc=5, last="ex39", env=env, cwd=w.dir, shows=("orchestrator tier T3", "do not defer item-orch")),
@@ -555,7 +555,7 @@ class OrchContract(unittest.TestCase):
             case(base(ui["proceed"], ui_avail, "--complexity", "standard", "--risk", "low", "--ui", "--ref", "a-ui"), 0,
                  r"^action: dispatch \S+ @ \S+ \(service_tier=default\) now; .*mark it provisional", "followup recorded: [ui-review] a-ui"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "medium", "--implementer", "gpt-6-1-terra"), 0,
-                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; use a fresh review context; state the reviewer degradation in the report", "[note] reviewer degraded"),
+                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; use a fresh review context$", "[note] same-family review"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--implementer", "gpt-6-2-sol", "--ref", "a-rev-wait"), 4,
                  r"^action: hold the review until \S+; follow-up (?:recorded|in place): schedule its wakeup$",
                  "followup recorded: [resume] a-rev-wait"),

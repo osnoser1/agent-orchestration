@@ -48,15 +48,26 @@ def followup_disposition(count, accepted, options):
             f"{destination}; add {accepted} line(s) to Accepted risk")
 
 
+def valid_cross_family_high_risk(value):
+    return isinstance(value, bool) or value == "strict"
+
+
+def explicit_cross_family(core, policy):
+    return core._map(policy.get("Review-options")).get("cross_family_high_risk") in (True, "strict")
+
+
 def _review_options(core, assets, policy):
     project = core._map(policy.get("Review-options"))
     scoped = core._map(core._map(project.get("by_harness")).get(getattr(assets, "harness", None)))
     user_scope = getattr(assets, "scoped_review_requirement", None)
-    if user_scope is False and project.get("cross_family_high_risk") is True:
+    project_req = project.get("cross_family_high_risk")
+    if user_scope is False and project_req in (True, "strict"):
         user_scope = None
+    elif user_scope is True and project_req == "strict":
+        user_scope = "strict"
     requirement = scoped.get("cross_family_high_risk", user_scope)
     global_requirement = core._process_option(project, "cross_family_high_risk",
-                                         core._preference(assets, "review.cross_family_high_risk"), False, core._BOOL)
+                                         core._preference(assets, "review.cross_family_high_risk"), False, valid_cross_family_high_risk)
     return {
         "followup_target": core._process_option(project, "followup_target", core._preference(assets, "review.followup_target"), None, valid_followup_target),
         "chain_automatic_merges": project.get("chain_automatic_merges", True),
@@ -81,9 +92,17 @@ def _review_options(core, assets, policy):
                                                       core._preference(assets, "review.allow_authorized_exception"), False, core._BOOL),
     }
 
-def same_family_allowed(required, options, explicit, families, family):
-    return not (required and (options["scoped_cross_family_requirement"] is True
-                              or (explicit and families != {family})))
+def same_family_allowed(required, options, explicit, families, family, *, usable_families=None):
+    if not required:
+        return True
+    if options["scoped_cross_family_requirement"] in (True, "strict"):
+        return False
+    if options["cross_family_high_risk"] == "strict":
+        return families == {family}
+    if explicit:
+        active = families if usable_families is None else usable_families
+        return active == {family} or (bool(families) and not (active - {family}))
+    return True
 
 
 def _review_outcome(core, record, rounds, options):
@@ -181,6 +200,18 @@ def independent(author, reviewer):
                                and not contained(author, reviewer))
 
 
+def same_model(author, reviewer):
+    family, other = review_family(author), review_family(reviewer)
+    if not family or family != other:
+        return False
+    left, right = _identity_keys(author), _identity_keys(reviewer)
+    return bool(left and right and author.get("id") == reviewer.get("id"))
+
+
+def fresh_context_eligible(author, reviewer):
+    return independent(author, reviewer) or same_model(author, reviewer)
+
+
 def auto_activating(policy):
     return {"kind": "class", "value": "auto-activating"} in policy.get("High risk", ())
 
@@ -204,8 +235,9 @@ def disqualified_runs(core, rows, catalog):
         models = catalog()
         author = core.resolve_implementer(models, row["implementer"])
         reviewer = core.resolve_implementer(models, row["model"])
-        if (not independent(author, reviewer) or
-                (review_family(author) == review_family(reviewer) and row.get("relation") != "same-family")):
+        if (not fresh_context_eligible(author, reviewer)
+                or (same_model(author, reviewer) and row["model"] != reviewer["id"])
+                or (review_family(author) == review_family(reviewer) and row.get("relation") != "same-family")):
             if isinstance(row.get("run_id"), str):
                 yield row["run_id"]
 

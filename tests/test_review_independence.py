@@ -138,7 +138,7 @@ class Identity(ReceiptFixture, unittest.TestCase):
         original = list(map(json.loads, self.ledger.read_text().splitlines()))
         for model, effort in (("vendor/ENGINE.A", "low"), ("engine-a-2026-01-14", "medium"),
                               ("engine-a-latest", "high"), ("engine-a-20260114", "xhigh"),
-                              ("engine-a", "max"), ("coordinator+pool/engine-z", "high")):
+                              ("coordinator+pool/engine-z", "high")):
             with self.subTest(model=model, effort=effort):
                 self.ledger.write_text("".join(json.dumps(row) + "\n" for row in original))
                 candidate = {"model": {"id": f"pool-a:{model}@{effort}", "family": "family-a"}, "score": 60}
@@ -232,27 +232,30 @@ class Identity(ReceiptFixture, unittest.TestCase):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.assertIn("independent", self.land(risk="low", rc=3))
 
-    def test_low_author_does_not_prompt_for_threshold_override(self):
+    def test_low_ineligible_reviewer_does_not_prompt_for_threshold_override(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         assets.write_text("providers:\n  - id: pool-a\n    status: low\n")
+        content = self.catalog.read_text().replace("    name: Engine B", "    coordinator: true\n    name: Engine B")
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
         output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
-                          "--implementer", "engine-a", "--available", "pool-a:engine-a",
+                          "--implementer", "engine-a", "--available", "pool-a:engine-b",
                           "--fail-on-low", "--full", rc=2)
         self.assertIn("no independent reviewer available", output)
-        self.assertIn("pool-a:engine-a: not independent", output)
+        self.assertIn("pool-a:engine-b: coordinator, cannot review", output)
 
-    def test_gated_author_cannot_unlock_a_review(self):
+    def test_gated_ineligible_reviewer_cannot_unlock_a_review(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        base_catalog = self.catalog.read_text().replace("    name: Engine B", "    coordinator: true\n    name: Engine B")
+        self.catalog = self.root / "catalog.yaml"
         for setting, cost in (("pay_per_use: true", "normal"), ("policy: avoid", "normal"),
                               ("policy: normal", "emergency")):
             with self.subTest(setting=setting, cost=cost):
-                if cost == "emergency":
-                    content = self.catalog.read_text().replace("cost: normal", "cost: emergency", 1)
-                    self.catalog = self.root / "catalog.yaml"
-                    self.catalog.write_text(content)
+                text = base_catalog.replace("cost: normal", "cost: emergency") if cost == "emergency" else base_catalog
+                self.catalog.write_text(text)
                 assets.write_text(f"preferences: {{pay_per_use: ask}}\nproviders:\n  - id: pool-a\n    {setting}\n")
                 output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", "low",
-                                  "--implementer", "engine-a", "--available", "pool-a:engine-a", rc=2)
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-b", rc=2)
                 self.assertIn("no independent reviewer available", output)
 
     def test_paid_independent_reviewer_remains_askable(self):
@@ -262,26 +265,32 @@ class Identity(ReceiptFixture, unittest.TestCase):
                           "--implementer", "engine-a", "--available", "pool-b:engine-b", rc=3)
         self.assertIn("action: ask the user once", output)
 
-    def test_exhausted_self_does_not_hide_paid_peer(self):
+    def test_exhausted_ineligible_reviewer_does_not_hide_paid_peer(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        content = self.catalog.read_text().replace("    name: Engine Z", "    coordinator: true\n    name: Engine Z")
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
         assets.write_text("preferences: {pay_per_use: ask}\nproviders:\n  - id: pool-a\n    status: exhausted\n"
                           "    exhausted_until: 2026-11-21T23:00:00+00:00\n  - id: pool-b\n    pay_per_use: true\n")
         for risk in ("low", "high"):
             with self.subTest(risk=risk):
                 output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", risk,
-                                  "--implementer", "engine-a", "--available", "pool-a:engine-a,pool-b:engine-b",
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-z,pool-b:engine-b",
                                   "--ref", self.ref, "--now", "2026-11-20T21:00:00Z", rc=3)
                 self.assertIn("action: ask the user once", output)
                 self.assertNotIn("followups", assets.read_text())
 
-    def test_exhausted_self_offer_never_schedules_review(self):
+    def test_exhausted_ineligible_offer_never_schedules_review(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        content = self.catalog.read_text().replace("    name: Engine Z", "    coordinator: true\n    name: Engine Z")
+        self.catalog = self.root / "catalog.yaml"
+        self.catalog.write_text(content)
         assets.write_text("providers:\n  - id: pool-a\n    status: exhausted\n"
                           "    exhausted_until: 2026-11-21T23:00:00+00:00\n")
         for risk in ("low", "high"):
             with self.subTest(risk=risk):
                 output = self.cli("select", "--role", "reviewer", "--complexity", "standard", "--risk", risk,
-                                  "--implementer", "engine-a", "--available", "pool-a:engine-a",
+                                  "--implementer", "engine-a", "--available", "pool-a:engine-z",
                                   "--ref", self.ref, "--now", "2026-11-20T21:00:00Z", rc=2)
                 self.assertIn("no independent reviewer", output)
                 self.assertNotIn("followups", assets.read_text())

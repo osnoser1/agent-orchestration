@@ -158,8 +158,8 @@ def _preferences(scope, path, issues):
         issues.append(f"{path}.preferences.review: must be a map")
         del preferences["review"]
     review = _map(preferences.get("review"))
-    if "cross_family_high_risk" in review and not isinstance(review["cross_family_high_risk"], bool):
-        issues.append(f"{path}.preferences.review.cross_family_high_risk: must be true or false")
+    if "cross_family_high_risk" in review and not (isinstance(review["cross_family_high_risk"], bool) or review["cross_family_high_risk"] == "strict"):
+        issues.append(f'{path}.preferences.review.cross_family_high_risk: must be true, false, or "strict"')
     return preferences
 
 
@@ -307,7 +307,7 @@ class HarnessAssets(dict):
         self.adapters = _adapters(scope, path, issues)
         preferences = _preferences(scope, path, issues)
         review_requirement = _map(preferences.get("review")).get("cross_family_high_risk")
-        self.scoped_review_requirement = review_requirement if isinstance(review_requirement, bool) else None
+        self.scoped_review_requirement = (review_requirement if isinstance(review_requirement, bool) or review_requirement == "strict" else None)
         if self.routines or preferences:
             self["preferences"] = _merge(_map(self.get("preferences")), _merge(self.routines, preferences))
 

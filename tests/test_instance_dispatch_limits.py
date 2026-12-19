@@ -223,8 +223,8 @@ class InstanceDispatchLimits(unittest.TestCase):
                                  available="pool-a:engine-z,pool-b:engine-z,cross:engine-b")
         self.assertEqual(rc, 0, output)
         self.assertIn("dispatch reviewer pool-b/", output)
-        self.assertIn("degraded", output)
-        self.assertIn("followup recorded: [preferred-review] next", output)
+        self.assertIn("[note] same-family review:", output)
+        self.assertNotIn("degrad", output.lower())
 
     def test_user_hold_releases_slot_and_wake_records_new_selection(self):
         self.log_select(ref="held", role="reviewer")

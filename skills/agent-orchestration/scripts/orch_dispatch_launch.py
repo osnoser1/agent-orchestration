@@ -383,14 +383,13 @@ def _finish_launch_dispatch(
         print(f"error: 1 problem(s); action: set effort_key on {prov} in assets.yaml and rerun launch")
         return 1
 
-    deg_why = (
-        core._reviewer_why(
+    deg_header = (
+        core._reviewer_header(
             offer.reviewer_tier, offer.reviewer_pick, offer.reviewer_implementer,
             floors[offer.reviewer_tier], native_review=offer.native_review,
         )
         if offer.reviewer_pick else None
     )
-    deg_header = f"reviewer degraded: {deg_why} (step {offer.reviewer_pick[0]}); state it in the report" if deg_why else None
     h_mid = core._harness_mid(cand)
     options = _t3_selection_options(
         core=core, catalog=catalog, assets=assets, provider=prov, effort_key=effort_key, effort=cand["effort"],

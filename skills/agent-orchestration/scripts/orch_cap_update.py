@@ -84,15 +84,18 @@ def authors(core, root, path, repo, ref, aliases, final, base, head, *, a=None):
     return models, author.get("model", final["implementer"])
 
 
-def exclusions(core, catalog, models, required, options, policy, families):
-    explicit = core._map(policy.get("Review-options")).get("cross_family_high_risk") is True
+def exclusions(core, catalog, models, required, options, policy, families, *, usable_families=None):
     review = core._sibling_module("orch_review_policy")
+    explicit = review.explicit_cross_family(core, policy)
     ids, author_families = set(), set()
     for name in models:
         author = core.resolve_implementer(catalog, name)
         if not author:
             raise ValueError(f"restore model {name!r} in the catalog and run orch.py check")
-        ids.update(model["id"] for model in catalog["models"] if not review.independent(author, model))
+        ids.update(model["id"] for model in catalog["models"] if not review.fresh_context_eligible(author, model))
         author_families.add(core.review_family(author))
     exposed = families if len(author_families) == 1 else families | author_families
-    return ids, {family for family in author_families if not review.same_family_allowed(required, options, explicit, exposed, family)}
+    usable = (None if usable_families is None
+              else usable_families if len(author_families) == 1 else usable_families | author_families)
+    return ids, {family for family in author_families
+                 if not review.same_family_allowed(required, options, explicit, exposed, family, usable_families=usable)}

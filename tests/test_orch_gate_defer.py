@@ -70,7 +70,7 @@ class TestDeferGate(_DeferExhaustFixture, unittest.TestCase):
         self.assertEqual(fus[0]["ref"], "PR-stage")
         self.assertEqual(fus[0]["after"], "2026-11-22T06:52:00+00:00")
 
-    def test_pattern_b_defer_reviewer_dispatches_same_family_with_degradation_note(self):
+    def test_pattern_b_defer_reviewer_dispatches_same_family_without_degradation(self):
         ap = self._write_assets(
             "version: 1\nproviders:\n"
             "  - id: claudeAgent\n    status: ok\n"
@@ -86,7 +86,8 @@ class TestDeferGate(_DeferExhaustFixture, unittest.TestCase):
             implementer="claudeAgent:claude-opus-5-5",
         )
         self.assertEqual(rc, 5, out)
-        self.assertIn("[note] reviewer degraded:", out)
+        self.assertIn("[note] same-family review:", out)
+        self.assertNotIn("degrad", out.lower())
         last = out.strip().splitlines()[-1]
         self.assertIn("claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now", last)
         self.assertIn("do not defer PR-rev", last)

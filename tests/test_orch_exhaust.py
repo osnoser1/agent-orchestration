@@ -190,11 +190,12 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
         )
         self.assertEqual(rc, 0, out)
         self.assertIn("codex: exhausted until 2026-11-22T06:50:00+00:00", out)
-        self.assertIn("[note] reviewer degraded:", out)
+        self.assertIn("[note] same-family review:", out)
+        self.assertNotIn("degrad", out.lower())
         last = out.strip().splitlines()[-1]
         self.assertEqual(
             last,
-            "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
+            "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now; use a fresh review context",
         )
 
     def test_exhaust_without_selection_args_keeps_line_and_adds_action(self):

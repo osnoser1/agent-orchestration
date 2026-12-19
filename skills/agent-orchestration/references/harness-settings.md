@@ -10,7 +10,7 @@ Use current discovery and `orch.py --harness <id> <command>` when selecting an o
 
 ## Review requirement
 
-A global `true` requires independent evidence on high-risk changes. Use a fresh context and a different model. Aliases, effort changes and the implementer's own runs under alternate repo names cannot establish independence. `select --role reviewer` prefers a different family. A repo policy `true` requires a different family when discovery exposes one and accepts a same-family review when only the author's family is exposed. A scoped `true` requires a different family in its scope. Pass current discovery to `land-check` so it can apply this rule.
+`cross_family_high_risk` accepts `false`, `true`, or `"strict"`. A global `true` requires fresh-context review evidence on high-risk changes; a fresh-context review from the author's family or model satisfies the gate, while implementer runs (including under alternate repo names) and spoofed aliases stay excluded. `select --role reviewer` applies the [reviewer preference order](review.md#reviewer-selection). A repo policy `true` requires a different family when another family is available now (exposed and usable per `probe`) and accepts a same-family fresh-context review otherwise. `"strict"` (global or repo policy) holds whenever discovery exposes another family, even if exhausted. A scoped `true` or `"strict"` requires a different family in its scope. Pass current discovery to `land-check` so it can apply this rule.
 
 Use the `select --role reviewer` action to pick the reviewer and `review-round` to record the evidence. Retain the same discovery input for `report` and `board`.
 

@@ -517,7 +517,7 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertIn("launch only resolves a dispatchable model", out2)
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "stage.payload.json")))
 
-    def test_degraded_reviewer_notes_header_and_action(self):
+    def test_same_family_reviewer_notes_header_and_action(self):
         rev_deg = (
             "version: 1\nrole: reviewer\ntitle: same-family review\nrepo: swarm-ax/agent-orchestration\nbrief: brief.md\n"
             "rubric: {size: 1, uncertainty: 1, deps: 1, consequences: 0, verification: 0, coordination: 0}\n"
@@ -526,12 +526,13 @@ class TestLaunchSpec(unittest.TestCase):
         )
         rc, out = self._launch(rev_deg, name="deg-rev.launch.yaml")
         self.assertEqual(rc, 0, out)
-        self.assertIn("no different-family candidate meets T2; using a different model with fresh context", out)
-        self.assertTrue(out.strip().splitlines()[-1].endswith("; state the reviewer degradation in the report"), out)
+        self.assertIn("[note] same-family review: no different-family candidate meets T2; using a different model with fresh context.", out)
+        self.assertTrue(out.strip().splitlines()[-1].endswith("; use a fresh review context"), out)
+        self.assertNotIn("degrad", out.lower())
         with open(os.path.join(self.tmp.name, "deg-rev.payload.json"), encoding="utf-8") as fh:
             p_deg = json.load(fh)
         h_deg = p_deg["message"].partition("\n\n")[0].splitlines()
-        self.assertTrue(any(l.startswith("reviewer degraded: ") and l.endswith("; state it in the report") for l in h_deg), h_deg)
+        self.assertIn("reviewer: same-family (different model, fresh context)", h_deg)
 
     def test_no_assets_probe_skip_probe_failure_note_unwritable_out_stale_cleanup_and_ignored_keys(self):
         spec = (

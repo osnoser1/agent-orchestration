@@ -648,8 +648,8 @@ followups:
 rc: 0
 tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
+reviewer (T4, same-model, fresh context): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
@@ -682,8 +682,8 @@ followups:
 rc: 0
 tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
+reviewer (T4, same-model, fresh context): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
@@ -716,8 +716,8 @@ followups:
 rc: 0
 tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
+reviewer (T4, same-model, fresh context): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
@@ -750,8 +750,8 @@ followups:
 rc: 0
 tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
+reviewer (T4, same-model, fresh context): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
@@ -781,6 +781,8 @@ followups:
 rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-1-terra @ none (score 30.52, policy ending)
+reviewer (T1, same-model, fresh context): codex / gpt-6-1-terra @ none (score 30.52, policy ending)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -807,6 +809,8 @@ followups:
 rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-1-terra @ none (score 30.52, policy ending)
+reviewer (T1, same-model, fresh context): codex / gpt-6-1-terra @ none (score 30.52, policy ending)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -833,6 +837,7 @@ followups:
 rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+reviewer (T3, same-model, fresh context, below tier): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -859,6 +864,8 @@ followups:
 rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+reviewer (T2, same-model, fresh context): codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -885,6 +892,8 @@ followups:
 rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+reviewer (T2, same-model, fresh context): codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -1101,7 +1110,7 @@ rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-luna @ high (score 21.43, policy ending)
 reviewer (T1, same family, different model, fresh context): codex / gpt-6-1-terra @ none (score 30.52, policy ending)
-[note] reviewer degraded: no different-family candidate meets T1; using a different model with fresh context. State this in the report.
+[note] same-family review: no different-family candidate meets T1; using a different model with fresh context.
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
@@ -1130,7 +1139,7 @@ rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-luna @ high (score 21.43, policy ending)
 reviewer (T1, same family, different model, fresh context): codex / gpt-6-1-terra @ none (score 30.52, policy ending)
-[note] reviewer degraded: no different-family candidate meets T1; using a different model with fresh context. State this in the report.
+[note] same-family review: no different-family candidate meets T1; using a different model with fresh context.
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
@@ -1188,8 +1197,8 @@ followups:
 rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
-reviewer (T2, same family, different model, fresh context, below tier): codex / gpt-6-luna @ xhigh (score 23.45, policy ending)
-[note] reviewer degraded: no candidate meets T2 and no different-family candidate is usable; using the best same-family score (below T2: score 23.45 < 40). State this in the report.
+reviewer (T2, same-model, fresh context): codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+[note] same-family review (same-model, fresh context): no other model meets T2; using the implementer's model in a fresh context.
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
@@ -1218,8 +1227,8 @@ followups:
 rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
-reviewer (T2, same family, different model, fresh context, below tier): codex / gpt-6-luna @ xhigh (score 23.45, policy ending)
-[note] reviewer degraded: no candidate meets T2 and no different-family candidate is usable; using the best same-family score (below T2: score 23.45 < 40). State this in the report.
+reviewer (T2, same-model, fresh context): codex / gpt-6-1-terra @ high (score 42.43, policy ending)
+[note] same-family review (same-model, fresh context): no other model meets T2; using the implementer's model in a fresh context.
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
@@ -1785,9 +1794,9 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): openai / gpt-6-2-sol
-  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ low (service_tier=default) now
@@ -1810,7 +1819,6 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
@@ -1834,8 +1842,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
-  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ medium (service_tier=default) now
@@ -1858,7 +1866,6 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: codex:gpt-6.2-sol: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
@@ -1882,8 +1889,6 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): openai / gpt-6-2-sol
-  note: spent:gpt-6-2-sol: not independent of the implementer
-  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
@@ -1907,8 +1912,6 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: spent:gpt-6-2-sol: not independent of the implementer
-  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
@@ -1931,8 +1934,6 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
-  note: spent:gpt-6-2-sol: not independent of the implementer
-  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
@@ -1956,8 +1957,6 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: spent:gpt-6-2-sol: not independent of the implementer
-  note: openai-api:gpt-6-2-sol: not independent of the implementer
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
@@ -1980,8 +1979,7 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: not independent of the implementer
-  note: antigravity:claude-opus-5-5: not independent of the implementer
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
@@ -2006,8 +2004,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: not independent of the implementer
-  note: antigravity:claude-opus-5-5: not independent of the implementer
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
@@ -2030,8 +2027,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: not independent of the implementer
-  note: antigravity:claude-opus-5-5: not independent of the implementer
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
@@ -2055,8 +2051,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: not independent of the implementer
-  note: antigravity:claude-opus-5-5: not independent of the implementer
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
@@ -2079,7 +2074,7 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium (service_tier=default) now
@@ -2091,8 +2086,8 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2103,10 +2098,10 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
-reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+reviewer (T4, same-model, fresh context): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2126,7 +2121,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
@@ -2138,8 +2133,8 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2150,10 +2145,10 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: not independent of the implementer
-reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
-[note] reviewer degraded: no candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+reviewer (T4, same-model, fresh context): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2173,10 +2168,10 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): google / gemini-4-neon
-  note: antigravity:gemini-4-neon: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): codex / gpt-6-2-sol @ low (score 40.55, policy ending)
 action: dispatch reviewer codex/gpt-6.2-sol @ low (service_tier=default) now
 --- quota.yaml
@@ -2187,6 +2182,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
+note: pace unavailable: claudeAgent:claude-opus-5-5
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
@@ -2198,7 +2194,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
-  note: antigravity:gemini-4-neon: not independent of the implementer
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
@@ -2220,9 +2217,9 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): google / gemini-4-neon
-  note: antigravity:gemini-4-neon: not independent of the implementer
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
 action: dispatch reviewer codex/gpt-6.2-sol @ medium (service_tier=default) now
 --- quota.yaml
@@ -2233,6 +2230,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
+note: pace unavailable: claudeAgent:claude-opus-5-5
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
@@ -2244,7 +2242,8 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
-  note: antigravity:gemini-4-neon: not independent of the implementer
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
@@ -2345,14 +2344,16 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === --harness codex select --role reviewer --complexity hard --risk medium --implementer gpt-6-2-sol@high --available codex:gpt-6-2-sol,codex:gpt-6-1-terra --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer codex/gpt-6-1-terra @ xhigh (service_tier=default) now; use a fresh review context
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
+action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now; use a fresh review context
 === --harness codex select --role reviewer --complexity hard --risk medium --implementer gpt-6-2-sol@high --available codex:gpt-6-2-sol,codex:gpt-6-1-terra --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
-  note: codex:gpt-6-2-sol: not independent of the implementer
-reviewer (T3, same family, different model, fresh context, below tier): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
-action: dispatch reviewer codex/gpt-6-1-terra @ xhigh (service_tier=default) now; use a fresh review context
+  note: codex:gpt-6-2-sol: pace unavailable
+reviewer (T3, same-model, fresh context): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
+action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now; use a fresh review context
 === select --role orchestrator --coordination 0 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 orchestrator tier T1 (>= 20; coordination 0)
@@ -3387,6 +3388,8 @@ action: dispatch codex/gpt-6-2-sol @ max (service_tier=fast, quota_multiplier=2.
 rc: 0
 tier T4 (>= 57)
 implementer: codex / gpt-6-2-sol @ max (score 57.26, policy normal)
+reviewer (T4, same-model, fresh context): codex / gpt-6-2-sol @ max (score 57.26, policy normal)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
   note: codex:gpt-6-2-sol: pace unavailable
   note: codex:gpt-6-2-astra: unrated -> research once (references/research-unrated.md)
 action: dispatch codex/gpt-6-2-sol @ max (service_tier=fast, quota_multiplier=2.5) now; choose the reviewer when its step starts
@@ -3468,6 +3471,8 @@ providers:
 rc: 0
 tier T3 (>= 50)
 implementer: subscription-b / claude-opus-5-5 @ high (score 51.84, policy spend-first)
+reviewer (T3, same-model, fresh context): subscription-b / claude-opus-5-5 @ high (score 51.84, policy spend-first)
+[note] same-family review (same-model, fresh context): using the implementer's model in a fresh context.
   note: provider-a:claude-opus-5-5: over pace: 43% used, 12% of 7d elapsed
   note: subscription-b:claude-opus-5-5: previous exhaustion expired -> treating provider as ok
 action: dispatch subscription-b/claude-opus-5-5 @ high (service_tier=default) now; choose the reviewer when its step starts

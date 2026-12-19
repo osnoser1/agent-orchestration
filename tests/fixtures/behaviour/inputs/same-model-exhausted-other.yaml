@@ -1,0 +1,10 @@
+version: 1
+preferences:
+  below_tier: stage
+  review: {cross_family_high_risk: true}
+providers:
+  - id: pool-a
+    status: ok
+  - id: pool-b
+    status: exhausted
+    exhausted_until: 2026-11-21T01:00:00+00:00
