@@ -149,13 +149,45 @@ def _exposed_review_models(core, catalog, assets, available):
     return models
 
 
-def _usable_review_models(core, catalog, assets, available, now):
+def _review_floors(core, assets):
+    return {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
+
+
+def _author_reviewer_floor(core, catalog, assets, author=None, *, risk="high", complexity=None):
+    floors = _review_floors(core, assets)
+    if complexity in core.TIER and risk in core.TIER[complexity]:
+        return floors[reviewer_tier(core.TIER[complexity][risk], risk)]
+    name = author.get("model") if isinstance(author, dict) else author if isinstance(author, str) else None
+    if isinstance(name, str) and (model := core.resolve_implementer(catalog, name)):
+        scores = model.get("scores") or {}
+        effort = author.get("effort") if isinstance(author, dict) else None
+        score = scores.get(effort) if isinstance(effort, str) else None
+        if not isinstance(score, (int, float)) or isinstance(score, bool):
+            emerg = core._emergency_efforts(catalog)
+            rated = [val for key, val in scores.items()
+                     if key not in emerg and isinstance(val, (int, float)) and not isinstance(val, bool)]
+            if not rated:
+                rated = [val for val in scores.values() if isinstance(val, (int, float)) and not isinstance(val, bool)]
+            score = max(rated) if rated else None
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            impl_tier = next((t for t in ("T4", "T3", "T2", "T1") if score >= floors[t]), "T1")
+            return floors[reviewer_tier(impl_tier, risk)]
+    return 0
+
+
+def _usable_review_models(core, catalog, assets, available, now, *, floor=0):
     if available is None:
         return None
+    floors = _review_floors(core, assets)
     offers, _, _ = core._candidate_offers(
-        catalog=catalog, assets=assets, available=available, floor=0,
-        floors=core.FLOORS, now=now, pick_top=True, exclude_coordinator=True,
+        catalog=catalog, assets=assets, available=available, floor=floor,
+        floors=floors, now=now, pick_top=(floor == 0), exclude_coordinator=True,
     )
+    if not offers and floor > 0 and core._preference(assets, "below_tier") == "proceed":
+        offers, _, _ = core._candidate_offers(
+            catalog=catalog, assets=assets, available=available, floor=0,
+            floors=floors, now=now, pick_top=True, exclude_coordinator=True,
+        )
     return [row["model"] for row, *_ in offers]
 
 
@@ -269,7 +301,7 @@ def _eval_select_reviewer(
         reviewer_suffix = _reviewer_action_suffix(core, pick, m, native_review)
         act = f"dispatch reviewer {core._dispatch_ref(pick[1])} now{reviewer_suffix}"
         fu_suffix = ""
-        if a.risk == "high" and pick[2] and record_followups and not native_review:
+        if a.risk == "high" and pick[2] and pick[0] != 4 and record_followups and not native_review:
             needs = f"!{core.review_family(m)}/{rt}"
             shown_need = _review_need_label(core, needs, exposed)
             if ref:

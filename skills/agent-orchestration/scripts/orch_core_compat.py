@@ -546,6 +546,7 @@ _EXPORTS = (
         'choose_reviewer',
         '_review_discovery',
         '_exposed_review_models',
+        '_author_reviewer_floor',
         '_usable_review_models',
         '_eval_select_reviewer',
     )),

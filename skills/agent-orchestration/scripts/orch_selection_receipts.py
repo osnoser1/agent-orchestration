@@ -89,6 +89,8 @@ def receipt_row(core, a, assets, now, repo, result, run_id, rubric):
     }
     if core._opt_bool(a, "final_review") and core._opt_str(a, "base") and core._opt_str(a, "head"):
         row.update(base=a.base, head=a.head, review_families=getattr(a, "review_families", []))
+        if hasattr(a, "usable_review_families"):
+            row["usable_review_families"] = a.usable_review_families
         if cycle := core._opt_str(a, "review_cycle"):
             row["cycle"] = cycle
     if surface_rule := core._opt_str(a, "surface_rule"):

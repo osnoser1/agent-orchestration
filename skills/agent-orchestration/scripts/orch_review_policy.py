@@ -61,8 +61,10 @@ def _review_options(core, assets, policy):
     scoped = core._map(core._map(project.get("by_harness")).get(getattr(assets, "harness", None)))
     user_scope = getattr(assets, "scoped_review_requirement", None)
     project_req = project.get("cross_family_high_risk")
-    if (user_scope is False and project_req in (True, "strict")) or (user_scope is True and project_req == "strict"):
+    if user_scope is False and project_req in (True, "strict"):
         user_scope = None
+    elif user_scope is True and project_req == "strict":
+        user_scope = "strict"
     requirement = scoped.get("cross_family_high_risk", user_scope)
     global_requirement = core._process_option(project, "cross_family_high_risk",
                                          core._preference(assets, "review.cross_family_high_risk"), False, valid_cross_family_high_risk)

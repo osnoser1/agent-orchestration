@@ -401,7 +401,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         review_policy = core._sibling_module("orch_review_policy")
         models = model_catalog()
         exposed = core._exposed_review_models(models, policy.assets, available)
-        usable = core._usable_review_models(models, policy.assets, available, policy.now)
+        author = author_for(a.base, a.head) if core._opt_str(a, "base") and core._opt_str(a, "head") else None
+        floor = core._author_reviewer_floor(models, policy.assets, author, risk="high" if policy.required else a.risk)
+        usable = core._usable_review_models(models, policy.assets, available, policy.now, floor=floor)
         explicit = review_policy.explicit_cross_family(core, policy.parsed)
         return review_policy.same_family_allowed(
             policy.required, options, explicit, core._review_families(exposed), family,
@@ -434,10 +436,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
             implementer_runs = core._review_author_runs(
                 policy.ledger_path, ref, policy.names, policy.aliases, key=author_key, strict=strict,
+                roles=("implementer", "orchestrator"),
             )
-            range_author_runs = implementer_runs | core._review_author_runs(
-                policy.ledger_path, ref, policy.names, policy.aliases, key=author_key, strict=strict, roles=("orchestrator",),
-            )
+            range_author_runs = implementer_runs
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
             invalid_runs = core._sibling_module("orch_review_policy").disqualified_runs(core, rows, model_catalog)
@@ -520,17 +521,27 @@ def _landing_review_approval(
             core.load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []})
         review_policy = core._sibling_module("orch_review_policy")
         families = core._review_families(core._exposed_review_models(catalog, assets, available))
-        usable_families = core._review_families(core._usable_review_models(catalog, assets, available, policy.now))
         single_family = next(iter(families)) if len(families) == 1 else None
         explicit_cross_family = review_policy.explicit_cross_family(core, policy.parsed)
         same_family_scoped_allowed = not (required and policy.options["scoped_cross_family_requirement"] in (True, "strict"))
+        usable_by_author = {}
+
+        def _usable_for_row(row):
+            implementer = row.get("implementer")
+            if implementer not in usable_by_author:
+                floor = core._author_reviewer_floor(catalog, assets, implementer, risk="high" if required else a.risk)
+                usable_by_author[implementer] = core._review_families(
+                    core._usable_review_models(catalog, assets, available, policy.now, floor=floor),
+                )
+            return usable_by_author[implementer]
+
         attested = {
             id(row): accepted for row in ready
             if (accepted := _valid_attestation(
                 core, a, policy.attestation, signal, policy.parsed, assets, catalog, ap, policy.repo, row,
                 evidence.head, item=item, same_family=(row.get("author_family") if review_policy.same_family_allowed(
                     required, policy.options, explicit_cross_family, families, row.get("author_family"),
-                    usable_families=usable_families,
+                    usable_families=_usable_for_row(row),
                 ) else None),
             ))
         }
@@ -637,7 +648,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
     now = now if now is not None else core.get_now(core._opt_str(a, "now"))
-    usable_families = core._review_families(core._usable_review_models(catalog, assets, available, now))
+    floor = core._author_reviewer_floor(catalog, assets, author, risk="high" if required else a.risk)
+    usable_families = core._review_families(core._usable_review_models(catalog, assets, available, now, floor=floor))
     only_author_family = families == {author_family}
     review_policy = core._sibling_module("orch_review_policy")
     allow_same_family = review_policy.same_family_allowed(

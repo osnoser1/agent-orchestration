@@ -15,7 +15,9 @@ def _range_same_family_allowed(core, command_args, options, catalog):
             families = core._review_families(core._exposed_review_models(catalog(), assets, available))
         else:
             now = core.get_now(core._opt_str(command_args, "now"))
-            families = core._review_families(core._usable_review_models(catalog(), assets, available, now))
+            models = catalog()
+            floor = core._author_reviewer_floor(models, assets, core._opt_str(command_args, "implementer"), risk="high")
+            families = core._review_families(core._usable_review_models(models, assets, available, now, floor=floor))
         return not (families - {family})
 
     return allowed

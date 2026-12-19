@@ -1,6 +1,7 @@
 """Regression suite for #1100: same-family fresh-context review fallback, wording, strict mode, and same-model rounds."""
 
 import json
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -174,6 +175,27 @@ class Issue1100SelectionAndWording(unittest.TestCase):
         bad = self.cli("check", rc=1)
         self.assertIn("cross_family_high_risk", bad)
 
+    def test_nit3_stage4_below_tier_cross_family_records_no_cross_family_followup(self):
+        self.assets.write_text(
+            "version: 1\n"
+            "preferences:\n  below_tier: proceed\n"
+            "providers:\n"
+            "  - id: claudeAgent\n    status: exhausted\n    exhausted_until: 2026-11-21T02:00:00+00:00\n"
+            "  - id: antigravity\n    status: ok\n",
+            encoding="utf-8",
+        )
+        out = self.cli(
+            "select", "--role", "reviewer", "--ref", "PR-1100",
+            "--complexity", "hard", "--risk", "high",
+            "--implementer", "claudeAgent:claude-opus-5-5",
+            "--available", "claudeAgent:claude-opus-5-5,antigravity:gemini-3-8-flash",
+            "--full",
+            rc=0,
+        )
+        self.assertIn("dispatch reviewer antigravity/gemini-3-8-flash", out)
+        self.assertNotIn("followup recorded: [preferred-review]", out)
+        self.assertNotIn("cross-family re-review follow-up was recorded", out)
+
 
 class Issue1100ReviewRoundAndLandCheck(ReceiptFixture, unittest.TestCase):
     NOW = "2026-11-20T21:00:00Z"
@@ -316,6 +338,153 @@ class Issue1100ReviewRoundAndLandCheck(ReceiptFixture, unittest.TestCase):
         land_out = self.land("--available", avail, "--now", self.NOW)
         self.assertIn("review receipt: same-family (same-model, fresh context)", land_out)
         self.assertIn("action: land now", land_out)
+
+    def test_r1_finding1_repo_strict_preserves_harness_scoped_true_on_single_family(self):
+        self._write_exhausted_other_family_assets(harness_pref=True)
+        for project_val in (True, "strict"):
+            with self.subTest(project_val=project_val):
+                self.configure_target(f'- Repo-name: example\n- Review-options: {{"cross_family_high_risk": {json.dumps(project_val)}}}\n')
+                if self.ledger.exists():
+                    self.ledger.unlink()
+                self.scope()
+                self.record("fresh-same-model", self.head, reviewer="pool-a:engine-a@high")
+                held = self.cli(
+                    "--harness", "t3", "land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
+                    "--base", self.base, "--head", self.head,
+                    "--available", "pool-a:engine-a", "--now", self.NOW,
+                    rc=3,
+                )
+                self.assertIn("defer this land until discovery exposes another family", held)
+
+    def test_r1_finding2_and_nit2_below_tier_other_family_and_tier_floor_override(self):
+        self.catalog = Path(CATALOG_PATH)
+        self.configure_target('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true}\n')
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "version: 1\n"
+            "preferences:\n  below_tier: stage\n"
+            "providers:\n"
+            "  - id: claudeAgent\n    status: ok\n"
+            "  - id: antigravity\n    status: ok\n"
+            "  - id: codex\n    status: ok\n",
+            encoding="utf-8",
+        )
+        avail = "claudeAgent:claude-opus-5-5,antigravity:gemini-3-8-flash"
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.base, "--ref", self.ref,
+                 "--author", "claudeAgent:claude-opus-5-5@xhigh", "--author-role", "implementer")
+        sel = self.cli(
+            "select", "--role", "reviewer", "--ref", self.ref,
+            "--complexity", "hard", "--risk", "high",
+            "--implementer", "claudeAgent:claude-opus-5-5",
+            "--available", avail, "--now", self.NOW,
+        )
+        self.assertIn("dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh", sel)
+        self.cli(
+            "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+            "--run-id", "fresh-opus", "--result", "clean", "--evidence", "tests:passed",
+            "--implementer", "claude-opus-5-5", "--reviewer", "claudeAgent:claude-opus-5-5@xhigh",
+            "--base", self.base, "--head", self.head, "--available", avail, "--now", self.NOW,
+        )
+        land_out = self.land("--available", avail, "--now", self.NOW)
+        self.assertIn("action: land now", land_out)
+
+        sol_avail = "claudeAgent:claude-opus-5-5,codex:gpt-6-2-sol"
+        self.assertIn("action: land now", self.land("--available", sol_avail, "--now", self.NOW))
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "version: 1\n"
+            "preferences:\n"
+            "  below_tier: stage\n"
+            "  tier_floors:\n    T4: 55\n"
+            "providers:\n"
+            "  - id: claudeAgent\n    status: ok\n"
+            "  - id: codex\n    status: ok\n",
+            encoding="utf-8",
+        )
+        held = self.land("--available", sol_avail, "--now", self.NOW, rc=3)
+        self.assertIn("record a cross-family review", held)
+
+    def test_r1_finding3_post_cap_rebased_final_review_with_exhausted_other_family(self):
+        self.catalog = Path(CATALOG_PATH)
+        self.configure_target('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true}\n')
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "version: 1\n"
+            "preferences:\n"
+            "  below_tier: stage\n"
+            "  review:\n    max_rounds: 1\n"
+            "providers:\n"
+            "  - id: claudeAgent\n    status: ok\n"
+            "  - id: codex\n    status: exhausted\n    exhausted_until: 2026-11-21T01:00:00+00:00\n",
+            encoding="utf-8",
+        )
+        avail = "claudeAgent:claude-opus-5-5,codex:gpt-6-2-sol"
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.base, "--ref", self.ref,
+                 "--author", "claudeAgent:claude-opus-5-5@xhigh", "--author-role", "implementer")
+        self.cli(
+            "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+            "--run-id", "round-1", "--result", "findings", "--evidence", "tests:passed",
+            "--implementer", "claude-opus-5-5", "--reviewer", "claudeAgent:claude-opus-5-5@xhigh",
+            "--base", self.base, "--head", self.head, "--available", avail, "--now", self.NOW,
+        )
+        self.cli("review-round", "--cap", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--base", self.base, "--head", self.head, "--now", self.NOW)
+        self.cli("dispatch-check", "--final-review", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--role", "reviewer", "--expected", "claudeAgent:claude-opus-5-5@xhigh", "--worker-run", "final-1",
+                 "--now", self.NOW)
+        self.cli(
+            "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+            "--run-id", "final-1", "--result", "clean", "--evidence", "tests:passed",
+            "--implementer", "claude-opus-5-5", "--reviewer", "claudeAgent:claude-opus-5-5@xhigh",
+            "--base", self.base, "--head", self.head, "--available", avail, "--now", self.NOW,
+        )
+        old_head = self.head
+        self.git("checkout", "--detach", self.base)
+        (self.checkout / "upstream.txt").write_text("upstream\n", encoding="utf-8")
+        self.git("add", "upstream.txt")
+        self.git("commit", "-m", "Upstream move")
+        new_base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", new_base)
+        self.git("checkout", "--detach", old_head)
+        self.git("rebase", "--onto", new_base, self.base)
+        new_head = self.git("rev-parse", "HEAD")
+        self.base, self.head = new_base, new_head
+        self.range = ["--base", self.base, "--head", self.head]
+
+        action = self.land("--available", avail, "--now", self.NOW, rc=3).splitlines()[-1]
+        commands = [shlex.split(part.removeprefix("run orch.py ")) for part in action.split("; ")
+                    if part.startswith("run orch.py ")]
+        self.assertEqual([cmd[0] for cmd in commands], ["select", "dispatch-check", "review-round", "land-check"], action)
+        select_cmd, dispatch_cmd, review_cmd, land_cmd = commands
+        sel_out = self.cli(*select_cmd, "--now", self.NOW)
+        self.assertIn("dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh", sel_out)
+        obs = dict(run="rebased-final-2", provider="claudeAgent", model="claude-opus-5-5", effort="xhigh", service_tier="default")
+        (self.root / dispatch_cmd[dispatch_cmd.index("--observed") + 1]).write_text(json.dumps(obs))
+        self.cli(*dispatch_cmd, "--now", self.NOW)
+        (self.root / review_cmd[review_cmd.index("--from-report") + 1]).write_text("VERDICT: clean\n")
+        rec_out = self.cli(*review_cmd, "--available", avail, "--now", self.NOW)
+        self.assertIn("action: review complete", rec_out)
+        land_out = self.cli(*land_cmd, "--now", self.NOW)
+        self.assertIn("action: land now", land_out)
+
+        self.configure_target('- Repo-name: example\n- Review-options: {"cross_family_high_risk": "strict"}\n')
+        self.cli(*land_cmd, "--now", self.NOW, rc=3)
+
+    def test_r1_finding4_orchestrator_authored_run_id_stays_excluded_from_self_review(self):
+        self.configure_target('- Repo-name: example\n- Review-options: {"cross_family_high_risk": true}\n')
+        self._write_exhausted_other_family_assets()
+        self.scope()
+        self.cli(
+            "select", "--role", "orchestrator", "--coordination", "1", "--run-id", "sel-orch",
+            "--ref", self.ref, "--repo-dir", str(self.checkout),
+            "--available", "pool-a:engine-a,pool-b:engine-b", "--now", self.NOW,
+        )
+        obs = dict(run="orch-run-1", provider="pool-a", model="engine-a", effort="high", service_tier="default")
+        (self.root / "orch-obs.json").write_text(json.dumps(obs), encoding="utf-8")
+        self.cli(
+            "dispatch-check", "--ref", self.ref, "--repo-dir", str(self.checkout),
+            "--selection", "sel-orch", "--observed", "orch-obs.json", "--now", self.NOW,
+        )
+        self.record("orch-run-1", self.head, reviewer="pool-a:engine-a@high")
+        self.land("--available", "pool-a:engine-a,pool-b:engine-b", "--now", self.NOW, rc=3)
+        self.land("--available", "pool-a:engine-a,pool-b:engine-b", "--now", self.NOW, risk="low", rc=3)
 
 
 if __name__ == "__main__":
