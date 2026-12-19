@@ -346,10 +346,12 @@ class Change:
 
     @cached_property
     def corrections(self):
-        path = self.core._opt_str(self.args, "ledger") or self.core.def_ledger(
-            self.core._opt_str(self.args, "assets") or self.core.def_assets())
+        assets_path = self.core._opt_str(self.args, "assets") or self.core.def_assets()
+        path = self.core._opt_str(self.args, "ledger") or self.core.def_ledger(assets_path)
         try:
-            return self.core._sibling_module("orch_identity_corrections").load_bindings(self.core, path)
+            aliases = self.core._repo_aliases(self.core._assets_at(assets_path))
+            return self.core._sibling_module("orch_identity_corrections").load_bindings(
+                self.core, path, aliases=aliases)
         except (OSError, ValueError, RecursionError):
             return {}
 

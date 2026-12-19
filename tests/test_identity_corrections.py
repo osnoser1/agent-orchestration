@@ -49,7 +49,8 @@ class Corrections(ReceiptFixture, unittest.TestCase):
 
     def test_hash_labels_must_name_the_bound_repository(self):
         team = ("pr", REMOTE, "8")
-        for ref in ("github.com-me-example#8", "gitlab.com-team-example#8", "me-example#8", "other#8"):
+        for ref in ("github.com-me-example#8", "gitlab.com-team-example#8", "me-example#8", "other#8",
+                    "example-#8", "team-example-#8", "exam#8", "team#8"):
             row = dict(event="review-round", role="reviewer", repo="example", run_id="old", result="clean", ref=ref)
             with self.subTest(ref=ref):
                 self.assertFalse(correction.compatible(orch, row, team, ("example", {})))
@@ -63,6 +64,12 @@ class Corrections(ReceiptFixture, unittest.TestCase):
             row = dict(event="review-round", repo="example", ref=ref)
             with self.subTest(ref=ref):
                 self.assertTrue(correction.compatible(orch, row, team, ("example", {})))
+        gitlab = ("pr", "gitlab.example/team/example", "8")
+        for ref, ok in (("gitlab.example-team-example#8", True), ("team-example#8", True), ("example#8", True),
+                        ("Team-Example#8", False), ("Example#8", False), ("example-#8", False)):
+            row = dict(event="review-round", repo="example", ref=ref)
+            with self.subTest(gitlab_ref=ref):
+                self.assertIs(correction.compatible(orch, row, gitlab, ("example", {})), ok)
 
     def test_fork_listing_offers_only_the_named_repository(self):
         self.git("remote", "add", "fork", f"https://{FORK}.git")
@@ -78,7 +85,7 @@ class Corrections(ReceiptFixture, unittest.TestCase):
         for repo in ("git.example.com/example", "localhost/example", "host.example:8443/example"):
             key = ("pr", repo, "8")
             flat = repo.replace("/", "-")
-            for ref, expected in (("example#8", True), (flat + "#8", True), ("example-#8", True),
+            for ref, expected in (("example#8", True), (flat + "#8", True), ("example-#8", False),
                                   ("other#8", False), ("other-example#8", False), ("PR-8", True)):
                 row = dict(event="review-round", repo="example", ref=ref)
                 with self.subTest(repo=repo, ref=ref):
