@@ -1,0 +1,24 @@
+{"base":"7e79b4e77960ebb831735f9f87330d6c7dc44a30",
+ "columns":["rc","action","countBefore","delta","calls?","receipt?"],
+ "actions":[
+  "action: ask the owner to decide whether to map other to checkout in preferences.ledger.repo_aliases",
+  "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection r3 ...",
+  "action: land now",
+  "action: review complete"
+],
+ "cases":{
+  "D_lineageL": [3, 0, 1, 2],
+  "D_lineageR": [0, 3, 0, 1],
+  "D_lineageS": [0, 1, 0, 1],
+  "D_max3L": [0, 2, 1, 0],
+  "D_max3R": [0, 3, 0, 1],
+  "D_max3S": [0, 1, 0, 1],
+  "D_prefixa": [0, 1, 0, 1],
+  "D_prefixb": [0, 1, 0, 1],
+  "P_declaredL": [0, 2, 1, 0],
+  "P_declaredR": [0, 3, 0, 1],
+  "P_declaredS": [0, 1, 0, 1],
+  "P_independentL": [0, 2, 1, 0],
+  "P_independentR": [0, 3, 0, 1],
+  "P_independentS": [0, 1, 0, 1]
+ }}

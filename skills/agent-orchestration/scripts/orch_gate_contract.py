@@ -64,6 +64,54 @@ class _Record:
 
 
 @dataclass(frozen=True, slots=True)
+class Source(_Record):
+    shape: IdentityValue
+    position: int | None = None
+    digest: IdentityValue | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Valid(_Record):
+    value: IdentityValue
+    source: Source
+
+
+class DerivationFailure(Enum):
+    MISSING = auto()
+    MALFORMED = auto()
+    TRUNCATED = auto()
+    UNVERIFIED = auto()
+    AMBIGUOUS = auto()
+    CONTRADICTORY = auto()
+    INAPPLICABLE = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class Failed(_Record):
+    code: DerivationFailure
+    source: Source
+    safe_hint: IdentityValue | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Derivation(_Record):
+    project: Valid | Failed
+    namespace: Valid | Failed
+    authority: Valid | Failed
+    path: Valid | Failed
+    item: Valid | Failed
+    kind: Valid | Failed
+    route: Valid | Failed
+    witnesses: tuple[Valid, ...]
+
+    @property
+    def complete(self):
+        location = (self.namespace,) if isinstance(self.kind, Valid) and self.kind.value == "local" else (
+            self.authority, self.path)
+        return all(isinstance(field, Valid) for field in (self.project, self.item, self.kind, *location))
+
+
+@dataclass(frozen=True, slots=True)
 class Row(_Record):
     project: ProjectLabel | None
     keys: tuple[IdentityValue, ...]
@@ -78,6 +126,7 @@ class Row(_Record):
     kind_verified: bool = False
     on_lineage: bool | None = None
     verified_aliases: tuple[ProjectLabel, ...] = ()
+    derivation: Derivation | None = None
 
 
 @dataclass(frozen=True, slots=True)

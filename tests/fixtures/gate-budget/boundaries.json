@@ -1,0 +1,30 @@
+{"base":"7e79b4e77960ebb831735f9f87330d6c7dc44a30",
+ "columns":["rc","action","countBefore","delta","calls?","receipt?"],
+ "actions":[
+  "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now; bind its run with orch.py dispatch-check --selection r3 ...",
+  "action: hold landing; record a full review of 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637",
+  "action: hold landing; record a full review of fac82f5178d69cbff5d7b126d23aed4cc389f0b2..55575566e0fa49798859754afd4abe823ef4d36c",
+  "action: land now",
+  "action: review cap has not been reached (0/1); run orch.py select --role reviewer --ref 'forge.example-test-checkout#41' --repo checkout --repo-dir checkout --catalog catalog.yaml --ledger ledger.jsonl --implementer \"$IMPLEMENTER\" --available \"$AVAILABLE_MODELS\" --complexity \"$TASK_COMPLEXITY\" --risk \"$REVIEW_RISK\"",
+  "action: review complete",
+  "action: run orch.py land-check --repo <ws>/wt-abc --ref 'forge.example/test/checkout#41' --risk low --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml to verify landing",
+  "action: run orch.py land-check --repo <ws>/wt-abc --ref EX-7 --risk low --available pool-a:engine-a,pool-b:engine-b --ledger ledger.jsonl --catalog catalog.yaml to verify landing"
+],
+ "cases":{
+  "D_lostC": [3, 4, 0, 0],
+  "D_lostL": [3, 1, 0, 2],
+  "D_lostS": [0, 0, 0, 1],
+  "Dp_explicit": [0, 3, 1, 0],
+  "Dp_manual": [0, 3, 1, 0],
+  "Dp_plan": [0, 6, 1, 0],
+  "M_childAfter": [0, 3, 1, 1],
+  "M_childBefore": [3, 2, 0, 2],
+  "M_childReview": [0, 5, 0, 1],
+  "M_childSelect": [0, 0, 0, 1],
+  "Mp_explicit": [0, 3, 1, 0],
+  "Mp_manual": [0, 3, 1, 0],
+  "Mp_plan": [0, 6, 1, 0],
+  "Pp_explicit": [0, 3, 1, 0],
+  "Pp_manual": [0, 3, 1, 0],
+  "Pp_plan": [0, 7, 1, 0]
+ }}

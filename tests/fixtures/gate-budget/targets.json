@@ -1,0 +1,16 @@
+{"base":"7e79b4e77960ebb831735f9f87330d6c7dc44a30",
+ "columns":["rc","action","countBefore","delta","calls?","receipt?"],
+ "actions":[
+  "action: hold landing; make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs",
+  "action: hold landing; record a full review of 20a03d1ba5ac2a6c40aa008cc652886c83b8d947..058a92f1fa7547f0c2c8ff070c816584db3707a7 for ledger repository checkout; if already recorded under another name, ask the owner to decide whether to map that name to checkout in preferences.ledger.repo_aliases"
+],
+ "cases":{
+  "M_bitbucket": [3, 1, 1, 2, ["candidates: https://bitbucket.org/team/checkout/-/merge_requests/41, https://bitbucket.org/team/checkout/-/issues/41; retry: orch.py land-check --repo checkout --ref 'bitbucket.org/team/checkout#41' --target https://bitbucket.org/team/checkout/-/merge_requests/41 --full or orch.py land-check --repo checkout --ref 'bitbucket.org/team/checkout#41' --target https://bitbucket.org/team/checkout/-/issues/41 --full"], [], false],
+  "M_exact": [3, 1, 0, 2, [], ["read"], false],
+  "M_ghe": [3, 1, 1, 2, ["candidates: https://ghe.example/team/checkout/-/merge_requests/41, https://ghe.example/team/checkout/-/issues/41; retry: orch.py land-check --repo checkout --ref 'ghe.example/team/checkout#41' --target https://ghe.example/team/checkout/-/merge_requests/41 --full or orch.py land-check --repo checkout --ref 'ghe.example/team/checkout#41' --target https://ghe.example/team/checkout/-/issues/41 --full"], [], false],
+  "M_gitea": [3, 1, 1, 2, ["candidates: https://gitea.example/team/checkout/-/merge_requests/41, https://gitea.example/team/checkout/-/issues/41; retry: orch.py land-check --repo checkout --ref 'gitea.example/team/checkout#41' --target https://gitea.example/team/checkout/-/merge_requests/41 --full or orch.py land-check --repo checkout --ref 'gitea.example/team/checkout#41' --target https://gitea.example/team/checkout/-/issues/41 --full"], [], false],
+  "M_mixed": [3, 0, 0, 2, [], ["read"], false],
+  "M_opaque": [3, 0, 1, 2, ["candidates: none (set FULL_REF to a verified item); retry: orch.py land-check --repo checkout --ref 'forge.example/test/checkout#EX-7' --target \"${FULL_REF:?}\" --full"], [], false],
+  "M_opposed": [3, 1, 0, 2, [], ["read"], false],
+  "M_routeOnly": [3, 1, 0, 2, ["candidates: https://gitlab.example/test/checkout/-/merge_requests/41, https://gitlab.example/test/checkout/-/issues/41; retry: orch.py land-check --repo checkout --ref 'gitlab.example/test/checkout#41' --target https://gitlab.example/test/checkout/-/merge_requests/41 --full or orch.py land-check --repo checkout --ref 'gitlab.example/test/checkout#41' --target https://gitlab.example/test/checkout/-/issues/41 --full"], [], false]
+ }}

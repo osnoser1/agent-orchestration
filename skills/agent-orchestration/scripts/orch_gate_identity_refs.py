@@ -294,6 +294,9 @@ class Change:
         self.root = os.path.expanduser(root or ".")
         self.checkout_names = set()
         self.differences = []
+        self.source_observations = set()
+        self.source_requests = {}
+        self.source_history = {}
         self.reported = False
         self._target = None
         self.admission = args.cmd in ("review-round", "scope", "land-check", "dispatch-check", "select", "escalate", "launch")
@@ -321,6 +324,7 @@ class Change:
         if self.raw == target and (item := self.core.ForgeItem.parse(target)):
             if (repo := _repository(item.repo)) and (not shared_numbers(repo) or not self.fact.get("proof")):
                 self.fact = _forge(repo, "pr", item.item_id, {"adapter": "github", "target": target})
+                self.source_requests.clear()
                 self._target = None
                 self.input_hold = None
 
@@ -349,8 +353,21 @@ class Change:
         except (OSError, ValueError, RecursionError):
             return {}
 
-    def historical_key(self, row):
-        key = _decode(self.core, row)
+    def historical_key(self, row, *, observation=None):
+        decoded_row = []
+
+        def decode():
+            if not decoded_row:
+                decoded_row.append(_decode(self.core, row))
+            return decoded_row[0]
+
+        if observation is not None:
+            namespace, reader, decoded = observation
+            try:
+                _observe_sources(self, namespace, row, reader, decoded, decode)
+            except (TypeError, ValueError, RecursionError):
+                self.source_observations.add((reader, "malformed", False))
+        key = decode()
         if not uncertain_key(key):
             return key
         return _corrected(self.core, row, key, self.corrections)
@@ -430,6 +447,32 @@ def comparison_target(core, row):
     return key, _candidate_number(core, row)
 
 
+def source_row(core, row, *, raw=None, position=None, digest=None, decode=None):
+    """Extract witnesses independently of the existing proof decoder."""
+    sources = core._sibling_module("orch_gate_identity_sources")
+    contract = core._sibling_module("orch_gate_contract")
+    if raw is None and digest is None:
+        digest = core._sibling_module("orch_identity_corrections").digest(row)
+    return sources.derive(contract, row, decode or (lambda: _decode(core, row)), core._clean_ref,
+                          raw=raw, position=position, digest=digest)
+
+
+def _observe_sources(change, namespace, row, reader, decoded, decode):
+    core = change.core
+    sources = core._sibling_module("orch_gate_identity_sources")
+    contract = core._sibling_module("orch_gate_contract")
+    if namespace not in change.source_requests:
+        request = {"repo": namespace, "ref_identity": change.identity(namespace)}
+        change.source_requests[namespace] = source_row(core, request, raw=change.raw, decode=lambda: decoded)
+    request = change.source_requests[namespace]
+    digest = core._sibling_module("orch_identity_corrections").digest(row)
+    if digest not in change.source_history:
+        change.source_history[digest] = source_row(core, row, digest=digest, decode=decode)
+    candidate = change.source_history[digest]
+    relation = sources.compare_sources(contract, request, candidate)
+    change.source_observations.add((reader, relation.value, bool(set(request.keys).intersection(candidate.keys))))
+
+
 def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None):
     """Return exactly the original predicate, even for malformed or ambiguous history."""
     change = _current.get()
@@ -440,7 +483,8 @@ def shadow_match(row, admitted, reader, namespace, *, aliases=None, target=None)
     if row.get("component") == change.core._ledger.SKILL_COMPONENT:
         return admitted
     decoded, item = target or change.target(namespace)
-    prior = change.historical_key(row)
+    observation = (namespace, reader, decoded) if target is None else None
+    prior = change.historical_key(row, observation=observation)
     if prior and decoded and prior[1] in change.checkout_names and decoded[1] in change.checkout_names:
         aliases = {**(aliases or {}), prior[1]: decoded[1], decoded[1]: decoded[1]}
     answer = _compare_refs(change.core, prior, decoded, aliases)
