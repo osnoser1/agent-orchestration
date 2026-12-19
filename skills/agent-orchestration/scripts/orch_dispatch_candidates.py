@@ -178,7 +178,7 @@ def exhausted_tier_candidates(
         prov, _, mid = pair.partition(":")
         p, prov_st, _ = core.provider_state(assets, prov, now)
         m, _, suffix_match = core._resolve_offer_model(resolve, mid, p)
-        if review_author and not core._sibling_module("orch_review_policy").independent(review_author, m):
+        if review_author and not core._sibling_module("orch_review_policy").fresh_context_eligible(review_author, m):
             continue
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
         if not allowed or (exclude_coordinator and m.get("coordinator") is True) or m.get("rating") == "unrated":
@@ -275,7 +275,7 @@ def _eligible_offer(core, assets, catalog, resolve, avoid, now, pair, prov, mid,
         notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
 
     m, ambiguous, suffix_match = core._resolve_offer_model(resolve, mid, p)
-    if review_author and m and not core._sibling_module("orch_review_policy").independent(review_author, m):
+    if review_author and m and not core._sibling_module("orch_review_policy").fresh_context_eligible(review_author, m):
         reasons["self_excluded"] = True
         if core._FULL:
             notes.append(f"{pair}: " + ("coordinator, cannot review" if m.get("coordinator") is True

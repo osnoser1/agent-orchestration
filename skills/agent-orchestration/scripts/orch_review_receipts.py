@@ -11,7 +11,11 @@ def _range_same_family_allowed(core, command_args, options, catalog):
         if available is None or not options["cross_family_high_risk"]:
             return True
         assets = core._assets_at(core._opt_str(command_args, "assets") or core.def_assets())
-        families = core._review_families(core._exposed_review_models(catalog(), assets, available))
+        if options["cross_family_high_risk"] == "strict":
+            families = core._review_families(core._exposed_review_models(catalog(), assets, available))
+        else:
+            now = core.get_now(core._opt_str(command_args, "now"))
+            families = core._review_families(core._usable_review_models(catalog(), assets, available, now))
         return not (families - {family})
 
     return allowed

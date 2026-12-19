@@ -1,0 +1,13 @@
+{
+  "topology": {"merge_base": "B", "head": "H", "target": "refs/remotes/origin/main", "remotes": {"origin": "https://forge.example/test/checkout.git"}},
+  "ref": "EX-7",
+  "risk": "high",
+  "pools_fixture": "held-reviewer-pools.yaml",
+  "target_policy": "- Repo-name: checkout\n- High risk: index.txt\n- Review-options: {\"cross_family_high_risk\": true}\n",
+  "events": [
+    {"event": "scope", "expect": {"rc": 0}},
+    {"event": "select", "args": ["--available", "pool-a:engine-a,pool-b:engine-b"], "expect": {"rc": 0, "messages": ["same-model, fresh context", "dispatch reviewer pool-a/engine-a"]}, "messages": ["same-model, fresh context", "dispatch reviewer pool-a/engine-a", "degrad"]},
+    {"event": "report", "run": "fresh-same-model", "result": "clean", "args": ["--reviewer", "pool-a:engine-a@high"], "expect": {"rc": 0, "messages": ["same-model, fresh context"]}, "messages": ["same-model, fresh context", "different model"]},
+    {"event": "land-check", "args": ["--available", "pool-a:engine-a,pool-b:engine-b"], "expect": {"rc": 0, "messages": ["review receipt: same-family (same-model, fresh context)", "land now"]}, "messages": ["review receipt: same-family (same-model, fresh context)", "land now", "hold landing"]}
+  ]
+}

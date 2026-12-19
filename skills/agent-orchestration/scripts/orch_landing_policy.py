@@ -197,18 +197,19 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
     if loaded.get("invalid"):
         options = core._review_options({}, {})
-        options.update(cross_family_high_risk=True, scoped_cross_family_requirement=True,
+        options.update(cross_family_high_risk="strict", scoped_cross_family_requirement="strict",
                        allow_authorized_exception=False)
     else:
         options = core._review_options(assets, policy)
     cross_family_pref = core._preference(assets, "review.cross_family_high_risk", False)
-    if (not isinstance(cross_family_pref, bool) and options["scoped_cross_family_requirement"] is None
+    if (not core._sibling_module("orch_review_policy").valid_cross_family_high_risk(cross_family_pref)
+            and options["scoped_cross_family_requirement"] is None
             and "cross_family_high_risk" not in core._map(policy.get("Review-options"))):
         return gate.hold("family-policy", "hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
     target_policy = policy
     reason = "risk-evidence"
     try:
-        required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
+        required = bool(options["cross_family_high_risk"]) and _landing_high_risk(core, a, preflight.repo_dir, policy)
         reason = "merge-queue"
         queue = not vars(a).get("_observed_landing") and core._landing_preflight.queue_enabled(
             core, a, preflight, assets, target_policy,

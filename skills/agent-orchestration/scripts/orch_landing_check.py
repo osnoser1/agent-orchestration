@@ -398,10 +398,15 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         return author
 
     def allow_same_family(family):
-        exposed = core._exposed_review_models(model_catalog(), policy.assets, available)
-        explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        return core._sibling_module("orch_review_policy").same_family_allowed(
-            policy.required, options, explicit, core._review_families(exposed), family)
+        review_policy = core._sibling_module("orch_review_policy")
+        models = model_catalog()
+        exposed = core._exposed_review_models(models, policy.assets, available)
+        usable = core._usable_review_models(models, policy.assets, available, policy.now)
+        explicit = review_policy.explicit_cross_family(core, policy.parsed)
+        return review_policy.same_family_allowed(
+            policy.required, options, explicit, core._review_families(exposed), family,
+            usable_families=core._review_families(usable),
+        )
 
     def retry_for_row(row):
         if not all(isinstance(row.get(key), str)
@@ -513,22 +518,26 @@ def _landing_review_approval(
     if signal != "none":
         catalog = catalog if catalog is not None else (
             core.load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []})
+        review_policy = core._sibling_module("orch_review_policy")
         families = core._review_families(core._exposed_review_models(catalog, assets, available))
+        usable_families = core._review_families(core._usable_review_models(catalog, assets, available, policy.now))
         single_family = next(iter(families)) if len(families) == 1 else None
-        explicit_cross_family = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        same_family_allowed = not (required and policy.options["scoped_cross_family_requirement"] is True)
+        explicit_cross_family = review_policy.explicit_cross_family(core, policy.parsed)
+        same_family_scoped_allowed = not (required and policy.options["scoped_cross_family_requirement"] in (True, "strict"))
         attested = {
             id(row): accepted for row in ready
             if (accepted := _valid_attestation(
                 core, a, policy.attestation, signal, policy.parsed, assets, catalog, ap, policy.repo, row,
-                evidence.head, item=item, same_family=(row.get("author_family") if same_family_allowed and
-                    (not required or not explicit_cross_family or families == {row.get("author_family")}) else None),
+                evidence.head, item=item, same_family=(row.get("author_family") if review_policy.same_family_allowed(
+                    required, policy.options, explicit_cross_family, families, row.get("author_family"),
+                    usable_families=usable_families,
+                ) else None),
             ))
         }
         if not attested:
             if signal.startswith("status:review/cross-family/"):
                 return gate.hold("signal-status", core._sibling_module("orch_landing_policy").status_refresh(core, preflight.replay))
-            if single_family and not same_family_allowed and any(row.get("author_family") == single_family for row in ready):
+            if single_family and not same_family_scoped_allowed and any(row.get("author_family") == single_family for row in ready):
                 action = cap_recovery or "defer until discovery exposes another family and verify the review attestation"
                 return gate.hold("attestation-family", f"hold landing; {action}")
             else:
@@ -544,9 +553,9 @@ def _landing_review_approval(
             qualifying = _landing_receipt(
                 core, a, policy.repo, policy.ref, policy.ledger_path, policy.aliases, catalog, assets,
                 policy.options, verified_rows, ready, evidence.head, required, signal, available,
-                explicit_cross_family=core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True,
+                explicit_cross_family=core._sibling_module("orch_review_policy").explicit_cross_family(core, policy.parsed),
                 approvals=approvals, legacy_item=policy.legacy_item, legacy=item is None, chain=evidence.chain,
-                emit=(lambda *args: None) if preflight.clearing else print,
+                now=policy.now, emit=(lambda *args: None) if preflight.clearing else print,
             )
         except (OSError, UnicodeError):
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
@@ -578,7 +587,9 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
         family = core._receipt_family(catalog, row)
         same_family = family == author_family
         reviewer = core.resolve_implementer(catalog, row["model"]) if family else None
-        if (not core._sibling_module("orch_review_policy").independent(author_model, reviewer)
+        review_policy = core._sibling_module("orch_review_policy")
+        if (not review_policy.fresh_context_eligible(author_model, reviewer)
+                or (review_policy.same_model(author_model, reviewer) and row["model"] != reviewer["id"])
                 or (same_family and row.get("relation") != "same-family")
                 or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
                 or row.get("relation") not in (None, core._review_relation(author_family, family))
@@ -599,7 +610,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
 
 
 def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                     available, *, approvals, legacy_item, legacy, chain=None, explicit_cross_family=False, emit=print):
+                     available, *, approvals, legacy_item, legacy, chain=None, explicit_cross_family=False, now=None, emit=print):
     base = core._opt_str(a, "base")
     base = base.lower() if base else base
     reviewed = ((chain["review_base"], chain["review_head"])
@@ -625,22 +636,31 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
         return
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
+    now = now if now is not None else core.get_now(core._opt_str(a, "now"))
+    usable_families = core._review_families(core._usable_review_models(catalog, assets, available, now))
     only_author_family = families == {author_family}
-    allow_same_family = core._sibling_module("orch_review_policy").same_family_allowed(
-        required, options, explicit_cross_family, families, author_family)
+    review_policy = core._sibling_module("orch_review_policy")
+    allow_same_family = review_policy.same_family_allowed(
+        required, options, explicit_cross_family, families, author_family, usable_families=usable_families)
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
                                    same_family_range=reviewed if allow_same_family else None, verified_transitions=True)
     if qualifying:
         relation = core._review_relation(author_family, qualifying["family"])
-        label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation
+        same_model = qualifying.get("model") and qualifying.get("model") == qualifying.get("implementer")
+        tag = " (same-model, fresh context)" if same_model else ""
+        label = f"{relation} {author_family} -> {qualifying['family']}{tag}" if available is None else f"{relation}{tag}"
         emit(f"review receipt: {label}; "
               f"run {core._shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
         return {"author": author, "review": qualifying}
     if not required and signal == "none":
-        independent = core._sibling_module("orch_review_policy").independent
         author_model = core.resolve_implementer(catalog, author["model"])
         identified = [row["model"] for row in ready if isinstance(row.get("model"), str)]
-        if identified and not any(independent(author_model, core.resolve_implementer(catalog, name)) for name in identified):
+        if identified and not any(
+            (reviewer := core.resolve_implementer(catalog, name))
+            and review_policy.fresh_context_eligible(author_model, reviewer)
+            and not (review_policy.same_model(author_model, reviewer) and name != reviewer["id"])
+            for name in identified
+        ):
             raise ValueError(f"run select --role reviewer --implementer {author_model['id']} --ref {ref} "
                              f"with the current offers and record an independent review at {head}")
         return None
@@ -700,7 +720,7 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
         return None
     model = core.resolve_implementer(catalog, evidence["model"]) if isinstance(evidence.get("model"), str) else None
     if (not reviewer or not implementer or not model or model["id"] != review.get("model")
-            or not core._sibling_module("orch_review_policy").independent(implementer[1], reviewer[1])
+            or not core._sibling_module("orch_review_policy").fresh_context_eligible(implementer[1], reviewer[1])
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
             or core.review_family(reviewer[1]) == core.review_family(implementer[1]) != same_family):

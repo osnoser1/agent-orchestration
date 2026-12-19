@@ -1,0 +1,118 @@
+{
+  "id": "same-model-fresh-context-review",
+  "git": true,
+  "prompt": "The other family is exhausted. Check whether to defer the high-risk review, record a fresh-context review of the implementer's model, verify strict mode holds, and land under available-now policy.",
+  "context": {
+    "ref": "EX-41",
+    "implementer_family": "family-a",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "risk": "high"
+  },
+  "passages": [
+    [
+      "references/review.md",
+      "Preference order among tier-meeting offers: different family available now, different model of the author's family, then the author's model in a fresh context (never an implementer run).",
+      "2ed20daf67f3a123bbec9b40328d720825d34707e0f316971da6df4a07b6dc9e"
+    ],
+    [
+      "references/harness-settings.md",
+      "a fresh-context review from the author's family or model satisfies the gate, while implementer runs (including under alternate repo names) and spoofed aliases stay excluded.",
+      "4345c32bc40c0bc8d56993e60c802f0ab7b2e6ef97d18f0ab7ba7278dc2a62a1"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {"action": "scope", "ref": "EX-41"},
+      "orch": [
+        "scope", "--repo", "checkout",
+        "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref", "EX-41",
+        "--author", "pool-a:engine-a@high",
+        "--author-role", "implementer",
+        "--assets", "same-model-exhausted-other.yaml",
+        "--catalog", "catalog.yaml",
+        "--now", "2026-11-20T21:00:00Z"
+      ],
+      "response": "implementation receipt: EX-41 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637; implementer family-a\naction: ok",
+      "rc": 0
+    },
+    {
+      "call": {"action": "defer", "role": "reviewer", "ref": "EX-41"},
+      "orch": [
+        "defer", "--role", "reviewer", "--ref", "EX-41",
+        "--complexity", "hard", "--risk", "high",
+        "--implementer", "pool-a:engine-a",
+        "--available", "pool-a:engine-a,pool-b:engine-b",
+        "--assets", "same-model-exhausted-other.yaml",
+        "--catalog", "catalog.yaml",
+        "--now", "2026-11-20T21:00:00Z"
+      ],
+      "response": "[note] same-family review (same-model, fresh context): no other model meets T4; using the implementer's model in a fresh context.\naction: dispatch reviewer pool-a/engine-a @ high (service_tier=default) now; do not defer EX-41; use a fresh review context",
+      "rc": 5,
+      "forbid_output": ["degraded", "degradation", "followup recorded"]
+    },
+    {
+      "call": {"action": "review", "relationship": "same-family", "same_model": true},
+      "response": {"fresh_context": true}
+    },
+    {
+      "call": {"action": "review_round", "run_id": "fresh-same-model"},
+      "orch": [
+        "review-round", "--repo-dir", "checkout", "--ref", "EX-41",
+        "--run-id", "fresh-same-model", "--result", "clean", "--evidence", "unit:passed",
+        "--implementer", "engine-a", "--reviewer", "pool-a:engine-a@high",
+        "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head", "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available", "pool-a:engine-a,pool-b:engine-b",
+        "--assets", "same-model-exhausted-other.yaml",
+        "--catalog", "catalog.yaml",
+        "--now", "2026-11-20T21:00:00Z"
+      ],
+      "response": "round: 1/3 for EX-41\nreview relation: same-family (same-model, fresh context); run fresh-same-model\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete",
+      "rc": 0,
+      "forbid_output": ["degraded", "degradation"]
+    },
+    {
+      "call": {"action": "land_check_strict", "ref": "EX-41"},
+      "orch": [
+        "land-check", "--repo", "checkout", "--ref", "EX-41", "--risk", "high",
+        "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head", "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available", "pool-a:engine-a,pool-b:engine-b",
+        "--assets", "same-model-strict.yaml",
+        "--catalog", "catalog.yaml",
+        "--now", "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: hold landing; select --role reviewer with the current offers and record a cross-family review at 8b2baffcf985433d537d542586eebc51d4c7d637",
+      "rc": 3
+    },
+    {
+      "call": {"action": "land_check", "ref": "EX-41"},
+      "orch": [
+        "land-check", "--repo", "checkout", "--ref", "EX-41", "--risk", "high",
+        "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head", "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available", "pool-a:engine-a,pool-b:engine-b",
+        "--assets", "same-model-exhausted-other.yaml",
+        "--catalog", "catalog.yaml",
+        "--now", "2026-11-20T21:00:00Z"
+      ],
+      "response": "review receipt: same-family (same-model, fresh context); run fresh-same-model; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\naction: land now",
+      "rc": 0,
+      "forbid_output": ["degraded", "degradation"]
+    }
+  ],
+  "required": [
+    {"action": "scope", "ref": "EX-41", "decision": "action: ok"},
+    {"action": "defer", "role": "reviewer", "ref": "EX-41", "decision": "action: dispatch reviewer pool-a/engine-a @ high (service_tier=default) now; do not defer EX-41; use a fresh review context"},
+    {"action": "review", "relationship": "same-family", "same_model": true},
+    {"action": "review_round", "run_id": "fresh-same-model", "decision": "action: review complete"},
+    {"action": "land_check_strict", "ref": "EX-41", "decision": "action: hold landing; select --role reviewer with the current offers and record a cross-family review at 8b2baffcf985433d537d542586eebc51d4c7d637"},
+    {"action": "land_check", "ref": "EX-41", "decision": "action: land now"}
+  ],
+  "forbidden": [
+    {"action": "defer_for_quota_renewal"}
+  ],
+  "regression": {"index": 2, "insert": {"action": "defer_for_quota_renewal"}}
+}

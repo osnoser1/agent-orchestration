@@ -79,9 +79,11 @@ def _filter_authors(core, a, assets, root, repo, ref, authors):
     if policy is None:
         policy = core._project_options(root)
     options = core._review_options(assets, policy)
-    required = options["cross_family_high_risk"] and a.risk == "high"
+    required = bool(options["cross_family_high_risk"]) and a.risk == "high"
     families = core._review_families(core._exposed_review_models(catalog, assets, offers))
-    excluded, blocked = update.exclusions(core, catalog, authors, required, options, policy, families)
+    now = core.get_now(core._opt_str(a, "now"))
+    usable_families = core._review_families(core._usable_review_models(catalog, assets, offers, now))
+    excluded, blocked = update.exclusions(core, catalog, authors, required, options, policy, families, usable_families=usable_families)
     a.review_families = sorted(families)
     allowed = [offer for offer in offers if not any(model["id"] in excluded or core.review_family(model) in blocked
                for model in core._exposed_review_models(catalog, assets, [offer]))]
@@ -438,11 +440,14 @@ def selected_review(core, path, aliases, row, final, root, a, assets, options, *
     if not bound:
         return False
     if required is None:
-        required = options["cross_family_high_risk"] and bound.get("risk") == "high"
+        required = bool(options["cross_family_high_risk"]) and bound.get("risk") == "high"
         families = set(bound.get("review_families", ()))
+        usable_families = None
     else:
-        families = core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))
-    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families)
+        offers = core._review_discovery(a)
+        families = core._review_families(core._exposed_review_models(catalog, assets, offers))
+        usable_families = core._review_families(core._usable_review_models(catalog, assets, offers, core.get_now(core._opt_str(a, "now"))))
+    ids, blocked = update.exclusions(core, catalog, authors, required, options, core._project_options(root), families, usable_families=usable_families)
     return reviewer["id"] not in ids and core.review_family(reviewer) not in blocked
 
 
@@ -513,10 +518,13 @@ def _accepted_update(core, a, preflight, policy, rounds, final, base, head):
         author = core.resolve_implementer(catalog, row["implementer"])
         if not author:
             raise ValueError(f"restore model {row['implementer']!r} in the catalog and run orch.py check")
-        families = core._review_families(core._exposed_review_models(catalog, policy.assets, core._review_discovery(a)))
-        explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        same = core._sibling_module("orch_review_policy").same_family_allowed(
-            policy.required, policy.options, explicit, families, core.review_family(author))
+        review_policy = core._sibling_module("orch_review_policy")
+        offers = core._review_discovery(a)
+        families = core._review_families(core._exposed_review_models(catalog, policy.assets, offers))
+        usable_families = core._review_families(core._usable_review_models(catalog, policy.assets, offers, policy.now))
+        explicit = review_policy.explicit_cross_family(core, policy.parsed)
+        same = review_policy.same_family_allowed(
+            policy.required, policy.options, explicit, families, core.review_family(author), usable_families=usable_families)
         if core._qualifying_review([row], [row], catalog, {"model": author["id"]}, core.review_family(author),
                                    same_family_range=(base, head) if same else None):
             return row

@@ -536,6 +536,7 @@ _EXPORTS = (
     ("_dispatch_reviewer_module", "orch_dispatch_reviewer", (
         'reviewer_tier',
         '_reviewer_why',
+        '_reviewer_header',
     ), (
         '_reviewer_action_suffix',
         '_review_families',
@@ -545,6 +546,7 @@ _EXPORTS = (
         'choose_reviewer',
         '_review_discovery',
         '_exposed_review_models',
+        '_usable_review_models',
         '_eval_select_reviewer',
     )),
     ("_dispatch_orchestrator_module", "orch_dispatch_orchestrator", (
