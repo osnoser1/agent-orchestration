@@ -555,6 +555,7 @@ _COMMAND_HANDLERS = {
     "review-round": "review_round_cmd",
     "prod-check": "prod_check_cmd",
     "report": "report_cmd",
+    "runtime-evidence": "orch_runtime_evidence.runtime_evidence_cmd",
     "board": "board_cmd",
     "worktrees": "orch_worktrees.worktrees_cmd",
 }

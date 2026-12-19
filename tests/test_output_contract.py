@@ -48,6 +48,8 @@ class OrchContract(unittest.TestCase):
         env = w.env
         sel = ["select", "--complexity", "standard", "--risk", "low", "--available", avail + ",claude:claude-sonnet-5-5", *w.common(assets)]
         cases = {
+            "runtime-evidence": [Case(["runtime-evidence", "--ledger", os.path.join(w.dir, "runtime-evidence.jsonl")],
+                                      1, ORCH_FINAL, env=env, cwd=w.dir)],
             "backlog": backlog_cases(w, assets, NOW),
             "worktrees": [Case(["worktrees", "--repo", w.dir, "--assets", assets], 1, ORCH_FINAL,
                                rc=1, env=env, cwd=w.dir)],

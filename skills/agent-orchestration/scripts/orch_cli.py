@@ -28,7 +28,7 @@ CLI_DESCRIPTION = """  orch.py check     [--available provider:model[,...]] [--c
   orch.py handback --ref ITEM (--report FILE [--receipt FILE] [--expect-pr] [--design-block] | --query errors|summary)
   orch.py digest   --from codex --input FILE | --from t3 --run-id ID [--state-db FILE]
   orch.py export-sessions --from t3 --out FILE [--state-db FILE]
-  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
+  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE) | orch.py runtime-evidence [options]
   orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... (see escalate --help)
   orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
@@ -105,6 +105,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "review-round": 'review-round --ref PR-42 --run-id "$REVIEW_RUN_ID" --base "$base" --head "$head" --evidence unit:passed --result clean',
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
+    "runtime-evidence": "runtime-evidence",
     "board": "board --mine owner-thread",
     "decide": 'decide plan.md item-a "Use the current scope" --source coordinator',
 }
@@ -563,6 +564,15 @@ def _build_command(ap, sub, n, core):
     p._core = core
     p._command = n
     p._validating_example = ap._validating_example
+    if n == "runtime-evidence":
+        p.add_argument("--kind", choices=("compiler-gap", "upgrade-failed", "upgrade-success", "target-missing", "native-build", "slice-missed", "slice-success", "primary-outage", "npm-need"))
+        p.add_argument("--event-id")
+        p.add_argument("--version")
+        p.add_argument("--target")
+        p.add_argument("--evidence")
+        p.add_argument("--since")
+        p.add_argument("--seconds", type=float)
+        p.add_argument("--ledger")
     if n == "worktrees":
         p.add_argument("--repo", metavar="DIR")
         p.add_argument("--retire", action="store_true")

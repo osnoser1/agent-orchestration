@@ -332,7 +332,7 @@ def _usage_history(core, a, ledger, role, last, assets_path):
     event_override = getattr(a, "quality_events", None)
     event_override = event_override if isinstance(event_override, bool) else None
     module = core._usage_module()
-    rows, ref_repos, aliases = [], {}, {}
+    rows, runtime_rows, ref_repos, aliases = [], [], {}, {}
 
     def canonical_repo(repo):
         canonical = core._alias_repo(repo, aliases)
@@ -345,6 +345,8 @@ def _usage_history(core, a, ledger, role, last, assets_path):
                 row = {**row, "ref": label}
             if a.context and label and (repo := canonical_repo(row.get("repo"))):
                 ref_repos.setdefault(label, set()).add(repo)
+            if row.get("event") == "runtime-evidence":
+                runtime_rows.append(row)
             if row.get("event") == "usage":
                 if (role is None or row.get("role") == role) and (ref is None or label == ref):
                     rows.append(row)
@@ -372,6 +374,7 @@ def _usage_history(core, a, ledger, role, last, assets_path):
             return 1
     else:
         lines = module.report(rows, a.hide_amounts, core._capped, by=a.by)
+    core._sibling_module("orch_runtime_signals").report_runtime_signals(core, a, ledger, runtime_rows)
     actions = _history_tier_actions(core, a, assets_path, ledger, rows)
     if actions:
         closing = lines.pop()
